@@ -1,6 +1,7 @@
 # Builds the image, runs the tests inside it and pushes it to the GitHub Container Registry (ghcr.io).
 #   every push to main ->  :edge and :sha-<commit>, so a running copy can pin one exact commit
-#   a tag like v1.2.3  ->  :1.2.3, :1.2 and :latest
+#   a tag like v1.2.3  ->  :1.2.3, :1.2 and :latest (the stable release)
+#   every night        ->  :nightly, the main branch as it stood that night
 # Needs no secrets: it signs in with the workflow's own token. The package's visibility is set on its own
 # page on GitHub (Packages), separately from the repository's.
 name: image
@@ -8,6 +9,8 @@ on:
   push:
     branches: [main]
     tags: ["v*.*.*"]
+  schedule:
+    - cron: "17 4 * * *"   # nightly build of main
   workflow_dispatch:
 
 permissions:
@@ -32,8 +35,9 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=edge,branch=main
-            type=sha,format=long,enable=${{ github.ref == 'refs/heads/main' }}
+            type=edge,branch=main,enable=${{ github.event_name != 'schedule' }}
+            type=schedule,pattern=nightly
+            type=sha,format=long,enable=${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' }}
       - name: Build
         uses: docker/build-push-action@v6
         with:

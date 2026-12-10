@@ -1010,7 +1010,9 @@ def _q_send(qid):
         )
     if not estimate.supports_send():
         raise ValidationError(
-            "Send to printer needs the Orca slicer helper. Estimates work, and you can slice and send in your slicer."
+            ("Send to printer is turned off on this site (PRINTS_SEND=0)." if estimate.configured("orca") else
+             "Send to printer needs the Orca slicer helper.")
+            + " Estimates work, and you can slice and send in your slicer."
             + _ask_hint(),
             code="send_unsupported",
         )

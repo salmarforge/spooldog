@@ -3355,6 +3355,16 @@ class PancakeSlicerTest(unittest.TestCase):
         self.assertEqual((pub["configured"], pub["alive"], pub["send"]), (True, True, True))
         self.assertNotIn("label", pub)
         self.assertEqual(pub["extra"], {"label": "PancakeSlicer", "alive": True})
+        # PRINTS_SEND=0 turns Send off while Orca still makes the estimates
+        import config
+        old_send = config.SEND_ON
+        config.SEND_ON = False
+        try:
+            self.assertFalse(estimate.supports_send())
+            self.assertEqual(estimate.default(), "orca")
+            self.assertIs(settings.public()["slicer"]["send"], False)
+        finally:
+            config.SEND_ON = old_send
 
         tris = np.array([[[0, 0, 0], [10, 0, 0], [0, 10, 0]]], dtype=np.float32)
         # Default estimate goes to the Orca folder, not to PancakeSlicer

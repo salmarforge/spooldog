@@ -122,8 +122,9 @@ def available(slicer=None) -> bool:
 
 
 def supports_send() -> bool:
-    """Send to printer always goes through the Orca helper."""
-    return _orca_configured()
+    """Send to printer always goes through the Orca helper, and PRINTS_SEND=0 turns it off."""
+    import config
+    return config.SEND_ON and _orca_configured()
 
 
 def label() -> str:

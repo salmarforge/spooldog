@@ -35,9 +35,11 @@ python3 tests/test_backend.py                  # backend tests on a temporary li
 docker build -t spooldog:dev .                 # the image
 ```
 
-Releases are cut by pushing a tag (`v1.2.3`); `.github/workflows/image.yml` runs the tests, builds the
-image, runs the tests inside it and pushes it to the GitHub Container Registry. Every push to main builds
-`:edge` and `:sha-<commit>` the same way.
+Changes go to main, which builds `:edge` and `:sha-<commit>` (and `:nightly` once a night). A release
+is cut by pushing a tag (`v1.2.3`) on a commit that has run on a test copy of the site without problems;
+that builds `:1.2.3`, `:1.2` and `:latest`. `.github/workflows/image.yml` runs the tests, builds the
+image, runs the tests inside it and pushes it to the GitHub Container Registry. Version numbers: a new
+feature raises the middle number, fixes only raise the last.
 
 `./deploy slicer` puts the slicer watcher on your host. It reads where things go from `local/deploy.env`
 (see `deploy.env.example`); `local/` holds one install's own settings and is not part of the repository.

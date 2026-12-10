@@ -33,6 +33,9 @@ docker run -d --name spooldog -p 8080:8080 \
 
 Open `http://localhost:8080`. A welcome card shows what it found and helps you set up.
 
+`:latest` is the stable release. For the newest features, at the price of the odd rough edge, use
+`:nightly` instead ([versions](docs/configuration.md#versions)).
+
 Just looking? This runs a made-up demo library and touches none of your files:
 
 ```sh

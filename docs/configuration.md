@@ -12,9 +12,18 @@
 
 ## Versions
 
-Images are tagged by release: `:1.2.3` never changes, `:1.2` follows patch releases and `:latest` follows
-releases. `:edge` is the current main branch, and every commit on main also gets `:sha-<commit>` for
-pinning one exact state. The running version is shown at the bottom of the Setup page.
+Two channels:
+
+- **Stable** (`:latest`): releases only. A release is cut once the changes in it have run on a test copy
+  for a while. `:1.2.3` never changes and `:1.2` follows patch releases. Use this unless you want to try
+  things early.
+- **Nightly** (`:nightly`): the main branch as it stood that night, with the newest features and fixes.
+  It passes the tests, but it has not had the time on a test copy that a release has, so things can break.
+  `:edge` is the same thing after every change instead of once a night, and every commit on main also gets
+  `:sha-<commit>` for pinning one exact state.
+
+You can switch between them at any time; the data folder works with both. The running version is shown at
+the bottom of the Setup page.
 
 ## Without Docker
 
@@ -47,6 +56,7 @@ cd app && PRINTS_ROOT=/path/to/models PRINTS_DATA=/tmp/sp-data PRINTS_CACHE=/tmp
 | `PRINTS_SLICER_PROCESS` | optional process profile name or ID for standard estimates (default: the printer's default process) |
 | `PRINTS_SLICER_PROCESS_MINIS` | optional process profile name or ID for figures/miniatures (default: standard process with fine layer height and tree supports) |
 | `PRINTS_SLICER_FILAMENT` | optional filament name or ID (default: the printer's assigned filament in PancakeSlicer) |
+| `PRINTS_SEND` | `0` turns Send to printer off even when the slicer helper could send, e.g. on a test copy of the site (default on) |
 | `PRINTS_ESTIMATE` | folder shared with the OrcaSlicer helper (`orca/prints-estimate.py`), the default slicer for estimates and Send to printer |
 | `PRINTS_FILAMENTS` | name of the filament list in the library (default `Filaments.md`) |
 | `PRINTS_FILAMENTS_LINK` | optional link to where that list can be edited by hand |

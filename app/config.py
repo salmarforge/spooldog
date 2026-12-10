@@ -79,6 +79,8 @@ FILAMENTS_LINK = os.environ.get("PRINTS_FILAMENTS_LINK", "")
 # The name in the page title, the side menu and on a phone's home screen.
 SITE_NAME = (os.environ.get("PRINTS_SITE_NAME", "").strip() or "Spooldog")[:30]
 FILER_ON = os.environ.get("PRINTS_FILER", "0") == "1"
+# "0" turns Send to printer off even when the slicer helper could send (e.g. a test copy of the site).
+SEND_ON = os.environ.get("PRINTS_SEND", "1") != "0"
 
 # Constants
 MODEL_EXT = frozenset({".stl", ".3mf", ".obj", ".amf"})
