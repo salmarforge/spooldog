@@ -1184,6 +1184,67 @@ class BackendTestSuite(unittest.TestCase):
         st, _, _ = self.json_req("POST", "/api/filaments", {"op": "add", "row": {**row, "hex2": "nope"}})
         self.assertEqual(st, 400)
 
+    def test_spool_grams_left_printed_jobs_and_queue_warning(self):
+        fpath = os.path.join(self.root, "Filaments.md")
+        with open(fpath, encoding="utf-8") as f:
+            orig = f.read()
+        self.addCleanup(lambda: open(fpath, "w", encoding="utf-8").write(orig))
+        # a column a person added (Shelf) stays where it is through every save
+        with open(fpath, "w", encoding="utf-8") as f:
+            f.write(orig.replace("| Notes |\n|---|---|---|---|---|---|---|---|\n",
+                                 "| Notes | Shelf |\n|---|---|---|---|---|---|---|---|---|\n")
+                    .replace("| Daily |", "| Daily | A1 |").replace("| Minis |", "| Minis | B2 |"))
+        fil = lambda: {r["colour"]: r for r in self.json_req("GET", "/api/filaments")[2]["filaments"]}  # noqa: E731
+        save = lambda r, **kw: self.json_req("POST", "/api/filaments", {  # noqa: E731
+            "op": "save", "line": r["line"], "was": {"colour": r["colour"], "hex": r["hex"]}, "row": {**r, **kw}})
+        rows = fil()
+        self.assertEqual([(r["left_g"], r["low"]) for r in rows.values()], [(None, False)] * len(rows))
+
+        # a save without an amount (the form as it is today) leaves the table as it was
+        self.assertEqual(save({k: v for k, v in rows["Grey"].items() if k != "left_g"}, notes="Minis")[0], 200)
+        self.assertNotIn("Left (g)", open(fpath, encoding="utf-8").read())
+        # the first amount adds the column: header, separator, an empty cell on the other rows
+        self.assertEqual(save(rows["Grey"], left_g=80)[0], 200)
+        table = [ln for ln in open(fpath, encoding="utf-8").read().splitlines() if ln.startswith("|")]
+        self.assertTrue(table[0].endswith("| Shelf | Left (g) |"), table[0])
+        self.assertEqual({ln.count("|") for ln in table}, {11})
+        rows = fil()
+        self.assertEqual((rows["Grey"]["left_g"], rows["Grey"]["low"], rows["Grey"]["shelf"]), (80, True, "B2"))
+        self.assertEqual((rows["Black"]["left_g"], rows["Black"]["low"], rows["Black"]["shelf"]), (None, False, "A1"))
+        self.assertEqual(self.json_req("POST", "/api/filaments", {"op": "add", "row": {
+            "colour": "Grey Two", "hex": "#8e9093", "left_g": 500}})[0], 200)
+        self.assertEqual(save(rows["Black"], left_g="lots")[0], 400)
+
+        # queue: 2 copies of 60 g in grey need more than the grey spool with less left has
+        path = "Home & Office/Test Bracket/bracket.stl"
+        grey = [{"hex": "#8E9093", "colour": "Grey", "material": "PLA"}]
+        st, _, it = self.json_req("POST", "/api/queue", {"path": path, "copies": 2, "colours": grey,
+                                                          "estimate": {"minutes": 30, "grams": 60}})
+        st, _, plain = self.json_req("POST", "/api/queue", {"path": path, "estimate": {"minutes": 30, "grams": 60}})
+        self.addCleanup(lambda: [self.json_req("DELETE", f"/api/queue/{i['id']}") for i in (it, plain)])
+        q = {x["id"]: x for x in self.json_req("GET", "/api/queue")[2]["items"]}
+        self.assertEqual(q[it["id"]]["spool_warn"], "needs about 120 g of grey PLA, about 80 g left")
+        self.assertNotIn("spool_warn", q[plain["id"]])
+
+        # printed (the printer's job, then the same job again): taken off once, the log says from which spool
+        for _ in range(2):
+            x = self.json_req("PATCH", f"/api/queue/{it['id']}", {"outcome": "printed", "job": "j1"})[2]
+        self.assertEqual(x["log"][-1]["spool"], {"colour": "Grey", "hex": "#8E9093", "g": 60, "took": 60})
+        self.assertEqual((fil()["Grey"]["left_g"], fil()["Grey Two"]["left_g"]), (20, 500))
+        # failed: the amount is not known, nothing is taken
+        self.json_req("PATCH", f"/api/queue/{it['id']}", {"outcome": "failed"})
+        self.assertEqual(fil()["Grey"]["left_g"], 20)
+        # relabelled printed: never below 0; relabelled back: what it took goes back
+        self.json_req("PATCH", f"/api/queue/{it['id']}", {"outcome": "printed", "relabel": True})
+        self.assertEqual(fil()["Grey"]["left_g"], 0)
+        self.json_req("PATCH", f"/api/queue/{it['id']}", {"outcome": "failed", "relabel": True})
+        self.assertEqual(fil()["Grey"]["left_g"], 20)
+        # a job with no colour: no spool changes
+        before = open(fpath, encoding="utf-8").read()
+        x = self.json_req("PATCH", f"/api/queue/{plain['id']}", {"outcome": "printed"})[2]
+        self.assertNotIn("spool", x["log"][-1])
+        self.assertEqual(open(fpath, encoding="utf-8").read(), before)
+
     # ---------- Refs, bundle, delete+undo, rename cascade, printer helpers, store recovery
     def test_refs_bundle_rename_and_delete_undo(self):
         path = "Figures & Minis/Red Knights/lieutenant.stl"

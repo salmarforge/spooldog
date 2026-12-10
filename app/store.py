@@ -9,6 +9,9 @@ import threading
 from config import CACHE, DATA, DEMO, FILAMENT_FILE, HEX_RE, ROOT, ValidationError, log
 
 FIL_COLS = ("colour", "hex", "material", "finish", "brand", "spool", "status", "notes")
+LEFT_COL = "left (g)"       # optional column: whole grams left on the spool; an empty cell means not known
+LEFT_HEAD = "Left (g)"
+LOW_G = 100                 # a spool with less than this many grams left is running low
 
 
 def atomic_write_text(path, text):
@@ -112,6 +115,22 @@ def split_hex(cell):
     return parts[0], (parts[1] if len(parts) == 2 else None)
 
 
+def left_grams(v):
+    """A Left (g) cell or an API value -> whole grams (0 or more), or None when it is empty or not a number."""
+    if v is None or isinstance(v, bool):
+        return None
+    t = re.sub(r"\s*g$", "", str(v).strip().lower()).replace(",", ".")
+    try:
+        return max(0, int(round(float(t)))) if t else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def _cells(line):
+    s = line.strip()
+    return [c.strip() for c in s[1:-1].split("|")]
+
+
 class FilamentStore:
     """mtime-cached parser and locked row editor for 3D Printing/Filaments.md."""
 
@@ -141,28 +160,13 @@ class FilamentStore:
                     text = f.read()
             except OSError:
                 return [], None
-            rows, header = [], None
-            for ln, line in enumerate(text.splitlines()):
-                line = line.strip()
-                if not (line.startswith("|") and line.endswith("|")):
-                    continue
-                cells = [c.strip() for c in line[1:-1].split("|")]
-                if all(set(c) <= set("-: ") for c in cells):
-                    continue
-                if header is None:
-                    header = [c.lower().split(" /")[0].strip() for c in cells]
-                    continue
-                row = dict(zip(header, cells))
-                row["hex"], hx2 = split_hex(row.get("hex", ""))
-                if row["hex"] is None:
-                    continue
-                if hx2:
-                    row["hex2"] = hx2
-                row["line"] = ln
+            rows = self._parse_lines(text.splitlines())
+            for row in rows:
                 row["out"] = bool(
                     re.match(r"^(out|empty|used up|gone)", (row.get("status") or row.get("left") or "").lower())
                 )
-                rows.append(row)
+                row["left_g"] = left_grams(row.get(LEFT_COL))
+                row["low"] = row["left_g"] is not None and row["left_g"] < LOW_G
             self._sig = sig
             self._rows = rows
             self._mtime = int(st.st_mtime)
@@ -174,12 +178,7 @@ class FilamentStore:
         with self.lock:
             # Force a fresh read under lock for optimistic concurrency validation
             self._sig = None
-            try:
-                with open(self.path, encoding="utf-8") as f:
-                    raw = f.read()
-            except OSError:
-                raise ValidationError("Could not read Filaments.md.")
-            lines = raw.split("\n")
+            lines = self._read_lines()
             rows = self._parse_lines(lines)
             cur = None
             if op in ("save", "delete"):
@@ -207,30 +206,114 @@ class FilamentStore:
                 vals["material"] = vals["material"] or "PLA"
                 vals["finish"] = vals["finish"] or "plain"
                 vals["status"] = vals["status"] if vals["status"] in ("have", "unopened", "out") else "have"
-                text = "| " + " | ".join(vals[k] for k in FIL_COLS) + " |"
+                if "left_g" in r:       # not sent (an older form): the amount stays as it is
+                    g = left_grams(r["left_g"])
+                    if g is None and r["left_g"] not in (None, ""):
+                        raise ValidationError("Grams left is a whole number, or empty when not known.")
+                    vals[LEFT_COL] = "" if g is None else str(g)
+                    if g is not None and not rows:
+                        raise ValidationError("Filaments.md has no table to add to.")
+                    if g is not None:
+                        self._add_left_column(lines, rows)
                 if op == "save":
-                    lines[cur["line"]] = text
+                    lines[cur["line"]] = self._row_text(lines, rows, vals, _cells(lines[cur["line"]]))
                 else:
                     if not rows:
                         raise ValidationError("Filaments.md has no table to add to.")
-                    lines.insert(max(x["line"] for x in rows) + 1, text)
+                    lines.insert(max(x["line"] for x in rows) + 1, self._row_text(lines, rows, vals, []))
             elif op == "delete":
                 del lines[cur["line"]]
             else:
                 raise ValidationError("Unknown filament change.")
-            with open(self.path, "w", encoding="utf-8") as f:  # in place: same inode for sync clients
-                f.write("\n".join(lines))
-            self._sig = None
+            self._write_lines(lines)
         return self.parse()
 
+    def take(self, pick, grams):
+        """Take grams off one spool's Left (g), never below 0. pick(rows) chooses the spool from the parsed rows
+        (each with left_g and out) or returns None. Returns (row, grams taken, left after) or None."""
+        with self.lock:
+            self._sig = None
+            try:
+                lines = self._read_lines()
+            except ValidationError:
+                return None
+            rows = self._parse_lines(lines)
+            for row in rows:
+                row["left_g"] = left_grams(row.get(LEFT_COL))
+                row["out"] = bool(re.match(r"^(out|empty|used up|gone)", (row.get("status") or row.get("left") or "").lower()))
+            row = pick(rows)
+            if row is None or row.get("left_g") is None:
+                return None
+            left = max(0, row["left_g"] - int(round(grams)))
+            took = row["left_g"] - left
+            lines[row["line"]] = self._row_text(lines, rows, {LEFT_COL: str(left)}, _cells(lines[row["line"]]))
+            self._write_lines(lines)
+            self._sig = None
+            return row, took, left
+
+    def _read_lines(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                return f.read().split("\n")
+        except OSError:
+            raise ValidationError("Could not read Filaments.md.")
+
+    def _write_lines(self, lines):
+        with open(self.path, "w", encoding="utf-8") as f:  # in place: same inode for sync clients
+            f.write("\n".join(lines))
+        self._sig = None
+
     @staticmethod
-    def _parse_lines(lines):
+    def _header(lines):
+        """(index of the table's header line, its column keys), or (None, [])."""
+        for ln, line in enumerate(lines):
+            s = line.strip()
+            if not (s.startswith("|") and s.endswith("|")):
+                continue
+            cells = _cells(s)
+            if all(set(c) <= set("-: ") for c in cells):
+                continue
+            return ln, [c.lower().split(" /")[0].strip() for c in cells]
+        return None, []
+
+    @classmethod
+    def _row_text(cls, lines, rows, vals, old):
+        """One table row in the file's own column order: the values given, and what the row had in the columns a
+        person added (an added row leaves them empty)."""
+        _, header = cls._header(lines)
+        out = [vals[h] if h in vals else (old[i] if i < len(old) else "") for i, h in enumerate(header)]
+        return "| " + " | ".join(out) + " |"
+
+    @classmethod
+    def _add_left_column(cls, lines, rows):
+        """Give the table a Left (g) column (header, separator and an empty cell on every other line of it) the
+        first time an amount is saved. Nothing changes when the table has one already."""
+        hl, header = cls._header(lines)
+        if hl is None or LEFT_COL in header:
+            return
+        ln = hl
+        while ln < len(lines) and lines[ln].strip().startswith("|") and lines[ln].strip().endswith("|"):
+            s = lines[ln].rstrip()
+            cells = _cells(s)
+            if ln == hl:
+                s += f" {LEFT_HEAD} |"
+            elif all(set(c) <= set("-: ") for c in cells):
+                s += "---|"
+            elif len(cells) < len(header):     # a short row: its missing cells first, so the new one lines up
+                s = "| " + " | ".join(cells + [""] * (len(header) - len(cells) + 1)) + " |"
+            else:
+                s += "  |"
+            lines[ln] = s
+            ln += 1
+
+    @classmethod
+    def _parse_lines(cls, lines):
         rows, header = [], None
         for ln, line in enumerate(lines):
             s = line.strip()
             if not (s.startswith("|") and s.endswith("|")):
                 continue
-            cells = [c.strip() for c in s[1:-1].split("|")]
+            cells = _cells(s)
             if all(set(c) <= set("-: ") for c in cells):
                 continue
             if header is None:

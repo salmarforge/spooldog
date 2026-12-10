@@ -235,6 +235,10 @@ def _outcome(item, body):
             raise ValidationError("There is no print outcome to change yet.")
         if last["outcome"] != o:
             _tick(item, (o == "printed") - (last["outcome"] == "printed"))
+            if o == "printed" and not last.get("spool"):
+                _use_spool(item, last)
+            elif last["outcome"] == "printed" and last.get("spool"):
+                _give_back(last)
             last["outcome"] = o
             last["note"] = (last.get("note", "") + f" Changed to {o} by hand.")[:1000]
         item["outcome"] = o
@@ -253,10 +257,84 @@ def _outcome(item, body):
     if job:
         entry["job"] = job
         item["jobs"] = (item.get("jobs") or [])[-49:] + [job]
+    if o == "printed":
+        _use_spool(item, entry)     # a failed or cancelled print used an unknown amount: nothing is taken off
     log_.append(entry)
     item["outcome"] = o
     if o == "printed":
         _tick(item, 1)
+
+
+# ---------- Spools: grams left (the filament list's Left (g) column), taken off by printed jobs
+
+def _job_hex(item):
+    """The one colour a job was sent with, else the one it was queued with; None for several colours or none."""
+    hx = str(item.get("sent_hex") or "")
+    if HEX_RE.match(hx):
+        return hx.upper()
+    cols = {str(c.get("hex", "")).upper() for c in item.get("colours") or [] if c.get("hex")}
+    return cols.pop() if len(cols) == 1 and "RAINBOW" not in cols else None
+
+
+def _spool_for(rows, hx):
+    """The usable spool with a known amount nearest that colour (the same closeness as _spool_row); of two as
+    near, the one with less left."""
+    near = [r for r in rows if r.get("left_g") is not None and not r.get("out")
+            and r.get("hex") not in (None, "rainbow") and _hexdist(r["hex"], hx) < 40]
+    return min(near, key=lambda r: (round(_hexdist(r["hex"], hx), 3), r["left_g"]), default=None)
+
+
+def _use_spool(item, entry):
+    """A printed copy takes its grams (the printer's figure for that job, else the estimate) off its spool. The
+    log entry keeps which spool and how much, so it is counted once and can be given back."""
+    hx = _job_hex(item)
+    try:
+        g = float(entry.get("grams") or (item.get("estimate") or {}).get("grams") or 0)
+    except (TypeError, ValueError):
+        g = 0
+    if not hx or g <= 0:
+        return
+    try:
+        got = FILAMENT_STORE.take(lambda rows: _spool_for(rows, hx), g)
+    except Exception as e:      # the outcome counts even when the filament list can't be written
+        log(f"spool not updated: {e}")
+        return
+    if got:
+        row, took, left = got
+        entry["spool"] = {"colour": row.get("colour", ""), "hex": row["hex"], "g": int(round(g)), "took": took}
+
+
+def _give_back(entry):
+    """A print changed from printed to failed or cancelled: what it took goes back on the same spool."""
+    sp = entry.pop("spool")
+    pick = lambda rows: next((r for r in rows if r.get("hex") == sp.get("hex")  # noqa: E731
+                              and r.get("colour") == sp.get("colour")), None)
+    try:
+        FILAMENT_STORE.take(pick, -int(sp.get("took") or 0))
+    except Exception as e:
+        log(f"spool not updated: {e}")
+
+
+def _spool_warnings(items):
+    """Items whose estimate needs more than their spool has left get spool_warn, a plain sentence."""
+    rows = [r for r in FILAMENT_STORE.parse()[0] if r.get("left_g") is not None]
+    if not rows:
+        return items
+    out = []
+    for it in items:
+        hx = _job_hex(it)
+        sp = _spool_for(rows, hx) if hx and it.get("status") != "printed" and not it.get("wont_print") else None
+        try:
+            need = float((it.get("estimate") or {}).get("grams") or 0) * max(
+                0, int(it.get("copies", 1)) - int(it.get("copies_done", 0)))
+        except (TypeError, ValueError):
+            need = 0
+        if sp and need > sp["left_g"]:
+            name = re.sub(r"\s*\(.*?\)", "", sp.get("colour", "")).strip().lower()
+            what = f"{name} {sp.get('material') or ''}".strip()
+            it = dict(it, spool_warn=f"needs about {round(need)} g of {what}, about {sp['left_g']} g left")
+        out.append(it)
+    return out
 
 
 def q_list():
@@ -270,6 +348,7 @@ def q_list():
         except Exception:
             v = it.get("v")
         items.append(dict(it, v=v) if v != it.get("v") else it)
+    items = _spool_warnings(items)
     agents = ask_agents()
     return dict(q, items=items, agents=agents, claude=any(a["alive"] for a in agents), priorities=settings.priorities(),
                 **queue_totals(q))
@@ -1082,6 +1161,7 @@ def _q_send(qid):
         it["sending"] = {
             "job": jid, "t0": time.time(), "head": plan["head"], "how": how,
             "preset": plan["preset"], "colour": plan["colour_name"], "loaded": plan["loaded"],
+            "hex": plan["colour"],
         }
         QUEUE_STORE.save(q)
         item = it
@@ -1108,6 +1188,8 @@ def _send_watch(qid, jid):
             if it is not None and (it.get("sending") or {}).get("job") not in (None, jid):
                 return
             sd = (it or {}).pop("sending", None) if it else None
+            if it is not None and r and r.get("ok") and HEX_RE.match(str((sd or {}).get("hex") or "")):
+                it["sent_hex"] = sd["hex"].upper()      # the colour it went out in: its spool loses the grams
             if it is not None:
                 QUEUE_STORE.save(q)
         if it is None:
