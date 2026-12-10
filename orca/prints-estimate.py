@@ -199,7 +199,22 @@ def slice_job(jid, profile, src=None, overrides=None, profile_name=None):
             try: err = open(os.path.join(od, 'result.json')).read()
             except Exception: pass
             m = re.search(r'"error_string"\s*:\s*"([^"]+)"', err)
-            return {'ok': False, 'error': (m.group(1) if m else f'slicer failed (exit {p.returncode})')[:200]}
+            if m:
+                msg = m.group(1)
+            else:
+                tail = ''
+                try:
+                    lines = [l.strip() for l in open(os.path.join(wd, 'err.txt'), errors='replace') if l.strip()]
+                    tail = lines[-1] if lines else ''
+                except Exception:
+                    pass
+                sig = f'signal {-p.returncode}' if p.returncode < 0 else f'exit {p.returncode}'
+                msg = f'slicer failed ({sig}): {tail}' if tail else f'slicer failed ({sig})'
+            # If an override caused Orca to crash with a signal, retry once with the clean base profile
+            if overrides and not src and p.returncode < 0:
+                log(jid, 'crashed with overrides, retrying base profile', profile)
+                return slice_job(jid, profile, src=None, overrides=None, profile_name=profile_name)
+            return {'ok': False, 'error': msg[:200]}
         head = {}
         with open(gcs[0], errors='replace') as f:
             for i, line in enumerate(f):
@@ -234,11 +249,21 @@ def slice_job(jid, profile, src=None, overrides=None, profile_name=None):
 
 
 def project_job(jid, req):
-    """Estimate a saved project (several colours) by slicing the file itself, with its own settings."""
+    """Estimate a saved project (several colours) by slicing the file itself, with its own settings.
+    If slicing a foreign/incompatible 3MF crashes OrcaSlicer and a fallback STL was provided, fall back to
+    slicing the clean mesh with the requested profile."""
     src = os.path.realpath(os.path.join(LIB, str(req.get('path', '')).strip('/')))
     if not src.startswith(LIB + '/') or not src.lower().endswith('.3mf') or not os.path.isfile(src):
         return {'ok': False, 'error': 'project file missing'}
-    return slice_job(jid, 'project', src)
+    res = slice_job(jid, 'project', src)
+    stl = os.path.join(REQ, jid + '.stl')
+    if not res.get('ok') and os.path.exists(stl) and os.path.getsize(stl) <= MAX_STL:
+        log(jid, 'project slice failed (', res.get('error', ''), '), falling back to clean STL slice')
+        fb = slice_job(jid, req.get('profile') or 'standard', overrides=req.get('overrides'), profile_name=req.get('profile_name'))
+        if fb.get('ok'):
+            fb['fallback'] = True
+            return fb
+    return res
 
 
 def send_job(jid, req):

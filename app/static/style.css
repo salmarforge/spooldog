@@ -2687,10 +2687,22 @@ a.prow:hover { background: var(--surface-3); }
 .est-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--dim); }
 .est-grid input, .est-grid select { padding: 6px 8px; font-size: 13px; background: var(--surface-1); width: 100%; box-sizing: border-box; }
 .est-math { font-size: 11.5px; color: var(--dim); line-height: 1.4; font-variant-numeric: tabular-nums; }
+.est-pnote { font-size: 12px; color: var(--text); opacity: 0.85; line-height: 1.4; padding: 6px 8px; border-left: 2px solid var(--acc); background: var(--surface-1); border-radius: 4px; }
+.est-pnote[hidden] { display: none; }
+.est-more { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; border-top: 1px solid var(--border-subtle); }
+.est-more[hidden] { display: none; }
+.est-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.est-tabs button { padding: 4px 9px; font-size: 12px; border-radius: 7px; border: 1px solid var(--border-subtle); background: var(--surface-1); color: var(--dim); cursor: pointer; }
+.est-tabs button[aria-selected="true"] { color: var(--acc); border-color: var(--acc); background: var(--acc-soft); font-weight: 600; }
+.est-tabpane { display: flex; flex-direction: column; gap: 8px; }
+.est-tabpane[hidden] { display: none; }
+.est-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text); cursor: pointer; }
+.est-wide { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--dim); }
+.est-wide textarea { padding: 6px 8px; font-size: 12.5px; background: var(--surface-1); resize: vertical; font-family: inherit; }
 .est-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-#estOut, #estXOut { padding: 0 14px; font-size: 12.5px; color: var(--info); line-height: 1.45; font-variant-numeric: tabular-nums; }
-#estOut:empty, #estXOut:empty { display: none; }
-#estOut.est-err, #estXOut.est-err { color: #e0786c; }
+#estOut { padding: 0 14px; font-size: 12.5px; color: var(--info); line-height: 1.45; font-variant-numeric: tabular-nums; }
+#estOut:empty { display: none; }
+#estOut.est-err { color: #e0786c; }
 .doclink { color: var(--acc); text-decoration: underline; }
 #qprep { padding: 4px 14px 0; }
 #qprep:empty { display: none; }

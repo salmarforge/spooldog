@@ -114,19 +114,16 @@ function topCard() {
     'What this site is set up with. Everything below can be changed here and takes effect straight away.');
   if (cfg.demo) s.prepend(el('p', { class: 'sdemo' }, 'Demo library'));
   s.append(el('p', { class: 'sline' }, hasPrinter() ? `Printer: ${[cfg.printer && cfg.printer.name, cfg.printer && cfg.printer.label].filter(Boolean).join(', ') || 'set up'}${cfg.printer && cfg.printer.camera ? ', camera from its own address' : ''} · build space ${bed().join(' × ')} mm` : 'Printer: not set up (set the printer address to connect one)'));
-  const sName = (cfg.slicer && cfg.slicer.label) ? `Slicer (${cfg.slicer.label})` : 'Slicer helper (Orca)';
   const docLink = (txt) => el('a', { class: 'doclink', href: slicerDocUrl(), target: '_blank', rel: 'noopener', textContent: txt });
   if (!hasSlicer()) {
     s.append(el('p', { class: 'sline' },
-      'Slicer: not set up. Sliced files show their own time and grams; estimates for unsliced models and Send to printer need a slicer. ',
+      'Slicer helper (OrcaSlicer): not set up. Sliced files show their own time and grams; estimates for unsliced models and Send to printer need the helper. ',
       docLink('How to set up a slicer'), '.'));
   } else if (cfg.slicer && cfg.slicer.alive === false) {
-    s.append(el('p', { class: 'sline' }, `${sName}: set up, but not answering right now · `, docLink('Setup guide')));
+    s.append(el('p', { class: 'sline' }, 'Slicer helper (OrcaSlicer): set up, but not answering right now · ', docLink('Setup guide')));
   } else {
-    s.append(el('p', { class: 'sline' }, canSend() ? `${sName}: connected` : `${sName}: connected (estimates only)`));
+    s.append(el('p', { class: 'sline' }, canSend() ? 'Slicer helper (OrcaSlicer): connected' : 'Slicer helper (OrcaSlicer): connected (estimates only)'));
   }
-  const ex = cfg.slicer && cfg.slicer.extra;
-  if (ex) s.append(el('p', { class: 'sline' }, `Extra slicer (${ex.label}): ${ex.alive ? 'connected' : 'set up, but not answering right now'} · offered next to the default estimate in the viewer; Send to printer stays with the slicer helper`));
   const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Suggest catalog rules from my folders' });
   b.onclick = async () => { b.disabled = true; const ok = await suggestCatalog(); b.disabled = false; if (ok) render(); };
   libraryHasFolders().then((ok) => {
@@ -277,9 +274,10 @@ function presetsCard() {
   const cat = profileCatalog();
   const s = section('Print presets',
     'Four universal profiles (Draft, Everyday, Strong, Fine detail) adapt automatically across printers, nozzles and layer heights, '
-    + 'calculating line widths and first-layer heights for you. Save your own named presets here—or from Tune in the viewer—for settings you reuse often.');
+    + 'calculating line widths and first-layer heights for you. Save named presets here, from Tune in the viewer, or through an agent via /api/presets.');
   const baseOpts = cat.universal.map((u) => [u.id, u.name]);
-  const nozzleOpts = (cat.nozzles || [0.2, 0.4, 0.6, 0.8]).map((n) => [String(n), `${n} mm`]);
+  const nozzles = (cat.choices && cat.choices.nozzles) || [0.2, 0.4, 0.6, 0.8];
+  const nozzleOpts = nozzles.map((n) => [String(n), `${n} mm`]);
   const supOpts = [['off', 'Off'], ['tree', 'Tree'], ['normal', 'Normal']];
   const r = rows(cat.presets || [], (row, p) => {
     const name = text(p.name, 'Preset name');
@@ -289,6 +287,7 @@ function presetsCard() {
     const infill = el('input', { type: 'number', min: '0', max: '100', step: '5', value: String(p.infill ?? 15) });
     const walls = el('input', { type: 'number', min: '1', max: '12', step: '1', value: String(p.walls ?? 2) });
     const supports = select(p.supports || 'off', supOpts);
+    const notes = text(p.notes || '', 'Notes (optional)');
     nozzle.onchange = () => {
       const u = cat.universal.find((x) => x.id === base.value);
       layer.value = defaultLayerFor(Number(nozzle.value) || 0.4, (u && u.layer_ratio) || 0.5).toFixed(2);
@@ -301,8 +300,9 @@ function presetsCard() {
       field('Infill (%)', infill),
       field('Walls', walls),
       field('Supports', supports),
+      field('Notes', notes),
     );
-    return () => ({
+    return () => Object.assign({}, p, {
       id: p.id || '',
       name: name.value.trim(),
       base: base.value,
@@ -311,8 +311,9 @@ function presetsCard() {
       infill: Number(infill.value) || 0,
       walls: Number(walls.value) || 2,
       supports: supports.value,
+      notes: notes.value.trim(),
     });
-  }, () => ({ name: '', base: 'everyday', nozzle: 0.4, layer_height: 0.2, infill: 15, walls: 2, supports: 'off' }), '+ Add preset');
+  }, () => ({ name: '', base: 'everyday', nozzle: 0.4, layer_height: 0.2, infill: 15, walls: 2, supports: 'off', notes: '' }), '+ Add preset');
   const saveB = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save presets' });
   saveB.onclick = async () => { if (await save({ presets: r.read().filter((x) => x.name) }, 'Presets saved')) render(); };
   s.append(r.list, el('div', { class: 'sacts' }, r.addBtn, saveB));

@@ -84,7 +84,7 @@ Everything above works with just the container and your folder. These need a lit
 | Extra | What it adds | Needs |
 |---|---|---|
 | A printer | live status and camera, photos at finish, prints ticked off by themselves | Klipper (Moonraker), OctoPrint, PrusaLink or Bambu Lab: [Printers and cameras](docs/printers.md) |
-| A slicer | grams and time for unsliced models, and Send to printer | the OrcaSlicer helper (the default, and the one that sends), optionally with a [PancakeSlicer](https://github.com/ZimengXiong/PancakeSlicer) container next to it for a second estimate (`PRINTS_SLICER_URL`): [Slicers and profiles](docs/slicer.md) |
+| A slicer helper | grams and time for unsliced models, and Send to printer | OrcaSlicer helper (`PRINTS_ESTIMATE`) with universal dynamic profiles and saved presets: [Slicers and profiles](docs/slicer.md) |
 | An AI helper | an **Ask** button on queue items: say what you want changed and get the prepared job back | an assistant you connect yourself: [`ask/`](ask/), and read [Security](docs/security.md) first |
 
 ## Security

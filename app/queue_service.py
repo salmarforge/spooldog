@@ -754,16 +754,15 @@ def c_change(cid, body):
 
 
 # ------------------------------------------------------------------ Estimates
-def estimate_start(path, scale, profile, slicer=None, tune=None):
-    """Start an estimate. slicer: None for the default (the Orca helper when set up), or "pancakeslicer"."""
-    slicer = slicer if slicer in ("orca", "pancakeslicer") else None
-    if estimate is None or not estimate.configured(slicer):
+def estimate_start(path, scale, profile, tune=None, retry=False):
+    """Start an OrcaSlicer estimate for an unsliced model or saved 3MF project."""
+    if estimate is None or not estimate.configured():
         return {
             "state": "unconfigured",
-            "error": "No slicer is set up on this install.",
+            "error": "No slicer helper is set up on this install.",
             "doc": SLICER_DOC_URL,
         }
-    if not estimate.available(slicer):
+    if not estimate.available():
         return {"state": "unavailable", "doc": SLICER_DOC_URL}
     path = (path or "").strip("/")
     try:
@@ -772,10 +771,9 @@ def estimate_start(path, scale, profile, slicer=None, tune=None):
         sc = 100.0
     raw_profile = str(profile or "everyday").strip()
     resolved = profiles.resolve(raw_profile, tune=tune, saved_presets=settings.presets())
-    # Keep exact legacy Orca cache keys/presets when using standard/minis/minis02 untuned on Orca.
+    # Keep exact legacy Orca cache keys/presets when using standard/minis/minis02 untuned.
     legacy_untuned = raw_profile in ("standard", "minis", "minis02") and not resolved["tuned"]
-    target_is_pancake = (slicer == "pancakeslicer") or (slicer is None and estimate.default() == "pancakeslicer")
-    overrides = None if (legacy_untuned and not target_is_pancake) else resolved["settings"]
+    overrides = None if legacy_untuned else resolved["settings"]
     orca_prof = raw_profile if legacy_untuned else resolved["orca_profile"]
     prof_label = raw_profile if legacy_untuned else resolved["id"]
     key = f"{path}|{version_of(path)}"
@@ -785,17 +783,28 @@ def estimate_start(path, scale, profile, slicer=None, tune=None):
         multi = slots is not None and len(np.unique(slots)) > 1 and b"Metadata/project_settings.config" in data
         del data
         if multi and abs(sc - 100) < 0.01 and os.path.isfile(os.path.join(ROOT, path)):
-            return estimate_get(estimate.submit_project(key, path, os.path.basename(path), slicer=slicer))
+            return estimate_get(
+                estimate.submit_project(
+                    key,
+                    path,
+                    os.path.basename(path),
+                    tris=tris,
+                    profile=orca_prof,
+                    overrides=overrides,
+                    profile_name=prof_label,
+                    retry=bool(retry),
+                )
+            )
         jid = estimate.submit(
             key,
             tris,
             sc,
             orca_prof,
             os.path.basename(path),
-            slicer=slicer,
             overrides=overrides,
             nozzle=resolved["nozzle"],
             profile_name=prof_label,
+            retry=bool(retry),
         )
     return estimate_get(jid)
 
@@ -1010,9 +1019,7 @@ def _q_send(qid):
         )
     if not estimate.supports_send():
         raise ValidationError(
-            ("Send to printer is turned off on this site (PRINTS_SEND=0)." if estimate.configured("orca") else
-             "Send to printer needs the Orca slicer helper.")
-            + " Estimates work, and you can slice and send in your slicer."
+            "Send to printer is turned off on this site (PRINTS_SEND=0). Estimates work, and you can slice and send in OrcaSlicer."
             + _ask_hint(),
             code="send_unsupported",
         )

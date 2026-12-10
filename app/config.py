@@ -50,14 +50,6 @@ PRINTER_SERIAL = os.environ.get("PRINTS_PRINTER_SERIAL", "").strip()    # Bambu 
 # Empty: the printer's own camera, where the printer has one the site can read.
 CAMERA_URL = os.environ.get("PRINTS_CAMERA_URL", "").strip()
 PRINTER_NAME = os.environ.get("PRINTS_PRINTER_NAME", "").strip()[:40]
-# Optional network slicer for estimates (e.g. http://slicer.lan:6868 for PancakeSlicer). Empty: folder helper only.
-SLICER_URL = os.environ.get("PRINTS_SLICER_URL", "").strip().rstrip("/")
-SLICER_KIND = os.environ.get("PRINTS_SLICER_KIND", "").strip().lower() or "pancakeslicer"
-SLICER_TOKEN = os.environ.get("PRINTS_SLICER_TOKEN", "").strip()
-SLICER_PRINTER = os.environ.get("PRINTS_SLICER_PRINTER", "").strip()
-SLICER_PROCESS = os.environ.get("PRINTS_SLICER_PROCESS", "").strip()
-SLICER_PROCESS_MINIS = os.environ.get("PRINTS_SLICER_PROCESS_MINIS", "").strip()
-SLICER_FILAMENT = os.environ.get("PRINTS_SLICER_FILAMENT", "").strip()
 SLICER_DOC_URL = "https://spooldog.com/slicer/"
 
 

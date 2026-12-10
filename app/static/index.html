@@ -307,7 +307,6 @@
         </select>
         <button id="estTuneBtn" class="mini" type="button" aria-expanded="false">Tune</button>
         <button id="estBtn" class="mini" type="button">Estimate filament and time</button>
-        <button id="estXBtn" class="mini" type="button" hidden>Also with the extra slicer</button>
       </div>
       <div id="estTune" class="est-tune" hidden>
         <div class="est-grid">
@@ -337,13 +336,127 @@
           </label>
         </div>
         <div id="estMath" class="est-math"></div>
+        <div id="estPresetNote" class="est-pnote" hidden></div>
+        <div id="estMore" class="est-more" hidden>
+          <div class="est-tabs" role="tablist" aria-label="Tuning sections">
+            <button type="button" role="tab" data-tab="quality" aria-selected="true">Quality</button>
+            <button type="button" role="tab" data-tab="strength" aria-selected="false">Strength</button>
+            <button type="button" role="tab" data-tab="speed" aria-selected="false">Speed</button>
+            <button type="button" role="tab" data-tab="support" aria-selected="false">Support</button>
+            <button type="button" role="tab" data-tab="other" aria-selected="false">Other</button>
+          </div>
+          <div class="est-tabpane" data-pane="quality">
+            <div class="est-grid">
+              <label>First layer (mm)<input id="estFirstLayer" type="number" min="0.04" max="1.2" step="0.02" placeholder="auto" inputmode="decimal"></label>
+              <label>Wall generator
+                <select id="estWallGen">
+                  <option value="classic">Classic</option>
+                  <option value="arachne">Arachne</option>
+                </select>
+              </label>
+              <label>Wall order
+                <select id="estWallOrder">
+                  <option value="inner wall/outer wall">Inner / Outer</option>
+                  <option value="outer wall/inner wall">Outer / Inner</option>
+                </select>
+              </label>
+              <label>Seam
+                <select id="estSeam">
+                  <option value="aligned">Aligned</option>
+                  <option value="nearest">Nearest</option>
+                  <option value="back">Back</option>
+                  <option value="random">Random</option>
+                </select>
+              </label>
+              <label>Ironing
+                <select id="estIroning">
+                  <option value="no ironing">Off</option>
+                  <option value="top">Top surfaces</option>
+                  <option value="topmost">Topmost only</option>
+                  <option value="all solid">All solid</option>
+                </select>
+              </label>
+              <label>Elephant foot (mm)<input id="estElefant" type="number" min="0" max="1" step="0.05" placeholder="auto" inputmode="decimal"></label>
+            </div>
+          </div>
+          <div class="est-tabpane" data-pane="strength" hidden>
+            <div class="est-grid">
+              <label>Top layers<input id="estTopLayers" type="number" min="1" max="20" step="1" value="4" inputmode="numeric"></label>
+              <label>Bottom layers<input id="estBottomLayers" type="number" min="1" max="20" step="1" value="3" inputmode="numeric"></label>
+              <label>Infill pattern
+                <select id="estInfillPat">
+                  <option value="gyroid">Gyroid</option>
+                  <option value="grid">Grid</option>
+                  <option value="cubic">Cubic</option>
+                  <option value="adaptivecubic">Adaptive cubic</option>
+                  <option value="crosshatch">Crosshatch</option>
+                  <option value="triangles">Triangles</option>
+                  <option value="rectilinear">Rectilinear</option>
+                  <option value="lightning">Lightning</option>
+                </select>
+              </label>
+              <label>Wall overlap (%)<input id="estOverlap" type="number" min="0" max="80" step="5" placeholder="auto" inputmode="numeric"></label>
+            </div>
+          </div>
+          <div class="est-tabpane" data-pane="speed" hidden>
+            <div class="est-grid">
+              <label>Outer wall (mm/s)<input id="estSpdOuter" type="number" min="5" max="600" step="5" placeholder="auto" inputmode="numeric"></label>
+              <label>Inner wall (mm/s)<input id="estSpdInner" type="number" min="5" max="600" step="5" placeholder="auto" inputmode="numeric"></label>
+              <label>Infill (mm/s)<input id="estSpdInfill" type="number" min="5" max="800" step="10" placeholder="auto" inputmode="numeric"></label>
+              <label>First layer (mm/s)<input id="estSpdFirst" type="number" min="5" max="200" step="5" placeholder="auto" inputmode="numeric"></label>
+              <label>Travel (mm/s)<input id="estSpdTravel" type="number" min="20" max="1200" step="25" placeholder="auto" inputmode="numeric"></label>
+            </div>
+          </div>
+          <div class="est-tabpane" data-pane="support" hidden>
+            <div class="est-grid">
+              <label>Style
+                <select id="estSupStyle">
+                  <option value="default">Default</option>
+                  <option value="tree_organic">Tree organic</option>
+                  <option value="tree_slim">Tree slim</option>
+                  <option value="tree_strong">Tree strong</option>
+                  <option value="tree_hybrid">Tree hybrid</option>
+                  <option value="snug">Snug</option>
+                  <option value="grid">Grid</option>
+                </select>
+              </label>
+              <label>Overhang angle (°)<input id="estSupAngle" type="number" min="1" max="80" step="5" value="30" inputmode="numeric"></label>
+              <label>Top Z dist (mm)<input id="estSupTopZ" type="number" min="0" max="1" step="0.02" placeholder="auto" inputmode="decimal"></label>
+              <label>Bottom Z dist (mm)<input id="estSupBotZ" type="number" min="0" max="1" step="0.02" placeholder="auto" inputmode="decimal"></label>
+            </div>
+            <label class="est-check"><input id="estSupPlate" type="checkbox"> On build plate only</label>
+          </div>
+          <div class="est-tabpane" data-pane="other" hidden>
+            <div class="est-grid">
+              <label>Brim
+                <select id="estBrim">
+                  <option value="auto_brim">Auto</option>
+                  <option value="no_brim">None</option>
+                  <option value="outer_only">Outer only</option>
+                  <option value="outer_and_inner">Outer &amp; inner</option>
+                </select>
+              </label>
+              <label>Brim width (mm)<input id="estBrimW" type="number" min="0" max="30" step="0.5" placeholder="auto" inputmode="decimal"></label>
+              <label>Flow ratio<input id="estFlow" type="number" min="0.5" max="1.5" step="0.01" placeholder="auto" inputmode="decimal"></label>
+              <label>Nozzle temp (°C)<input id="estNozzleT" type="number" min="150" max="350" step="5" placeholder="auto" inputmode="numeric"></label>
+              <label>Bed temp (°C)<input id="estBedT" type="number" min="0" max="130" step="5" placeholder="auto" inputmode="numeric"></label>
+            </div>
+            <label class="est-wide">Extra Orca settings (<code>key=value</code>, one per line)
+              <textarea id="estExtra" rows="2" placeholder="detect_thin_wall=1&#10;bridge_flow=0.95"></textarea>
+            </label>
+            <label class="est-wide">Preset notes
+              <textarea id="estNotes" rows="2" placeholder="Why these settings work (e.g. slowed outer wall to clean up ringing)"></textarea>
+            </label>
+          </div>
+        </div>
         <div class="est-actions">
+          <button id="estMoreBtn" class="mini" type="button" aria-expanded="false">More settings</button>
           <button id="estSavePreset" class="mini" type="button">Save as preset</button>
+          <button id="estUpdatePreset" class="mini" type="button" hidden>Update preset</button>
           <button id="estResetTune" class="mini" type="button">Reset</button>
         </div>
       </div>
       <div id="estOut" aria-live="polite"></div>
-      <div id="estXOut" aria-live="polite"></div>
       <div class="srow"><button id="qadd" class="wide" type="button">Add to print queue</button></div>
       <div id="qprep"></div>
       <div id="qhist"></div>

@@ -18,16 +18,15 @@ export const canSend = () => hasSlicer() && !(cfg.slicer && cfg.slicer.send === 
 export const slicerDocUrl = () => (cfg && cfg.slicer_doc) || 'https://spooldog.com/slicer/';
 
 const DEFAULT_UNIVERSAL = [
-  { id: 'draft', name: 'Draft', description: 'Fast test prints with thicker layers and light infill', layer_ratio: 0.70, nozzle: 0.4, layer_height: 0.28, infill: 10, walls: 2, top_layers: 3, bottom_layers: 3, supports: 'off' },
-  { id: 'everyday', name: 'Everyday', description: 'Balanced speed and strength for daily prints', layer_ratio: 0.50, nozzle: 0.4, layer_height: 0.20, infill: 15, walls: 2, top_layers: 4, bottom_layers: 3, supports: 'off' },
-  { id: 'strong', name: 'Strong', description: 'Four walls, 25% infill and thicker shells for functional parts', layer_ratio: 0.50, nozzle: 0.4, layer_height: 0.20, infill: 25, walls: 4, top_layers: 6, bottom_layers: 5, supports: 'off' },
-  { id: 'fine', name: 'Fine detail', description: 'Thin layers, extra shells and tree supports for figures and detail', layer_ratio: 0.30, nozzle: 0.4, layer_height: 0.12, infill: 15, walls: 3, top_layers: 5, bottom_layers: 4, supports: 'tree' },
+  { id: 'draft', name: 'Draft', description: 'Fast test prints with thicker layers and light infill', layer_ratio: 0.70, nozzle: 0.4, layer_height: 0.28, infill: 10, infill_pattern: 'grid', walls: 2, top_layers: 3, bottom_layers: 3, supports: 'off', support_style: 'default', support_threshold: 30, support_on_build_plate_only: false, wall_generator: 'classic', wall_order: 'inner wall/outer wall', seam_position: 'aligned', ironing: 'no ironing', brim: 'auto_brim' },
+  { id: 'everyday', name: 'Everyday', description: 'Balanced speed and strength for daily prints', layer_ratio: 0.50, nozzle: 0.4, layer_height: 0.20, infill: 15, infill_pattern: 'gyroid', walls: 2, top_layers: 4, bottom_layers: 3, supports: 'off', support_style: 'default', support_threshold: 30, support_on_build_plate_only: false, wall_generator: 'classic', wall_order: 'inner wall/outer wall', seam_position: 'aligned', ironing: 'no ironing', brim: 'auto_brim' },
+  { id: 'strong', name: 'Strong', description: 'Four walls, 25% infill and thicker shells for functional parts', layer_ratio: 0.50, nozzle: 0.4, layer_height: 0.20, infill: 25, infill_pattern: 'gyroid', walls: 4, top_layers: 6, bottom_layers: 5, supports: 'off', support_style: 'default', support_threshold: 30, support_on_build_plate_only: false, wall_generator: 'classic', wall_order: 'inner wall/outer wall', seam_position: 'aligned', ironing: 'no ironing', brim: 'auto_brim' },
+  { id: 'fine', name: 'Fine detail', description: 'Thin layers, extra shells and organic tree supports for figures and detail', layer_ratio: 0.30, nozzle: 0.4, layer_height: 0.12, infill: 15, infill_pattern: 'gyroid', walls: 3, top_layers: 5, bottom_layers: 4, supports: 'tree', support_style: 'tree_organic', support_threshold: 30, support_on_build_plate_only: false, wall_generator: 'arachne', wall_order: 'inner wall/outer wall', seam_position: 'back', ironing: 'no ironing', brim: 'no_brim' },
 ];
 export const profileCatalog = () => (cfg && cfg.profiles && cfg.profiles.universal ? cfg.profiles : {
   universal: DEFAULT_UNIVERSAL,
   presets: [],
-  nozzles: [0.2, 0.4, 0.6, 0.8],
-  supports: ['off', 'tree', 'normal'],
+  choices: { nozzles: [0.2, 0.4, 0.6, 0.8], supports: ['off', 'tree', 'normal'] },
 });
 export function layerBounds(nozzle) {
   const n = Math.max(0.15, Math.min(2.0, Number(nozzle) || 0.4));

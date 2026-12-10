@@ -38,7 +38,7 @@ PERMS = {
     "send": "Slice a queue item and put it on the printer (never starts a print)",
     "files": "Add files and reference photos, rename projects, file new uploads",
     "delete": "Delete files (they stay in the trash for 30 days)",
-    "lists": "Edit the filament list and collections",
+    "lists": "Edit the filament list, collections, tags and print presets",
 }
 _lock = threading.RLock()
 _cache = {"mtime": None, "data": None}
@@ -276,23 +276,16 @@ def _filer_on():
 
 
 def _slicer():
-    """Is a slicer backend (estimates for unsliced models, optionally Send to printer) set up, and answering now?"""
+    """Is the OrcaSlicer helper set up, and answering now?"""
     try:
         from config import estimate
         if not (estimate and estimate.configured()):
             return {"configured": False, "alive": False}
-        out = {
+        return {
             "configured": True,
             "alive": bool(estimate.available()),
             "send": bool(estimate.supports_send()),
         }
-        lbl = estimate.label()
-        if lbl:
-            out["label"] = lbl
-        ex = estimate.extra_label()
-        if ex:
-            out["extra"] = {"label": ex, "alive": bool(estimate.available("pancakeslicer"))}
-        return out
     except Exception:
         return {"configured": False, "alive": False}
 
@@ -305,13 +298,72 @@ def _printer_label():
 
 
 def presets():
-    """User-saved dynamic print presets from settings.json."""
+    """User/agent-saved dynamic print presets from settings.json."""
     out = []
     for raw in load().get("presets") or []:
         c = profiles.clean_preset(raw)
         if c and c["id"]:
             out.append(c)
     return out
+
+
+def save_preset(body, pid=None):
+    """Create or update one print preset (partial updates merge onto an existing preset).
+    Accessible to both people and agents with the 'lists' permission via /api/presets."""
+    if not isinstance(body, dict):
+        raise ValidationError("Expected a preset object.")
+    with _lock:
+        d = json.loads(json.dumps(load()))
+        cur_list = [c for c in (profiles.clean_preset(x) for x in d.get("presets") or []) if c and c["id"]]
+        want_id = str(pid or body.get("id") or "").strip().lower()
+        cur = next((x for x in cur_list if x["id"] == want_id), None) if want_id else None
+        if pid and cur is None:
+            raise ValidationError("That preset is no longer there.")
+        if cur is not None:
+            merged = dict(cur)
+            merged.update(body)
+            # Allow clearing optional numeric fields by passing null or ""
+            for pkey, *_ in profiles.OPTIONAL_NUMBERS:
+                if pkey in body and body[pkey] in (None, ""):
+                    merged.pop(pkey, None)
+            if "notes" in body and not str(body["notes"] or "").strip():
+                merged.pop("notes", None)
+            if "extra" in body and isinstance(body["extra"], dict):
+                ex = dict(cur.get("extra") or {})
+                for k, v in body["extra"].items():
+                    if v in (None, ""):
+                        ex.pop(k, None)
+                    else:
+                        ex[k] = v
+                merged["extra"] = ex
+            cleaned = profiles.clean_preset(merged, existing_id=cur["id"])
+        else:
+            if len(cur_list) >= 40:
+                raise ValidationError("Forty saved presets is the most. Remove one first.")
+            cleaned = profiles.clean_preset(body, existing_id=secrets.token_hex(4))
+        if not cleaned:
+            raise ValidationError("Give the preset a name.")
+        if cur is not None:
+            cur_list = [cleaned if x["id"] == cur["id"] else x for x in cur_list]
+        else:
+            cur_list.append(cleaned)
+        d["presets"] = cur_list
+        _save(d)
+    return {"preset": cleaned, "resolved": profiles.resolve(cleaned["id"], saved_presets=cur_list), "profiles": profiles.catalog(cur_list)}
+
+
+def delete_preset(pid):
+    """Delete one saved print preset by id."""
+    want = str(pid or "").strip().lower()
+    with _lock:
+        d = json.loads(json.dumps(load()))
+        cur_list = [c for c in (profiles.clean_preset(x) for x in d.get("presets") or []) if c and c["id"]]
+        if not any(x["id"] == want for x in cur_list):
+            raise ValidationError("That preset is no longer there.")
+        cur_list = [x for x in cur_list if x["id"] != want]
+        d["presets"] = cur_list
+        _save(d)
+    return {"ok": True, "profiles": profiles.catalog(cur_list)}
 
 
 def public():

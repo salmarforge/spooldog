@@ -53,6 +53,7 @@ import backup
 import credits
 import catalogs
 import meshio
+import profiles
 import settings
 import tags
 from store import COLL_STORE, FILAMENT_STORE
@@ -66,6 +67,7 @@ _RE_Q_ID = re.compile(r"^/api/queue/([0-9a-f]{8})$")
 _RE_Q_LIST = re.compile(r"^/api/queue/lists/([0-9a-z]{4,8})$")
 _RE_Q_LIST_CSV = re.compile(r"^/api/queue/lists/([0-9a-z]{4,8})\.csv$")
 _RE_COLL_ID = re.compile(r"^/api/collections/([0-9a-z]{3,8})$")
+_RE_PRESET_ID = re.compile(r"^/api/presets/([a-z0-9_-]{1,24})$")
 _RE_AR_FILE = re.compile(r"^/ar/([0-9a-f]{20})\.(usdz|glb)$")
 _RE_PHOTO_FILE = re.compile(r"^/photo/([0-9a-f]{8}-[0-9a-f]{6})\.jpg$")
 
@@ -75,7 +77,7 @@ _AGENT_ROUTES = [(re.compile(rx), p) for rx, p in (
     (r"^/api/queue(/|$)", "queue"),
     (r"^/api/delete$", "delete"),
     (r"^/api/(refs|upload|rename-project|uploads/file|uploads/undo)$", "files"),
-    (r"^/api/(filaments|collections)(/|$)", "lists"),
+    (r"^/api/(filaments|collections|presets)(/|$)", "lists"),
     (r"^/api/(tags|hidden|credits)$", "lists"),
     (r"^/api/catalogs(/|$)", "lists"),
     (r"^/api/(estimate|ar)$", "any"),
@@ -329,6 +331,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(q_add(self.body_json()))
             if u.path == "/api/queue/lists":
                 return self.send_json(l_add(self.body_json()))
+            m = _RE_PRESET_ID.match(u.path)
+            if m:
+                return self.send_json(settings.delete_preset(m.group(1)))
             m = _RE_Q_LIST.match(u.path)
             if m:
                 return self.send_json(l_change(m.group(1), self.body_json()))
@@ -390,11 +395,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(upload_file(self.body_json()))
             if u.path == "/api/uploads/undo":
                 return self.send_json(upload_undo(self.body_json()))
+            if u.path == "/api/presets":
+                return self.send_json(settings.save_preset(self.body_json()))
+            m = _RE_PRESET_ID.match(u.path)
+            if m:
+                return self.send_json(settings.save_preset(self.body_json(), pid=m.group(1)))
             if u.path == "/api/estimate":
                 _heavy_limiter.check(ip)
                 b = self.body_json()
                 return self.send_json(
-                    estimate_start(str(b.get("path", "")), b.get("scale"), b.get("profile"), b.get("slicer"), b.get("tune"))
+                    estimate_start(str(b.get("path", "")), b.get("scale"), b.get("profile"), b.get("tune"), bool(b.get("retry")))
                 )
             m = _RE_Q_SEND.match(u.path)
             if m:
@@ -422,6 +432,9 @@ class Handler(BaseHTTPRequestHandler):
         def go():
             _write_limiter.check(ip)
             ag = self.allow("PATCH", u.path)
+            m = _RE_PRESET_ID.match(u.path)
+            if m:
+                return self.send_json(settings.save_preset(self.body_json(), pid=m.group(1)))
             m = _RE_Q_ID.match(u.path)
             if not m:
                 raise NotFound(u.path)
@@ -439,6 +452,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/refs":
                 qs = urllib.parse.parse_qs(u.query)
                 return self.send_json(refs_delete(qs.get("path", [""])[0], qs.get("file", [""])[0]))
+            m = _RE_PRESET_ID.match(u.path)
+            if m:
+                return self.send_json(settings.delete_preset(m.group(1)))
             m = _RE_Q_LIST.match(u.path)
             if m:
                 l_delete(m.group(1))
@@ -518,6 +534,11 @@ class Handler(BaseHTTPRequestHandler):
                     "Content-Disposition": "attachment; filename*=UTF-8''" + urllib.parse.quote(fname)})
             if u.path == "/api/settings":
                 return self.send_json(settings.public())
+            if u.path == "/api/presets":
+                cat = profiles.catalog(settings.presets())
+                if q("resolve"):
+                    cat["resolved"] = profiles.resolve(q("resolve"), saved_presets=settings.presets())
+                return self.send_json(cat)
             if u.path == "/api/uploads":
                 return self.send_json(uploads())
             if u.path.startswith(("/api/backup", "/api/files.csv")) and backup.handle_get(
