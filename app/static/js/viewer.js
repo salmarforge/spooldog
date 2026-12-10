@@ -19,6 +19,8 @@ import {
 } from './ui.js';
 import { PREP_HELP, askHelp, askName, sendBox, askBox, logView, printPhotos } from './queue.js';
 import { headName, groupBy, openSaveTo, updateStar } from './sheets.js';
+import { openOrcaModal, aiPresetTipText } from './orca-modal.js';
+import { ORCA_FIELDS } from './orca-schema.js';
 
 const canvas = $('c');
 let renderer, scene, camera, controls, plate, bedBox, refObj = null, running = false;
@@ -1575,23 +1577,7 @@ function arPrefetch() {
 // ------------------------------------------------------------------ Viewer Queue Pane, Estimates & Model History
 const estimates = new Map();
 let estLastModel = '';
-
-const OPT_NUM_IDS = [
-  ['first_layer_height', 'estFirstLayer'],
-  ['elefant_foot', 'estElefant'],
-  ['infill_overlap', 'estOverlap'],
-  ['outer_wall_speed', 'estSpdOuter'],
-  ['inner_wall_speed', 'estSpdInner'],
-  ['infill_speed', 'estSpdInfill'],
-  ['first_layer_speed', 'estSpdFirst'],
-  ['travel_speed', 'estSpdTravel'],
-  ['support_top_z', 'estSupTopZ'],
-  ['support_bottom_z', 'estSupBotZ'],
-  ['brim_width', 'estBrimW'],
-  ['flow_ratio', 'estFlow'],
-  ['nozzle_temp', 'estNozzleT'],
-  ['bed_temp', 'estBedT'],
-];
+let estDraft = null;   // full OrcaSlicer draft (quick 5 fields + any advanced modal overrides)
 
 function isSavedPreset(id) {
   return (profileCatalog().presets || []).some((p) => p.id === id);
@@ -1612,23 +1598,10 @@ function ratioForProfile(p) {
   return (base && base.layer_ratio) || 0.5;
 }
 
-function parseExtraText(raw) {
-  const out = {};
-  for (const line of String(raw || '').split(/\r?\n/)) {
-    const t = line.trim();
-    if (!t || t.startsWith('#')) continue;
-    const i = t.indexOf('=');
-    if (i <= 0) continue;
-    const k = t.slice(0, i).trim();
-    const v = t.slice(i + 1).trim();
-    if (/^[a-z0-9_]{1,64}$/.test(k) && v !== '') out[k] = v;
-  }
+function cloneProfileDraft(p) {
+  const out = Object.assign({}, p || {});
+  out.extra = Object.assign({}, (p && p.extra) || {});
   return out;
-}
-
-function formatExtraText(obj) {
-  if (!obj || typeof obj !== 'object') return '';
-  return Object.entries(obj).map(([k, v]) => `${k}=${v}`).join('\n');
 }
 
 function populateProfiles(preferred) {
@@ -1661,6 +1634,26 @@ function populateProfiles(preferred) {
   sel.value = has ? prev : 'everyday';
 }
 
+function countAdvancedOverrides(draft, base) {
+  if (!draft || !base) return 0;
+  const quick = new Set(['nozzle', 'layer_height', 'infill', 'walls', 'supports']);
+  let n = 0;
+  for (const f of ORCA_FIELDS) {
+    if (f.pkey && quick.has(f.pkey)) continue;
+    const cur = f.pkey ? draft[f.pkey] : (draft.extra && draft.extra[f.key]);
+    const orig = f.pkey ? base[f.pkey] : (base.extra && base.extra[f.key]);
+    const s1 = cur == null ? '' : String(cur);
+    const s2 = orig == null ? '' : String(orig);
+    if (s1 !== s2) n++;
+  }
+  const known = new Set(ORCA_FIELDS.map((f) => f.key));
+  for (const k of new Set([...Object.keys(draft.extra || {}), ...Object.keys(base.extra || {})])) {
+    if (known.has(k)) continue;
+    if (String((draft.extra || {})[k] ?? '') !== String((base.extra || {})[k] ?? '')) n++;
+  }
+  return n;
+}
+
 function updateEstMath() {
   const out = $('estMath');
   if (!out) return;
@@ -1670,97 +1663,80 @@ function updateEstMath() {
   inp.min = String(lo);
   inp.max = String(hi);
   const m = profileMath(n, Number(inp.value));
-  const fl = $('estFirstLayer').value.trim() || m.initHeight;
-  const tz = $('estSupTopZ').value.trim() || m.supportZ;
+  const fl = (estDraft && estDraft.first_layer_height != null) ? estDraft.first_layer_height : m.initHeight;
+  const tz = (estDraft && estDraft.support_top_z != null) ? estDraft.support_top_z : m.supportZ;
   out.textContent = `Auto line widths: ${m.lineWidth} mm · outer ${m.outerWall} mm · first layer ${fl} mm / ${m.initWidth} mm · support Z ${tz} mm`;
+  const p = findProfile($('estProfile').value);
+  const adv = countAdvancedOverrides(estDraft, p);
+  $('estMoreBtn').textContent = adv ? `All OrcaSlicer settings… (${adv})` : 'All OrcaSlicer settings…';
+  const tip = $('estTip');
+  if (tip) {
+    tip.textContent = '';
+    const l1 = document.createElement('span');
+    l1.append('Slices through your connected ', Object.assign(document.createElement('b'), { textContent: 'OrcaSlicer' }), ' (local or web server) · ', docAnchor('Setup guide'));
+    const l2 = document.createElement('span');
+    l2.textContent = aiPresetTipText();
+    tip.append(l1, l2);
+  }
+}
+
+function syncQuickInputsFromDraft() {
+  if (!estDraft) return;
+  $('estNozzle').value = String(estDraft.nozzle || 0.4);
+  $('estLayer').value = Number(estDraft.layer_height || 0.2).toFixed(2);
+  $('estInfill').value = String(estDraft.infill ?? 15);
+  $('estWalls').value = String(estDraft.walls ?? 2);
+  $('estSupports').value = estDraft.supports || 'off';
+  const pn = $('estPresetNote');
+  if (estDraft.notes) { pn.textContent = estDraft.notes; pn.hidden = false; } else { pn.textContent = ''; pn.hidden = true; }
+  $('estUpdatePreset').hidden = !isSavedPreset($('estProfile').value);
+  updateEstMath();
 }
 
 function syncTuneFromProfile() {
   const p = findProfile($('estProfile').value);
   if (!p) return;
-  $('estNozzle').value = String(p.nozzle || 0.4);
-  $('estLayer').value = Number(p.layer_height || 0.2).toFixed(2);
-  $('estInfill').value = String(p.infill ?? 15);
-  $('estWalls').value = String(p.walls ?? 2);
-  $('estSupports').value = p.supports || 'off';
-  $('estWallGen').value = p.wall_generator || 'classic';
-  $('estWallOrder').value = p.wall_order || 'inner wall/outer wall';
-  $('estSeam').value = p.seam_position || 'aligned';
-  $('estIroning').value = p.ironing || 'no ironing';
-  $('estTopLayers').value = String(p.top_layers ?? 4);
-  $('estBottomLayers').value = String(p.bottom_layers ?? 3);
-  $('estInfillPat').value = p.infill_pattern || 'gyroid';
-  $('estSupStyle').value = p.support_style || 'default';
-  $('estSupAngle').value = String(p.support_threshold ?? 30);
-  $('estSupPlate').checked = !!p.support_on_build_plate_only;
-  $('estBrim').value = p.brim || 'auto_brim';
-  for (const [k, id] of OPT_NUM_IDS) $(id).value = p[k] != null ? String(p[k]) : '';
-  $('estExtra').value = formatExtraText(p.extra);
-  $('estNotes').value = p.notes || '';
-  const pn = $('estPresetNote');
-  if (p.notes) { pn.textContent = p.notes; pn.hidden = false; } else { pn.textContent = ''; pn.hidden = true; }
-  $('estUpdatePreset').hidden = !isSavedPreset(p.id);
-  updateEstMath();
+  estDraft = cloneProfileDraft(p);
+  syncQuickInputsFromDraft();
 }
 
-function readTuneValues() {
+function readQuickIntoDraft() {
   const p = findProfile($('estProfile').value) || {};
+  if (!estDraft) estDraft = cloneProfileDraft(p);
   const nozzle = Number($('estNozzle').value) || 0.4;
   const [lo, hi] = layerBounds(nozzle);
-  const layer_height = Math.round(Math.max(lo, Math.min(hi, Number($('estLayer').value) || p.layer_height || 0.2)) * 100) / 100;
-  const vals = {
-    nozzle,
-    layer_height,
-    infill: Math.max(0, Math.min(100, Math.round(Number($('estInfill').value) || 0))),
-    walls: Math.max(1, Math.min(12, Math.round(Number($('estWalls').value) || 1))),
-    supports: $('estSupports').value || 'off',
-    wall_generator: $('estWallGen').value || 'classic',
-    wall_order: $('estWallOrder').value || 'inner wall/outer wall',
-    seam_position: $('estSeam').value || 'aligned',
-    ironing: $('estIroning').value || 'no ironing',
-    top_layers: Math.max(1, Math.min(20, Math.round(Number($('estTopLayers').value) || 4))),
-    bottom_layers: Math.max(1, Math.min(20, Math.round(Number($('estBottomLayers').value) || 3))),
-    infill_pattern: $('estInfillPat').value || 'gyroid',
-    support_style: $('estSupStyle').value || 'default',
-    support_threshold: Math.max(1, Math.min(80, Math.round(Number($('estSupAngle').value) || 30))),
-    support_on_build_plate_only: $('estSupPlate').checked,
-    brim: $('estBrim').value || 'auto_brim',
-  };
-  for (const [k, id] of OPT_NUM_IDS) {
-    const raw = $(id).value.trim();
-    if (raw !== '') {
-      const n = Number(raw);
-      if (Number.isFinite(n)) vals[k] = n;
-    }
-  }
-  const ex = parseExtraText($('estExtra').value);
-  if (Object.keys(ex).length) vals.extra = ex;
-  return vals;
+  estDraft.nozzle = nozzle;
+  estDraft.layer_height = Math.round(Math.max(lo, Math.min(hi, Number($('estLayer').value) || p.layer_height || 0.2)) * 100) / 100;
+  estDraft.infill = Math.max(0, Math.min(100, Math.round(Number($('estInfill').value) || 0)));
+  estDraft.walls = Math.max(1, Math.min(12, Math.round(Number($('estWalls').value) || 1)));
+  estDraft.supports = $('estSupports').value || 'off';
+  return estDraft;
 }
 
 function currentTune() {
   const p = findProfile($('estProfile').value);
   if (!p) return null;
-  const v = readTuneValues();
-  const same = Math.abs(v.nozzle - (p.nozzle || 0.4)) < 1e-4
-    && Math.abs(v.layer_height - (p.layer_height || 0.2)) < 1e-4
-    && v.infill === (p.infill ?? 15)
-    && v.walls === (p.walls ?? 2)
-    && v.supports === (p.supports || 'off')
-    && v.wall_generator === (p.wall_generator || 'classic')
-    && v.wall_order === (p.wall_order || 'inner wall/outer wall')
-    && v.seam_position === (p.seam_position || 'aligned')
-    && v.ironing === (p.ironing || 'no ironing')
-    && v.top_layers === (p.top_layers ?? 4)
-    && v.bottom_layers === (p.bottom_layers ?? 3)
-    && v.infill_pattern === (p.infill_pattern || 'gyroid')
-    && v.support_style === (p.support_style || 'default')
-    && v.support_threshold === (p.support_threshold ?? 30)
-    && v.support_on_build_plate_only === !!p.support_on_build_plate_only
-    && v.brim === (p.brim || 'auto_brim')
-    && OPT_NUM_IDS.every(([k]) => (v[k] ?? null) === (p[k] ?? null))
-    && JSON.stringify(v.extra || {}) === JSON.stringify(p.extra || {});
-  return same ? null : v;
+  const d = readQuickIntoDraft();
+  const base = cloneProfileDraft(p);
+  const out = {};
+  if (Math.abs((d.nozzle || 0.4) - (base.nozzle || 0.4)) > 1e-4) out.nozzle = d.nozzle;
+  if (Math.abs((d.layer_height || 0.2) - (base.layer_height || 0.2)) > 1e-4) out.layer_height = d.layer_height;
+  for (const f of ORCA_FIELDS) {
+    if (!f.pkey || f.pkey === 'layer_height') continue;
+    const cur = d[f.pkey];
+    const orig = base[f.pkey];
+    const s1 = cur == null ? '' : String(cur);
+    const s2 = orig == null ? '' : String(orig);
+    if (s1 !== s2) out[f.pkey] = cur == null ? null : cur;
+  }
+  const exDiff = {};
+  for (const k of new Set([...Object.keys(d.extra || {}), ...Object.keys(base.extra || {})])) {
+    const v1 = (d.extra || {})[k];
+    const v2 = (base.extra || {})[k];
+    if (String(v1 ?? '') !== String(v2 ?? '')) exDiff[k] = v1 == null ? '' : String(v1);
+  }
+  if (Object.keys(exDiff).length) out.extra = d.extra || {};
+  return Object.keys(out).length ? out : null;
 }
 
 const estKey = (md) => `${md.path}|${md.scale}|${$('estProfile').value}|${JSON.stringify(currentTune() || '')}`;
@@ -1783,6 +1759,8 @@ function showEstimate(md) {
     syncTuneFromProfile();
   } else {
     populateProfiles($('estProfile').value);
+    if (!estDraft) syncTuneFromProfile();
+    else updateEstMath();
   }
   const e = estFor(md);
   const hidePick = !!(e && e.profile === 'project');
@@ -1802,13 +1780,13 @@ function writeEstimate(out, e) {
   out.textContent = '';
   if (e.state === 'unconfigured') {
     out.append(
-      (e.error || 'No slicer helper is set up on this install.') + ' Set up OrcaSlicer to estimate unsliced models — ',
+      (e.error || 'No slicer helper is set up on this install.') + ' Connect OrcaSlicer (local or self-hosted web server) to estimate unsliced models — ',
       docAnchor('How to set up a slicer', e.doc || slicerDocUrl()),
       '.',
     );
     return;
   }
-  if (e.state === 'pending') out.append(`Working out the estimate… ${e.queued_ahead ? e.queued_ahead + ' ahead of it · ' : ''}about a minute.`);
+  if (e.state === 'pending') out.append(`Working out the estimate in OrcaSlicer… ${e.queued_ahead ? e.queued_ahead + ' ahead of it · ' : ''}about a minute.`);
   else if (e.state === 'ready' && e.profile === 'project') {
     const parts = (e.per_g || []).map((g, i) => (g > 0 ? `head ${i + 1}: ${Math.round(g)} g` : '')).filter(Boolean).join(', ');
     const detail = [parts, e.changes != null ? `${e.changes} colour changes` : ''].filter(Boolean).join('; ');
@@ -2099,32 +2077,34 @@ export function initViewer() {
     if (open) updateEstMath();
   };
   $('estMoreBtn').onclick = () => {
-    const open = $('estMore').hidden;
-    $('estMore').hidden = !open;
-    $('estMoreBtn').setAttribute('aria-expanded', String(open));
-    $('estMoreBtn').textContent = open ? 'Fewer settings' : 'More settings';
+    const p = findProfile($('estProfile').value);
+    const cur = readQuickIntoDraft();
+    openOrcaModal({
+      profile: p,
+      values: cur,
+      onApply: (next) => {
+        estDraft = next;
+        syncQuickInputsFromDraft();
+        if (models[active]) showEstimate(models[active]);
+      },
+      onSaved: (newId) => {
+        populateProfiles(newId);
+        syncTuneFromProfile();
+        if (models[active]) showEstimate(models[active]);
+      },
+    });
   };
-  for (const btn of document.querySelectorAll('#estMore .est-tabs button')) {
-    btn.onclick = () => {
-      const tab = btn.dataset.tab;
-      for (const b of document.querySelectorAll('#estMore .est-tabs button')) {
-        b.setAttribute('aria-selected', String(b.dataset.tab === tab));
-      }
-      for (const pane of document.querySelectorAll('#estMore .est-tabpane')) {
-        pane.hidden = pane.dataset.pane !== tab;
-      }
-    };
-  }
   $('estNozzle').onchange = () => {
     const p = findProfile($('estProfile').value);
     const n = Number($('estNozzle').value) || 0.4;
     $('estLayer').value = defaultLayerFor(n, ratioForProfile(p)).toFixed(2);
+    readQuickIntoDraft();
     updateEstMath();
     if (models[active]) showEstimate(models[active]);
   };
-  for (const el of document.querySelectorAll('#estTune input, #estTune select, #estTune textarea')) {
-    if (el.id === 'estNozzle') continue;
-    el.addEventListener('change', () => {
+  for (const id of ['estLayer', 'estInfill', 'estWalls', 'estSupports']) {
+    $(id).addEventListener('change', () => {
+      readQuickIntoDraft();
       updateEstMath();
       if (models[active]) showEstimate(models[active]);
     });
@@ -2135,19 +2115,20 @@ export function initViewer() {
   };
   const savePresetPayload = (name, existingId = '') => {
     const p = findProfile($('estProfile').value);
+    const d = readQuickIntoDraft();
     const base = (p && (p.base || p.id)) || 'everyday';
-    const body = Object.assign({ name, base }, readTuneValues());
+    const body = Object.assign({}, d, { name, base });
     if (existingId) body.id = existingId;
-    for (const [k] of OPT_NUM_IDS) {
-      if (!(k in body)) body[k] = null;
-    }
-    body.notes = $('estNotes').value.trim();
-    if (!body.extra) body.extra = {};
+    else delete body.id;
+    delete body.description;
+    delete body.layer_ratio;
+    body.notes = String(d.notes || '').trim();
+    body.extra = Object.assign({}, d.extra || {});
     return body;
   };
   $('estSavePreset').onclick = async () => {
     const name = await ask({
-      title: 'Save print preset',
+      title: 'Save OrcaSlicer preset',
       placeholder: 'Name, e.g. Minis 0.08 (0.2 nozzle)',
       ok: 'Save preset',
     });

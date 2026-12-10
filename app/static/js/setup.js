@@ -5,6 +5,7 @@ import { state, back, qpost } from './api.js';
 import { ask, sure, toast } from './ui.js';
 import { priorityCard } from './planner.js';
 import { backupCard, fileListCard } from './backup.js';
+import { openOrcaModal } from './orca-modal.js';
 
 let onChange = () => {};
 
@@ -117,12 +118,12 @@ function topCard() {
   const docLink = (txt) => el('a', { class: 'doclink', href: slicerDocUrl(), target: '_blank', rel: 'noopener', textContent: txt });
   if (!hasSlicer()) {
     s.append(el('p', { class: 'sline' },
-      'Slicer helper (OrcaSlicer): not set up. Sliced files show their own time and grams; estimates for unsliced models and Send to printer need the helper. ',
-      docLink('How to set up a slicer'), '.'));
+      'OrcaSlicer helper: not set up. Spooldog routes all slicing through your own OrcaSlicer (running locally or in a self-hosted container/web server). ',
+      docLink('How to connect OrcaSlicer'), '.'));
   } else if (cfg.slicer && cfg.slicer.alive === false) {
-    s.append(el('p', { class: 'sline' }, 'Slicer helper (OrcaSlicer): set up, but not answering right now · ', docLink('Setup guide')));
+    s.append(el('p', { class: 'sline' }, 'OrcaSlicer helper: set up, but not answering right now · ', docLink('Setup guide')));
   } else {
-    s.append(el('p', { class: 'sline' }, canSend() ? 'Slicer helper (OrcaSlicer): connected' : 'Slicer helper (OrcaSlicer): connected (estimates only)'));
+    s.append(el('p', { class: 'sline' }, canSend() ? 'OrcaSlicer helper: connected' : 'OrcaSlicer helper: connected (estimates only)'));
   }
   const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Suggest catalog rules from my folders' });
   b.onclick = async () => { b.disabled = true; const ok = await suggestCatalog(); b.disabled = false; if (ok) render(); };
@@ -272,9 +273,10 @@ function agentsCard() {
 
 function presetsCard() {
   const cat = profileCatalog();
-  const s = section('Print presets',
-    'Four universal profiles (Draft, Everyday, Strong, Fine detail) adapt automatically across printers, nozzles and layer heights, '
-    + 'calculating line widths and first-layer heights for you. Save named presets here, from Tune in the viewer, or through an agent via /api/presets.');
+  const s = section('Print presets (OrcaSlicer)',
+    'Spooldog routes every profile and override through your connected OrcaSlicer. Four universal profiles (Draft, Everyday, Strong, Fine detail) '
+    + 'adapt automatically across printers, nozzles and layer heights. Save named presets here, open All settings… for every OrcaSlicer option, '
+    + 'or connect an AI assistant (such as Claude) under Agents to build and refine presets from your print photos and notes.');
   const baseOpts = cat.universal.map((u) => [u.id, u.name]);
   const nozzles = (cat.choices && cat.choices.nozzles) || [0.2, 0.4, 0.6, 0.8];
   const nozzleOpts = nozzles.map((n) => [String(n), `${n} mm`]);
@@ -292,6 +294,13 @@ function presetsCard() {
       const u = cat.universal.find((x) => x.id === base.value);
       layer.value = defaultLayerFor(Number(nozzle.value) || 0.4, (u && u.layer_ratio) || 0.5).toFixed(2);
     };
+    const editAll = el('button', { type: 'button', class: 'mini', textContent: 'All settings…' });
+    editAll.hidden = !p.id;
+    editAll.onclick = () => openOrcaModal({
+      profile: p,
+      values: p,
+      onSaved: () => render(),
+    });
     row.append(
       field('Name', name),
       field('Base', base),
@@ -301,6 +310,7 @@ function presetsCard() {
       field('Walls', walls),
       field('Supports', supports),
       field('Notes', notes),
+      editAll,
     );
     return () => Object.assign({}, p, {
       id: p.id || '',

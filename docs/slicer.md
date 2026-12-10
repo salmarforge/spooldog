@@ -1,20 +1,39 @@
-# Slicers and print profiles
+# OrcaSlicer and print profiles
 
-Spooldog reads grams, print time and thumbnails straight from files you have already sliced (G-code and sliced
-3MF files), with no slicer needed. Connect the **OrcaSlicer helper** to also estimate unsliced STL/OBJ/3MF
-models from the browser and send single-colour jobs to the printer without starting them.
+Spooldog is not a slicer of its own: it reads grams, print time and thumbnails straight from files you have
+already sliced (G-code and sliced 3MF files). When you want estimates for unsliced STL/OBJ/3MF models—or
+one-click **Send to printer**—Spooldog routes every slice and profile override through your connected
+**OrcaSlicer**.
 
-## Setting up the OrcaSlicer helper
+## Connecting OrcaSlicer (local or self-hosted web server)
 
-1. Run OrcaSlicer in a container (or on the host) next to `orca/prints-estimate.py`.
-2. Mount one shared folder into both containers and point Spooldog at it with `PRINTS_ESTIMATE=/estimate`.
-3. Build your base profiles once with `python3 prints-estimate.py --build-profiles base.3mf`, then start
-   the watcher (`python3 prints-estimate.py`).
-4. To keep estimates on while disabling Send to printer (for example on a test copy), set `PRINTS_SEND=0`.
+Spooldog talks to OrcaSlicer through a small watcher script (`orca/prints-estimate.py`) and one shared folder
+(`PRINTS_ESTIMATE=/estimate`). You can run OrcaSlicer in either of two ways:
 
-See [the slicer helper notes](development.md#the-slicer-helper-advanced) for how the folder queue works.
+### Option A: Self-hosted OrcaSlicer container / web server
+1. Run an OrcaSlicer container (for example a browser-accessible OrcaSlicer Docker image on your home server)
+   alongside Spooldog.
+2. Mount the same shared folder into both containers (such as `/config/prints-estimate` in the Orca container
+   and `/estimate` in Spooldog, with `PRINTS_ESTIMATE=/estimate`).
+3. Build your base profiles once inside the Orca container with
+   `python3 prints-estimate.py --build-profiles base.3mf`, then run `python3 prints-estimate.py` at startup.
 
-## Universal profiles and dynamic tuning
+### Option B: Local OrcaSlicer on the same machine
+1. Install OrcaSlicer locally and pick a shared folder that both Spooldog (`PRINTS_ESTIMATE=/path/to/estimate`)
+   and the watcher can read and write.
+2. Point the watcher at your local binary and folders via environment variables:
+   ```sh
+   PRINTS_ESTIMATE_ROOT=/path/to/estimate \
+   PRINTS_ROOT=/path/to/models \
+   ORCA_BIN=/path/to/orca-slicer \
+   python3 orca/prints-estimate.py
+   ```
+   (`ORCA_BIN` defaults to `/opt/orcaslicer/AppRun` and falls back to `orca-slicer` on `PATH`.)
+
+To keep Orca estimates active while turning Send to printer off (for example on a test copy of Spooldog), set
+`PRINTS_SEND=0`. See [the slicer helper notes](development.md#the-slicer-helper-advanced) for details.
+
+## Universal profiles and full OrcaSlicer tuning
 
 Instead of juggling dozens of rigid printer/nozzle/layer presets, Spooldog gives you **four universal profiles**
 that adapt automatically across printers, nozzle diameters and layer heights:
@@ -26,25 +45,27 @@ that adapt automatically across printers, nozzle diameters and layer heights:
 | **Strong** | 50% (`0.20 mm` @ 0.4) | 4 | 25% | Off | Functional and load-bearing parts |
 | **Fine detail** | 30% (`0.12 mm` @ 0.4, `0.08 mm` @ 0.2) | 3 | 15% | Tree (organic) | Figures and detailed models |
 
-Open **Tune** next to the profile picker in the viewer to adjust **nozzle diameter**, **layer height**,
-**infill**, **walls** and **supports**. Spooldog calculates predictable math-driven settings automatically—line
-widths (`1.125 × nozzle`, outer wall `1.0 × nozzle`, first layer `1.25 × nozzle`), first-layer height and
-support Z distances.
+- **Quick Tune**: Open **Tune** next to the profile picker in the viewer to adjust the five settings most people
+  care about—**nozzle**, **layer height**, **infill**, **walls** and **supports**. Predictable math-driven
+  values (line widths, first-layer height, support Z distances) are calculated automatically and marked `✦`.
+- **All OrcaSlicer settings**: Click **All OrcaSlicer settings…** (in the viewer or under **Setup → Print presets**)
+  to open a full-screen, searchable 6-tab editor (**Quality**, **Strength**, **Speed**, **Support**,
+  **Multimaterial**, **Others**) covering over 120 OrcaSlicer parameters—scarf seams, Arachne walls, ironing,
+  infill patterns, overhang speeds, accelerations, tree-support geometry, prime towers, cooling, retraction,
+  fuzzy skin, plus custom `key=value` Orca overrides and preset notes. Every override is sent straight to
+  your connected OrcaSlicer.
 
-Open **More settings** for tabbed OrcaSlicer controls (**Quality**, **Strength**, **Speed**, **Support**,
-**Other**): wall generator (Classic/Arachne), wall order, seam position, ironing, elephant foot compensation,
-top/bottom layers, infill pattern, speeds, support style/overhang angle/Z distances, brim, flow ratio,
-temperatures, free-text notes and arbitrary `key=value` Orca overrides.
+## Let an AI assistant build and tune presets for you
 
-## Saved presets (and AI assistant API)
+You do not have to dial in OrcaSlicer settings by hand. Connect an AI assistant (such as Claude) under
+**Setup → Agents** (with the `ask` and `lists` permissions):
 
-Click **Save as preset** (or **Update preset**) in the viewer's Tune panel, or manage saved presets under
-**Setup → Print presets**.
-
-Presets are also available over HTTP at `/api/presets` so an AI assistant with the `lists` permission can
-build and refine presets from your print photos and notes:
-
-- `GET /api/presets` — list the four universal profiles, saved presets, and allowed choices (pass `?resolve=<id>` to see the exact resolved OrcaSlicer settings dict).
-- `POST /api/presets` — create a new preset (JSON body with `name`, `base`, any tuned fields, `extra`, and `notes`).
-- `PATCH /api/presets/<id>` — partially update an existing preset (merges fields and `extra` overrides).
-- `DELETE /api/presets/<id>` — remove a saved preset.
+- After a print finishes, Spooldog keeps your notes and finish photos on the item.
+- Your assistant can read those photos and notes, then create or iteratively refine named OrcaSlicer presets
+  for you through `/api/presets`:
+  - `GET /api/presets` — list the four universal profiles, saved presets and choices (pass `?resolve=<id>` to
+    inspect every resolved OrcaSlicer setting).
+  - `POST /api/presets` — create a new saved preset (`name`, `base`, any structured fields, `extra` Orca keys
+    and `notes`).
+  - `PATCH /api/presets/<id>` — partially update an existing preset (merges fields and `extra` overrides).
+  - `DELETE /api/presets/<id>` — delete a saved preset.

@@ -20,9 +20,10 @@ Queue (/config/prints-estimate here, mounted as /estimate in the site's containe
 import fcntl, glob, json, os, re, shutil, signal, struct, subprocess, sys, threading, time, zipfile
 from datetime import datetime, timezone
 
-ROOT = '/config/prints-estimate'
+ROOT = os.environ.get('PRINTS_ESTIMATE_ROOT', '/config/prints-estimate')
 REQ, OUT, DONE, PROF = (os.path.join(ROOT, d) for d in ('req', 'out', 'done', 'profiles'))
 TMP = '/tmp/prints-estimate'
+ORCA_BIN = os.environ.get('ORCA_BIN') or ('/opt/orcaslicer/AppRun' if os.path.exists('/opt/orcaslicer/AppRun') else (shutil.which('orca-slicer') or '/opt/orcaslicer/AppRun'))
 TIMEOUT = 600
 MAX_STL = 300 * 1024 * 1024
 BED = 270.0
@@ -33,8 +34,8 @@ PRESETS = {'standard': '0.20mm Standard @Snapmaker U1 (0.4 nozzle)',
 NOZZLE = {'minis02': ('Snapmaker U1 (0.2 nozzle)', 'Snapmaker PLA SnapSpeed @U1 0.2 nozzle')}
 ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 GCODE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,150}\.gcode$')
-LIB = '/config/3D Printing'
-U1PREP = '/config/bin/u1prep.py'
+LIB = os.environ.get('PRINTS_ROOT', '/config/3D Printing')
+U1PREP = os.environ.get('PRINTS_U1PREP', '/config/bin/u1prep.py')
 SEND_TIMEOUT = 1200
 
 
@@ -187,7 +188,7 @@ def slice_job(jid, profile, src=None, overrides=None, profile_name=None):
             os.nice(10)
         t0 = time.time()
         with open(os.path.join(wd, 'err.txt'), 'w') as ef:
-            p = subprocess.Popen(['/opt/orcaslicer/AppRun', '--allow-newer-file', '--slice', '0', '--outputdir', od, os.path.join(wd, 'job.3mf')],
+            p = subprocess.Popen([ORCA_BIN, '--allow-newer-file', '--slice', '0', '--outputdir', od, os.path.join(wd, 'job.3mf')],
                                  stdout=ef, stderr=ef, preexec_fn=child, cwd=wd)
             try: p.wait(TIMEOUT)
             except subprocess.TimeoutExpired:

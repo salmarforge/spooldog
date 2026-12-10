@@ -224,11 +224,11 @@ def clean_supports(v, default: str = "off") -> str:
 
 
 def clean_extra(raw) -> dict:
-    """Validate arbitrary OrcaSlicer key->value overrides (up to 60 safe keys)."""
+    """Validate arbitrary OrcaSlicer key->value overrides (up to 250 safe keys)."""
     if not isinstance(raw, dict):
         return {}
     out = {}
-    for k, v in list(raw.items())[:60]:
+    for k, v in list(raw.items())[:250]:
         ks = str(k or "").strip()
         if not _ORCA_KEY_RE.match(ks) or v in (None, ""):
             continue
