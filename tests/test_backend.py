@@ -1245,6 +1245,65 @@ class BackendTestSuite(unittest.TestCase):
         self.assertNotIn("spool", x["log"][-1])
         self.assertEqual(open(fpath, encoding="utf-8").read(), before)
 
+    def test_spool_prints_by_record_and_by_colour(self):
+        fpath = os.path.join(self.root, "Filaments.md")
+        with open(fpath, encoding="utf-8") as f:
+            orig = f.read()
+        self.addCleanup(lambda: open(fpath, "w", encoding="utf-8").write(orig))
+        fil = lambda: {r["colour"]: r for r in self.json_req("GET", "/api/filaments")[2]["filaments"]}  # noqa: E731
+        path = "Home & Office/Test Bracket/bracket.stl"
+        grey = [{"hex": "#8E9093", "colour": "Grey", "material": "PLA"}]
+        mine = set()
+
+        def printed(**kw):
+            it = self.json_req("POST", "/api/queue", {"path": path, "colours": grey,
+                                                      "estimate": {"minutes": 30, "grams": 20}})[2]
+            mine.add(it["id"])
+            self.addCleanup(lambda: self.json_req("DELETE", f"/api/queue/{it['id']}"))
+            self.json_req("PATCH", f"/api/queue/{it['id']}", {"outcome": "printed", **kw})
+            return it
+
+        def prints(r):
+            st, _, b = self.json_req("GET", "/api/filaments/prints?line=%s&hex=%s" % (
+                r["line"], urllib.parse.quote(r["hex"])))
+            self.assertEqual(st, 200)
+            return [p for p in b["prints"] if p["id"] in mine]
+
+        # an older print (no spool amounts kept yet): counts by the colour it was queued with, with its photo
+        old = printed(end=1700000000)
+        self.req("POST", f"/api/queue/{old['id']}/photo", _png_bytes())
+        rows = fil()
+        got = prints(rows["Grey"])
+        self.assertEqual([(p["id"], p["title"], p["path"]) for p in got], [(old["id"], "bracket", path)])
+        self.assertRegex(got[0]["date"], r"^2023-11-1\d \d\d:\d\d$")
+        self.assertIsNone(got[0]["photo"])           # the photo was taken today, not on the day it printed
+        self.assertEqual(prints(rows["Black"]), [])
+        # a print the same day as its photo shows the photo the print log shows
+        today = printed()
+        self.req("POST", f"/api/queue/{today['id']}/photo", _png_bytes())
+        got = prints(fil()["Grey"])
+        self.assertEqual([p["id"] for p in got], [today["id"], old["id"]])     # newest first
+        self.assertRegex(got[0]["photo"], r"^/photo/[0-9a-f]{8}-[0-9a-f]{6}\.jpg$")
+        self.assertEqual(self.req("GET", got[0]["photo"])[0], 200)
+
+        # a second spool of the same colour with an amount: a new print records it and counts only there
+        self.assertEqual(self.json_req("POST", "/api/filaments", {"op": "add", "row": {
+            "colour": "Grey Two", "hex": "#8e9093", "left_g": 500}})[0], 200)
+        new = printed()
+        rows = fil()
+        self.assertIn(new["id"], [p["id"] for p in prints(rows["Grey Two"])])
+        self.assertNotIn(new["id"], [p["id"] for p in prints(rows["Grey"])])
+        # a spool not on the list, or a bad line: nothing
+        self.assertEqual(prints({"line": 99, "hex": "#123456"}), [])
+        self.assertEqual(prints({"line": "x", "hex": rows["Grey"]["hex"]})[-1]["id"], old["id"])
+
+        # no filament list: an empty answer, as before
+        os.rename(fpath, fpath + ".away")
+        self.addCleanup(lambda: os.path.exists(fpath + ".away") and os.rename(fpath + ".away", fpath))
+        st, _, b = self.json_req("GET", "/api/filaments/prints?line=3&hex=%238E9093")
+        self.assertEqual((st, b), (200, {"prints": []}))
+        os.rename(fpath + ".away", fpath)
+
     # ---------- Refs, bundle, delete+undo, rename cascade, printer helpers, store recovery
     def test_refs_bundle_rename_and_delete_undo(self):
         path = "Figures & Minis/Red Knights/lieutenant.stl"

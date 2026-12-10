@@ -736,7 +736,7 @@ def _history_rows(items):
                     continue
                 o, mins = "printed", int(m.group(2)) * 60 + int(m.group(3))
             mine.append({"t": m.group(1) if not e.get("outcome") else e["t"], "outcome": o, "minutes": mins,
-                         "grams": e.get("grams"), "copies": 1})
+                         "grams": e.get("grams"), "copies": 1, **({"spool": e["spool"]} if e.get("spool") else {})})
         if not any(r["outcome"] == "printed" for r in mine) and it.get("status") == "printed":
             t = next((h["t"] for h in reversed(it.get("history", [])) if h.get("status") == "printed"), None)
             if t:
@@ -765,6 +765,42 @@ def q_history(frm=None, to=None):
         d["minutes"] = round(d["minutes"] + float(r["minutes"] or 0) * r["copies"], 1)
         d["grams"] = round(d["grams"] + float(r["grams"] or 0) * r["copies"], 1)
     return {"from": frm, "to": to, "days": sorted(days.values(), key=lambda d: d["date"], reverse=True)}
+
+
+def spool_prints(line, hx, limit=50):
+    """The prints one spool made (its row's line and hex in the filament list), newest first. A print recorded with
+    a spool counts by that record; an older one by the colour it was queued with, when that spool is the nearest
+    one to it (the same closeness as _spool_row). Empty when there is no filament list or no such spool."""
+    hx = str(hx or "").upper()
+    rows = [r for r in FILAMENT_STORE.parse()[0] if r.get("hex") not in (None, "rainbow")]
+    try:
+        line = int(line)
+    except (TypeError, ValueError):
+        line = None
+    row = next((r for r in rows if r.get("line") == line and r["hex"].upper() == hx), None) \
+        or next((r for r in rows if r["hex"].upper() == hx), None)
+    if row is None:
+        return []
+    out = []
+    for it in QUEUE_STORE.load()["items"]:
+        job = _job_hex(it)
+        near = None
+        if job:
+            d = _hexdist(hx, job)
+            near = d < 40 and d <= min(_hexdist(r["hex"], job) for r in rows)
+        for r in _history_rows([it]):
+            if r["outcome"] != "printed":
+                continue
+            sp = r.get("spool")
+            if sp:
+                if str(sp.get("hex", "")).upper() != hx or sp.get("colour", "") != row.get("colour", ""):
+                    continue
+            elif not near:
+                continue
+            out.append({"id": r["id"], "title": r["title"], "date": r["t"], "path": r["path"],
+                        "photo": f"/photo/{r['photo']}" if r.get("photo") else None})
+    out.sort(key=lambda r: r["date"], reverse=True)
+    return out[:limit]
 
 
 def _csv(header, rows):

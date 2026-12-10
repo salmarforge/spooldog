@@ -46,7 +46,7 @@ from printer import (
 )
 from queue_service import (
     c_change, estimate_get, estimate_start, history_csv, history_for, l_add, l_change, l_delete, list_csv, q_add,
-    q_ask, q_change, q_delete, q_history, q_list, q_photo, q_reprint, q_send, resume_sends,
+    q_ask, q_change, q_delete, q_history, q_list, q_photo, q_reprint, q_send, resume_sends, spool_prints,
     touch_ask_heartbeat,
 )
 import backup
@@ -510,6 +510,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(tags.hidden_public())
             if u.path == "/api/gcode":         # a G-code file's facts (time, filament, layer, nozzle, printer)
                 return self.send_json({"path": q("path"), "facts": gcode_facts(q("path"))})
+            if u.path == "/api/filaments/prints":     # the prints one spool made, newest first
+                return self.send_json({"prints": spool_prints(q("line"), q("hex"))})
             if u.path == "/api/filaments":
                 rows, v = FILAMENT_STORE.parse()
                 return self.send_json({"filaments": rows, "file": FILAMENT_FILE, "link": FILAMENTS_LINK, "v": v, "printer": printer_loaded()})
