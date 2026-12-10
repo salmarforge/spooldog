@@ -1,0 +1,894 @@
+// Directory browsing, breadcrumbs, Home rows, search, uploads & drag-and-drop.
+
+import {
+  $, enc, ROOT_NAME, cfg, inLib, catLib, inCatLib, ARCH_RE, UP_RE, parentOf, baseName, stem,
+  dirHash, viewHash, thumbUrl, fmtSize, fmtEst, qDescribe, printedAt,
+} from './utils.js';
+import {
+  state, hooks, RECENT_KEY, sheetOpen, go, qpost, uploadOne, loadQueue,
+  loadColl, loadCatalog, forget, saveSpot, allTags, nowPrintingId,
+} from './api.js';
+import { TEXT, hidQ, hasAllTags, tagQuery, tally, toggleTag, chipRow } from './filters.js';
+import {
+  CTEXT, creditActive, clearCredit, creditQuery, creditMatch, creditTitle, creditChipsFor, homeCredits, creditCards,
+} from './credits.js';
+import {
+  ask, sure, toast, toastAction, card, fileCard, resultCard, section,
+  svgIcon, emptyState, errorState, skeletonGrid, openPhoto, applyBadges, logPhotos, badgeState,
+} from './ui.js';
+import { showWelcome } from './welcome.js';
+import { gcodeLine, openGcode } from './gcodesheet.js';
+import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './catalogs.js';
+
+let listToken = 0;
+let searchTimer = null;
+
+export function bumpListToken() {
+  listToken++;
+}
+
+export function crumbs(path) {
+  const c = $('crumbs');
+  c.innerHTML = '';
+  const parts = path ? path.split('/') : [];
+  const add = (label, p) => {
+    if (c.childNodes.length) {
+      const s = document.createElement('span');
+      s.textContent = '›';
+      s.setAttribute('aria-hidden', 'true');
+      c.append(s);
+    }
+    const a = document.createElement('a');
+    a.textContent = label;
+    a.href = dirHash(p);
+    c.append(a);
+  };
+  add(parts.length ? 'Home' : ROOT_NAME, '');
+  parts.forEach((p, i) => add(p, parts.slice(0, i + 1).join('/')));
+  requestAnimationFrame(() => { c.scrollLeft = c.scrollWidth; });
+  $('back').style.visibility = path ? 'visible' : 'hidden';
+  $('renBtn').hidden = !(parts.length === 2 && !inLib(path) && !ARCH_RE.test(path));
+}
+
+let rootEmpty = false;
+
+export async function showDir(path) {
+  if (state.current !== null) state.scrollPos.set(state.current, window.scrollY);
+  const main = $('list');
+  const t = ++listToken;
+  const skelT = setTimeout(() => {
+    if (t === listToken) {
+      main.innerHTML = '';
+      main.append(skeletonGrid(8));
+    }
+  }, 120);
+
+  let data;
+  try {
+    const r = await fetch('/api/list?path=' + enc(path) + hidQ());
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      const er = new Error(j.error || r.status);
+      er.notFound = r.status === 404;
+      throw er;
+    }
+    data = await r.json();
+  } catch (e) {
+    clearTimeout(skelT);
+    if (t !== listToken) return;
+    main.innerHTML = '';
+    if (e.notFound) {
+      main.append(emptyState({
+        icon: 'folder',
+        title: 'That folder is not here',
+        text: 'It may have been moved or renamed.',
+        actionLabel: 'Go to Home',
+        onAction: () => go('#/'),
+      }));
+    } else {
+      main.append(errorState(`Could not open this folder (${e.message}).`, () => showDir(path)));
+    }
+    state.current = path;
+    crumbs(path);
+    return;
+  }
+  clearTimeout(skelT);
+  if (t !== listToken) return;
+  if (data.path !== path) history.replaceState(null, '', dirHash(data.path));
+  state.current = data.path;
+  state.lastList = data;
+  crumbs(state.current);
+  renderList(data);
+  window.scrollTo(0, state.scrollPos.get(state.current) || 0);
+  saveSpot();
+}
+
+export function renderList(data) {
+  const main = $('list');
+  main.innerHTML = '';
+  const p40 = data.path || '';
+  if (p40 === '') {
+    const top = document.createElement('div');
+    top.id = 'homeTop';
+    const chips = document.createElement('div');
+    chips.id = 'homeTags';
+    const hq = document.createElement('div');
+    hq.id = 'homeQueue';
+    main.append(top, chips, hq);
+    allTags().then((d) => {
+      if (!chips.isConnected) return;
+      const row = chipRow(d.tags || [], (t) => { toggleTag(t); hooks.showSearch(); runSearch(); }, () => {});
+      if (row) chips.append(row);
+    }).catch(() => {}).then(() => homeCredits(chips, () => { hooks.showSearch(); runSearch(); }));
+  }
+  if (p40 && !p40.includes('/') && !(data.folders || []).length && (data.models || []).length) {
+    const n = document.createElement('p');
+    n.className = 'snote';
+    n.textContent = 'The models in this folder sit directly in it; there are no project folders below.';
+    main.append(n);
+  }
+  const LIB = catLib();
+  if (LIB && (p40 === parentOf(LIB) || inCatLib(p40)) && p40 !== '') {
+    const b = document.createElement('a');
+    b.className = 'kbanner';
+    b.href = '#k';
+    const fac = p40.startsWith(LIB + '/') ? p40.slice(LIB.length + 1).split('/')[0] : '';
+    const top = (cfg.catalog.folders || {})[fac];
+    if (fac && top) b.href = '#k?f=' + enc(top);
+    const ico = document.createElement('span');
+    ico.className = 'kb-ico';
+    ico.append(svgIcon('shield', 20));
+    const txt = document.createElement('div');
+    txt.className = 'kb-txt';
+    txt.innerHTML = '<b></b><small>Browse and filter everything in this library</small>';
+    txt.querySelector('b').textContent = `Catalogs in ${cfg.catalog.label}`;
+    const arr = document.createElement('span');
+    arr.className = 'kb-arr';
+    arr.append(svgIcon('chevRight', 20));
+    b.append(ico, txt, arr);
+    main.append(b);
+  }
+
+  if (LIB && p40.startsWith(LIB + '/') && state.catRows) {
+    for (const z of data.archives) {
+      const r = state.catByPath.get(z.path);
+      if (r) { z._title = r[1]; z._tags = [r[4], r[5]].filter(Boolean).join(' · '); }
+    }
+  } else if (LIB && p40.startsWith(LIB + '/') && !state.catRows) {
+    loadCatalog().then((rows) => { if (rows && state.current === p40 && !state.searchMode) renderList(data); });
+  }
+
+  const folders = p40 === ''
+    ? [...data.folders].sort((a, b) => (a.name === 'Archive') - (b.name === 'Archive'))
+    : data.folders;
+
+  const cat = catalogParts(data);       // folders, packs and files that show as one catalog card each
+  if (cat.banner) main.append(cat.banner);
+
+  const parts = [
+    section('Catalogs', cat.cards),
+    section(p40 === '' ? 'Categories' : 'Folders', folders.filter(cat.keep).map((f) => {
+      const c = card({
+        href: dirHash(f.path),
+        thumb: thumbUrl(f.path, f.v),
+        name: f.name,
+        icon: 'folder',
+        path: f.path,
+        kind: 'dir',
+        tagged: f.tagged,
+        hidden: f.hidden,
+      });
+      if (p40 === '' && f.name === 'Archive') c.classList.add('dim');
+      return c;
+    }), p40 === '' ? 'grid cats' : 'grid'),
+    section('Models', data.models.filter(cat.keep).map((m) => card({
+      href: viewHash(m.path),
+      thumb: thumbUrl(m.path, m.v),
+      name: m.name,
+      sub: `${m.name.split('.').pop().toUpperCase()} · ${fmtSize(m.size)}`,
+      icon: 'model',
+      path: m.path,
+      kind: 'model',
+      tagged: m.tagged,
+      hidden: m.hidden,
+    }))),
+    section('Print files', (data.gcode || []).map((g) => card({
+      thumb: thumbUrl(g.path, g.v),
+      name: g.name,
+      sub: gcodeLine(g.facts) || `G-code · ${fmtSize(g.size)}`,
+      badge: 'GCODE',
+      icon: 'model',
+      onclick: () => openGcode(g),
+      tagged: g.tagged,
+      hidden: g.hidden,
+    }))),
+    section('Packs', data.archives.filter(cat.keep).map((z) => card({
+      href: dirHash(z.path),
+      thumb: thumbUrl(z.path, z.v),
+      name: z._title || z.name.replace(ARCH_RE, ''),
+      path: z.path,
+      kind: 'dir',
+      sub: z._title ? [z._tags, fmtSize(z.size)].filter(Boolean).join(' · ') : fmtSize(z.size),
+      badge: z.kind || 'ZIP',
+      icon: 'pack',
+      tagged: z.tagged,
+      hidden: z.hidden,
+    }))),
+    section('Pictures', data.pictures.map((p) => card({
+      thumb: thumbUrl(p.path, p.v),
+      name: p.name,
+      icon: 'image',
+      onclick: () => openPhoto(p.path),
+      path: p.path,
+      kind: 'picture',
+      tagged: p.tagged,
+      hidden: p.hidden,
+    }))),
+  ].filter(Boolean);
+
+  for (const p of parts) main.append(p);
+  if (p40 === '') { renderHomeRows(main, data.files || []); showWelcome(main); }
+  applyBadges(main);
+  creditCards(main, [...folders, ...data.models, ...data.archives]);
+
+  if (p40 !== '' && data.files.length) {
+    const nodes = data.files.map((f) => {
+      const a = document.createElement('a');
+      a.href = '/raw?path=' + enc(f.path);
+      const sp = document.createElement('span');
+      sp.textContent = f.name;
+      const sm = document.createElement('small');
+      sm.textContent = fmtSize(f.size);
+      a.append(sp, sm);
+      return a;
+    });
+    main.append(section('Other files', nodes, 'files'));
+  }
+
+  rootEmpty = p40 === '' && !parts.length && !data.files.length;
+  if (rootEmpty) {
+    main.append(emptyState({
+      icon: 'folder',
+      title: 'No models yet',
+      text: 'Add a few model files to get started, or point Spooldog at a folder of them in Setup.',
+      actionLabel: 'Add models',
+      onAction: () => $('addBtn').click(),
+      secondLabel: 'Open Setup',
+      onSecond: () => go('#s'),
+    }));
+  } else if (!parts.length && !data.files.length) {
+    main.append(emptyState({
+      icon: 'folder',
+      title: 'This folder is empty',
+      text: 'Drop STL, 3MF, OBJ or zip files here, or use Add files in the top right.',
+    }));
+  }
+}
+
+// ------------------------------------------------------------------ Home rows & uploads
+function homeHead(title, count, linkLabel, linkHref) {
+  const wrap = document.createElement('div');
+  wrap.className = 'home-head';
+  const h = document.createElement('h2');
+  h.textContent = count ? `${title} · ${count}` : title;
+  wrap.append(h);
+  if (linkLabel && linkHref) {
+    const a = document.createElement('a');
+    a.className = 'home-more';
+    a.href = linkHref;
+    a.textContent = linkLabel;
+    wrap.append(a);
+  }
+  return wrap;
+}
+
+function hrow(title, nodes, opts = {}) {
+  if (!nodes.length) return null;
+  const sec = document.createElement('div');
+  sec.className = 'home-sec';
+  sec.append(homeHead(title, opts.count ?? nodes.length, opts.linkLabel, opts.linkHref));
+  const wrap = document.createElement('div');
+  wrap.className = 'hrow-wrap';
+  const g = document.createElement('div');
+  g.className = 'hrow home-grid';
+  g.append(...nodes);
+  wrap.append(g);
+  sec.append(wrap);
+  return sec;
+}
+
+const HQ_RANK = { printing: 4, uploaded: 3, sliced: 2, queued: 1 };
+const HQ_BADGE = {
+  printing: ['Printing', 'b-print'],
+  uploaded: ['On printer', 'b-up'],
+  sliced: ['Sliced', 'b-q'],
+  queued: ['Queued', 'b-q'],
+};
+
+function renderHomeQueue() {
+  const host = $('homeQueue');
+  if (!host || !host.isConnected) return;
+  host.innerHTML = '';
+  const items = (state.queueData && state.queueData.items) || [];
+  const now = nowPrintingId();
+  const active = items.filter((it) => it.status !== 'printed' && !it.wont_print);
+  if (!active.length) return;
+
+  const stOf = (it) => ((it.id === now || (badgeState.pf && it.gcode && baseName(it.gcode) === badgeState.pf)) ? 'printing' : it.status);
+  const sorted = [...active].sort((a, b) => (HQ_RANK[stOf(b)] || 0) - (HQ_RANK[stOf(a)] || 0));
+  host.append(homeHead('Up next', active.length, 'Open queue →', '#queue'));
+
+  const wrap = document.createElement('div');
+  wrap.className = 'hrow-wrap';
+  const row = document.createElement('div');
+  row.className = 'hq-row';
+  for (const it of sorted.slice(0, 6)) {
+    const st = stOf(it);
+    const [btxt, bcls] = HQ_BADGE[st] || [st, 'b-q'];
+    const a = document.createElement('a');
+    a.className = 'hq-card' + (st === 'printing' ? ' is-printing' : '');
+    a.href = '#q/' + it.id;
+
+    const img = document.createElement('div');
+    img.className = 'hq-img';
+    const im = document.createElement('img');
+    im.loading = 'lazy';
+    im.decoding = 'async';
+    im.alt = '';
+    im.onload = () => im.classList.add('ok');
+    im.onerror = () => im.remove();
+    im.src = thumbUrl(it.path, '');
+    const ph = document.createElement('div');
+    ph.className = 'ph';
+    ph.append(svgIcon('model', 22));
+    img.append(im, ph);
+
+    const mid = document.createElement('div');
+    mid.className = 'hq-mid';
+    const nm = document.createElement('b');
+    nm.textContent = stem(it.path);
+    const meta = document.createElement('div');
+    meta.className = 'hq-meta';
+    const badge = document.createElement('span');
+    badge.className = 'hq-st ' + bcls;
+    badge.textContent = btxt;
+    const sub = document.createElement('small');
+    const bits = [];
+    const desc = qDescribe(it);
+    if (desc) bits.push(desc);
+    const est = fmtEst(it.estimate);
+    if (est) bits.push(est);
+    if (!bits.length) bits.push(projName(it.path));
+    sub.textContent = bits.join(' · ');
+    meta.append(badge, sub);
+    mid.append(nm, meta);
+
+    a.append(img, mid);
+    row.append(a);
+  }
+  wrap.append(row);
+  host.append(wrap);
+}
+
+function printedCards() {
+  const items = (state.queueData && state.queueData.items) || [];
+  const done = items.filter((it) => it.status === 'printed' && !isHiddenPath(it.path));
+  if (!done.length) return [];
+  done.sort((a, b) => printedAt(b).localeCompare(printedAt(a)));
+  const seen = new Set();
+  const out = [];
+  for (const it of done) {
+    if (seen.has(it.path)) continue;
+    seen.add(it.path);
+    const pics = logPhotos(it);
+    const thumb = pics.length ? pics[pics.length - 1].p : thumbUrl(it.path, '');
+    const when = printedAt(it).slice(5, 10).replace('-', '/');
+    const sub = [when ? `Printed ${when}` : 'Printed', projName(it.path)].filter(Boolean).join(' · ');
+    out.push(card({
+      href: '#q/' + it.id,
+      thumb,
+      name: stem(it.path),
+      sub,
+      icon: 'model',
+      path: it.path,
+      kind: 'model',
+    }));
+    if (out.length >= 7) break;
+  }
+  return out;
+}
+
+function rootFilesBox(files) {
+  if (!files || !files.length) return null;
+  const det = document.createElement('details');
+  det.className = 'filedbox rootfiles';
+  const sum = document.createElement('summary');
+  sum.textContent = `Other files in this folder · ${files.length}`;
+  det.append(sum);
+  const box = document.createElement('div');
+  box.className = 'files';
+  for (const f of files) {
+    const a = document.createElement('a');
+    a.href = '/raw?path=' + enc(f.path);
+    const sp = document.createElement('span');
+    sp.textContent = f.name;
+    const sm = document.createElement('small');
+    sm.textContent = fmtSize(f.size);
+    a.append(sp, sm);
+    box.append(a);
+  }
+  det.append(box);
+  return det;
+}
+
+let homeFillFn = null;
+export function refreshHomeQueue() {
+  if (state.current === '' && !state.searchMode) {
+    renderHomeQueue();
+    if (homeFillFn) homeFillFn();
+  }
+}
+
+function uploadRow(p, d, soon) {
+  const s = p.suggest;
+  const row = document.createElement('div');
+  row.className = 'uprow' + (!soon && d.writable ? ' needs-pick' : '');
+  const a = document.createElement('a');
+  a.href = ARCH_RE.test(p.path) ? dirHash(p.path) : viewHash(p.path);
+  a.innerHTML = '<img alt=""><span><b></b><small></small></span>';
+  const im = a.querySelector('img');
+  im.src = thumbUrl(p.path, p.v);
+  im.onerror = () => im.remove();
+  let name = s.name || stem(p.path);
+  a.querySelector('b').textContent = name;
+  const dest = s.category ? ((d.inboxes || []).includes(s.category) ? `${s.category} library` : `${s.category} › ${name}`) : '';
+  a.querySelector('small').textContent = soon
+    ? `Filing itself in a minute or two → ${dest}`
+    : !d.writable
+      ? (dest ? `Goes to ${dest} (filing is off for now)` : `${p.path} · ${fmtSize(p.size)}`)
+      : (dest && !p.ignored ? `${p.path} · suggested ${dest}`
+        : (d.categories.length ? `${p.path} · ${fmtSize(p.size)} · choose where it goes` : `${p.path} · ${fmtSize(p.size)} · sits directly in the library folder`));
+  row.append(a);
+
+  if (d.writable) {
+    const chips = document.createElement('div');
+    chips.className = 'krow upchips';
+    const ren = document.createElement('button');
+    ren.type = 'button';
+    ren.className = 'mini';
+    ren.title = 'Change the name this project is filed under';
+    ren.append(svgIcon('edit', 13));
+    ren.append(document.createTextNode('Name'));
+    ren.onclick = async () => {
+      const n = await ask({ title: 'Project name', value: name, ok: 'Save' });
+      if (n && n.trim()) { name = n.trim(); a.querySelector('b').textContent = name; }
+    };
+    chips.append(ren);
+    for (const c of d.categories) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mini' + (c === s.category ? ' on' : '');
+      b.textContent = (d.short || {})[c] || c;
+      b.onclick = async () => {
+        try {
+          const e = await qpost('/api/uploads/file', { path: p.path, category: c, name });
+          toastAction(`Filed in ${e.category}.`, 'Undo', async () => {
+            try { await qpost('/api/uploads/undo', { id: e.id }); refreshUploads(); }
+            catch (err) { toast(err.message, 4000); }
+          });
+          refreshUploads();
+        } catch (err) { toast(err.message, 4000); }
+      };
+      chips.append(b);
+    }
+    row.append(chips);
+  }
+  return row;
+}
+
+function uploadRows(which) {
+  const d = state.uploadsData;
+  if (!d) return null;
+  const frag = document.createDocumentFragment();
+  const todo = d.pending.filter((p) => !(d.auto && d.writable && p.suggest.category && (p.suggest.name || (d.inboxes || []).includes(p.suggest.category)) && !p.ignored));
+  const soon = d.pending.filter((p) => !todo.includes(p));
+  if (which === 'pending' && d.pending.length) {
+    const h = document.createElement('h2');
+    h.textContent = `New uploads · ${d.pending.length}`;
+    frag.append(h);
+    if (d.writable && !d.categories.length) {
+      const n = document.createElement('p');
+      n.className = 'snote';
+      n.append('These models sit directly in your library folder. Folders become categories: ');
+      const a = document.createElement('a');
+      a.href = '#s';
+      a.textContent = 'set them up in Setup';
+      n.append(a, '.');
+      frag.append(n);
+    }
+    const list = document.createElement('div');
+    list.className = 'uplist';
+    for (const p of [...soon, ...todo]) list.append(uploadRow(p, d, soon.includes(p)));
+    frag.append(list);
+  }
+  const filed = (d.filed || []).filter((e) => !e.undone);
+  if (which === 'filed' && filed.length) {
+    const det = document.createElement('details');
+    det.className = 'filedbox';
+    det.open = localStorage.getItem('prints.filedOpen') === '1';
+    det.ontoggle = () => localStorage.setItem('prints.filedOpen', det.open ? '1' : '0');
+    const h = document.createElement('summary');
+    h.textContent = `Filed for you this week · ${filed.length}`;
+    det.append(h);
+    const list = document.createElement('div');
+    list.className = 'uplist';
+    for (const e of filed.slice(0, 6)) {
+      const row = document.createElement('div');
+      row.className = 'uprow filed';
+      const a = document.createElement('a');
+      a.href = dirHash(parentOf(e.dst).replace(/\/source$/, ''));
+      a.innerHTML = '<img alt=""><span><b></b><small></small></span>';
+      const im = a.querySelector('img');
+      im.src = thumbUrl(e.dst, e.t);
+      im.onerror = () => im.remove();
+      a.querySelector('b').textContent = (d.inboxes || []).includes(e.category) ? baseName(e.dst) : e.project.split('/').pop();
+      a.querySelector('small').textContent = `${e.category} · was ${e.src}`;
+      const u = document.createElement('button');
+      u.type = 'button';
+      u.className = 'mini';
+      u.textContent = 'Undo';
+      u.onclick = async () => {
+        try { await qpost('/api/uploads/undo', { id: e.id }); toast('Moved back to the top folder.'); refreshUploads(); }
+        catch (err) { toast(err.message, 4000); }
+      };
+      row.append(a, u);
+      list.append(row);
+    }
+    det.append(list);
+    frag.append(det);
+  }
+  return frag.childNodes.length ? frag : null;
+}
+
+// Hidden items (or items in a hidden folder) stay out of the Recently opened row, which lives in this browser.
+const isHiddenPath = (p) => {
+  const h = state.hiddenPaths;
+  if (!h || !h.size) return false;
+  const parts = p.split('/');
+  return parts.some((_, i) => h.has(parts.slice(0, i + 1).join('/')));
+};
+
+const projName = (p) => parentOf(p).replace(/\/source$/i, '').split('/').pop() || ROOT_NAME;
+
+function renderHomeRows(main, rootFiles = []) {
+  const box = document.createElement('div');
+  box.id = 'homeRows';
+  main.append(box);
+  const fill = () => {
+    if (!box.isConnected) return;
+    box.innerHTML = '';
+    const top = $('homeTop');
+    if (top) {
+      top.innerHTML = '';
+      const up = uploadRows('pending');
+      if (up) top.append(up);
+    }
+    renderHomeQueue();
+
+    if (state.recentFiles) {
+      const week = Date.now() / 1000 - 7 * 86400;
+      const fresh = state.recentFiles.filter((x) => x.t > week);
+      const list = (fresh.length ? fresh : state.recentFiles).slice(0, 14);
+      const rNew = hrow(
+        fresh.length ? 'New this week' : 'Newest files',
+        list.map((x) => fileCard(x.path, x.v, projName(x.path))),
+        { count: fresh.length || list.length },
+      );
+      if (rNew) box.append(rNew);
+    }
+
+    const done = printedCards();
+    if (done.length) {
+      const totalDone = ((state.queueData && state.queueData.items) || []).filter((i) => i.status === 'printed').length;
+      const rDone = hrow('Recently printed', done, { count: totalDone, linkLabel: 'View all →', linkHref: '#h' });
+      if (rDone) box.append(rDone);
+    }
+
+    let rec = [];
+    try { rec = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]').filter((p) => !isHiddenPath(p)).slice(0, 7); } catch { /* ignore */ }
+    const rOpen = hrow('Recently opened', rec.map((p) => fileCard(p, '', projName(p))));
+    if (rOpen) box.append(rOpen);
+
+    const foot = document.createElement('div');
+    foot.className = 'home-foot';
+    const filed = uploadRows('filed');
+    if (filed) foot.append(filed);
+    const rf = rootFilesBox(rootFiles);
+    if (rf) foot.append(rf);
+    if (foot.childNodes.length) box.append(foot);
+
+    applyBadges(box);
+  };
+  homeFillFn = fill;
+  fill();
+  fetch('/api/uploads').then((r) => r.json()).then((d) => { state.uploadsData = d; if (box.isConnected) fill(); }).catch(() => {});
+  if (!state.recentFiles) {
+    fetch('/api/recent').then((r) => r.json()).then((d) => { state.recentFiles = d.items || []; if (box.isConnected) fill(); }).catch(() => {});
+  }
+}
+
+export function refreshUploads() {
+  state.recentFiles = null;
+  loadQueue();
+  loadColl();
+  if (state.current === '' && !state.searchMode && $('viewer').hidden) {
+    const y = window.scrollY;
+    showDir('').then(() => window.scrollTo(0, y));
+  }
+}
+
+// ------------------------------------------------------------------ Search
+export async function runSearch() {
+  const q = $('q').value.trim();
+  const sel = state.tagSel;
+  $('qClear').hidden = !q;
+  if (!q && !sel.length && !creditActive()) {
+    if (state.searchMode) {
+      state.searchMode = false;
+      const d = state.current;
+      state.current = null;
+      showDir(d);
+    }
+    return;
+  }
+  state.searchMode = true;
+  const t = ++listToken;
+  const main = $('list');
+  const skelT = setTimeout(() => {
+    if (t === listToken && state.searchMode) {
+      main.innerHTML = '';
+      main.append(skeletonGrid(8));
+    }
+  }, 150);
+
+  let data;
+  try {
+    const r = await fetch('/api/search?q=' + enc([q, ...tagQuery(sel), ...creditQuery()].filter(Boolean).join(' ')) + hidQ() + scopeQ());
+    if (!r.ok) throw new Error(r.status);
+    data = await r.json();
+  } catch (e) {
+    clearTimeout(skelT);
+    if (t !== listToken || !state.searchMode) return;
+    main.innerHTML = '';
+    main.append(errorState(`Search failed (${e.message}).`, () => runSearch()));
+    return;
+  }
+  clearTimeout(skelT);
+  if (t !== listToken || !state.searchMode) return;
+
+  const res = (data.results || []).filter((x) => hasAllTags(x.tagged, sel) && creditMatch(x));
+  main.innerHTML = '';
+  const redo = () => runSearch();
+  const row = data.indexed ? chipRow(tally(res), (t) => { toggleTag(t); redo(); }, () => { state.tagSel.length = 0; redo(); }) : null;
+  if (data.indexed) main.append(scopeChip(redo));
+  if (row) main.append(row);
+  const crow = data.indexed ? creditChipsFor(res, redo) : null;
+  if (crow) main.append(crow);
+  if (!data.indexed && rootEmpty) {
+    main.append(emptyState({
+      icon: 'search',
+      title: 'Nothing to search yet',
+      text: 'Add some models and they will show up here.',
+      actionLabel: 'Add models',
+      onAction: () => $('addBtn').click(),
+    }));
+    return;
+  }
+  if (!data.indexed) {
+    main.append(emptyState({
+      icon: 'search',
+      title: 'Still indexing the library',
+      text: 'First start takes about a minute. Try searching again shortly.',
+      actionLabel: 'Try again',
+      onAction: () => runSearch(),
+    }));
+    return;
+  }
+  state.lastList = { path: null, models: res.filter((x) => x.kind === 'model') };
+  const title = !q && sel.length ? TEXT.tagMatches(sel) : !q && creditActive() ? creditTitle() : 'Matches';
+  const s = section((data.results || []).length >= 200 ? 'First 200 matches' : title, res.map((x) => catalogResult(x) || resultCard(x)));
+  if (s) {
+    main.append(s);
+    creditCards(main, res);
+  } else if (creditActive()) {
+    main.append(emptyState({
+      icon: 'search',
+      title: CTEXT.none,
+      text: CTEXT.noneText,
+      actionLabel: CTEXT.clear,
+      onAction: () => { clearCredit(); redo(); },
+    }));
+  } else if (sel.length) {
+    main.append(emptyState({
+      icon: 'tag',
+      title: TEXT.noTagMatch,
+      text: TEXT.noTagMatchText,
+      actionLabel: TEXT.clearTags,
+      onAction: () => { state.tagSel.length = 0; redo(); },
+    }));
+  } else {
+    main.append(emptyState({
+      icon: 'search',
+      title: catScope() ? 'No matching catalogs' : 'No matching prints',
+      text: catScope() ? `No catalog matched “${q}”. Turn off Catalogs only to search single files too.`
+        : `Nothing matched “${q}”. Try shorter words${cfg.catalog ? ` or check the ${cfg.catalog.label} catalogs` : ''}.`,
+      actionLabel: 'Clear search',
+      onAction: () => { $('q').value = ''; $('qClear').hidden = true; runSearch(); $('q').focus(); },
+    }));
+  }
+  applyBadges(main);
+  window.scrollTo(0, 0);
+}
+
+// ------------------------------------------------------------------ File uploads & drag-and-drop
+export function hereProject() {
+  if (!$('viewer').hidden || sheetOpen() || state.searchMode || !state.current) return '';
+  const parts = state.current.split('/');
+  if (parts.length < 2 || inLib(state.current) || /\.(zip|7z|rar|tar|tgz|tar\.gz)(\/|$)/i.test(state.current)) return '';
+  return state.current;
+}
+
+async function addRefsHere(pics, dir) {
+  let done = 0;
+  const failed = [];
+  for (const f of pics) {
+    try {
+      const r = await fetch('/api/refs?path=' + enc(dir) + '&name=' + enc(f.name || 'picture'), { method: 'POST', body: f });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'not saved');
+      done++;
+    } catch (e) { failed.push(`${f.name}: ${e.message}`); }
+  }
+  toast(
+    failed.length ? 'Not added: ' + failed.join('; ') : `Added ${done} reference photo${done === 1 ? '' : 's'} to this project.`,
+    failed.length ? 8000 : 3500,
+  );
+  state.refsCache.clear();
+  if (state.current === dir) showDir(dir);
+}
+
+export async function uploadFiles(files) {
+  const here = hereProject();
+  const pics = here ? [...files].filter((f) => /^image\//.test(f.type)) : [];
+  if (pics.length) await addRefsHere(pics, here);
+  const good = [...files].filter((f) => UP_RE.test(f.name) && !pics.includes(f));
+  const skipped = files.length - good.length - pics.length;
+  if (!good.length) {
+    if (!pics.length) toast('Only STL, 3MF, OBJ, AMF, ZIP, 7Z, RAR and TAR files can be added.', 4000);
+    return;
+  }
+  let done = 0;
+  const failed = [];
+  for (const f of good) {
+    const label = good.length > 1 ? `${done + 1}/${good.length} ` : '';
+    try {
+      await uploadOne(f, (p) => toast(`Adding ${label}${f.name}… ${Math.round(p * 100)} %`, 60000), '', here);
+      done++;
+    } catch (e) { failed.push(`${f.name}: ${e.message}`); }
+  }
+  if (here) {
+    toast(
+      failed.length ? 'Not added: ' + failed.join('; ') : `Added ${done === 1 ? good[0].name : done + ' files'} to this folder (${baseName(here)}).`,
+      failed.length ? 8000 : 5000,
+    );
+    if (done && state.current === here) showDir(here);
+    return;
+  }
+  if (failed.length) toast('Not added: ' + failed.join('; '), 8000);
+  else toast(`Added ${done === 1 ? good[0].name : done + ' files'}${skipped ? ` (${skipped} skipped: not a model)` : ''}. It is under New uploads${cfg.filer && (cfg.filing || []).length ? ' and gets filed in about two minutes' : ': pick where it goes there'}.`, 6000);
+  if (done) {
+    if ($('viewer').hidden && !sheetOpen() && state.current !== '') go('#/');
+    else refreshUploads();
+  }
+}
+
+export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveViewerModel }) {
+  $('renBtn').onclick = async () => {
+    const path = state.current;
+    const old = baseName(path);
+    const name = await ask({
+      title: 'Rename project',
+      text: 'Everything in the folder stays together. Queue items, collections and reference photos follow.',
+      value: old,
+      ok: 'Rename',
+      mustChange: true,
+    });
+    if (name === null || !name.trim() || name.trim() === old) return;
+    try {
+      const r = await qpost('/api/rename-project', { path, name: name.trim() });
+      state.refsCache.clear();
+      forget(path, r.path);
+      toast('Renamed to ' + baseName(r.path));
+      history.replaceState(null, '', dirHash(r.path));
+      state.current = null;
+      hooks.route();
+      loadQueue();
+    } catch (e) { toast(e.message, 7000); }
+  };
+
+  $('q').addEventListener('input', () => {
+    $('qClear').hidden = !$('q').value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSearch, 250);
+  });
+  $('qClear').onclick = () => {
+    $('q').value = '';
+    $('qClear').hidden = true;
+    runSearch();
+    $('q').focus();
+  };
+
+  $('back').onclick = () => {
+    if (state.searchMode) { $('searchBtn').click(); return; }
+    const up = state.lastList && state.lastList.path === state.current && typeof state.lastList.up === 'string'
+      ? state.lastList.up
+      : parentOf(state.current || '');
+    go(dirHash(up));
+  };
+
+  $('addBtn').onclick = () => { $('fileIn').value = ''; $('fileIn').click(); };
+  $('fileIn').onchange = () => { if ($('fileIn').files.length) uploadFiles($('fileIn').files); };
+
+  let dragDepth = 0;
+  const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  window.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth++;
+    const proj = hereProject();
+    $('dropMsg').textContent = proj
+      ? `Drop files to add them to this folder (${baseName(proj)}). Pictures become its reference photos.`
+      : $('viewer').hidden
+        ? 'Drop STL, 3MF or zip files to add them as new uploads.'
+        : 'Drop pictures to add them as reference photos, or a model file to add a new version of this project.';
+    $('drop').hidden = false;
+  });
+  window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) $('drop').hidden = true;
+  });
+  window.addEventListener('drop', async (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    $('drop').hidden = true;
+    const fs = [...e.dataTransfer.files];
+    const pics = fs.filter((f) => /^image\//.test(f.type));
+    if (pics.length && !$('viewer').hidden) {
+      onViewerDropRefs(pics);
+      if (pics.length === fs.length) return;
+    }
+    const rest = fs.filter((f) => !pics.includes(f) || $('viewer').hidden);
+    const md = getActiveViewerModel();
+    const rr = md && state.refsCache.get(md.path);
+    if (!$('viewer').hidden && rr && rr.can_add && rest.length === 1 && /\.(stl|3mf|obj|amf)$/i.test(rest[0].name)) {
+      const v = await sure({
+        title: 'Add as a new version?',
+        text: `“${rest[0].name}” can join this project (${baseName(rr.dir.replace(/\/references$/, ''))}) and share its reference photos, or be added as a separate upload.`,
+        ok: 'New version',
+        cancel: 'Separate upload',
+      });
+      if (v === null) return;
+      if (v) { onViewerAddVersion(rest[0]); return; }
+    }
+    uploadFiles(rest);
+  });
+
+  let spotTimer = 0;
+  window.addEventListener('scroll', () => {
+    clearTimeout(spotTimer);
+    spotTimer = setTimeout(saveSpot, 400);
+  }, { passive: true });
+}

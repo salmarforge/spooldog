@@ -1,0 +1,30 @@
+# Python packages for running a copy without the image (./deploy), built per Python version
+app/lib/
+__pycache__/
+# this install's own settings (hosts, paths, the Ask Claude instructions)
+/local
+# working files
+/cache/
+/data/
+/debs/
+/out/
+/repo/
+/pid
+*.log
+*.orig
+*.patch
+/drag.py
+/fil.py
+/shot.py
+/t[0-9].py
+ask/runs/
+ask/worker.lock
+# never commit: local tool settings, screenshots of a real install, secrets
+.claude/
+/shots/
+.env
+*.env
+!*.env.example
+agent-token
+*.pem
+*.key

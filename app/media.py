@@ -1,0 +1,426 @@
+"""Thumbnails, 3D mesh quantization/caching, USDZ/GLB AR scene builds, and throttled cache pruning."""
+import hashlib
+import io
+import json
+import os
+import threading
+import time
+import traceback
+
+from PIL import Image
+
+import gcode
+import meshio
+from config import (
+    AR_FACES, AR_KEY_RE, AR_SCENE_FACES, CACHE, GCODE_EXT, HEX_RE, IMAGE_EXT,
+    MAX_FACES, MESH_CACHE_MB, MESH_VERSION, MODEL_EXT, NotFound,
+    ValidationError, arscene, ext_of, log,
+)
+from library import gcode_head_tail, list_dir, read_bytes, resolve, version_of
+
+heavy = threading.BoundedSemaphore(2)       # thumbnail jobs at once (memory)
+heavy_view = threading.BoundedSemaphore(2)  # viewer jobs: never blocked by thumbnails
+ar_sem = threading.BoundedSemaphore(1)      # one AR build at a time
+
+_prune_lock = threading.Lock()
+_last_prune = 0.0
+_PRUNE_INTERVAL_S = 60.0
+
+AR_JOBS = {}  # key -> {"state": "building"|"ready"|"error", "t0", "t1", "error"}
+ar_lock = threading.Lock()
+
+
+# ------------------------------------------------------------------ Mesh / AR cache helpers
+def _cache_put(path, body):
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(body)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    _maybe_prune_mesh_cache()
+
+
+def _cache_get(path):
+    try:
+        os.utime(path)
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def _maybe_prune_mesh_cache():
+    global _last_prune
+    now = time.time()
+    if now - _last_prune < _PRUNE_INTERVAL_S:
+        return
+    if not _prune_lock.acquire(blocking=False):
+        return
+    try:
+        if time.time() - _last_prune < _PRUNE_INTERVAL_S:
+            return
+        _last_prune = time.time()
+        prune_mesh_cache()
+    finally:
+        _prune_lock.release()
+
+
+def prune_mesh_cache():
+    d = os.path.join(CACHE, "mesh")
+    files = []
+    try:
+        with os.scandir(d) as it:
+            for e in it:
+                if e.name.endswith((".pmsh", ".usdz", ".glb")):
+                    try:
+                        st = e.stat()
+                    except OSError:
+                        continue
+                    files.append((st.st_mtime, st.st_size, e.path))
+    except OSError:
+        return
+    total = sum(f[1] for f in files)
+    limit = MESH_CACHE_MB * 1024 * 1024
+    if total <= limit:
+        return
+    for _mt, size, p in sorted(files):
+        if total <= limit:
+            break
+        try:
+            os.remove(p)
+            total -= size
+        except OSError:
+            pass
+
+
+# ------------------------------------------------------------------ Covers & Thumbnails
+def cover_for(rel, depth=0):
+    """Pick something to show for a folder or pack: a picture first, then a model."""
+    try:
+        lst = list_dir(rel)
+    except Exception:
+        return None
+    pics = lst["pictures"]
+    if pics:
+        pref = [p for p in pics if any(k in p["name"].lower() for k in ("preview", "render", "cover", "main"))]
+        return (pref or pics)[0]["path"]
+    if lst["models"]:
+        small = sorted(lst["models"], key=lambda m: m["size"])
+        mid = [m for m in small if m["size"] > 50_000] or small
+        return mid[0]["path"]
+    if lst["gcode"]:
+        return lst["gcode"][0]["path"]
+    if depth >= 3:
+        return None
+    for sub in (lst["folders"] + lst["archives"])[:6]:
+        c = cover_for(sub["path"], depth + 1)
+        if c:
+            return c
+    return None
+
+
+def thumb_key(rel, size):
+    return hashlib.sha1(f"{rel}|{version_of(rel)}|{size}|3".encode()).hexdigest()
+
+
+def make_thumb(rel, size=320):
+    key = thumb_key(rel, size)
+    path = os.path.join(CACHE, "thumbs", key[:2], key + ".webp")
+    if os.path.exists(path):
+        return path
+    disk, inner = resolve(rel)
+    target = rel
+    is_container = (
+        (inner is None and os.path.isdir(disk))
+        or (inner == "")
+        or (inner and ext_of(inner) not in MODEL_EXT | IMAGE_EXT | GCODE_EXT)
+    )
+    if is_container:
+        target = cover_for(rel)
+        if not target:
+            return None
+        sub = make_thumb(target, size)
+        if not sub:
+            return None
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+        try:
+            with open(sub, "rb") as f, open(tmp, "wb") as g:
+                g.write(f.read())
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+        return path
+
+    x = ext_of(target)
+    with heavy:
+        if os.path.exists(path):
+            return path
+        im = None
+        if x in GCODE_EXT:      # the largest picture the slicer put in its header; none means no thumbnail
+            pic = gcode.best_picture(gcode_head_tail(target)[0])
+            if pic is None:
+                return None
+            im = Image.open(io.BytesIO(pic[3])).convert("RGBA")
+            im.thumbnail((size, size), Image.LANCZOS)
+            data = b""
+        else:
+            data = read_bytes(target)
+        if x in IMAGE_EXT:
+            im = Image.open(io.BytesIO(data))
+            im.draft("RGB", (size * 2, size * 2))
+            im = im.convert("RGBA")
+            im.thumbnail((size, size), Image.LANCZOS)
+        elif x in MODEL_EXT:
+            if x == ".3mf":
+                png = meshio.thumbnail_from_3mf(data)
+                if png:
+                    im = Image.open(io.BytesIO(png)).convert("RGBA")
+                    im.thumbnail((size, size), Image.LANCZOS)
+            if im is None:
+                tris, slots, palette = meshio.read_mesh(data, x)
+                del data
+                tris, slots = meshio.simplify(tris, slots, 2_000_000)
+                im = meshio.render(tris, meshio.slot_colors(slots, palette), size)
+        if im is None:
+            return None
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+        try:
+            im.save(tmp, "WEBP", quality=82, method=4)
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+        return path
+
+
+def warmer():
+    """Pre-render covers and thumbnails in the background at low CPU priority."""
+    time.sleep(20)
+    try:
+        os.nice(10)
+    except OSError:
+        pass
+    while True:
+        n = 0
+        try:
+            stack = [""]
+            while stack:
+                rel = stack.pop()
+                try:
+                    lst = list_dir(rel)
+                except Exception:
+                    continue
+                for f in lst["folders"]:
+                    stack.append(f["path"])
+                for item in lst["folders"] + lst["archives"] + lst["models"]:
+                    try:
+                        key = thumb_key(item["path"], 320)
+                        if not os.path.exists(os.path.join(CACHE, "thumbs", key[:2], key + ".webp")):
+                            make_thumb(item["path"])
+                            n += 1
+                            time.sleep(0.05)
+                    except Exception as e:
+                        log("warm fail", item["path"], repr(e)[:120])
+        except Exception:
+            traceback.print_exc()
+        log(f"warm pass done, {n} new thumbnails")
+        time.sleep(6 * 3600)
+
+
+# ------------------------------------------------------------------ 3D Mesh & USDZ / AR
+def load_simplified(rel, max_faces):
+    data = read_bytes(rel)
+    tris, slots, palette = meshio.read_mesh(data, ext_of(rel))
+    del data
+    total = len(tris)
+    tris, slots = meshio.simplify(tris, slots, max_faces)
+    return tris, slots, palette, total
+
+
+def make_mesh(rel, max_faces=MAX_FACES):
+    try:
+        mf = int(max_faces)
+    except (TypeError, ValueError):
+        mf = MAX_FACES
+    mf = max(20_000, min(mf, MAX_FACES))
+    key = hashlib.sha1(f"{rel}|{version_of(rel)}|{mf}|{MESH_VERSION}".encode()).hexdigest()
+    path = os.path.join(CACHE, "mesh", key + ".pmsh")
+    hit = _cache_get(path)
+    if hit:
+        return hit
+    with heavy_view:
+        hit = _cache_get(path)
+        if hit:
+            return hit
+        t = time.time()
+        tris, slots, palette, total = load_simplified(rel, mf)
+        out = meshio.encode(tris, slots, palette, total)
+        took = time.time() - t
+    if took > 0.8:
+        _cache_put(path, out)
+    return out
+
+
+def _parse_cspec(cspec):
+    colours = {}
+    for part in (cspec or "").split(";"):
+        bits = part.split(":")
+        if len(bits) >= 2 and bits[0].isdigit() and (HEX_RE.match(bits[1]) or bits[1] == "rainbow"):
+            colours[int(bits[0])] = (bits[1], bits[2] if len(bits) > 2 else "plain")
+    return colours
+
+
+def make_usdz(rel, scale, cspec):
+    colours = {}
+    for part in (cspec or "").split(";"):
+        bits = part.split(":")
+        if len(bits) >= 2 and bits[0].isdigit() and HEX_RE.match(bits[1]):
+            colours[int(bits[0])] = (bits[1], bits[2] if len(bits) > 2 else "plain")
+    try:
+        sc = float(scale or 100)
+    except (TypeError, ValueError):
+        sc = 100.0
+    sc = max(1.0, min(sc, 2000.0))
+    key = hashlib.sha1(f"{rel}|{version_of(rel)}|{sc}|{sorted(colours.items())}|{AR_FACES}|1".encode()).hexdigest()
+    path = os.path.join(CACHE, "mesh", key + ".usdz")
+    hit = _cache_get(path)
+    if hit:
+        return hit
+    with heavy_view:
+        tris, slots, palette, _total = load_simplified(rel, AR_FACES)
+        if slots is not None:
+            for i, h in enumerate(palette):
+                colours.setdefault(i + 1, (h, "plain"))
+        out = meshio.usdz(tris, slots, colours, sc)
+    _cache_put(path, out)
+    return out
+
+
+def ar_path(key, ext="usdz"):
+    if not isinstance(key, str) or not AR_KEY_RE.match(key):
+        raise NotFound("invalid AR key")
+    if ext not in ("usdz", "glb"):
+        raise NotFound("invalid AR format")
+    return os.path.join(CACHE, "mesh", f"{key}.{ext}")
+
+
+def _ar_ready(key):
+    return os.path.exists(ar_path(key, "usdz")) and (arscene is None or os.path.exists(ar_path(key, "glb")))
+
+
+def _ar_spec(raw):
+    spec = json.loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(spec, dict):
+        raise ValidationError("Invalid AR request.")
+    items = []
+    for it in (spec.get("items") or [])[:4]:
+        if not isinstance(it, dict):
+            continue
+        path = str(it.get("path", "")).strip("/")
+        resolve(path)
+        items.append({
+            "path": path,
+            "v": version_of(path),
+            "scale": max(1.0, min(float(it.get("scale") or 100), 2000.0)),
+            "c": str(it.get("c") or "")[:600],
+            "x": float(it.get("x") or 0),
+        })
+    if not items:
+        raise ValidationError("Choose a model first.")
+    ref = spec.get("ref") or None
+    if isinstance(ref, dict) and ref.get("key") in ("mini", "quarter", "aa", "card", "can", "person"):
+        ref = {"key": ref["key"], "x": float(ref.get("x") or 0)}
+    else:
+        ref = None
+    clean = {"items": items, "ref": ref}
+    key = hashlib.sha1((json.dumps(clean, sort_keys=True) + f"|{AR_FACES}|{MESH_VERSION}|ar4").encode()).hexdigest()[:20]
+    return clean, key
+
+
+def _ar_build(spec, key):
+    try:
+        with ar_sem:
+            parts = []
+            for it in spec["items"]:
+                data = read_bytes(it["path"])
+                tris, slots, palette = meshio.read_mesh(data, ext_of(it["path"]))
+                del data
+                colours = _parse_cspec(it["c"])
+                default = colours.pop(0, None) or ("#B0B6BE", "plain")
+                if slots is not None:
+                    for i, h in enumerate(palette):
+                        colours.setdefault(i + 1, (h, "plain"))
+                parts.append({
+                    "tris": tris, "slots": slots, "colours": colours,
+                    "default": default, "scale": it["scale"], "x": it["x"],
+                })
+            glb_out = None
+            if arscene is not None:
+                out, glb_out = arscene.build_both(parts, ref=spec["ref"], max_faces=AR_SCENE_FACES)
+            else:
+                p = parts[0]
+                tris, slots = meshio.simplify(p["tris"], p["slots"], AR_FACES)
+                cols = dict(p["colours"]) if slots is not None else {0: p["default"]}
+                out = meshio.usdz(
+                    tris, slots,
+                    {k: (("#B04FC8" if h == "rainbow" else h), f) for k, (h, f) in cols.items()},
+                    p["scale"],
+                )
+        if glb_out is not None:
+            _cache_put(ar_path(key, "glb"), glb_out)
+        _cache_put(ar_path(key, "usdz"), out)
+        with ar_lock:
+            if key in AR_JOBS:
+                AR_JOBS[key].update(state="ready", t1=time.time())
+    except Exception as e:
+        traceback.print_exc()
+        with ar_lock:
+            if key in AR_JOBS:
+                AR_JOBS[key].update(state="error", error=str(e)[:200])
+
+
+def ar_prepare(raw):
+    spec, key = _ar_spec(raw)
+    with ar_lock:
+        now = time.time()
+        for k in [k for k, j in AR_JOBS.items() if j["state"] != "building" and now - j["t0"] > 3600]:
+            del AR_JOBS[k]
+        if _ar_ready(key):
+            return {"key": key, "state": "ready"}
+        job = AR_JOBS.get(key)
+        if job and job["state"] == "building":
+            return ar_status(key)
+        AR_JOBS[key] = {"state": "building", "t0": now}
+    threading.Thread(target=_ar_build, args=(spec, key), daemon=True).start()
+    return {"key": key, "state": "building", "elapsed": 0}
+
+
+def ar_status(key):
+    ar_path(key, "usdz")  # enforces strict 20-hex key validation
+    if _ar_ready(key):
+        return {"key": key, "state": "ready"}
+    with ar_lock:
+        job = AR_JOBS.get(key)
+        if not job:
+            raise NotFound(key)
+        return {
+            "key": key,
+            "state": job["state"],
+            "error": job.get("error"),
+            "elapsed": round(time.time() - job["t0"], 1),
+        }

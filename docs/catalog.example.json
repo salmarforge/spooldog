@@ -1,0 +1,28 @@
+{
+  "labels": { "group": "Theme", "subgroup": "Set", "type": "Kind", "subgroup_in": { "Terrain": "Biome" } },
+  "skip_folders": ["_previews"],
+  "group": {
+    "folders": { "Fantasy": "Fantasy", "SciFi": "Sci-fi", "Scenery": "Terrain", "_Mixed downloads": null },
+    "words": [
+      ["Fantasy", "dragon|knight|wizard|goblin|dwarf|elf\\b"],
+      ["Sci-fi", "robot|mech|spaceship|trooper|alien"],
+      ["Terrain", "ruins?|building|bridge|tree|rocks?|scatter"]
+    ],
+    "unknown": "Unsorted",
+    "last": ["Terrain", "Unsorted"]
+  },
+  "type": {
+    "folders": [["^heroes$", "Hero"], ["monsters?", "Monster"], ["vehicles?", "Vehicle"]],
+    "words": [
+      ["Bits & parts", "\\bbits\\b|weapons?\\b|shields?\\b|heads\\b|bases?\\b"],
+      ["Hero", "captain|king|queen|champion|hero\\b"],
+      ["Monster", "dragon|giant|troll|beast"],
+      ["Vehicle", "tank|ship|walker|cart"]
+    ],
+    "order": ["Hero", "Monster", "Vehicle", "Bits & parts"]
+  },
+  "flag": { "label": "Presupported", "match": "pre.?support|supported" },
+  "fixes": {
+    "Minis/Big Collection/_Mixed downloads/thing_final_v3.zip": { "name": "Bog Troll", "theme": "Fantasy", "kind": "Monster" }
+  }
+}

@@ -1,0 +1,1306 @@
+// Secondary workspace sheets: Filaments, Printed History, Collections, Printer + Live Camera, Catalog, Setup.
+
+import {
+  $, enc, cfg, catLib, parentOf, baseName, stem, dirHash, viewHash, srcHash, thumbUrl,
+  fmtSize, fmtMin, fmtEst, hexDist, swatchBg, usable, qDescribe, isTyping,
+  busyPrinter, stripText, printedAt, hasPrinter,
+} from './utils.js';
+import {
+  state, hooks, qpost, loadQueue, loadFilaments, loadColl, loadCatalog,
+  nowPrintingId, back,
+} from './api.js';
+import {
+  ask, sure, toast, toastAction, card, svgIcon, emptyState, errorState,
+  skeletonGrid, skeletonRows, openPhoto, logPhotos, applyBadges, qBadge, badgeState,
+} from './ui.js';
+import { addPhoto, printPhotos } from './queue.js';
+import { renderDays } from './planner.js';
+import { suggestCatalog, libraryHasFolders } from './setup.js';
+import { colorPicker } from './colorpick.js';
+import { MAKERS, SPOOL_SIZES, splitBrand, makerColours } from './filament-data.js';
+import { rowCard, collectionCard, TEXT as CAT } from './catalogs.js';
+
+// ================================================================== Filaments helpers & sheet
+export function headName(h, list) {
+  let best = null;
+  let d = 1e9;
+  for (const f of list) {
+    if ((f.material || '').toUpperCase() !== (h.type || '').toUpperCase()) continue;
+    const dd = hexDist(f.hex, h.hex) + (h.sub && (f.finish || '').toLowerCase().includes(h.sub.toLowerCase()) ? -15 : 0);
+    if (dd < d) { d = dd; best = f; }
+  }
+  if (best && d < 60) return { ...best, matched: true };
+  return {
+    colour: h.hex,
+    brand: [h.vendor, h.type, h.sub].filter(Boolean).join(' '),
+    finish: /silk/i.test(h.sub) ? 'silk' : 'plain',
+    hex: h.hex,
+    material: h.type,
+  };
+}
+
+export function groupBy(list) {
+  const g = new Map();
+  for (const f of list) {
+    const k = `${f.material} ${f.finish}`.trim();
+    if (!g.has(k)) g.set(k, []);
+    g.get(k).push(f);
+  }
+  return g;
+}
+
+export async function openFilaments() {
+  if (location.hash !== '#f') return;
+  $('fil').hidden = false;
+  $('filAddBtn').hidden = false;
+  const body = $('filBody');
+  body.innerHTML = '';
+  body.append(skeletonRows(4));
+  const data = await loadFilaments(true);
+  if (location.hash !== '#f') return;
+  body.innerHTML = '';
+  if (data.error) {
+    body.append(errorState('Could not load the filament list right now.', () => openFilaments()));
+    return;
+  }
+
+  const list = data.filaments || [];
+  const pr = data.printer || {};
+  const h2 = (t) => { const h = document.createElement('h2'); h.textContent = t; return h; };
+
+  if (hasPrinter()) body.append(h2(pr.state ? `In the printer now · ${pr.state}` : 'In the printer now'));
+  if (!hasPrinter()) { /* no printer set up: nothing about one */ } else if (pr.heads) {
+    const grid = document.createElement('div');
+    grid.className = 'heads-grid';
+    for (const h of pr.heads) {
+      const f = headName(h, list.filter(usable));
+      const c = document.createElement('div');
+      c.className = 'head-card' + (h.present ? '' : ' empty-head');
+      const sw = document.createElement('i');
+      sw.style.background = h.present ? swatchBg(h.hex) : 'transparent';
+      const txt = document.createElement('div');
+      const b = document.createElement('b');
+      b.textContent = h.present ? `Head ${h.head}: ${f.matched ? f.colour : h.hex}` : `Head ${h.head}: Empty`;
+      const sm = document.createElement('small');
+      sm.textContent = !h.present
+        ? 'No spool loaded'
+        : (f.matched ? `${f.brand} · ${f.material} ${f.finish}` : [h.vendor, h.type, h.sub].filter(Boolean).join(' '));
+      txt.append(b, sm);
+      c.append(sw, txt);
+      if (h.present && !f.matched) {
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'mini';
+        add.textContent = '+ Add to my spools';
+        add.onclick = () => filForm(null, headPreset(h));
+        c.append(add);
+      }
+      grid.append(c);
+    }
+    body.append(grid);
+  } else {
+    body.append(emptyState({ icon: 'model', title: 'Printer not reachable', text: 'Could not check which spools are loaded right now.' }));
+  }
+
+  if (!list.length) {
+    body.append(emptyState({
+      icon: 'model',
+      title: 'No spools listed yet',
+      text: 'Add your spools here so you can preview models in colours you own.',
+      actionLabel: '+ Add a spool',
+      onAction: () => filForm(null),
+    }));
+  } else {
+    for (const [k, fs] of groupBy(list)) {
+      body.append(h2(`${k} · ${fs.length}`));
+      const grp = document.createElement('div');
+      grp.className = 'fil-group';
+      for (const f of fs) {
+        const r = document.createElement('div');
+        r.className = 'frow tap' + (!usable(f) ? ' dim' : '');
+        r.tabIndex = 0;
+        r.setAttribute('role', 'button');
+        const sw = document.createElement('i');
+        sw.style.background = swatchBg(f.hex, f.hex2);
+        const t = document.createElement('div');
+        const b = document.createElement('b');
+        b.textContent = f.colour;
+        const sm = document.createElement('small');
+        sm.textContent = [f.brand, f.spool, f.notes].filter(Boolean).join(' · ');
+        t.append(b, sm);
+        const right = document.createElement('em');
+        if (f.status && f.status !== 'have') {
+          const tag = document.createElement('span');
+          tag.className = 'status-tag ' + f.status;
+          tag.textContent = f.status;
+          right.append(tag);
+        }
+        right.append(svgIcon('edit', 15));
+        r.append(sw, t, right);
+        r.onclick = () => filForm(f);
+        r.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); filForm(f); } };
+        grp.append(r);
+      }
+      body.append(grp);
+    }
+  }
+
+  const p = document.createElement('p');
+  p.className = 'fnote';
+  p.append('Your spool list is kept with your print library. ');
+  if (data.link && /^https?:\/\//.test(data.link)) {
+    const a = document.createElement('a');
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.href = data.link;
+    a.textContent = 'Open the list';
+    p.append(a, '. ');
+  }
+  if (list.length) p.append('Tap a spool to change it or mark it used up.');
+  body.append(p);
+}
+
+// What a printer head reports, as the start of a new spool row. The printer's maker name is only kept when it
+// is a real one ("Generic" says nothing).
+export function headPreset(h) {
+  const sub = (h.sub || '').toLowerCase();
+  const finish = /matte/.test(sub) ? 'matte' : /silk/.test(sub) ? 'silk' : /speed|hs|hf/.test(sub) ? 'high speed' : 'plain';
+  const vendor = h.vendor && !/^generic$/i.test(h.vendor) ? h.vendor : '';
+  return { hex: h.hex, material: (h.type || 'PLA').toUpperCase(), finish, brand: [vendor, h.sub].filter(Boolean).join(' ') };
+}
+
+// preset: values to start a new spool from (a spool that is in the printer now).
+export function filForm(f, preset) {
+  const body = $('filBody');
+  const y = $('fil').scrollTop;
+  $('filAddBtn').hidden = true;
+  body.innerHTML = '';
+  const h = document.createElement('h2');
+  h.textContent = f ? 'Change spool' : 'Add a spool';
+  body.append(h);
+
+  const form = document.createElement('form');
+  form.className = 'fform';
+  const field = (label, el) => {
+    const l = document.createElement('label');
+    const s = document.createElement('span');
+    s.textContent = label;
+    l.append(s, el);
+    form.append(l);
+    return el;
+  };
+  const text = (label, val, ph) => {
+    const i = document.createElement('input');
+    i.type = 'text';
+    i.value = val || '';
+    i.placeholder = ph || '';
+    i.autocomplete = 'off';
+    return field(label, i);
+  };
+  const pick = (label, val, opts) => {
+    const sel = document.createElement('select');
+    for (const o of opts) {
+      const op = document.createElement('option');
+      op.value = op.textContent = o;
+      op.selected = o === val;
+      sel.append(op);
+    }
+    if (val && !opts.includes(val)) {
+      const op = document.createElement('option');
+      op.value = op.textContent = val;
+      op.selected = true;
+      sel.append(op);
+    }
+    return field(label, sel);
+  };
+
+  const OTHER = 'Other…';
+  // A dropdown with an "Other…" choice that opens a text box, for lists that cover most cases but not all.
+  const pickOr = (label, val, groups, ph) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'pickor';
+    const sel = document.createElement('select');
+    const flat = [];
+    const blank = document.createElement('option');
+    blank.value = '';
+    blank.textContent = '—';
+    sel.append(blank);
+    for (const [g, opts] of groups) {
+      const parent = g ? document.createElement('optgroup') : sel;
+      if (g) { parent.label = g; sel.append(parent); }
+      for (const o of opts) {
+        const op = document.createElement('option');
+        op.value = op.textContent = o;
+        parent.append(op);
+        flat.push(o);
+      }
+    }
+    const oth = document.createElement('option');
+    oth.value = oth.textContent = OTHER;
+    sel.append(oth);
+    const box = document.createElement('input');
+    box.type = 'text';
+    box.placeholder = ph || '';
+    box.autocomplete = 'off';
+    const sync = () => { box.hidden = sel.value !== OTHER; };
+    const api = {
+      el: wrap,
+      sel,
+      get value() { return sel.value === OTHER ? box.value.trim() : sel.value; },
+      set value(v) {
+        v = (v || '').trim();
+        const hit = flat.find((o) => o.toLowerCase() === v.toLowerCase());
+        sel.value = hit || (v ? OTHER : '');
+        box.value = hit ? '' : v;
+        sync();
+      },
+      onchange: null,
+    };
+    sel.onchange = () => { sync(); if (sel.value === OTHER) box.focus(); if (api.onchange) api.onchange(); };
+    box.oninput = () => { if (api.onchange) api.onchange(); };
+    wrap.append(sel, box);
+    const l = document.createElement('div');
+    l.className = 'flabel';
+    const sp = document.createElement('span');
+    sp.textContent = label;
+    l.append(sp, wrap);
+    form.append(l);
+    api.value = val;
+    return api;
+  };
+  const block = (label, el) => {
+    const l = document.createElement('div');
+    l.className = 'flabel';
+    const sp = document.createElement('span');
+    sp.textContent = label;
+    l.append(sp, el);
+    form.append(l);
+    return l;
+  };
+
+  const p0 = (!f && preset) || {};
+  // What is loaded in the printer now: one tap fills the form from that head.
+  const heads = !f && hasPrinter() && state.filaments && state.filaments.printer && state.filaments.printer.heads
+    ? state.filaments.printer.heads.filter((x) => x.present && x.hex) : [];
+  if (heads.length) {
+    const wrap = document.createElement('div');
+    wrap.className = 'fromheads';
+    const cap = document.createElement('span');
+    cap.textContent = 'In the printer now: tap one to start from it';
+    const row = document.createElement('div');
+    for (const x of heads) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mini';
+      const sw = document.createElement('i');
+      sw.style.background = x.hex;
+      b.append(sw, `Head ${x.head} · ${[x.type, x.sub].filter(Boolean).join(' ')}`);
+      b.onclick = () => fill(headPreset(x));
+      row.append(b);
+    }
+    wrap.append(cap, row);
+    form.append(wrap);
+  }
+
+  // Maker, line and material come first: they decide which of a maker's named colours are offered below.
+  const b0 = splitBrand(f ? f.brand : p0.brand);
+  const maker = pickOr('Maker', b0.maker, MAKERS, 'Maker name');
+  const line = text('Line or pack (optional)', b0.line, 'e.g. matte, Silk PLA+, 8-pack');
+  const material = pick('Material', f ? f.material : (p0.material || 'PLA'), ['PLA', 'PETG', 'TPU', 'ABS', 'ASA']);
+  const finish = pick('Finish', f ? f.finish : (p0.finish || 'plain'), ['plain', 'matte', 'silk', 'high speed']);
+
+  const named = document.createElement('div');
+  named.className = 'named';
+  const namedBlock = block('', named);
+  const colour = text('Colour name', f ? f.colour : p0.colour, 'e.g. Olive Green');
+
+  const hexWrap = document.createElement('div');
+  hexWrap.className = 'hexwrap';
+  const known = ((state.filaments && state.filaments.filaments) || []).filter((x) => x.hex && x.hex !== 'rainbow')
+    .map((x) => ({ hex: x.hex, label: x.colour }));
+  const hex = colorPicker(f && f.hex !== 'rainbow' ? f.hex : (p0.hex || '#808080'), known);
+  const hex2 = colorPicker((f && f.hex2) || '#C0C0C0', known);
+  hex2.el.classList.add('second');
+  const check = (labelText, on) => {
+    const c = document.createElement('input');
+    c.type = 'checkbox';
+    c.checked = on;
+    const l = document.createElement('label');
+    l.className = 'inline';
+    l.append(c, ' ' + labelText);
+    return [c, l];
+  };
+  const [dual, dualL] = check('dual colour (two colours side by side in one strand)', !!(f && f.hex2));
+  const [rb, rbl] = check('rainbow / gradient', !!f && f.hex === 'rainbow');
+  const cap2 = document.createElement('small');
+  cap2.className = 'cap2';
+  cap2.textContent = 'Second colour';
+  const kinds = () => {
+    hex.disable(rb.checked);
+    cap2.hidden = hex2.el.hidden = !dual.checked || rb.checked;
+  };
+  dual.onchange = () => { if (dual.checked) rb.checked = false; kinds(); };
+  rb.onchange = () => { if (rb.checked) dual.checked = false; kinds(); };
+  kinds();
+  hexWrap.append(hex.el, dualL, cap2, hex2.el, rbl);
+  block('Colour', hexWrap);
+
+  const spool = pickOr('Spool size', f ? f.spool : '', [['', SPOOL_SIZES]], 'e.g. 750 g, 250 g x 4');
+  const status = pick('Status', f ? f.status : 'have', ['have', 'unopened', 'out']);
+  const notes = text('Notes', f && f.notes, '');
+
+  // The maker's own named colours for this line, when the table has them: one tap sets name and colour.
+  const offer = () => {
+    const list = makerColours(maker.value, material.value);
+    named.innerHTML = '';
+    namedBlock.hidden = !list.length;
+    if (!list.length) return;
+    namedBlock.firstChild.textContent = `${maker.value} ${material.value} colours: tap one`;
+    for (const [n, h] of list) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mini';
+      const sw = document.createElement('i');
+      sw.style.background = h;
+      b.append(sw, n);
+      b.onclick = () => { colour.value = n; rb.checked = false; kinds(); hex.set(h); };
+      named.append(b);
+    }
+  };
+  maker.onchange = offer;
+  material.addEventListener('change', offer);
+  offer();
+  const brandText = () => [maker.value, line.value.trim()].filter(Boolean).join(' ');
+
+  const setPick = (sel, v) => {
+    if (!v) return;
+    if (![...sel.options].some((o) => o.value === v)) {
+      const op = document.createElement('option');
+      op.value = op.textContent = v;
+      sel.append(op);
+    }
+    sel.value = v;
+  };
+  function fill(p) {
+    rb.checked = false;
+    dual.checked = false;
+    kinds();
+    hex.set(p.hex);
+    setPick(material, p.material);
+    setPick(finish, p.finish);
+    if (p.brand) {
+      const sb = splitBrand(p.brand);
+      maker.value = sb.maker;
+      line.value = sb.line;
+    }
+    offer();
+    colour.focus();
+    toast('Filled in from the printer. Give it a name and check the maker.');
+  }
+
+  const send = async (payload) => {
+    save.disabled = true;
+    try {
+      state.filaments = await qpost('/api/filaments', payload);
+      toast(payload.op === 'delete' ? 'Spool removed.' : 'Spool saved.');
+    } catch (e) {
+      toast(e.message, 5000);
+      save.disabled = false;
+      return;
+    }
+    await openFilaments();
+    $('fil').scrollTop = y;
+  };
+
+  const btns = document.createElement('div');
+  btns.className = 'fbtns';
+  const save = document.createElement('button');
+  save.type = 'submit';
+  save.className = 'wide';
+  save.textContent = f ? 'Save changes' : 'Add spool';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'mini';
+  cancel.textContent = 'Cancel';
+  cancel.onclick = async () => { await openFilaments(); $('fil').scrollTop = y; };
+  btns.append(save, cancel);
+  if (f) {
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'mini danger-btn';
+    del.textContent = 'Remove from the list';
+    del.onclick = async () => {
+      if (await sure({
+        title: `Remove “${f.colour}”?`,
+        text: `${f.brand || f.material} leaves the filament list. For an empty spool, set Status to out instead.`,
+        ok: 'Remove',
+        danger: true,
+      })) send({ op: 'delete', line: f.line, was: { colour: f.colour, hex: f.hex } });
+    };
+    btns.append(del);
+  }
+  form.append(btns);
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (!colour.value.trim()) { toast('Enter a colour name first.'); colour.focus(); return; }
+    const row = {
+      colour: colour.value.trim(),
+      hex: rb.checked ? 'rainbow' : hex.value,
+      hex2: dual.checked && !rb.checked ? hex2.value : '',
+      material: material.value,
+      finish: finish.value,
+      brand: brandText(),
+      spool: spool.value,
+      status: status.value,
+      notes: notes.value.trim(),
+    };
+    send(f ? { op: 'save', line: f.line, was: { colour: f.colour, hex: f.hex }, row } : { op: 'add', row });
+  };
+  body.append(form);
+  $('fil').scrollTop = 0;
+  colour.focus();
+}
+
+// ================================================================== Printed history
+// A sideways strip of pictures gets ‹ › buttons when not all of it fits, so a mouse can page through it
+// (a finger just swipes).
+function stripNav(strip) {
+  const wrap = document.createElement('div');
+  wrap.className = 'hpicswrap';
+  const mk = (dir, label) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'hnav ' + (dir < 0 ? 'prev' : 'next');
+    b.setAttribute('aria-label', label);
+    b.append(svgIcon(dir < 0 ? 'chevLeft' : 'chevRight', 18));
+    b.onclick = () => strip.scrollBy({ left: dir * Math.max(200, strip.clientWidth * 0.8), behavior: 'smooth' });
+    return b;
+  };
+  const prev = mk(-1, 'Earlier photos');
+  const next = mk(1, 'More photos');
+  const sync = () => {
+    prev.hidden = strip.scrollLeft < 4;
+    next.hidden = strip.scrollLeft + strip.clientWidth > strip.scrollWidth - 4;
+  };
+  strip.addEventListener('scroll', sync, { passive: true });
+  strip.addEventListener('load', sync, true);       // pictures arriving change how much there is to scroll
+  new ResizeObserver(sync).observe(strip);
+  wrap.append(strip, prev, next);
+  return wrap;
+}
+
+export async function openHistory(keep) {
+  $('hist').hidden = false;
+  const y = $('hist').scrollTop;
+  const body = $('histBody');
+  const mode = localStorage.getItem('hmode') === 'days' ? 'days' : 'models';
+  for (const b of $('htabs').children) b.setAttribute('aria-selected', String(b.dataset.mode === mode));
+  $('hq').hidden = mode === 'days';
+  if (mode === 'days') {
+    if (body.dataset.mode !== 'days') body.innerHTML = '';
+    body.dataset.mode = 'days';
+    await renderDays(body);
+    if (keep) $('hist').scrollTop = y;
+    return;
+  }
+  if (body.dataset.mode === 'days') body.innerHTML = '';
+  body.dataset.mode = 'models';
+  if (!state.queueData) { body.innerHTML = ''; body.append(skeletonRows(3)); }
+  const data = await loadQueue();
+  if (location.hash !== '#h') return;
+  const all = data.items
+    .filter((i) => i.status === 'printed')
+    .sort((a, b) => printedAt(b).localeCompare(printedAt(a)));
+  const words = $('hq').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const list = words.length
+    ? all.filter((it) => {
+      const t = `${it.title} ${it.path} ${(it.log || []).map((l) => l.note || '').join(' ')} ${(it.colours || []).map((c) => c.colour).join(' ')}`.toLowerCase();
+      return words.every((w) => t.includes(w));
+    })
+    : all;
+
+  body.innerHTML = '';
+  if (!list.length) {
+    body.append(emptyState({
+      icon: 'check',
+      title: all.length ? 'No matching prints' : 'Nothing printed yet',
+      text: all.length
+        ? 'Try a shorter search or clear the search box to see every finished print.'
+        : 'Finished prints show up here automatically with their camera photos.',
+      actionLabel: all.length ? 'Clear search' : undefined,
+      onAction: all.length ? () => { $('hq').value = ''; openHistory(); } : undefined,
+    }));
+    return;
+  }
+
+  for (const it of list) {
+    const c = document.createElement('div');
+    c.className = 'hcard';
+    const pics = document.createElement('div');
+    pics.className = 'hpics';
+
+    const m = document.createElement('a');
+    m.href = '#q/' + it.id;
+    m.className = 'hmodel';
+    const mi = document.createElement('img');
+    mi.loading = 'lazy';
+    mi.alt = it.title;
+    mi.src = thumbUrl(it.path, it.v);
+    mi.onerror = () => mi.remove();
+    const tag = document.createElement('span');
+    tag.textContent = '3D model';
+    m.append(mi, tag);
+    pics.append(m);
+
+    const photos = (it.log || []).filter((l) => l.photo);
+    const set = logPhotos(it);
+    for (const l of photos) {
+      const im = document.createElement('img');
+      im.loading = 'lazy';
+      im.src = '/photo/' + l.photo;
+      im.alt = l.note || 'Photo of the print';
+      im.onclick = () => openPhoto('/photo/' + l.photo, set);
+      pics.append(im);
+    }
+
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'hadd';
+    add.append(svgIcon('camera', 20));
+    const lbl = document.createElement('span');
+    lbl.textContent = photos.length ? 'Add photo' : 'Add a photo';
+    add.append(lbl);
+    add.onclick = () => addPhoto(it);
+    pics.append(add);
+
+    const t = document.createElement('a');
+    t.href = '#q/' + it.id;
+    t.className = 'htitle';
+    t.textContent = it.title;
+    const sub = document.createElement('small');
+    sub.textContent = [
+      printedAt(it).slice(0, 10),
+      photos.length > 1 ? `${photos.length} photos` : '',
+      qDescribe(it),
+      (it.colours || []).map((x) => x.colour).filter(Boolean).join(', '),
+      it.estimate && it.estimate.grams ? fmtEst(it.estimate) : '',
+    ].filter(Boolean).join(' · ');
+
+    c.append(stripNav(pics), t, sub);
+    if (it.source) {
+      const o = document.createElement('a');
+      o.className = 'qfolder';
+      o.href = srcHash(it.source);
+      o.title = 'Show where the original is in the library: ' + it.source;
+      o.append(svgIcon('folder', 13));
+      o.append(document.createTextNode('Original model: ' + baseName(it.source)));
+      c.append(o);
+    }
+    for (const l of (it.log || [])) {
+      if (l.note && !/^(Sent to the printer|U1 finished it|Claude: sliced|Print again)/.test(l.note)) {
+        const n = document.createElement('div');
+        n.className = 'hnote';
+        n.textContent = l.note;
+        c.append(n);
+      }
+    }
+
+    const again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'mini';
+    again.append(svgIcon('refresh', 14));
+    again.append(document.createTextNode('Print again'));
+    again.onclick = async () => {
+      try {
+        const n = await qpost('/api/queue/' + it.id + '/reprint');
+        toast(n.status === 'uploaded'
+          ? 'Queued again. The job is still on the printer, so you can start it there.'
+          : 'Queued again. Open the queue and tap Send to printer.', 4500);
+      } catch (e) { toast(e.message, 5000); }
+    };
+    c.append(again);
+    body.append(c);
+  }
+  if (keep) $('hist').scrollTop = y;
+}
+
+// ================================================================== Collections
+export function inAnyColl(path) {
+  return !!(state.collData && state.collData.collections.some((c) => c.items.includes(path)));
+}
+
+export async function updateStar(activeModelPath) {
+  if (!state.collData) await loadColl();
+  const on = !!(activeModelPath && inAnyColl(activeModelPath));
+  $('tStar').innerHTML = on ? '&#9733;' : '&#9734;';
+  $('tStar').classList.toggle('on', on);
+  $('tStar').setAttribute('aria-pressed', String(on));
+}
+
+export async function openSaveTo(modelPath, onChanged) {
+  if (!modelPath) return;
+  await loadColl();
+  $('saveTo').hidden = false;
+  const body = $('saveBody');
+  body.innerHTML = '';
+
+  const listWrap = document.createElement('div');
+  listWrap.className = 'save-list';
+  for (const c of state.collData.collections) {
+    const r = document.createElement('label');
+    r.className = 'crow2';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = c.items.includes(modelPath);
+    cb.onchange = async () => {
+      try {
+        state.collData = await qpost('/api/collections/' + c.id, cb.checked ? { add: modelPath } : { remove: modelPath });
+        onChanged();
+      } catch (e) {
+        cb.checked = !cb.checked;
+        toast('Could not update collection: ' + e.message, 5000);
+      }
+    };
+    const t = document.createElement('span');
+    t.textContent = c.name;
+    const n = document.createElement('small');
+    n.textContent = c.items.length;
+    r.append(cb, t, n);
+    listWrap.append(r);
+  }
+  body.append(listWrap);
+
+  const f = document.createElement('form');
+  f.className = 'newcoll';
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.placeholder = 'New collection, e.g. Knights army';
+  inp.id = 'newCollName';
+  inp.setAttribute('aria-label', 'New collection name');
+  const b = document.createElement('button');
+  b.type = 'submit';
+  b.className = 'mini sendb';
+  b.textContent = 'Add';
+  f.append(inp, b);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!inp.value.trim()) return;
+    b.disabled = true;
+    try {
+      state.collData = await qpost('/api/collections', { name: inp.value.trim() });
+      const nc = state.collData.collections[state.collData.collections.length - 1];
+      state.collData = await qpost('/api/collections/' + nc.id, { add: modelPath });
+      onChanged();
+      openSaveTo(modelPath, onChanged);
+    } catch (er) {
+      toast('Could not create collection: ' + er.message, 5000);
+      b.disabled = false;
+    }
+  };
+  body.append(f);
+}
+
+export async function openCollections() {
+  if (location.hash !== '#c') return;
+  $('coll').hidden = false;
+  const body = $('collBody');
+  body.innerHTML = '';
+  body.append(skeletonGrid(6));
+  await loadColl();
+  if (location.hash !== '#c') return;
+  body.innerHTML = '';
+
+  if (state.collData.error) {
+    body.append(errorState('Could not load collections right now.', () => openCollections()));
+    return;
+  }
+
+  for (const c of state.collData.collections) {
+    const h = document.createElement('h2');
+    h.className = 'chead';
+    h.dataset.coll = c.id;
+    h.dataset.name = c.name;
+    if (c.hidden) { h.dataset.hidden = '1'; h.classList.add('hid'); }
+    h.tabIndex = 0;
+    const t = document.createElement('span');
+    t.textContent = `${c.name} · ${c.items.length}`;
+    h.append(t);
+    if (c.id !== 'fav') {
+      const ren = document.createElement('button');
+      ren.type = 'button';
+      ren.textContent = 'Rename';
+      ren.className = 'mini';
+      ren.onclick = async () => {
+        const n = await ask({ title: 'Rename collection', value: c.name, ok: 'Rename', mustChange: true });
+        if (n && n.trim()) {
+          try { await qpost('/api/collections/' + c.id, { name: n }); openCollections(); }
+          catch (er) { toast(er.message, 5000); }
+        }
+      };
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.textContent = 'Delete';
+      del.className = 'mini danger-btn';
+      del.onclick = async () => {
+        if (await sure({
+          title: 'Delete this collection?',
+          text: `“${c.name}” is removed. The models stay where they are.`,
+          ok: 'Delete',
+          danger: true,
+        })) {
+          try { await qpost('/api/collections/' + c.id, { delete: true }); openCollections(); }
+          catch (er) { toast(er.message, 5000); }
+        }
+      };
+      h.append(ren, del);
+    }
+    body.append(h);
+
+    if (!c.items.length) {
+      body.append(emptyState({
+        icon: 'star',
+        title: `${c.name} is empty`,
+        text: 'Open any model and tap the star button to save it here.',
+      }));
+      continue;
+    }
+
+    const g = document.createElement('div');
+    g.className = 'grid';
+    for (const p of c.items) {
+      const cd = collectionCard(p) || card({
+        href: viewHash(p),
+        thumb: thumbUrl(p),
+        name: stem(p),
+        sub: parentOf(p).split('/').pop(),
+        icon: 'model',
+        path: p,
+        kind: 'model',
+      });
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'cdel';
+      x.setAttribute('aria-label', 'Remove from this collection');
+      x.title = 'Remove from this collection';
+      x.append(svgIcon('close', 13));
+      x.onclick = async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        try { state.collData = await qpost('/api/collections/' + c.id, { remove: p }); }
+        catch (er) { toast(er.message); return; }
+        const y = $('coll').scrollTop;
+        await openCollections();
+        $('coll').scrollTop = y;
+        toastAction('Removed from ' + c.name, 'Undo', async () => {
+          try { await qpost('/api/collections/' + c.id, { add: p }); } catch (er) { toast(er.message); }
+          openCollections();
+        });
+      };
+      cd.append(x);
+      g.append(cd);
+    }
+    body.append(g);
+  }
+  applyBadges(body);
+}
+
+// ================================================================== Printer & Live Camera (read-only)
+let printerT = 0;
+let lastAv = 0;
+let lastQv = 0;
+
+export async function pollPrinter() {
+  clearTimeout(printerT);
+  if (!hasPrinter()) return;
+  if (!document.hidden) {
+    try { state.printerData = await (await fetch('/api/printer')).json(); }
+    catch { state.printerData = null; }
+    renderStrip();
+    if (!$('printer').hidden) renderPrinter();
+    if (state.printerData && state.printerData.av) {
+      if (!lastAv) lastAv = state.printerData.av;
+      else if (state.printerData.av !== lastAv && $('toast').hidden) {
+        toastAction('The site was updated.', 'Reload', () => location.reload(), 3600000);
+      }
+    }
+    qBadge();
+    if (!$('queue').hidden) {
+      if (nowPrintingId() !== (hooks.openQueue.nowId || '')) hooks.openQueue();
+      else hooks.nowTick();
+    }
+    if (state.printerData && state.printerData.qv && state.printerData.qv !== lastQv) {
+      const first = !lastQv;
+      lastQv = state.printerData.qv;
+      if (!first) {
+        if (!$('queue').hidden && !isTyping()) hooks.openQueue();
+        else loadQueue();
+      }
+    }
+    const pf = busyPrinter(state.printerData) ? baseName(state.printerData.file || '') : '';
+    if (pf !== badgeState.pf) {
+      badgeState.pf = pf;
+      applyBadges($('list'));
+    }
+  }
+  printerT = setTimeout(pollPrinter, $('printer').hidden ? 20000 : 10000);
+}
+
+export function renderStrip() {
+  const d = state.printerData;
+  const s = $('pstrip');
+  const isBusy = busyPrinter(d);
+  s.hidden = !isBusy;
+
+  const dot = $('pdot');
+  if (dot) {
+    dot.hidden = !isBusy;
+    dot.classList.toggle('paused', !!(d && d.state === 'paused'));
+  }
+
+  if (!isBusy) return;
+  const t = stripText(d);
+  $('pstripTitle').textContent = t.title;
+  $('pstripSub').textContent = t.sub;
+  $('pstripBar').style.width = ((d.progress || 0) * 100) + '%';
+  $('pstripCam').src = '/api/printer/cam?t=' + Math.floor(Date.now() / 20000);
+  s.classList.toggle('paused', d.state === 'paused');
+}
+
+async function loadPrinterHist() {
+  try { state.printerHist = await (await fetch('/api/printer/history')).json(); }
+  catch { /* keep last */ }
+  if (!$('printer').hidden) renderPrinter();
+}
+
+export function openPrinter() {
+  $('printer').hidden = false;
+  renderPrinter();
+  pollPrinter();
+  loadPrinterHist();
+}
+
+const cam = { box: null, img: null, note: null, live: null, url: '', busy: false, fails: 0, last: 0, size: 0 };
+
+function camBox() {
+  if (!cam.box) {
+    cam.box = document.createElement('div');
+    cam.box.className = 'pcamwrap';
+    cam.img = document.createElement('img');
+    cam.img.className = 'pcam';
+    cam.img.alt = 'Printer camera';
+    cam.img.hidden = true;
+    cam.note = document.createElement('div');
+    cam.note.className = 'empty';
+    cam.note.textContent = 'Loading the camera…';
+    cam.live = document.createElement('span');
+    cam.live.className = 'pcamlive';
+    cam.live.hidden = true;
+    cam.box.append(cam.img, cam.note, cam.live);
+    setInterval(camTick, 1500);
+    document.addEventListener('visibilitychange', camTick);
+  }
+  camTick();
+  return cam.box;
+}
+
+async function camTick() {
+  if (cam.busy || $('printer').hidden || document.hidden || !cam.box || !cam.box.isConnected) return;
+  cam.busy = true;
+  try {
+    const r = await fetch('/api/printer/cam?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw new Error('no frame');
+    const blob = await r.blob();
+    if (blob.size !== cam.size) { cam.size = blob.size; cam.last = Date.now(); }
+    const url = URL.createObjectURL(blob);
+    const probe = new Image();
+    probe.src = url;
+    try { await probe.decode(); } catch (e) { URL.revokeObjectURL(url); throw e; }
+    const old = cam.url;
+    cam.url = url;
+    cam.img.src = url;
+    cam.img.hidden = false;
+    cam.note.hidden = true;
+    if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
+    cam.fails = 0;
+  } catch {
+    cam.fails++;
+    if (cam.fails > 3 && !cam.url) {
+      cam.note.textContent = 'No camera picture right now.';
+      cam.note.hidden = false;
+    }
+  }
+  cam.live.hidden = !cam.url;
+  const stale = Date.now() - cam.last > 8000;
+  cam.live.textContent = stale ? 'not updating' : 'live';
+  cam.live.classList.toggle('stale', stale);
+  cam.busy = false;
+}
+
+function printLog() {
+  const box = document.createElement('div');
+  box.className = 'plog';
+  const h = document.createElement('h2');
+  h.textContent = 'Print log';
+  box.append(h);
+  const jobs = (state.printerHist && state.printerHist.jobs) || [];
+  if (!jobs.length) {
+    box.append(state.printerHist
+      ? emptyState({ icon: 'queue', title: 'No recent jobs', text: 'Completed and cancelled prints from the printer appear here.' })
+      : skeletonRows(4));
+    return box;
+  }
+  const WORD = {
+    completed: 'Done',
+    cancelled: 'Cancelled',
+    error: 'Failed',
+    in_progress: 'Printing',
+    klippy_shutdown: 'Stopped',
+    interrupted: 'Stopped',
+  };
+  const list = document.createElement('div');
+  list.className = 'plog-list';
+  for (const j of jobs) {
+    const row = document.createElement(j.queue_id ? 'a' : 'div');
+    row.className = 'prow st-' + j.status;
+    if (j.queue_id) row.href = '#q/' + j.queue_id;
+    const dot = document.createElement('span');
+    dot.className = 'pstatus-dot';
+    const txt = document.createElement('div');
+    txt.className = 'prow-txt';
+    const d = new Date(j.start * 1000);
+    const when = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+      + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    const b = document.createElement('b');
+    b.textContent = j.title || stem(j.file).replace(/_+/g, ' ');
+    const sm = document.createElement('small');
+    sm.textContent = [when, WORD[j.status] || j.status, j.seconds ? fmtMin(j.seconds / 60) : '', j.filament_m ? j.filament_m + ' m' : '']
+      .filter(Boolean).join(' · ');
+    txt.append(b, sm);
+    row.append(dot, txt);
+    if (j.queue_id) row.append(svgIcon('chevRight', 16));
+    list.append(row);
+  }
+  box.append(list);
+  return box;
+}
+
+export function renderPrinter() {
+  const d = state.printerData || {};
+  const body = $('printerBody');
+  body.innerHTML = '';
+
+  const grid = document.createElement('div');
+  grid.className = 'printer-grid';
+
+  const left = document.createElement('div');
+  left.className = 'printer-left';
+  left.append(camBox());
+
+  const info = document.createElement('div');
+  info.className = 'pinfo';
+  if (busyPrinter(d)) {
+    const t = stripText(d);
+    info.innerHTML = `<b></b><small></small><div class="pbar"><i style="width:${(d.progress || 0) * 100}%"></i></div><small></small>`;
+    info.children[0].textContent = t.title;
+    info.children[1].textContent = t.sub;
+    info.children[3].textContent = `File ${d.file || '?'} · running ${fmtMin((d.elapsed || 0) / 60)}${d.filament_m ? ` · ${d.filament_m} m filament so far` : ''}`;
+    if (d.queue_id) {
+      const link = (href, text) => {
+        const a = document.createElement('a');
+        a.href = href;
+        a.className = 'mini';
+        a.textContent = text;
+        return a;
+      };
+      const links = [link('#q/' + d.queue_id, 'Open the model ›'), link('#queue', 'See it in the queue ›')];
+      const it = state.queueData && state.queueData.items.find((x) => x.id === d.queue_id);
+      if (it) info.append(printPhotos(it, { links }));       // photos so far and Add photos, right under the camera
+      else { const acts = document.createElement('div'); acts.className = 'qnowacts'; acts.append(...links); info.append(acts); }
+    }
+  } else {
+    const b = document.createElement('b');
+    const sm = document.createElement('small');
+    if (d.state === 'offline' || !d.state) {
+      b.textContent = 'Printer not reachable';
+      sm.textContent = 'The printer may be switched off or offline.';
+    } else if (d.state === 'standby' || d.state === 'complete') {
+      b.textContent = 'Idle · Ready to print';
+      sm.textContent = 'No job is running on the printer right now.';
+    } else {
+      b.textContent = `Status: ${d.state}`;
+      sm.textContent = 'Checking again automatically.';
+    }
+    info.append(b, sm);
+  }
+  left.append(info);
+
+  const p = document.createElement('p');
+  p.className = 'fnote';
+  p.textContent = 'This page only shows the printer. It never starts, pauses or stops a print.';
+  left.append(p);
+
+  grid.append(left, printLog());
+  body.append(grid);
+}
+
+// ================================================================== Catalog of a read-only library
+// The filters' labels, orders and the folder-to-group map come with the settings (cfg.catalog), from the
+// install's catalog definition.
+const kMeta = () => cfg.catalog || {};
+const kLast = (g) => (kMeta().last || []).includes(g);
+
+let kState = { f: '', g: '', u: '', q: '', x: '', c: '' };
+let kShown = 0;
+let kList = [];
+let kObs = null;
+let kHash = null;
+let kSaved = null;
+
+export function saveCatalogScroll() {
+  if (!$('kcat').hidden && typeof kHash === 'string') {
+    kSaved = { hash: kHash, shown: kShown, top: $('kcat').scrollTop };
+  }
+}
+
+export async function openCatalog(params) {
+  $('kcat').hidden = false;
+  kHash = location.hash;
+  kState = {
+    f: params.get('f') || '',
+    g: params.get('g') || '',
+    u: params.get('u') || '',
+    q: params.get('q') || '',
+    x: params.get('x') || '',
+    c: params.get('c') || '',
+  };
+  $('kq').value = kState.q;
+  if (!cfg.catalog && !state.catalogCount) {      // no rules and no catalog yet: offer the starter instead of leaving
+    $('kBody').innerHTML = '';
+    const guide = document.createElement('code');
+    guide.textContent = 'docs/catalog.example.json';
+    const es = emptyState({
+      icon: 'shield',
+      title: 'No catalogs yet',
+      text: 'A catalog is one card for a model made of several files: every pack with two or more 3D files is one, and a folder or a selection of files can become one. Catalog rules add filters by group: the starter makes groups from your first folder level and subgroups from the second; you can edit them afterwards. Nothing in your library is moved or renamed.',
+      actionLabel: 'Suggest catalog rules from my folders',
+      onAction: async () => { if (await suggestCatalog()) openCatalog(params); },
+    });
+    const more = document.createElement('p');
+    more.className = 'snote';
+    more.append('Prefer to write them yourself? The Spooldog README explains how, with an example in ', guide, '.');
+    es.append(more);
+    $('kBody').append(es);
+    libraryHasFolders().then((ok) => {
+      if (ok) return;
+      const b = es.querySelector('button');
+      if (b) b.replaceWith(Object.assign(document.createElement('p'), { className: 'snote', textContent: 'Add a folder of models first.' }));
+    });
+    return;
+  }
+  if (!state.catRows) {
+    $('kBody').innerHTML = '';
+    $('kBody').append(skeletonGrid(12));
+  }
+  if (!(await loadCatalog(true))) {
+    $('kBody').innerHTML = '';
+    $('kBody').append(emptyState({
+      icon: 'shield',
+      title: 'Indexing the library…',
+      text: 'First start takes about a minute. This page refreshes automatically when ready.',
+    }));
+    setTimeout(() => { if (!$('kcat').hidden && !state.catRows) openCatalog(params); }, 5000);
+    return;
+  }
+  renderCatalog();
+  if (kSaved && kSaved.hash === location.hash) {
+    while (kShown < kSaved.shown && kShown < kList.length) kMore();
+    $('kcat').scrollTop = kSaved.top;
+  }
+  kSaved = null;
+}
+
+export function kSet(patch) {
+  Object.assign(kState, patch);
+  const ps = new URLSearchParams(Object.entries(kState).filter(([, v]) => v));
+  history.replaceState(null, '', '#k' + (ps.toString() ? '?' + ps : ''));
+  kHash = location.hash;
+  renderCatalog();
+  $('kcat').scrollTo(0, 0);
+}
+
+function kChips(box, label, counts, cur, key, order) {
+  box.innerHTML = '';
+  const add = (text, val, n) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'kchip' + (cur === val ? ' on' : '');
+    b.textContent = text;
+    if (n !== undefined) {
+      const s = document.createElement('small');
+      s.textContent = n;
+      b.append(s);
+    }
+    b.onclick = () => kSet({
+      [key]: cur === val ? '' : val,
+      ...(key === 'f' ? { g: '', u: '' } : {}),
+      ...(key === 'g' ? { u: '' } : {}),
+    });
+    box.append(b);
+  };
+  const l = document.createElement('span');
+  l.className = 'klbl';
+  l.textContent = label;
+  box.append(l);
+  add('All', '');
+  const keys = [...counts.keys()];
+  keys.sort(order || ((a, b) => counts.get(b) - counts.get(a)));
+  for (const k of keys) add(k, k, counts.get(k));
+}
+
+function renderCatalog() {
+  const rows = state.catRows || [];
+  const hasFilter = Object.values(kState).some(Boolean);
+  $('kReset').hidden = !hasFilter;
+
+  const words = kState.q.toLowerCase().split(/\s+/).filter(Boolean);
+  // jobs made from a library model are found under their own title too ("Knight Captain")
+  const alias = new Map();
+  for (const it of ((state.queueData && state.queueData.items) || [])) {
+    for (let p = it.source || ''; p; p = parentOf(p)) alias.set(p, `${alias.get(p) || ''} ${it.title}`.toLowerCase());
+  }
+  const textOf = (r) => (r._t || (r._t = `${r[1]} ${r[2]} ${r[3]} ${r[4]} ${r[5]} ${r[0]} ${r[11] || ''} ${(r._tagged || []).join(' ')}`.toLowerCase())) + (alias.get(r[0]) || '');
+  const singles = rows.some((r) => !r[10]);        // the rules also list single files; "Catalogs only" leaves them out
+  const scoped = kState.c && singles ? rows.filter((r) => r[10]) : rows;
+  const byQ = words.length ? scoped.filter((r) => words.every((w) => textOf(r).includes(w))) : scoped;
+  const byX = kState.x === 'look' ? byQ.filter((r) => r[7]) : kState.x === 'sup' ? byQ.filter((r) => r[6]) : byQ;
+
+  const fc = new Map();
+  for (const r of byX) if (r[3]) fc.set(r[3], (fc.get(r[3]) || 0) + 1);
+  $('kFac').hidden = !fc.size && !kState.f;
+  const L = kMeta().labels || { group: 'Group', subgroup: 'Subgroup', type: 'Type', subgroup_in: {} };
+  kChips($('kFac'), L.group, fc, kState.f, 'f', (a, b) => (kLast(a) - kLast(b)) || (fc.get(b) - fc.get(a)));
+
+  const byF = kState.f ? byX.filter((r) => r[3] === kState.f) : byX;
+  const gc = new Map();
+  for (const r of byF) if (r[4]) gc.set(r[4], (gc.get(r[4]) || 0) + 1);
+  $('kGrp').hidden = !kState.f || !gc.size;
+  const glabel = (L.subgroup_in || {})[kState.f] || L.subgroup;
+  if (kState.f && gc.size) kChips($('kGrp'), glabel, gc, kState.g, 'g');
+
+  const byG = kState.g ? byF.filter((r) => r[4] === kState.g) : byF;
+  const uc = new Map();
+  for (const r of byG) { const u = r[5] || 'Other'; uc.set(u, (uc.get(u) || 0) + 1); }
+  const ruled = !!cfg.catalog;
+  const order = kMeta().order || [];
+  $('kUnit').hidden = false;
+  kChips($('kUnit'), L.type, uc, kState.u, 'u', (a, b) => ((order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99)) || (uc.get(b) - uc.get(a)));
+  if (uc.size === 1 && uc.has('Other')) $('kUnit').querySelectorAll('.klbl, .kchip').forEach((x) => x.remove());
+
+  const ex = document.createElement('span');
+  ex.className = 'kx';
+  if (singles) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'kchip' + (kState.c ? ' on' : '');
+    b.textContent = CAT.only;
+    b.title = 'Leave out single files: show only catalogs (multi-part models)';
+    b.onclick = () => kSet({ c: kState.c ? '' : '1' });
+    ex.append(b);
+  }
+  for (const [v, t] of ruled ? [['sup', kMeta().flag || 'Presupported'], ['look', 'Needs a look']] : []) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'kchip' + (kState.x === v ? ' on' : '');
+    b.textContent = t;
+    b.onclick = () => kSet({ x: kState.x === v ? '' : v });
+    ex.append(b);
+  }
+  $('kUnit').append(ex);
+  $('kUnit').hidden = !$('kUnit').querySelector('.kchip');
+
+  kList = kState.u ? byG.filter((r) => (r[5] || 'Other') === kState.u) : byG;
+  $('kcount').textContent = kList.length.toLocaleString();
+  const body = $('kBody');
+  body.innerHTML = '';
+  if (!kList.length) {
+    body.append(emptyState({
+      icon: 'search',
+      title: kState.x === 'look' && !kState.q ? 'Nothing needs a look' : 'No matching catalogs',
+      text: kState.x === 'look' && !kState.q ? 'The catalog rules could tag everything here.' : 'Try clearing a filter or using fewer search words.',
+      actionLabel: hasFilter ? 'Clear filters' : undefined,
+      onAction: hasFilter ? () => { $('kq').value = ''; kSet({ f: '', g: '', u: '', q: '', x: '', c: '' }); } : undefined,
+    }));
+    return;
+  }
+
+  const g = document.createElement('div');
+  g.className = 'grid';
+  g.id = 'kGrid';
+  body.append(g);
+  kShown = 0;
+  kMore();
+
+  const sentinel = document.createElement('div');
+  sentinel.className = 'ksentinel';
+  body.append(sentinel);
+  if (kObs) kObs.disconnect();
+  kObs = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) kMore(); }, { root: $('kcat'), rootMargin: '600px' });
+  kObs.observe(sentinel);
+
+  const note = document.createElement('p');
+  note.className = 'fnote';
+  note.textContent = ruled
+    ? 'Names and tags are worked out from the folder and file names; the files themselves stay where they are. A wrong name or tag is corrected on the catalog’s own page (for a single file, in that folder’s _catalog-fixes.json).'
+    : 'A catalog is one card for a model made of several files. The files themselves stay where they are.';
+  body.append(note);
+}
+
+function kMore() {
+  const g = $('kGrid');
+  if (!g) return;
+  const next = kList.slice(kShown, kShown + 90);
+  for (const r of next) {
+    const isArch = /\.(zip|7z|rar|tar|tgz|tar\.gz)$/i.test(r[0]);
+    const sub = [kState.g ? '' : r[4], kState.u ? '' : r[5], r[2]].filter(Boolean).join(' · ') || fmtSize(r[8]);
+    if (r[10]) { g.append(rowCard(r, [kState.g ? '' : r[4], kState.u ? '' : r[5], r[2]].filter(Boolean).join(' · '), kState.q.toLowerCase().split(/\s+/).filter(Boolean))); continue; }
+    g.append(card({
+      href: isArch ? dirHash(r[0]) : viewHash(r[0]),
+      thumb: thumbUrl(r[0]),
+      name: r[1],
+      sub,
+      badge: isArch ? r[0].split('.').pop().toUpperCase() : (r[6] ? 'SUP' : ''),
+      icon: isArch ? 'pack' : 'model',
+      path: r[0],
+      kind: isArch ? 'dir' : 'model',
+    }));
+  }
+  applyBadges(g);
+  kShown += next.length;
+}
+
+export function initSheets() {
+  $('fclose').onclick = () => back('#/');
+  $('filAddBtn').onclick = () => filForm(null);
+  $('qclose').onclick = () => back('#/');
+  $('cclose').onclick = () => back('#/');
+  $('stclose').onclick = () => { $('saveTo').hidden = true; };
+  $('prclose').onclick = () => back('#/');
+  $('hclose').onclick = () => back('#/');
+  $('mclose').onclick = () => back('#/');
+  $('kclose').onclick = () => back('#/' + catLib().split('/').map(enc).join('/'));
+  $('kReset').onclick = () => { $('kq').value = ''; kSet({ f: '', g: '', u: '', q: '', x: '', c: '' }); };
+
+  let hTimer = 0;
+  $('htabs').onclick = (e) => {
+    const b = e.target.closest('[data-mode]');
+    if (!b) return;
+    localStorage.setItem('hmode', b.dataset.mode);
+    $('hist').scrollTop = 0;
+    openHistory();
+  };
+  $('hq').addEventListener('input', () => { clearTimeout(hTimer); hTimer = setTimeout(() => openHistory(), 200); });
+  let kTimer = 0;
+  $('kq').addEventListener('input', () => { clearTimeout(kTimer); kTimer = setTimeout(() => kSet({ q: $('kq').value.trim() }), 200); });
+
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pollPrinter(); });
+}

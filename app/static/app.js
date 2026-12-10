@@ -1,0 +1,270 @@
+// Entry point, hash router, global keyboard shortcuts, and bootstrap.
+
+import { $, parentOf, dirHash, isTyping, cfg, loadSettings, hasPrinter } from './js/utils.js';
+import { openSetup, initSetup } from './js/setup.js';
+import { openWhatsNew, initWhatsNew } from './js/whatsnew.js';
+import {
+  state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot,
+} from './js/api.js';
+import { toast, closePhoto, dismissPhoto, stepPhoto, initPhotoLightbox, applyBadges, qBadge } from './js/ui.js';
+import { openQueue, nowTick } from './js/queue.js';
+import {
+  openFilaments, openHistory, openCollections, openPrinter, renderPrinter,
+  renderStrip, pollPrinter, openCatalog, saveCatalogScroll, initSheets,
+} from './js/sheets.js';
+import { crumbs, showDir, runSearch, bumpListToken, refreshHomeQueue, initBrowse } from './js/browse.js';
+import { initTags } from './js/tags.js';
+import { creditActive } from './js/credits.js';
+import { openCatalogPage, initCatalogs } from './js/catalogs.js';
+import { initOutcomeMenu } from './js/planner.js';
+import {
+  openViewer, closeViewer, openPanel, hasOpenPanel, stepModel,
+  addRefs, addVersion, getActiveModel, handleViewerKey, handleViewerEscape, initViewer,
+} from './js/viewer.js';
+
+// Wire cross-module hooks
+hooks.onQueueLoaded = () => { qBadge(); applyBadges($('list')); refreshHomeQueue(); };
+hooks.route = route;
+hooks.showDir = showDir;
+hooks.openViewer = openViewer;
+hooks.closeViewer = closeViewer;
+hooks.openQueue = openQueue;
+hooks.openHistory = openHistory;
+hooks.openFilaments = openFilaments;
+hooks.openCollections = openCollections;
+hooks.openCatalog = openCatalog;
+hooks.openPrinter = openPrinter;
+hooks.renderPrinter = renderPrinter;
+hooks.renderStrip = renderStrip;
+hooks.nowTick = nowTick;
+hooks.toast = toast;
+hooks.showSearch = () => { $('searchBar').hidden = false; state.searchMode = true; setTab('search'); };
+
+// ------------------------------------------------------------------ Routing
+function parseHash() {
+  const raw = location.hash.slice(1);
+  if (raw === 'k' || raw.startsWith('k?')) return { cat: new URLSearchParams(raw.slice(2)) };
+  const h = decodeURIComponent(raw);
+  if (h.startsWith('m/')) return { view: h.slice(2) };
+  if (h.startsWith('q/')) return { qitem: h.slice(2) };
+  if (h.startsWith('g/')) return { catp: h.slice(2) };
+  if (h === 'f') return { fil: true };
+  if (h === 'queue') return { queue: true };
+  if (h === 'c') return { coll: true };
+  if (h === 'k' || h.startsWith('k?')) return { cat: new URLSearchParams(h.slice(2)) };
+  if (h === 'p') return { printer: true };
+  if (h === 'h') return { hist: true };
+  if (h === 'more') return { more: true };
+  if (h === 's') return { setup: true };
+  if (h === 'new') return { news: true };
+  return { dir: h.replace(/^\/+/, '').replace(/\/+$/, '') };
+}
+
+function setTab(t) {
+  if (state.searchMode && t === 'browse') t = 'search';
+  const map = [
+    ['browse', 'tabBrowse'],
+    ['search', 'searchBtn'],
+    ['queue', 'tabQueue'],
+    ['hist', 'tabHist'],
+    ['printer', 'tabPrinter'],
+    ['fil', 'tabFil'],
+    ['coll', 'tabColl'],
+    ['cat', 'tabCat'],
+    ['setup', 'tabSetup'],
+    ['news', 'tabNew'],
+  ];
+  for (const [k, id] of map) {
+    const el = $(id);
+    const active = k === t;
+    el.classList.toggle('on', active);
+    if (active) el.setAttribute('aria-current', 'page');
+    else el.removeAttribute('aria-current');
+  }
+  const moreOn = ['more', 'printer', 'fil', 'coll', 'cat', 'setup', 'news'].includes(t);
+  $('tabMore').classList.toggle('on', moreOn);
+  if (moreOn) $('tabMore').setAttribute('aria-current', 'page');
+  else $('tabMore').removeAttribute('aria-current');
+}
+
+let routed = false;
+let keepSearch = false;
+let searchStash = null;
+let lastDir = '';
+
+async function route() {
+  if (routed) state.openedInApp = true;
+  routed = true;
+  closePhoto();
+  const r = parseHash();
+  saveCatalogScroll();
+  for (const id of ['fil', 'queue', 'picker', 'coll', 'saveTo', 'printer', 'kcat', 'catp', 'more', 'hist', 'setup', 'whatsnew']) $(id).hidden = true;
+  setTab(r.queue ? 'queue' : r.hist ? 'hist' : r.printer ? 'printer' : r.fil ? 'fil' : r.coll ? 'coll' : r.cat || r.catp !== undefined ? 'cat' : r.setup ? 'setup' : r.news ? 'news' : r.more ? 'more' : 'browse');
+
+  if (r.more) { closeViewer(); $('more').hidden = false; return; }
+  if (r.setup) { closeViewer(); openSetup(); return; }
+  if (r.news) { closeViewer(); openWhatsNew(); return; }
+  if (r.cat) { closeViewer(); openCatalog(r.cat); return; }
+  if (r.catp !== undefined) { closeViewer(); openCatalogPage(r.catp); return; }
+  if (r.fil) { closeViewer(); openFilaments(); return; }
+  if (r.coll) { closeViewer(); openCollections(); return; }
+  if (r.printer && !hasPrinter()) { location.hash = '#/'; return; }
+  if (r.printer) { closeViewer(); openPrinter(); return; }
+  if (r.hist) { closeViewer(); openHistory(); return; }
+  if (r.queue) { closeViewer(); openQueue(); return; }
+
+  if (r.qitem) {
+    const h0 = location.hash;
+    const item = (await loadQueue()).items.find((i) => i.id === r.qitem);
+    if (location.hash !== h0) return;
+    if (!item) { location.hash = '#queue'; return; }
+    if (state.current === null) await showDir(parentOf(item.path));
+    if (location.hash !== h0) return;
+    openViewer(item.path, { queueItem: item });
+    return;
+  }
+  if (r.view !== undefined) {
+    const h0 = location.hash;
+    if (state.current === null && !state.searchMode) await showDir(parentOf(r.view));
+    if (location.hash !== h0) return;
+    openViewer(r.view);
+    return;
+  }
+
+  closeViewer();
+  closePhoto();
+  if (state.searchMode && r.dir === state.current) return;
+  if (state.searchMode && ($('q').value.trim() || state.tagSel.length || creditActive())) {
+    searchStash = { q: $('q').value, tags: [...state.tagSel], credit: { ...state.creditSel }, from: state.current, to: r.dir || '' };
+  } else if (searchStash && r.dir === searchStash.from && (lastDir || '').startsWith(searchStash.to)) {
+    const { q, tags, credit } = searchStash;
+    searchStash = null;
+    lastDir = r.dir;
+    state.current = r.dir;
+    crumbs(state.current);
+    $('searchBar').hidden = false;
+    setTab('search');
+    $('q').value = q;
+    $('qClear').hidden = !q;
+    state.tagSel = tags;
+    state.creditSel = credit || {};
+    keepSearch = false;
+    await runSearch();
+    return;
+  } else if (searchStash && !(r.dir || '').startsWith(searchStash.to)) {
+    searchStash = null;
+  }
+
+  $('q').value = '';
+  $('qClear').hidden = true;
+  state.tagSel = [];
+  state.creditSel = {};
+  state.searchMode = false;
+  if (keepSearch) keepSearch = false;
+  else $('searchBar').hidden = true;
+  lastDir = r.dir;
+  if (r.dir !== state.current) await showDir(r.dir);
+  else bumpListToken();
+}
+
+// ------------------------------------------------------------------ Top-level nav & keyboard shortcuts
+$('tabBrowse').onclick = (e) => {
+  e.preventDefault();
+  if (state.searchMode) $('searchBtn').click();
+  go(sheetOpen() ? dirHash(state.current || '') : '#/');
+};
+
+$('searchBtn').onclick = () => {
+  if (sheetOpen()) { keepSearch = true; go(dirHash(state.current || '')); $('searchBar').hidden = true; }
+  const bar = $('searchBar');
+  bar.hidden = !bar.hidden;
+  setTab(bar.hidden ? 'browse' : 'search');
+  if (!bar.hidden) {
+    $('q').focus();
+    window.scrollTo(0, 0);
+  } else if (state.searchMode) {
+    state.searchMode = false;
+    state.tagSel = [];
+    state.creditSel = {};
+    $('q').value = '';
+    $('qClear').hidden = true;
+    const d = state.current;
+    state.current = null;
+    showDir(d);
+  }
+};
+
+document.addEventListener('keydown', (e) => {
+  if (document.querySelector('dialog[open]')) return;
+
+  if (e.key === 'Escape') {
+    if (!$('photo').hidden) { dismissPhoto(); return; }
+    if (!$('saveTo').hidden) { $('saveTo').hidden = true; return; }
+    if (!$('picker').hidden) { $('pkclose').click(); return; }
+    if (!$('viewer').hidden) {
+      if (handleViewerEscape()) return;
+      $('vclose').click();
+      return;
+    }
+    if (!$('searchBar').hidden) { $('searchBtn').click(); return; }
+    return;
+  }
+
+  if (isTyping()) return;
+
+  if (!$('photo').hidden) {
+    if (e.key === 'ArrowLeft') stepPhoto(-1);
+    if (e.key === 'ArrowRight') stepPhoto(1);
+    return;
+  }
+
+  if (e.key === '/' && $('viewer').hidden && !sheetOpen()) {
+    e.preventDefault();
+    if ($('searchBar').hidden) $('searchBtn').click();
+    else $('q').focus();
+    return;
+  }
+
+  if (!$('viewer').hidden && $('picker').hidden && $('saveTo').hidden) {
+    if (handleViewerKey(e)) return;
+    if (e.key === 'ArrowLeft') stepModel(-1);
+    if (e.key === 'ArrowRight') stepModel(1);
+  }
+});
+
+window.addEventListener('hashchange', route);
+
+// ------------------------------------------------------------------ Bootstrap
+initPhotoLightbox();
+initSheets();
+initViewer();
+initBrowse({
+  onViewerDropRefs: (pics) => addRefs(pics),
+  onViewerAddVersion: (file) => addVersion(file),
+  getActiveViewerModel: getActiveModel,
+});
+initTags({ getActiveModel });
+initOutcomeMenu(getActiveModel);
+initCatalogs();
+
+// This install's setup decides what the page shows (catalog, categories), so it loads before the first page.
+function applySettings() {
+  const c = cfg.catalog;
+  for (const id of ['tabCat', 'moreCat']) $(id).hidden = !c && !state.catalogCount;     // rules, or at least one catalog
+  for (const id of ['tabPrinter', 'morePrinter']) $(id).hidden = !hasPrinter();
+  $('demoTag').hidden = !cfg.demo;
+  $('kTitle').textContent = c && c.path ? `Catalogs · ${c.label}` : 'Catalogs';
+}
+hooks.catalogsCounted = applySettings;
+initWhatsNew(back);
+initSetup(() => { applySettings(); loadQueue(); });
+
+loadSettings().then(() => {
+  applySettings();
+  loadQueue();
+  loadFilaments();
+  loadColl();
+  restoreSpot();
+  route();
+  if (hasPrinter()) pollPrinter();
+});

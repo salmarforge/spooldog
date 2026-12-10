@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="{{site}}">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png">
+<title>{{site}}</title>
+<link rel="stylesheet" href="/style.css">
+<script type="importmap">{"imports": {"three": "/vendor/three.module.js"}}</script>
+</head>
+<body>
+<header id="top" role="banner">
+  <button id="back" class="icon" aria-label="Go back" title="Go back">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+  </button>
+  <nav id="crumbs" aria-label="Folder path"></nav>
+  <button id="renBtn" class="icon" aria-label="Rename this project folder" title="Rename this project folder" hidden>
+    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>
+  </button>
+  <button id="selBtn" class="icon" aria-label="Select cards" title="Select cards" aria-pressed="false">
+    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12.2l2.4 2.4 4.6-5"/></svg>
+  </button>
+  <button id="eyeBtn" class="icon" aria-label="Show hidden items" title="Show hidden items" aria-pressed="false">
+    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12c1-1.8 4.5-6 9.5-6s8.5 4.2 9.5 6c-1 1.8-4.5 6-9.5 6s-8.5-4.2-9.5-6z"/><circle cx="12" cy="12" r="3"/></svg>
+  </button>
+  <span id="demoTag" class="demotag" title="This is a demo library" hidden>Demo</span>
+  <button id="addBtn" class="add-btn" aria-label="Add a model file" title="Add a model file">
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    <span class="add-label">Add files</span>
+  </button>
+</header>
+
+<div id="drop" hidden role="region" aria-live="polite">
+  <div class="drop-card">
+    <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0l-4 4m4-4l4 4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+    <div id="dropMsg">Drop STL, 3MF or zip files to add them</div>
+  </div>
+</div>
+<input id="fileIn" type="file" multiple hidden>
+
+<div id="searchBar" hidden>
+  <div class="search-wrap">
+    <svg class="search-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+    <input id="q" type="search" placeholder="Search all prints (including inside zip, 7z and rar packs)" autocomplete="off" enterkeyhint="search" aria-label="Search all prints">
+    <button id="qClear" class="search-clear" type="button" aria-label="Clear search" hidden>
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+</div>
+
+<a id="pstrip" href="#p" hidden aria-label="View live printer status">
+  <img id="pstripCam" alt="">
+  <div class="pmid">
+    <b id="pstripTitle"></b>
+    <small id="pstripSub"></small>
+    <div class="pbar"><i id="pstripBar"></i></div>
+  </div>
+  <svg class="pstrip-chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+</a>
+
+<main id="list" role="main"></main>
+
+<div id="selbar" hidden role="toolbar" aria-label="Selected cards">
+  <span id="selCount" aria-live="polite"></span>
+  <button id="selQueue" type="button" class="mini" hidden>Add to queue</button>
+  <button id="selTags" type="button" class="mini">Tags…</button>
+  <button id="selCredit" type="button" class="mini" aria-label="Creator and licence" title="Creator and licence">Creator…</button>
+  <button id="selCat" type="button" class="mini" title="Put the selected files in one catalog">Catalog…</button>
+  <button id="selHide" type="button" class="mini">Hide</button>
+  <button id="selUnhide" type="button" class="mini" hidden>Unhide</button>
+  <button id="selCancel" type="button" class="mini">Cancel</button>
+</div>
+
+<section id="viewer" hidden aria-label="3D model viewer">
+  <canvas id="c"></canvas>
+  <div id="vtop">
+    <button id="vclose" class="icon" aria-label="Close viewer" title="Close viewer (Esc)">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div id="vtitle"></div>
+    <button id="tStar" class="icon small" aria-label="Save to a collection" title="Save to a collection">&#9734;</button>
+    <button id="tMore" class="icon small" aria-label="More options" title="More options" aria-haspopup="menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>
+    </button>
+  </div>
+
+  <div id="vmenu" hidden role="menu">
+    <button id="tCut" role="menuitem">
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h18"/><path d="M7 5l-4 7 4 7"/><path d="M17 5l4 7-4 7"/></svg></i>
+      Section cut
+      <kbd class="wideonly" aria-hidden="true">C</kbd>
+    </button>
+    <button id="tXray" role="menuitem">
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3 2"/><circle cx="12" cy="12" r="3"/></svg></i>
+      X-ray
+      <kbd class="wideonly" aria-hidden="true">X</kbd>
+    </button>
+    <button id="tMeasure" role="menuitem">
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3"/></svg></i>
+      Measure
+      <kbd class="wideonly" aria-hidden="true">M</kbd>
+    </button>
+    <button id="tSpin" role="menuitem">
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></i>
+      Spin
+      <kbd class="wideonly" aria-hidden="true">S</kbd>
+    </button>
+    <button id="tReset" role="menuitem">
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></i>
+      Reset view
+      <kbd class="wideonly" aria-hidden="true">R</kbd>
+    </button>
+    <div class="vmenu-views" role="group" aria-label="Camera views">
+      <button type="button" data-view="1" title="Front view (1)">Front</button>
+      <button type="button" data-view="2" title="Back view (2)">Back</button>
+      <button type="button" data-view="3" title="Left view (3)">Left</button>
+      <button type="button" data-view="4" title="Right view (4)">Right</button>
+      <button type="button" data-view="5" title="Top view (5)">Top</button>
+      <button type="button" data-view="6" title="Bottom view (6)">Bottom</button>
+      <button type="button" data-view="7" title="Isometric view (7)">Iso</button>
+    </div>
+    <button id="tKeys" class="wideonly" role="menuitem">
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.9c0 1.6-2.3 2.1-2.3 3.6"/><circle cx="12" cy="17.2" r="0.6" fill="currentColor"/></svg></i>
+      Keyboard shortcuts
+      <kbd aria-hidden="true">?</kbd>
+    </button>
+    <button id="tTags" role="menuitem">
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12V4h8l9 9-8 8-9-9z"/><circle cx="7.5" cy="8.5" r="1.4"/></svg></i>
+      Tags…
+    </button>
+    <button id="tCredit" role="menuitem">
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M14.6 9.6a3.4 3.4 0 1 0 0 4.8"/></svg></i>
+      Creator and licence…
+    </button>
+    <button id="tOutcome" role="menuitem" hidden>
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.5l2.5 2.5 4.5-5.5"/></svg></i>
+      Mark print outcome…
+    </button>
+    <div class="vmenu-sep" role="separator"></div>
+    <a id="vdl" role="menuitem">
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg></i>
+      Download file
+    </a>
+    <a id="vdlAll" role="menuitem" hidden>
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg></i>
+      Download with reference photos
+    </a>
+    <a id="tOrig" role="menuitem" hidden>
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></i>
+      Show the original in the library
+    </a>
+    <button id="tAddVer" role="menuitem" hidden>
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></i>
+      Add a version to this project
+    </button>
+    <button id="tDelete" class="danger-item" role="menuitem" hidden>
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></i>
+      Delete this file
+    </button>
+  </div>
+
+  <div id="vtags" class="tchips" aria-label="Tags"></div>
+  <div id="vpills" hidden aria-label="Models being compared"></div>
+
+  <button id="vprev" class="edge" aria-label="Previous model" title="Previous model (←)">
+    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+  </button>
+  <button id="vnext" class="edge" aria-label="Next model" title="Next model (→)">
+    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+  </button>
+
+  <div id="vload" role="status" aria-live="polite">
+    <div id="vbar"><i></i></div>
+    <span id="vmsg">Loading…</span>
+    <div id="vloadAct" hidden></div>
+  </div>
+
+  <div id="vinfo" aria-live="polite"></div>
+  <div id="vchips" hidden aria-label="Active view tools">
+    <button id="chipCut" class="vchip" type="button" hidden></button>
+    <button id="chipXray" class="vchip" type="button" hidden>X-ray ✕</button>
+  </div>
+  <div id="mhint" hidden role="status">Tap two points on the model to measure</div>
+  <button id="vtip" type="button" hidden title="Tap to close this hint"><b>Drag to turn it.</b> Colour paints it with your spools, Size shows how it fits on the printer bed, and <b>AR</b> puts it in your room at real size on a phone.</button>
+  <div id="mlabel" hidden></div>
+
+  <div id="vkeys" hidden role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+    <div class="vkeys-card">
+      <div class="vkeys-head">
+        <b>Keyboard shortcuts</b>
+        <button id="vkeysClose" class="icon small" type="button" aria-label="Close shortcuts">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="vkeys-grid">
+        <div><kbd>C</kbd><span>Section cut (repeat to cycle X / Y / Z)</span></div>
+        <div><kbd>X</kbd><span>X-ray view</span></div>
+        <div><kbd>M</kbd><span>Measure distance</span></div>
+        <div><kbd>S</kbd><span>Spin model</span></div>
+        <div><kbd>R</kbd><span>Reset view</span></div>
+        <div><kbd>F</kbd><span>Fit to screen</span></div>
+        <div><kbd>1</kbd>–<kbd>7</kbd><span>Front, back, left, right, top, bottom, isometric</span></div>
+        <div><kbd>←</kbd> <kbd>→</kbd><span>Previous or next model</span></div>
+        <div><kbd>Esc</kbd><span>Close open tool, panel or viewer</span></div>
+        <div><kbd>?</kbd><span>Show or hide these shortcuts</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="arbar" hidden role="status" aria-live="polite">
+    <div id="armsg">Preparing AR…</div>
+    <div class="pbar"><i id="arprog"></i></div>
+    <div class="arbtns">
+      <a id="argo" rel="ar" class="wide" hidden><img alt="">Open in AR</a>
+      <a id="argoAndroid" class="wide" hidden>Open in AR</a>
+      <a id="ardlUsdz" class="mini" hidden>iPhone (.usdz)</a>
+      <a id="ardlGlb" class="mini" hidden>Android (.glb)</a>
+      <button id="arcancel" class="mini" type="button">Close</button>
+    </div>
+  </div>
+
+  <div id="panel" hidden>
+    <div id="pColour" class="pane" hidden>
+      <div id="slotTabs"></div>
+      <div id="cname"></div>
+      <div id="crow"></div>
+    </div>
+
+    <div id="pSize" class="pane" hidden>
+      <div class="srow">
+        <input id="scale" type="range" min="5" max="400" step="1" value="100" aria-label="Scale percentage">
+        <label class="num"><input id="scaleNum" type="number" min="1" max="2000" step="1" inputmode="decimal" aria-label="Scale percent"> %</label>
+      </div>
+      <div class="srow quick" id="quick"></div>
+      <div class="srow">
+        <label class="num">Height <input id="heightNum" type="number" min="1" step="0.1" inputmode="decimal" aria-label="Model height in millimetres"> mm</label>
+        <span id="dims"></span>
+      </div>
+      <div class="srow">
+        <span id="fit"></span>
+        <span class="toggles">
+          <button id="tBed" class="mini" type="button" aria-pressed="false">Printer bed</button>
+          <button id="tGrid" class="mini on" type="button" aria-pressed="true">Grid</button>
+        </span>
+      </div>
+      <div class="srow" id="baseRow" hidden></div>
+      <div class="srow refs"><span class="lbl">Next to</span><div id="refs"></div></div>
+    </div>
+
+    <div id="pCut" class="pane" hidden>
+      <div class="srow cut-head">
+        <span class="lbl">Axis</span>
+        <div class="cut-axes" role="group" aria-label="Section cut axis">
+          <button id="cutX" class="mini" type="button" data-axis="x">X</button>
+          <button id="cutY" class="mini" type="button" data-axis="y">Y</button>
+          <button id="cutZ" class="mini on" type="button" data-axis="z">Z</button>
+        </div>
+        <button id="cutFlip" class="mini" type="button" aria-pressed="false">Flip side</button>
+        <button id="cutOff" class="mini" type="button">Turn off</button>
+      </div>
+      <div class="srow">
+        <input id="cutRange" type="range" min="0" max="1000" step="1" value="500" aria-label="Section cut position">
+        <span id="cutPos" class="cut-pos"></span>
+      </div>
+      <div class="srow cut-foot">
+        <small id="cutHint">Drag the slider to slice through the model. Measure works directly on the cut face.</small>
+      </div>
+    </div>
+
+    <div id="pRefs" class="pane" hidden>
+      <div id="printPics"></div>
+      <div id="refsHead"></div>
+      <div id="refsGrid"></div>
+      <div class="srow refs-actions">
+        <button id="refsAdd" class="mini" type="button">+ Add reference photos</button>
+        <small id="refsHint"></small>
+      </div>
+      <input id="refsIn" type="file" accept="image/*" multiple hidden>
+      <input id="verIn" type="file" hidden>
+    </div>
+
+    <div id="pQueue" class="pane" hidden>
+      <div id="qsummary"></div>
+      <div class="srow">
+        <label class="num">Copies <input id="qcopies" type="number" min="1" max="100" value="1" inputmode="numeric" aria-label="Number of copies"></label>
+        <span id="qstatusWrap"></span>
+      </div>
+      <textarea id="qnote" rows="3" placeholder="Note (optional), e.g. which plate or when you need it" aria-label="Note for this print"></textarea>
+      <div class="srow est">
+        <select id="estProfile" aria-label="Print quality profile">
+          <option value="standard">Standard (0.20 mm layers)</option>
+          <option value="minis">Fine, for figures (0.12 mm, with supports)</option>
+          <option value="minis02">Tabletop minis, 0.2 mm nozzle (0.08 mm, with supports)</option>
+        </select>
+        <button id="estBtn" class="mini" type="button">Estimate filament and time</button>
+      </div>
+      <div id="estOut" aria-live="polite"></div>
+      <div class="srow"><button id="qadd" class="wide" type="button">Add to print queue</button></div>
+      <div id="qprep"></div>
+      <div id="qhist"></div>
+    </div>
+  </div>
+
+  <div id="vtools" role="toolbar" aria-label="Model tools">
+    <button id="tColour" type="button" aria-expanded="false"><i id="swatch"></i>Colour</button>
+    <button id="tSize" type="button" aria-expanded="false">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+      Size
+    </button>
+    <button id="tRefs" type="button" aria-expanded="false" title="Pictures of how it should look and photos of your prints of it. A file needs to be in a project folder to keep photos.">Photos</button>
+    <button id="tAR" type="button" title="See it at real size in your room on an iPhone, iPad or Android phone. On a computer it offers the AR files to download.">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+      AR
+    </button>
+    <button id="tQueue" type="button" aria-expanded="false">Queue</button>
+  </div>
+</section>
+
+<div id="toast" hidden role="status" aria-live="polite"></div>
+
+<section id="fil" class="sheet" hidden aria-label="Filaments">
+  <header class="fhead">
+    <button id="fclose" class="icon" aria-label="Close filaments">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="ftitle">Filaments</div>
+    <button id="filAddBtn" class="mini sendb head-act" type="button">+ Add spool</button>
+  </header>
+  <div id="filBody" class="sbody"></div>
+</section>
+
+<section id="queue" class="sheet" hidden aria-label="Print queue">
+  <header class="fhead">
+    <button id="qclose" class="icon" aria-label="Close print queue">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="ftitle">Print queue</div>
+  </header>
+  <div id="queueBody" class="sbody"></div>
+</section>
+
+<section id="kcat" class="sheet" hidden aria-label="Catalog">
+  <header class="fhead">
+    <button id="kclose" class="icon" aria-label="Close catalog">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="ftitle" id="kTitle">Catalog</div>
+    <button id="kReset" class="mini head-act" type="button" hidden>Clear filters</button>
+    <span id="kcount"></span>
+  </header>
+  <div class="kbar">
+    <input id="kq" type="search" placeholder="Search the catalogs…" autocomplete="off" enterkeyhint="search" aria-label="Search the catalogs">
+    <div class="krow" id="kFac"></div>
+    <div class="krow" id="kGrp" hidden></div>
+    <div class="krow" id="kUnit"></div>
+  </div>
+  <div id="kBody" class="sbody"></div>
+</section>
+
+<section id="catp" class="sheet" hidden aria-label="Catalog">
+  <header class="fhead">
+    <button id="gclose" class="icon" aria-label="Back">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="ftitle" id="gTitle">Catalog</div>
+  </header>
+  <div id="gBody" class="sbody"></div>
+</section>
+
+<section id="coll" class="sheet" hidden aria-label="Collections">
+  <header class="fhead">
+    <button id="cclose" class="icon" aria-label="Close collections">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="ftitle">Collections</div>
+  </header>
+  <div id="collBody" class="sbody"></div>
+</section>
+
+<section id="saveTo" class="sheet" hidden aria-label="Save to collection">
+  <header class="fhead">
+    <button id="stclose" class="icon" aria-label="Close save to collection">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="ftitle">Save to collection</div>
+  </header>
+  <div id="saveBody" class="sbody"></div>
+</section>
+
+<section id="printer" class="sheet" hidden aria-label="Printer status">
+  <header class="fhead">
+    <button id="prclose" class="icon" aria-label="Close printer status">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="ftitle">Printer</div>
+  </header>
+  <div id="printerBody" class="sbody"></div>
+</section>
+
+<section id="hist" class="sheet" hidden aria-label="Printed models">
+  <header class="fhead">
+    <button id="hclose" class="icon" aria-label="Close printed models">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="ftitle">Printed</div>
+  </header>
+  <div class="sbody">
+    <div id="htabs" class="htabs" role="tablist" aria-label="Show printed things">
+      <button type="button" role="tab" data-mode="models">Models</button>
+      <button type="button" role="tab" data-mode="days">History by day</button>
+    </div>
+    <input id="hq" type="search" placeholder="Search what you printed" autocomplete="off" enterkeyhint="search" aria-label="Search printed models">
+    <div id="histBody"></div>
+  </div>
+</section>
+
+<section id="setup" class="sheet" hidden aria-label="Setup">
+  <header class="fhead">
+    <button id="sclose" class="icon" aria-label="Close setup">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="ftitle">Setup</div>
+  </header>
+  <div id="setupBody" class="sbody"></div>
+</section>
+
+<section id="whatsnew" class="sheet" hidden aria-label="What's new">
+  <header class="fhead">
+    <button id="nclose" class="icon" aria-label="Close what's new">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="ftitle">What's new</div>
+  </header>
+  <div id="newBody" class="sbody"></div>
+</section>
+
+<section id="more" class="sheet" hidden aria-label="More pages">
+  <header class="fhead">
+    <button id="mclose" class="icon" aria-label="Close more menu">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="ftitle">More</div>
+  </header>
+  <div class="sbody mlist">
+    <a href="#p" id="morePrinter">
+      <i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5z"/><path d="M5 15h14"/><path d="M12 4v5"/><path d="M10 9h4v2h-4z"/></svg></i>
+      <b>Printer</b>
+      <small>Live camera, current job and print log</small>
+    </a>
+    <a href="#f">
+      <i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.5"/></svg></i>
+      <b>Filaments</b>
+      <small>Spools on the shelf and loaded in the printer</small>
+    </a>
+    <a href="#c">
+      <i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l2.5 5.2 5.5.8-4 4 1 5.6-5-2.7-5 2.7 1-5.6-4-4 5.5-.8z"/></svg></i>
+      <b>Collections</b>
+      <small>Favourites and named lists</small>
+    </a>
+    <a href="#k" id="moreCat" hidden>
+      <i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/></svg></i>
+      <b id="moreCatName">Catalogs</b>
+      <small>Multi-part models as one card, with filters</small>
+    </a>
+    <a href="#s">
+      <i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg></i>
+      <b>Setup</b>
+      <small>Categories, read-only libraries, filing and agents</small>
+    </a>
+    <a href="#new">
+      <i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16v4M17 18h4"/></svg><span id="moreNewDot" class="pdot new" hidden></span></i>
+      <b>What's new</b>
+      <small>What changed on the site lately</small>
+    </a>
+  </div>
+</section>
+
+<nav id="tabs" aria-label="Main navigation">
+  <div class="brand wideonly" aria-hidden="true">
+    <span class="brand-mark"><img src="/logo-192.png" width="48" height="48" alt=""></span>
+    <span class="brand-name">{{site}}</span>
+  </div>
+  <a id="tabBrowse" href="#/"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7"/><path d="M6 10v9h12v-9"/></svg></i><span>Home</span></a>
+  <button id="searchBtn" type="button"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg></i><span>Search</span><kbd class="wideonly" aria-hidden="true">/</kbd></button>
+  <a id="tabQueue" href="#queue"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg><b id="qcount" hidden></b></i><span>Queue</span></a>
+  <a id="tabHist" href="#h"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8 12.5l3 3 5-6"/></svg></i><span>Printed</span></a>
+  <div class="nav-div wideonly" role="separator"></div>
+  <a id="tabPrinter" class="wideonly" href="#p"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5z"/><path d="M5 15h14"/><path d="M12 4v5"/><path d="M10 9h4v2h-4z"/></svg><span id="pdot" class="pdot" hidden></span></i><span>Printer</span></a>
+  <a id="tabFil" class="wideonly" href="#f"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.5"/></svg></i><span>Filaments</span></a>
+  <a id="tabColl" class="wideonly" href="#c"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l2.5 5.2 5.5.8-4 4 1 5.6-5-2.7-5 2.7 1-5.6-4-4 5.5-.8z"/></svg></i><span>Collections</span></a>
+  <a id="tabCat" class="wideonly" href="#k" hidden><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/></svg></i><span id="tabCatName">Catalogs</span></a>
+  <a id="tabSetup" class="wideonly" href="#s"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg></i><span>Setup</span></a>
+  <a id="tabNew" class="wideonly" href="#new"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16v4M17 18h4"/></svg><span id="tabNewDot" class="pdot new" hidden></span></i><span>What's new</span></a>
+  <a id="tabMore" class="narrowonly" href="#more"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg><span id="tabMoreDot" class="pdot new" hidden></span></i><span>More</span></a>
+</nav>
+
+<input id="photoIn" type="file" accept="image/*" multiple hidden>
+
+<section id="picker" class="sheet" hidden aria-label="Compare with another model">
+  <header class="fhead">
+    <button id="pkclose" class="icon" aria-label="Close model picker">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="ftitle">Compare with another model</div>
+  </header>
+  <div class="sbody">
+    <input id="pkq" type="search" placeholder="Search all prints" autocomplete="off" enterkeyhint="search" aria-label="Search models to compare">
+    <div id="pkBody"></div>
+  </div>
+</section>
+
+<section id="photo" hidden aria-label="Photo preview">
+  <img id="photoImg" alt="">
+  <button id="pprev" class="icon pnav" aria-label="Previous photo" hidden>
+    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+  </button>
+  <button id="pnext" class="icon pnav" aria-label="Next photo" hidden>
+    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+  </button>
+  <div id="pcap" hidden></div>
+  <button id="pclose" class="icon" aria-label="Close photo">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+  </button>
+</section>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

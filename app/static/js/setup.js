@@ -1,0 +1,285 @@
+// Setup: what this install decides for itself. Categories, read-only libraries, filing rules and agents.
+
+import { $, cfg, loadSettings, hasPrinter, hasSlicer, bed } from './utils.js';
+import { state, back, qpost } from './api.js';
+import { ask, sure, toast } from './ui.js';
+import { priorityCard } from './planner.js';
+import { backupCard, fileListCard } from './backup.js';
+
+let onChange = () => {};
+
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') e.className = v;
+    else if (k in e) e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  e.append(...kids.filter((k) => k !== null && k !== undefined && k !== false));
+  return e;
+}
+
+const field = (label, input, hint) => el('label', { class: 'sfield' }, el('span', {}, label), input, hint && el('small', {}, hint));
+const text = (value, placeholder = '') => el('input', { type: 'text', value: value || '', placeholder, autocomplete: 'off' });
+
+function select(value, options) {
+  const s = el('select');
+  for (const [v, label] of options) s.append(el('option', { value: v, textContent: label, selected: v === value }));
+  return s;
+}
+
+async function save(body, done) {
+  try {
+    const r = await qpost('/api/settings', body);
+    Object.assign(cfg, r);
+    state.uploadsData = null;
+    onChange();
+    toast(done || 'Saved');
+    return r;
+  } catch (e) {
+    toast(e.message, 6000);
+    return null;
+  }
+}
+
+// True when the library has at least one folder holding models (the catalog starter needs folders to work from).
+export async function libraryHasFolders() {
+  try {
+    const r = await fetch('/api/firstrun');
+    const j = await r.json();
+    return (j.folders || []).some((x) => x.models);
+  } catch { return true; }
+}
+
+// The catalog starter: groups from the first folder level, subgroups from the second. Asks before replacing rules.
+// Used by Setup and by the empty Catalog page. Resolves true when new rules were written.
+export async function suggestCatalog() {
+  const post = (replace) => fetch('/api/catalog/suggest', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ replace }),
+  });
+  try {
+    let r = await post(false);
+    let j = await r.json().catch(() => ({}));
+    if (r.status === 409 && j.exists) {
+      if (!await sure({
+        title: 'Replace your catalog rules?',
+        text: 'There are catalog rules already. This writes new ones from your folder names and replaces them. Your files are not touched.',
+        ok: 'Replace the rules', danger: true,
+      })) return false;
+      r = await post(true);
+      j = await r.json().catch(() => ({}));
+    }
+    if (!r.ok || !j.ok) throw new Error(j.error || `Request failed (${r.status})`);
+    state.catRows = null;
+    state.catByPath = null;
+    await loadSettings();
+    state.uploadsData = null;
+    onChange();
+    const n = (k, one, many) => `${j[k]} ${j[k] === 1 ? one : many}`;
+    toast(`Catalog started: ${n('groups', 'group', 'groups')} and ${n('subgroups', 'subgroup', 'subgroups')}. Edit them any time.`, 6000);
+    return true;
+  } catch (e) {
+    toast(e.message, 6000);
+    return false;
+  }
+}
+
+function section(title, intro) {
+  const s = el('section', { class: 'scard' }, el('h3', {}, title), el('p', { class: 'sintro' }, intro));
+  return s;
+}
+
+// A list of editable rows with remove buttons and an "add" button; read() gives the rows back as objects.
+function rows(items, build, addLabel, blank) {
+  const list = el('div', { class: 'srows' });
+  const readers = [];
+  const add = (item) => {
+    const row = el('div', { class: 'srow' });
+    const read = build(row, item);
+    const rm = el('button', { type: 'button', class: 'mini', textContent: 'Remove' });
+    const entry = { read };
+    rm.onclick = () => { row.remove(); readers.splice(readers.indexOf(entry), 1); };
+    row.append(rm);
+    readers.push(entry);
+    list.append(row);
+  };
+  items.forEach(add);
+  const addBtn = el('button', { type: 'button', class: 'mini', textContent: addLabel });
+  addBtn.onclick = () => add(blank());
+  return { list, addBtn, read: () => readers.map((r) => r.read()) };
+}
+
+function topCard() {
+  const s = section('This install',
+    'What this site is set up with. Everything below can be changed here and takes effect straight away.');
+  if (cfg.demo) s.prepend(el('p', { class: 'sdemo' }, 'Demo library'));
+  s.append(el('p', { class: 'sline' }, hasPrinter() ? `Printer: ${[cfg.printer && cfg.printer.name, cfg.printer && cfg.printer.label].filter(Boolean).join(', ') || 'set up'}${cfg.printer && cfg.printer.camera ? ', camera from its own address' : ''} · build space ${bed().join(' × ')} mm` : 'Printer: not set up (set the printer address to connect one)'));
+  s.append(el('p', { class: 'sline' }, !hasSlicer()
+    ? 'Slicer helper: not set up. Sliced files show their own time and grams; estimates for unsliced models and Send to printer need the helper (see the README).'
+    : cfg.slicer && cfg.slicer.alive === false ? 'Slicer helper: set up, but not answering right now' : 'Slicer helper: connected'));
+  const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Suggest catalog rules from my folders' });
+  b.onclick = async () => { b.disabled = true; const ok = await suggestCatalog(); b.disabled = false; if (ok) render(); };
+  libraryHasFolders().then((ok) => {
+    if (ok) return;
+    b.hidden = true;
+    sacts.append(el('p', { class: 'sline' }, 'Add a folder of models first.'));
+  });
+  const sacts = el('div', { class: 'sacts' }, b);
+  s.append(el('p', { class: 'sintro' },
+    'A catalog page lets you search and filter your library by group. The starter makes groups from your first folder level and subgroups from the second; edit them afterwards. '
+    + 'Nothing in your library is moved or renamed.'),
+    sacts);
+  return s;
+}
+
+function categoriesCard() {
+  const s = section('Categories',
+    'The top-level folders of the library that hold your projects. New uploads are filed into one of them. '
+    + '“Figures” marks a category for miniatures: those get the fine profile and start out grey.');
+  const set = cfg.categories_set;
+  const r = rows(cfg.categories, (row, c) => {
+    const name = text(c.name, 'Folder name');
+    const short = text(c.short === c.name ? '' : c.short, 'Short label');
+    const minis = el('input', { type: 'checkbox', checked: !!c.minis });
+    row.append(field('Folder', name), field('Short label', short), el('label', { class: 'scheck' }, minis, 'Figures'));
+    return () => ({ name: name.value.trim(), short: short.value.trim(), minis: minis.checked });
+  }, 'Add a category', () => ({ name: '', short: '', minis: false }));
+  const note = el('p', { class: 'snote' }, set
+    ? 'Removing a category here does not delete its folder or anything in it.'
+    : 'Not set yet, so every folder in the library counts as a category. Save to fix the list.');
+  const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save categories' });
+  b.onclick = async () => { if (await save({ categories: r.read() }, 'Categories saved')) render(); };
+  s.append(r.list, el('div', { class: 'sacts' }, r.addBtn, b), note);
+  return s;
+}
+
+function librariesCard() {
+  const s = section('Read-only libraries',
+    'Folders you want to keep exactly as they are. The site never changes them: nothing in it can be renamed, replaced or deleted from here. '
+    + 'A print made from it becomes a project in one of your categories, and matching uploads go to its inbox folder under their own name. '
+    + 'Tick “Catalog page” to give one library a page where everything in it can be searched and filtered by its folders.');
+  const cats = cfg.categories.map((c) => [c.name, c.name]);
+  const r = rows(cfg.protected, (row, p) => {
+    const path = text(p.path, 'Category/Folder');
+    const label = text(p.label, 'Name shown');
+    const short = text(p.short === p.label ? '' : p.short, 'Short label');
+    const inbox = text(p.inbox, 'Folder for new uploads');
+    const proj = select(p.projects || '', [['', 'Same category'], ...cats]);
+    const cat = el('input', { type: 'checkbox', checked: !!p.catalog });
+    row.append(field('Folder in the library', path), field('Name', label), field('Short label', short),
+      field('Inbox folder', inbox), field('Its prints become projects in', proj), el('label', { class: 'scheck' }, cat, 'Catalog page'));
+    return () => ({ path: path.value.trim(), label: label.value.trim(), short: short.value.trim(), inbox: inbox.value.trim(), projects: proj.value, catalog: cat.checked });
+  }, 'Add a library', () => ({ path: '', label: '', short: '', inbox: '', projects: '', catalog: false }));
+  const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save libraries' });
+  b.onclick = async () => { if (await save({ protected: r.read() }, 'Libraries saved')) render(); };
+  s.append(r.list, el('div', { class: 'sacts' }, r.addBtn, b));
+  return s;
+}
+
+function filingCard() {
+  const s = section('Filing rules',
+    'Where a new upload goes, so you do not have to sort it by hand. The rules are tried from the top and the first one whose words appear in the file name wins. '
+    + 'Put a | between words to match any of them. An upload that matches nothing waits for you on the home page.');
+  const targets = [...cfg.categories.map((c) => c.name), ...cfg.protected.filter((p) => p.inbox).map((p) => p.label)];
+  const r = rows(cfg.filing, (row, f) => {
+    const to = select(f.to, [...new Set([...targets, f.to].filter(Boolean))].map((t) => [t, t]));
+    const match = el('textarea', { rows: 2, value: f.match || '', placeholder: 'ornament|wreath|christmas' });
+    row.append(field('Goes to', to), field('When the name has', match));
+    row.classList.add('wide');
+    return () => ({ to: to.value, match: match.value.trim() });
+  }, 'Add a rule', () => ({ to: targets[0] || '', match: '' }));
+  const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save rules' });
+  b.onclick = async () => { if (await save({ filing: r.read() }, 'Rules saved')) render(); };
+  s.append(r.list, el('div', { class: 'sacts' }, r.addBtn, b));
+  return s;
+}
+
+function permBoxes(have) {
+  const wrap = el('div', { class: 'sperms' });
+  const boxes = Object.entries(cfg.perms || {}).map(([k, label]) => {
+    const c = el('input', { type: 'checkbox', checked: have.includes(k) });
+    wrap.append(el('label', { class: 'scheck' }, c, label));
+    return [k, c];
+  });
+  return { wrap, read: () => boxes.filter(([, c]) => c.checked).map(([k]) => k) };
+}
+
+async function showToken(name, token) {
+  await sure({
+    title: `Token for ${name}`,
+    quote: token,
+    text: 'Copy it now: it is shown only this once, and the site keeps no readable copy. Put it in a file that only the agent’s machine can read '
+      + 'and point the helper at that file (SPOOLDOG_AGENT_TOKEN_FILE). The token is the agent’s key, so treat it like a password.',
+    ok: 'Copy and close',
+    cancel: 'Close',
+  }).then((yes) => { if (yes && navigator.clipboard) navigator.clipboard.writeText(token).then(() => toast('Token copied'), () => {}); });
+}
+
+function agentsCard() {
+  const s = section('Agents',
+    'A helper that works on the site for you, such as an AI assistant running on another machine. Each agent has its own token and can only do what you tick here. '
+    + 'An agent that may answer the Ask button puts an “Ask <name>” button on every queue item while its helper is running.');
+  const alive = new Map(((state.queueData && state.queueData.agents) || []).map((a) => [a.id, a.alive]));
+  for (const a of cfg.agents) {
+    const p = permBoxes(a.perms);
+    const st = a.perms.includes('ask')
+      ? (alive.get(a.id) ? 'Helper is running' : 'Helper is not running right now')
+      : 'Does not answer the Ask button';
+    const saveB = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save permissions' });
+    saveB.onclick = async () => { if (await save({ agent: { id: a.id, perms: p.read() } }, `${a.name} updated`)) render(); };
+    const ren = el('button', { type: 'button', class: 'mini', textContent: 'Rename' });
+    ren.onclick = async () => {
+      const n = await ask({ title: 'Agent name', text: 'The button on a queue item reads “Ask <name>”.', value: a.name, ok: 'Save', mustChange: true });
+      if (n && await save({ agent: { id: a.id, name: n } }, 'Renamed')) render();
+    };
+    const tok = el('button', { type: 'button', class: 'mini', textContent: 'New token' });
+    tok.onclick = async () => {
+      if (!await sure({ title: `New token for ${a.name}?`, text: 'The token it uses now stops working at once, so the helper is cut off until it gets the new one.', ok: 'Make a new token', danger: true })) return;
+      const r = await save({ agent: { id: a.id, token: true } }, 'New token made');
+      if (r && r.token) await showToken(a.name, r.token);
+    };
+    const rm = el('button', { type: 'button', class: 'mini danger-btn', textContent: 'Remove' });
+    rm.onclick = async () => {
+      if (!await sure({ title: `Remove ${a.name}?`, text: 'Its token stops working at once and its Ask button disappears.', ok: 'Remove', danger: true })) return;
+      if (await save({ agent: { id: a.id, remove: true } }, `${a.name} removed`)) render();
+    };
+    s.append(el('div', { class: 'sagent' },
+      el('div', { class: 'shead' }, el('b', {}, a.name), el('small', {}, `${st} · added ${a.made || ''}`)),
+      p.wrap, el('div', { class: 'sacts' }, saveB, ren, tok, rm)));
+  }
+  const name = text('', 'Name, for example Claude');
+  const p = permBoxes(['ask', 'queue']);
+  const add = el('button', { type: 'button', class: 'mini sendb', textContent: 'Add agent' });
+  add.onclick = async () => {
+    const n = name.value.trim();
+    if (!n) { toast('Give the agent a name first.'); name.focus(); return; }
+    const r = await save({ agent: { name: n, perms: p.read() } }, `${n} added`);
+    if (r && r.token) { await showToken(n, r.token); render(); }
+  };
+  s.append(el('div', { class: 'sagent new' }, el('div', { class: 'shead' }, el('b', {}, 'Add an agent')), field('Name', name), p.wrap, el('div', { class: 'sacts' }, add)));
+  s.append(el('p', { class: 'snote' },
+    'Permissions limit what a token can do. The site itself has no sign-in: anyone who can open this page on your network can do everything a person can, '
+    + 'including this Setup page. Keep the site on a network you trust, and give agents a token instead of open access. Agents can always read; they can never change Setup.'));
+  return s;
+}
+
+function render() {
+  const body = $('setupBody');
+  const y = $('setup').scrollTop;
+  body.innerHTML = '';
+  body.append(topCard(), categoriesCard(), librariesCard(), filingCard(), priorityCard({ el, section, save, render }), agentsCard());
+  body.append(backupCard({ el, section, changed: () => { onChange(); render(); } }), fileListCard({ el, section }));
+  body.append(el('p', { class: 'snote' }, `Spooldog ${cfg.version || ''}`));
+  $('setup').scrollTop = y;
+}
+
+export async function openSetup() {
+  $('setup').hidden = false;
+  await loadSettings();
+  render();
+}
+
+export function initSetup(changed) {
+  onChange = changed;
+  $('sclose').onclick = () => back('#/');
+}

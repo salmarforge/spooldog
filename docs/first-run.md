@@ -1,0 +1,64 @@
+# Your first ten minutes with Spooldog
+
+Plain steps, in the order most people take them. Nothing here needs a printer.
+
+## 1. Look around with the demo (two minutes)
+
+Start Spooldog with `SPOOLDOG_DEMO=1` and no models folder (see the README's Quick start). It builds a
+made-up library inside its own cache folder and puts a small "Demo" label in the page header.
+
+![Home page of the demo library](screenshots/home-phone.png)
+
+- **Home** shows your categories, what was added this week and any loose files.
+- Tap a category, then a project. A project is a folder with the models, pictures and notes for one thing.
+- Tap a model to open the viewer: drag to turn it, pinch or scroll to zoom. The coloured 3MF in the Toys & Games
+  category (Rainbow Stacker) shows how painted files look.
+- **Queue** and **Printed** already hold a couple of made-up entries, so you can see how they look.
+- The **catalog** page in the menu shows a big collection as cards with filters.
+
+Nothing in the demo touches your own files, and it goes away when you stop using the demo setting.
+
+## 2. Start with your own folder (three minutes)
+
+Point Spooldog at a folder of models (`/models` in the Docker command). The first time you open the site, a
+**welcome card** lists the top-level folders it found, with how many models and projects each holds.
+
+![The welcome card on a new folder](screenshots/welcome-phone.png)
+
+- **Use these folders as categories** turns each of them into a category in one tap.
+- **Not now** hides the card for this visit; **Don't show again** hides it for good.
+- Whatever you pick can be changed later in Setup.
+
+Models that sit directly in the top level of your folder (not inside a folder) show under "New uploads" on Home until you file them into a category. Other loose files, such as a notes file, show under "Other files".
+
+## 3. Setup: printer line and catalog starter (two minutes)
+
+Open **Setup** (More, then Setup, on a phone).
+
+![Setup](screenshots/setup-phone.png)
+
+- The top card says what this install is set up with. The **Printer** line tells you whether a printer address
+  is set. With none, it says so, and that is fine.
+- **Suggest catalog rules from my folders** makes a first catalog: groups from your first folder level and
+  subgroups from the second. Edit it afterwards; nothing in your library is moved or renamed.
+- Below that you can rename categories, give them short labels and mark one as the place for figures.
+
+## 4. Add files (two minutes)
+
+Use the **+** button (Add files) and pick one or more models, or drop files into your models folder and refresh.
+STL, 3MF and OBJ work, loose or inside zip, 7z and rar packs. A new upload is filed under a clean name by your
+filing rules; if Spooldog is unsure it asks you with one tap instead of guessing, and every move can be undone.
+
+If you mounted the folder read-only, Spooldog only looks and never moves anything.
+
+## 5. With no printer
+
+Leave the printer address empty. Then:
+
+- The printer, camera and "send to printer" parts say plainly that no printer is set up, or stay hidden.
+- Everything else works: browsing, search, the viewer, size and colour, collections, the catalog, the queue
+  (as a to-print list with notes) and the Printed log.
+- When you do get a printer, set `PRINTS_PRINTER_URL` to its address and the printer pages
+  light up. Spooldog still never starts, pauses or stops a print; that button stays on the printer.
+
+Next: the [README](../README.md) covers filing rules, agents and configuration.

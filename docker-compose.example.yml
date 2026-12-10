@@ -1,0 +1,27 @@
+# A fresh spooldog in one file: mkdir -p models && docker compose -f docker-compose.example.yml up -d,
+# then open http://localhost:8080
+services:
+  spooldog:
+    image: ghcr.io/salmarforge/spooldog:latest          # or a fixed version, e.g. :1.0.0
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Spooldog runs as user 1000. Make the models folder yourself before the first start (Docker would make it
+    # as root, and then nothing can be added or filed), or set user: to whoever owns your model folder.
+    # user: "1000:1000"
+    ports: ["8080:8080"]
+    environment:
+      PRINTS_FILER: "1"                                # file new uploads by your rules
+      # PRINTS_PRINTER_URL: http://printer.lan:7125    # your printer, for camera and status (Klipper/Moonraker by default)
+      # PRINTS_PRINTER_KIND: octoprint                 # or prusalink, bambu: see "Printers and cameras" in the README
+      # PRINTS_CAMERA_URL: http://camera.lan/snapshot  # any snapshot or MJPEG address instead of the printer's camera
+      # PRINTS_BED: 256x256x256                        # your printer's build space in mm
+    volumes:
+      - ./models:/models                    # your print library
+      - spooldog-data:/data                # queue, collections, print photos, settings: keep this
+      - spooldog-cache:/cache              # thumbnails and converted meshes: safe to delete
+volumes:
+  spooldog-data:
+  spooldog-cache:

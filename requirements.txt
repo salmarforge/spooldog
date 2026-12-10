@@ -1,0 +1,5 @@
+# What the site needs beyond the standard library. The image installs these; see Dockerfile.
+numpy==2.5.5
+pillow==13.0.0
+libarchive-c==5.3
+pyfqmr==0.5.0

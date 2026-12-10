@@ -1,0 +1,21 @@
+#!/bin/bash
+# qapi METHOD PATH [JSON]: call the site's API from another machine, through the site's container.
+# JSON may also come on stdin when the third argument is "-".
+# The ssh target and container name come from ../local/deploy.env (see deploy.env.example).
+# With SPOOLDOG_AGENT_TOKEN_FILE set, the call is made as that agent (the token in the file) and can only do
+# what the agent is allowed on the site's Setup page. Without it the call counts as a person using the site.
+. "$(dirname "$0")/../local/deploy.env"
+m="$1"; p="$2"; b="${3:-}"
+[ "$b" = "-" ] && b="$(cat)"
+t=""; [ -n "${SPOOLDOG_AGENT_TOKEN_FILE:-}" ] && t="$(tr -d '\r\n' < "$SPOOLDOG_AGENT_TOKEN_FILE")"
+printf '%s\n%s\n%s\n%s' "$t" "$m" "$p" "$b" | ssh -o BatchMode=yes -o ConnectTimeout=10 "$DEPLOY_SSH" "docker exec -i '$DEPLOY_CONTAINER' python3 -c '
+import sys, urllib.request, urllib.error
+t, m, p, b = sys.stdin.read().split(chr(10), 3)
+h = {\"Content-Type\": \"application/json\"}
+if t: h[\"X-Agent-Token\"] = t
+r = urllib.request.Request(\"http://127.0.0.1:8080\" + p, b.encode() if b.strip() else None, h, method=m)
+try:
+    sys.stdout.write(urllib.request.urlopen(r, timeout=30).read().decode())
+except urllib.error.HTTPError as e:
+    sys.stdout.write(e.read().decode()); sys.exit(1)
+'"

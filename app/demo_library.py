@@ -1,0 +1,527 @@
+"""Builds a small, believable library of made-up models: the server's demo mode (SPOOLDOG_DEMO=1) and tests.
+
+    python3 -s tests/make_fixture_library.py /tmp/some-folder     # writes <folder>/root and <folder>/data
+
+Then start the server with PRINTS_ROOT=<folder>/root PRINTS_DATA=<folder>/data (see the project sheet).
+Everything is made up and generated in plain Python (no packages), and the same every run.
+"""
+import io
+import json
+import math
+import os
+import struct
+import sys
+import zipfile
+import zlib
+
+# Raise when what build() writes changes: a demo install rebuilds its library on the next start.
+DEMO_VERSION = 6
+
+# The model the welcome opens in the viewer: several colours, so it shows off colours from your spools.
+SHOWCASE = "Toys & Games/Rainbow Stacker/source/stacker.3mf"
+
+SIDES = 20  # segments around a turned shape: round enough, still small files
+
+
+# ------------------------------------------------------------------ shapes: (vertices, triangles), millimetres, base at z=0
+def box(wx, wy, wz, x=0.0, y=0.0, z=0.0):
+    x0, x1, y0, y1 = x - wx / 2, x + wx / 2, y - wy / 2, y + wy / 2
+    v = [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z), (x0, y0, z + wz), (x1, y0, z + wz), (x1, y1, z + wz), (x0, y1, z + wz)]
+    t = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4), (2, 3, 7), (2, 7, 6), (0, 4, 7), (0, 7, 3), (1, 2, 6), (1, 6, 5)]
+    return v, t
+
+
+def turned(profile, n=SIDES, closed=False):
+    """A shape turned around the z axis from a profile of (radius, height) points.
+    Open profiles start and end on the axis; closed ones go anticlockwise (outer side upwards)."""
+    v, t = [], []
+    for r, z in profile:
+        for k in range(n):
+            a = 2 * math.pi * k / n
+            v.append((r * math.cos(a), r * math.sin(a), z))
+    segs = len(profile) if closed else len(profile) - 1
+    for i in range(segs):
+        i2 = (i + 1) % len(profile)
+        for k in range(n):
+            k2 = (k + 1) % n
+            a, b, c, d = i * n + k, i * n + k2, i2 * n + k2, i2 * n + k
+            for tri in ((a, b, c), (a, c, d)):
+                if len({v[j] if abs(v[j][0]) + abs(v[j][1]) > 1e-9 else (0, 0, v[j][2]) for j in tri}) == 3:
+                    t.append(tri)
+    return v, t
+
+
+def cylinder(r, h, n=SIDES):
+    return turned([(0, 0), (r, 0), (r, h), (0, h)], n)
+
+
+def cone(r, h, n=SIDES, top=0.0):
+    return turned([(0, 0), (r, 0), (top, h)] + ([(0, h)] if top else []), n)
+
+
+def pyramid(r, h, n=4):
+    return cone(r, h, n)
+
+
+def sphere(r, n=10, z=0.0):
+    prof = [(0, z)] + [(r * math.sin(math.pi * i / 6), z + r - r * math.cos(math.pi * i / 6)) for i in range(1, 6)] + [(0, z + 2 * r)]
+    return turned(prof, n)
+
+
+def ring(outer, inner, h, n=SIDES):
+    return turned([(inner, 0), (outer, 0), (outer, h), (inner, h)], n, closed=True)
+
+
+def torus(big, small, n=SIDES, m=10):
+    return turned([(big + small * math.cos(2 * math.pi * i / m), small + small * math.sin(2 * math.pi * i / m)) for i in range(m)], n, closed=True)
+
+
+def stepped(widths, step_h, depth=None):
+    """Boxes stacked from the widest to the narrowest (a ziggurat)."""
+    parts = [box(w, depth or w, step_h, z=i * step_h) for i, w in enumerate(widths)]
+    return merge(parts)
+
+
+def star_prism(radii, h, spokes, rot=0.0):
+    """A flat shape whose outline swings between the given radii (gear, star, flower, hexagon), extruded up."""
+    m = spokes * len(radii)
+    pts = [(radii[i % len(radii)] * math.cos(rot + 2 * math.pi * i / m), radii[i % len(radii)] * math.sin(rot + 2 * math.pi * i / m)) for i in range(m)]
+    v = [(0, 0, 0), (0, 0, h)] + [(x, y, 0) for x, y in pts] + [(x, y, h) for x, y in pts]
+    t = []
+    for i in range(m):
+        j = (i + 1) % m
+        a, b, c, d = 2 + i, 2 + j, 2 + m + j, 2 + m + i
+        t += [(0, b, a), (1, d, c), (a, b, c), (a, c, d)]
+    return v, t
+
+
+def move(mesh, dx=0.0, dy=0.0, dz=0.0):
+    return [(x + dx, y + dy, z + dz) for x, y, z in mesh[0]], mesh[1]
+
+
+def merge(parts):
+    v, t = [], []
+    for pv, pt in parts:
+        o = len(v)
+        v += pv
+        t += [(a + o, b + o, c + o) for a, b, c in pt]
+    return v, t
+
+
+def figure(h=60, hat=True):
+    """A low-poly person: legs, tapered body, arms, head and a pointed hat."""
+    k = h / 60.0
+    parts = [box(5 * k, 6 * k, 22 * k, x=-4 * k), box(5 * k, 6 * k, 22 * k, x=4 * k),
+             move(turned([(0, 0), (11 * k, 0), (8 * k, 20 * k), (0, 20 * k)], 8), dz=22 * k),
+             box(4 * k, 5 * k, 18 * k, x=-12 * k, z=24 * k), box(4 * k, 5 * k, 18 * k, x=12 * k, z=24 * k),
+             move(sphere(6 * k, 8), dz=42 * k)]
+    if hat:
+        parts.append(move(cone(7.5 * k, 14 * k, 8), dz=52 * k))
+    return merge(parts)
+
+
+def on_base(mesh, d=25.0, h=3.0):
+    """A tabletop mini standing on a round base of d millimetres."""
+    return merge([cylinder(d / 2, h, 32), move(mesh, dz=h)])
+
+
+def beast(h=50):
+    """A low-poly four-legged creature with a head, tail and two wings."""
+    k = h / 50.0
+    legs = [box(5 * k, 5 * k, 14 * k, x=sx * 9 * k, y=sy * 8 * k) for sx in (-1, 1) for sy in (-1, 1)]
+    body = box(26 * k, 40 * k, 16 * k, z=14 * k)
+    neck = move(cone(6 * k, 22 * k, 6, top=3 * k), dy=22 * k, dz=22 * k)
+    head = box(9 * k, 14 * k, 8 * k, y=30 * k, z=40 * k)
+    tail = move(cone(4 * k, 24 * k, 6), dy=-28 * k, dz=18 * k)
+    wings = [box(2 * k, 26 * k, 22 * k, x=sx * 15 * k, z=28 * k) for sx in (-1, 1)]
+    return merge(legs + [body, neck, head, tail] + wings)
+
+
+def robot(h=60):
+    k = h / 60.0
+    return merge([box(8 * k, 8 * k, 16 * k, x=-6 * k), box(8 * k, 8 * k, 16 * k, x=6 * k), box(26 * k, 14 * k, 22 * k, z=16 * k),
+                  box(6 * k, 6 * k, 20 * k, x=-17 * k, z=18 * k), box(6 * k, 6 * k, 20 * k, x=17 * k, z=18 * k),
+                  box(14 * k, 12 * k, 10 * k, z=38 * k), box(2 * k, 2 * k, 10 * k, z=48 * k)])
+
+
+def vehicle(l=60):
+    k = l / 60.0
+    return merge([box(40 * k, l, 10 * k, z=6 * k), box(24 * k, 28 * k, 9 * k, y=-4 * k, z=16 * k),
+                  move(turned([(0, 0), (2.4 * k, 0), (2.4 * k, 34 * k), (0, 34 * k)], 6), dy=22 * k, dz=21 * k),
+                  box(6 * k, l, 6 * k, x=-22 * k), box(6 * k, l, 6 * k, x=22 * k)])
+
+
+def arch(w=60, h=70):
+    k = w / 60.0
+    return merge([box(10 * k, 12 * k, h, x=-24 * k), box(10 * k, 12 * k, h * 0.7, x=24 * k), box(58 * k, 12 * k, 10 * k, z=h - 4)])
+
+
+def tree(h=70):
+    k = h / 70.0
+    return merge([cylinder(4 * k, 20 * k, 8), move(cone(18 * k, 30 * k, 10), dz=14 * k), move(cone(14 * k, 28 * k, 10), dz=34 * k),
+                  move(cone(9 * k, 22 * k, 10), dz=52 * k)])
+
+
+def hook(h=45, reach=22):
+    return merge([box(22, 6, h), box(10, reach, 6, y=reach / 2 - 3, z=h - 20), box(10, 6, 12, y=reach - 3, z=h - 20)])
+
+
+def tray(w, d, h, cells):
+    """A tray of open cells: a floor and a grid of walls."""
+    parts = [box(w, d, 2)]
+    for i in range(cells + 1):
+        parts.append(box(1.6, d, h, x=-w / 2 + 0.8 + i * (w - 1.6) / cells))
+    parts += [box(w, 1.6, h, y=-d / 2 + 0.8), box(w, 1.6, h, y=d / 2 - 0.8)]
+    return merge(parts)
+
+
+def comb(n=6, w=60):
+    return merge([box(w, 18, 5)] + [box(4, 8, 14, x=-w / 2 + 6 + i * (w - 12) / (n - 1), y=-5, z=5) for i in range(n)])
+
+
+def vase(r, h, wall=2.0):
+    return turned([(0, 0), (r, 0), (r * 1.25, h * 0.45), (r * 0.9, h), (r * 0.9 - wall, h), (r * 1.25 - wall, h * 0.45), (r - wall, 2.5), (0, 2.5)])
+
+
+def cup(r, h, wall=2.2):
+    return turned([(0, 0), (r, 0), (r, h), (r - wall, h), (r - wall, 2.5), (0, 2.5)])
+
+
+def pawn(h=40):
+    k = h / 40.0
+    return merge([turned([(0, 0), (9 * k, 0), (9 * k, 3 * k), (4 * k, 8 * k), (3 * k, 22 * k), (6 * k, 24 * k), (0, 24 * k)]), move(sphere(5.5 * k, 12), dz=22 * k)])
+
+
+def rook(h=48):
+    k = h / 48.0
+    return merge([turned([(0, 0), (10 * k, 0), (10 * k, 4 * k), (6.5 * k, 8 * k), (6.5 * k, 34 * k), (9 * k, 36 * k), (9 * k, 40 * k), (0, 40 * k)]),
+                  *[move(box(4 * k, 4 * k, 8 * k), dx=7 * k * math.cos(a), dy=7 * k * math.sin(a), dz=40 * k) for a in (0, math.pi / 2, math.pi, 3 * math.pi / 2)]])
+
+
+def bishop(h=52):
+    k = h / 52.0
+    return merge([turned([(0, 0), (10 * k, 0), (10 * k, 4 * k), (4 * k, 10 * k), (3 * k, 28 * k), (7 * k, 31 * k), (0, 31 * k)]),
+                  move(cone(6 * k, 20 * k, 12, top=0), dz=30 * k)])
+
+
+def king(h=62):
+    k = h / 62.0
+    return merge([turned([(0, 0), (11 * k, 0), (11 * k, 4 * k), (4.5 * k, 12 * k), (4 * k, 36 * k), (9 * k, 40 * k), (7 * k, 46 * k), (0, 46 * k)]),
+                  box(3 * k, 3 * k, 16 * k, z=46 * k), box(11 * k, 3 * k, 3 * k, z=54 * k)])
+
+
+def top(r=22):
+    return turned([(0, 0), (2, 0), (r, r * 0.8), (r, r * 0.95), (4, r * 1.1), (4, r * 2.2), (0, r * 2.2)])
+
+
+def rocket(h=90):
+    k = h / 90.0
+    parts = [turned([(0, 0), (9 * k, 0), (10 * k, 45 * k), (6 * k, 65 * k), (0, 80 * k)])]
+    for i in range(3):
+        a = 2 * math.pi * i / 3
+        v, t = box(2 * k, 12 * k, 22 * k, y=14 * k)
+        parts.append(([(x * math.cos(a) - y * math.sin(a), x * math.sin(a) + y * math.cos(a), z) for x, y, z in v], t))
+    return merge(parts)
+
+
+def funnel(r=30, h=50):
+    return turned([(4, 0), (6, 0), (6, 20), (r, h), (r - 1.8, h), (4, 20)], closed=True)
+
+
+def egg_cup(r=22):
+    return turned([(0, 0), (r, 0), (r * 0.9, 8), (r * 0.5, 14), (r * 0.9, 28), (r * 0.78, 28), (r * 0.4, 14), (0, 14)])
+
+
+def bracket(w=40, h=50):
+    return merge([box(w, 30, 5), box(w, 5, h, y=-12.5), box(5, 28, h * 0.6, x=-w / 2 + 2.5, y=2, z=5), box(5, 28, h * 0.6, x=w / 2 - 2.5, y=2, z=5)])
+
+
+def stand(w=70, tilt=0.35):
+    parts = [box(w, 60, 6), box(w, 6, 40, y=-10, z=6), box(w, 16, 4, y=-20 + 6, z=6)]
+    return merge(parts)
+
+
+def stl_bytes(mesh, name=b"spooldog demo"):
+    v, t = mesh
+    out = io.BytesIO()
+    out.write(name.ljust(80, b"\0") + struct.pack("<I", len(t)))
+    for a, b, c in t:
+        p, q, r = v[a], v[b], v[c]
+        u = (q[0] - p[0], q[1] - p[1], q[2] - p[2])
+        w = (r[0] - p[0], r[1] - p[1], r[2] - p[2])
+        n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+        ln = math.sqrt(sum(x * x for x in n)) or 1.0
+        out.write(struct.pack("<3f", *(x / ln for x in n)))
+        for pt in (p, q, r):
+            out.write(struct.pack("<3f", *pt))
+        out.write(struct.pack("<H", 0))
+    return out.getvalue()
+
+
+def _zip(entries):
+    """A zip with fixed dates, so the same input gives the same bytes."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in entries:
+            zi = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(zi, data)
+    return buf.getvalue()
+
+
+def threemf_bytes(parts, colours, meta=None):
+    """parts: [(mesh, filament number)]; colours: the filament colours, as the 3MF reader in meshio.py reads them;
+    meta: {"Designer": .., "License": ..} as a slicer project carries them (read by credits.py)."""
+    objs, items, cfg = [], [], []
+    for i, (mesh, fil) in enumerate(parts, 1):
+        v, t = mesh
+        verts = "".join(f'<vertex x="{x:.3f}" y="{y:.3f}" z="{z:.3f}"/>' for x, y, z in v)
+        tris = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in t)
+        objs.append(f'<object id="{i}" type="model"><mesh><vertices>{verts}</vertices><triangles>{tris}</triangles></mesh></object>')
+        items.append(f'<item objectid="{i}"/>')
+        cfg.append(f'<object id="{i}"><metadata key="name" value="Part {i}"/><metadata key="extruder" value="{fil}"/></object>')
+    model = ('<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+             + "".join(f'<metadata name="{k}">{v}</metadata>' for k, v in (meta or {}).items())
+             + f'<resources>{"".join(objs)}</resources><build>{"".join(items)}</build></model>')
+    return _zip([
+        ("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+         '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'),
+        ("_rels/.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+         '<Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'),
+        ("3D/3dmodel.model", model),
+        ("Metadata/project_settings.config", json.dumps({"filament_colour": colours})),
+        ("Metadata/model_settings.config", f'<?xml version="1.0"?><config>{"".join(cfg)}</config>'),
+    ])
+
+
+def png_bytes(w, h, pixel):
+    """A small PNG from pixel(x, y) -> (r, g, b); plain Python."""
+    raw = b"".join(b"\0" + b"".join(bytes(pixel(x, y)) for x in range(w)) for y in range(h))
+
+    def chunk(kind, data):
+        c = kind + data
+        return struct.pack(">I", len(data)) + c + struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+
+
+def photo(kind):
+    """A made-up 'reference photo': a pot on a table in front of a wall, seen from the front or from above."""
+    def px(x, y):
+        if kind == "front":
+            if y > 100:
+                return (150 - (y - 100), 112 - (y - 100) // 2, 76)
+            if 56 < y <= 100 and abs(x - 100) < 38 + (y - 56) // 4:
+                return (176 - x // 8, 94, 72)
+            return (212 - y // 3, 206 - y // 3, 196 - y // 4)
+        d = math.hypot(x - 100, y - 72)
+        return (92, 160 - int(d), 88) if d < 52 else (178 - y // 4, 168 - y // 4, 150)
+    return png_bytes(200, 144, px)
+
+
+# ------------------------------------------------------------------ the library
+# folder -> [(file, mesh function)]; "source/" is added for the model files of a project
+def _projects():
+    S = "source/"
+    return {
+        "Home & Office": {
+            "Cable Comb": [(S + "cable_comb.stl", lambda: comb())],
+            "Wall Hook": [(S + "hook.stl", lambda: hook()), (S + "hook_long.stl", lambda: hook(80, 30))],
+            "Pen Cup": [(S + "pen_cup.stl", lambda: cup(32, 95)), (S + "pen_cup_small.stl", lambda: cup(26, 70))],
+            "Phone Stand": [(S + "phone_stand.stl", lambda: stand()), (S + "tablet_stand.stl", lambda: stand(120))],
+            "Shelf Bracket": [(S + "bracket.stl", lambda: bracket()), (S + "bracket_small.stl", lambda: bracket(28, 36))],
+            "Headphone Hanger": [(S + "hanger.stl", lambda: merge([box(40, 40, 4), box(8, 8, 60, z=4), box(8, 50, 8, y=21, z=56)]))],
+            "Coaster Set": "pack",
+        },
+        "Garden": {
+            "Seed Marker": [(S + "marker.stl", lambda: merge([box(4, 1.6, 120), box(26, 1.6, 24, z=96)])), (S + "marker_arrow.stl", lambda: merge([box(4, 1.6, 100), move(pyramid(9, 24, 3), dz=100)]))],
+            "Plant Pot Saucer": [(S + "saucer.stl", lambda: turned([(0, 0), (40, 0), (46, 10), (43, 10), (38, 2.5), (0, 2.5)]))],
+            "Herb Planter": [(S + "planter.stl", lambda: vase(38, 90)), (S + "planter_drip_tray.stl", lambda: turned([(0, 0), (48, 0), (50, 9), (47, 9), (45, 2.5), (0, 2.5)]))],
+            "Watering Spike": [(S + "spike.stl", lambda: merge([cone(8, 110), move(cylinder(14, 6), dz=0)]))],
+            "Bird Feeder": [(S + "feeder_roof.stl", lambda: cone(60, 34, 12)), (S + "feeder_dish.stl", lambda: turned([(0, 0), (50, 0), (50, 12), (47, 12), (47, 3), (0, 3)])), (S + "feeder_perch.stl", lambda: box(8, 70, 8))],
+            "Garden Border Edging": [(S + "edge_straight.stl", lambda: stepped([120, 100], 14, 14)), (S + "edge_corner.stl", lambda: merge([box(60, 14, 28), box(14, 60, 28, x=-23, y=23)]))],
+            "Garden Gnome": [(S + "gnome.stl", lambda: figure(90))],
+        },
+        "Toys & Games": {
+            "Maple Dragon": [(S + "dragon.stl", lambda: beast(70))],
+            "Chess Set": [(S + "pawn.stl", lambda: pawn()), (S + "rook.stl", lambda: rook()), (S + "bishop.stl", lambda: bishop()), (S + "king.stl", lambda: king())],
+            "Spinning Top": [(S + "top.stl", lambda: top()), (S + "top_big.stl", lambda: top(30))],
+            "Stacking Rings": [(S + "ring_%d.stl" % i, (lambda i=i: torus(30 - i * 5, 5 + (3 - i), 20, 8))) for i in range(4)] + [(S + "stacking_post.stl", lambda: merge([cylinder(25, 5), cylinder(4, 55)]))],
+            "Toy Rocket": [(S + "rocket.stl", lambda: rocket())],
+            "Little Explorer": [(S + "explorer.stl", lambda: figure(80, hat=False)), (S + "explorer_with_hat.stl", lambda: figure(80))],
+            "Rainbow Stacker": [(S + "stacker.3mf", "3mf-stacker")],
+        },
+        "Workshop": {
+            "Drill Bit Holder": [(S + "drill_holder.stl", lambda: merge([box(80, 30, 8), *[move(cylinder(5.5, 24), dx=-30 + i * 10, dz=8) for i in range(7)]]))],
+            "Screw Sorter": [(S + "sorter_tray.stl", lambda: tray(90, 60, 22, 4))],
+            "Storage Bins": [(S + "bin_small.stl", lambda: tray(40, 40, 30, 1)), (S + "bin_large.stl", lambda: tray(80, 60, 40, 2))],
+            "Spool Holder": [(S + "spool_holder.stl", lambda: merge([ring(45, 16, 8), cylinder(14, 70)]))],
+            "Funnel": [(S + "funnel.stl", lambda: funnel())],
+            "Tool Wall Clips": [(S + "clip.stl", lambda: merge([box(30, 6, 40), ring(10, 6, 20)]))],
+        },
+        "Kitchen": {
+            "Spice Rack": [(S + "rack.stl", lambda: stepped([140, 120, 100], 28, 40)), (S + "rack_end.stl", lambda: box(40, 40, 90))],
+            "Bag Clip": [(S + "bag_clip.stl", lambda: merge([box(60, 10, 5), box(60, 10, 5, z=14), box(10, 10, 19)]))],
+            "Egg Cup": [(S + "egg_cup.stl", lambda: egg_cup())],
+            "Napkin Rings": [(S + "napkin_ring.stl", lambda: ring(26, 22, 30)), (S + "napkin_ring_star.stl", lambda: merge([ring(24, 21, 30), star_prism([8, 4], 3, 6)]))],
+            "Cookie Cutters": "pack",
+            "Mug Tree": [(S + "mug_tree.stl", lambda: merge([cylinder(40, 6), cylinder(6, 220, 12)])), (S + "mug_arm.stl", lambda: box(8, 50, 8))],
+        },
+    }
+
+
+def build(folder):
+    root, data = os.path.join(folder, "root"), os.path.join(folder, "data")
+    os.makedirs(data, exist_ok=True)
+    stats = {"models": 0}
+
+    def put(rel, content):
+        p = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(content)
+
+    stacker_cols = ["#C0392B", "#E8A33D", "#2F6B3A", "#2C5FA8"]
+    for cat, projs in _projects().items():
+        for proj, files in projs.items():
+            base = f"{cat}/{proj}/"
+            if files == "pack":
+                if proj == "Coaster Set":
+                    members = [("coaster_round.stl", cylinder(45, 4)), ("coaster_hex.stl", star_prism([45], 4, 6)),
+                               ("coaster_star.stl", star_prism([46, 34], 4, 5)), ("coaster_gear.stl", star_prism([46, 46, 40, 40], 4, 8)),
+                               ("coaster_holder.stl", stepped([60, 50], 6))]
+                else:
+                    members = [("cutter_star.stl", star_prism([36, 18], 14, 5)), ("cutter_round.stl", ring(34, 33, 14)),
+                               ("cutter_gear.stl", star_prism([38, 38, 33, 33], 14, 8)), ("cutter_flower.stl", star_prism([36, 26], 14, 7)),
+                               ("cutter_heart_base.stl", box(70, 70, 3))]
+                put(base + proj + ".zip", _zip([(n, stl_bytes(m)) for n, m in members]))
+                put(base + "source/readme.txt", b"The files in this project are in the pack zip next to this folder.\n")
+                stats["models"] += 1
+                continue
+            for fn, make in files:
+                if make == "3mf-stacker":
+                    parts = [(move(cylinder(34 - 7 * i, 12, 16), dz=i * 12), i + 1) for i in range(4)] + [(move(cylinder(4, 30, 8), dz=48), 1)]
+                    put(base + fn, threemf_bytes(parts, stacker_cols))
+                else:
+                    put(base + fn, stl_bytes(make()))
+                stats["models"] += 1
+    # a 3MF with a colour for every part, in the first project of Home & Office
+    put("Home & Office/Desk Tidy/source/tidy_base.3mf", threemf_bytes(
+        [(box(90, 60, 10), 1), (move(cup(18, 70), dx=-24, dy=-8, dz=10), 2), (move(cup(14, 55), dx=18, dy=-14, dz=10), 3), (box(40, 26, 24, x=18, y=14, z=10), 2)],
+        ["#1F2124", "#C0392B", "#E8A33D"], {"Title": "Desk Tidy", "Designer": "Fernhill Prints", "License": "CC BY-NC-SA"}))
+    put("Home & Office/Desk Tidy/source/tidy_lid.stl", stl_bytes(box(90, 60, 4)))
+    stats["models"] += 2
+
+    # one project with reference photos and a notes file
+    put("Garden/Herb Planter/references/planter_front.png", photo("front"))
+    put("Garden/Herb Planter/references/planter_from_above.png", photo("above"))
+    put("Garden/Herb Planter/notes.md", (
+        "# Herb Planter\n\nPrinted in green PETG with a 0.4 mm nozzle, 15% gyroid infill and 3 walls.\n\n"
+        "- The drip tray is a separate part: print it flat, no supports.\n"
+        "- The first try leaked at the seam; a 4th wall fixed it.\n- Basil likes it, mint takes over.\n").encode())
+
+    # the tabletop library: a read-only library whose catalog groups its folders
+    L = "Tabletop Minis/Warband Library/"
+    for rel, mesh in [
+        ("Fantasy/Heroes/knight_captain.stl", on_base(figure(32, hat=False))), ("Fantasy/Heroes/hedge_wizard.stl", on_base(figure(30))),
+        ("Fantasy/Heroes/elf_ranger.stl", on_base(figure(33))), ("Fantasy/Monsters/dragon_whelp.stl", beast(52)),
+        ("Fantasy/Monsters/bog_troll.stl", figure(95, hat=False)), ("Fantasy/Monsters/goblin_scout.stl", figure(48)),
+        ("SciFi/Heroes/robot_commander.stl", robot(70)), ("SciFi/Monsters/hive_beast.stl", beast(60)),
+        ("SciFi/Vehicles/walker_mk2.stl", merge([robot(80), box(40, 30, 6, z=-0.01)])), ("SciFi/Vehicles/scout_tank.stl", vehicle(70)),
+        ("SciFi/Vehicles/hover_bike.stl", vehicle(48)), ("Scenery/Ruins/ruined_arch.stl", arch()), ("Scenery/Ruins/broken_tower.stl", stepped([46, 40, 32, 22], 14)),
+        ("Scenery/Trees/pine_tree.stl", tree()), ("Scenery/Trees/pine_tree_tall.stl", tree(100)),
+    ]:
+        put(L + rel, stl_bytes(mesh))
+        stats["models"] += 1
+    put(L + "Fantasy/Bits/Weapons and Shields (presupported).zip", _zip([
+        ("sword.stl", stl_bytes(merge([box(3, 1.5, 38), box(12, 2.5, 3, z=10)]))), ("shield_round.stl", stl_bytes(cylinder(12, 2.5))),
+        ("shield_kite.stl", stl_bytes(pyramid(11, 4, 3))), ("spear.stl", stl_bytes(merge([box(2, 2, 60), move(cone(3, 9, 6), dz=60)])))]))
+    put(L + "_Mixed downloads/dwarf_warrior_final_v2.stl", stl_bytes(figure(55, hat=False)))
+    put("Tabletop Minis/Orc Pack/Orc Warband.zip", _zip([("orc_archer.stl", stl_bytes(figure(60, hat=False))), ("orc_chief/orc_chief.stl", stl_bytes(figure(78, hat=False))),
+                                                     ("orc_shaman.stl", stl_bytes(figure(64))),
+                                                     ("LICENSE.txt", b'"Orc Warband" by Greenhide Minis is licensed under the Creative Commons - Attribution - Non-Commercial license.\n')]))
+    stats["models"] += 3
+
+    put(".spooldog/Filaments.md", (
+        "# Filaments\n\n| Colour | Hex | Material | Finish | Brand | Spool | Status | Notes |\n|---|---|---|---|---|---|---|---|\n"
+        "| Black | #1f2124 | PLA | plain | Acme | 1 kg | have | Daily |\n"
+        "| Chalk white | #ecebe4 | PLA | plain | Acme | 1 kg | have | |\n"
+        "| Forest | #2f6b3a | PETG | plain | Acme | 1 kg | have | Planters |\n"
+        "| Signal red | #c0392b | PLA | silk | Brightline | 1 kg | low | |\n"
+        "| Sunny | #e8a33d | PLA | plain | Brightline | 1 kg | have | |\n"
+        "| Harbour blue | #2c5fa8 | PETG | plain | Brightline | 1 kg | have | |\n"
+        "| Slate | #6b7280 | PLA | matte | Acme | 0.5 kg | have | Minis |\n"
+        "| Copper | #b36b3c | PLA | silk | Brightline | 1 kg | want | |\n").encode())
+
+    with open(os.path.join(data, "settings.json"), "w") as f:
+        json.dump({
+            "categories": [{"name": "Tabletop Minis", "short": "Minis", "minis": True}, {"name": "Home & Office"}, {"name": "Garden"},
+                           {"name": "Toys & Games", "short": "Toys"}, {"name": "Workshop"}, {"name": "Kitchen"}],
+            "protected": [{"path": "Tabletop Minis/Warband Library", "label": "Warband Library", "inbox": "_Mixed downloads",
+                           "projects": "Tabletop Minis", "catalog": True}],
+        }, f, indent=1)
+    with open(os.path.join(data, "catalog.json"), "w") as f:
+        json.dump({
+            "labels": {"group": "Theme", "subgroup": "Set", "type": "Kind"},
+            "group": {"folders": {"Fantasy": "Fantasy", "SciFi": "Sci-fi", "Scenery": "Terrain", "_Mixed downloads": None},
+                      "words": [["Fantasy", "dragon|knight|wizard|goblin|dwarf|elf\\b|troll"], ["Sci-fi", "robot|mech|walker|tank"]],
+                      "unknown": "Unsorted", "last": ["Terrain", "Unsorted"]},
+            "type": {"folders": [["^heroes$", "Hero"], ["monsters?", "Monster"], ["vehicles?", "Vehicle"]],
+                     "words": [["Bits & parts", "weapons?|shields?"], ["Hero", "captain|wizard|ranger|commander"]],
+                     "order": ["Hero", "Monster", "Vehicle", "Bits & parts"]},
+            "flag": {"label": "Presupported", "match": "pre.?support"},
+        }, f, indent=1)
+
+    # creator and licence: one folder (everything in it follows), a pack, and a few single files, as credits.py writes them
+    with open(os.path.join(data, "credits.json"), "w") as f:
+        json.dump({"version": 1, "catalogs": {}, "orphaned": [], "paths": {
+            "Toys & Games/Chess Set": {"creator": "Maple Workshop", "licence": "cc-by", "source": "https://example.com/models/chess-set"},
+            "Kitchen/Cookie Cutters/Cookie Cutters.zip": {"creator": "Oven Mitt Models", "licence": "commercial"},
+            "Garden/Herb Planter/source/planter.stl": {"creator": "Fern & Co", "licence": "cc0"},
+            "Garden/Herb Planter/source/planter_drip_tray.stl": {"creator": "Fern & Co", "licence": "cc0"},
+            "Workshop/Storage Bins/source/bin_small.stl": {"creator": "Maple Workshop", "licence": "personal"},
+            "Toys & Games/Maple Dragon/source/dragon.stl": {"creator": "Maple Workshop", "licence": "cc-by-nc", "sell": "yes"},
+        }}, f, indent=1)
+
+    # print log (finished prints), one waiting in the queue, and two collections, as store.py writes them
+    def item(i, path, title, added, hist, note=None, cols=(), copies=1, status="printed"):
+        it = {"id": "d3e0%04x" % i, "path": path, "title": title, "scale": 100.0, "copies": copies,
+              "colours": [{"slot": s, "hex": h, "colour": c, "finish": "", "brand": "", "material": m} for s, h, c, m in cols],
+              "note": "", "info": "", "status": status, "added": added, "by": "site",
+              "history": [{"t": t, "status": s} for t, s in hist]}
+        if note:
+            it["log"] = [{"t": (hist[-1][0] if hist else added), "note": note}]
+        return it
+    P = "Home & Office/"
+    items = [
+        item(1, P + "Wall Hook/source/hook.stl", "Wall Hook", "2026-11-02 18:10", [("2026-11-02 18:40", "sliced"), ("2026-11-03 07:55", "printed")], "Two copies, tight fit on the screws.", [(1, "#1F2124", "Black", "PLA")], 2),
+        item(2, "Garden/Herb Planter/source/planter.stl", "Herb Planter", "2026-11-09 10:05", [("2026-11-09 10:30", "sliced"), ("2026-11-10 06:20", "printed")], "Leaked at the seam the first time; a 4th wall fixed it.", [(1, "#2F6B3A", "Forest", "PETG")]),
+        item(3, "Toys & Games/Chess Set/source/rook.stl", "Chess rook", "2026-11-14 20:00", [("2026-11-14 20:20", "sliced"), ("2026-11-15 01:30", "printed")], None, [(1, "#ECEBE4", "Chalk white", "PLA")], 2),
+        item(4, "Kitchen/Egg Cup/source/egg_cup.stl", "Egg Cup", "2026-11-21 08:15", [("2026-11-21 08:40", "sliced"), ("2026-11-21 11:50", "printed")], "Nice with a bit of silk filament.", [(1, "#C0392B", "Signal red", "PLA")], 4),
+        item(5, "Tabletop Minis/Warband Library/Fantasy/Monsters/dragon_whelp.stl", "Dragon whelp", "2026-11-27 19:30", [("2026-11-27 19:50", "sliced"), ("2026-11-28 02:10", "printed")], "Wings needed supports.", [(1, "#6B7280", "Slate", "PLA")]),
+        item(6, "Workshop/Drill Bit Holder/source/drill_holder.stl", "Drill Bit Holder", "2026-12-04 17:45", [("2026-12-04 18:05", "sliced"), ("2026-12-05 00:40", "printed")], None, [(1, "#E8A33D", "Sunny", "PLA")]),
+        item(7, "Garden/Bird Feeder/source/feeder_roof.stl", "Bird Feeder roof", "2026-12-08 12:00", [], "Waiting for a free evening.", [(1, "#2F6B3A", "Forest", "PETG")], 1, "queued"),
+    ]
+    with open(os.path.join(data, "queue.json"), "w") as f:
+        json.dump({"version": 1, "items": items}, f, indent=1)
+    with open(os.path.join(data, "collections.json"), "w") as f:
+        json.dump({"version": 1, "collections": [
+            {"id": "fav", "name": "Favourites", "items": ["Toys & Games/Maple Dragon/source/dragon.stl", "Garden/Herb Planter/source/planter.stl", "Kitchen/Egg Cup/source/egg_cup.stl"]},
+            {"id": "d3m00001", "name": "Gift ideas", "items": ["Home & Office/Pen Cup/source/pen_cup.stl", "Toys & Games/Spinning Top/source/top.stl", "Kitchen/Napkin Rings/source/napkin_ring.stl"]},
+        ]}, f, indent=1)
+    # catalogs: one that follows a folder and one made by hand (the packs are catalogs by themselves), as catalogs.py writes them
+    with open(os.path.join(data, "catalogs.json"), "w") as f:
+        json.dump({"version": 1, "catalogs": [
+            {"id": "d3c00001", "kind": "folder", "folder": "Toys & Games/Chess Set/source", "exclude": [], "made": "2026-11-14 19:40",
+             "notes": "Print each piece twice per colour, pawns eight times. 0.16 mm layers look best on the king."},
+            {"id": "d3c00002", "kind": "hand", "name": "Desk set", "subtitle": "", "custom": True, "made": "2026-11-20 09:15", "notes": "",
+             "files": ["Home & Office/Pen Cup/source/pen_cup.stl", "Home & Office/Phone Stand/source/phone_stand.stl",
+                       "Home & Office/Cable Comb/source/cable_comb.stl"]},
+        ], "packs": {}, "fixes": {}, "dismissed": {}}, f, indent=1)
+    return root, data
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    print("root=%s\ndata=%s" % build(sys.argv[1]))

@@ -1,0 +1,20 @@
+#!/bin/bash
+# Put the slicer watcher on the machine that runs it. Usage: ./deploy slicer
+# The site itself is not copied anywhere: it runs from the image built for each push (see README, Versions).
+# Where things go is read from local/deploy.env (not in the repo); see deploy.env.example.
+set -e
+cd "$(dirname "$0")"
+[ -f local/deploy.env ] || { echo "No local/deploy.env. Copy deploy.env.example there and fill it in."; exit 1; }
+. local/deploy.env
+# More than one copy of this repo may deploy: never put an older copy over a newer one.
+if git fetch -q origin 2>/dev/null && [ -n "$(git rev-list HEAD..origin/main 2>/dev/null)" ]; then
+  echo "origin/main has commits this copy does not have. Run: git pull --rebase origin main"; exit 1
+fi
+case "${1:-}" in
+  slicer)
+    ssh "$DEPLOY_SSH" "cat > '$SLICER_SCRIPT' && chown $SLICER_OWNER '$SLICER_SCRIPT'" < orca/prints-estimate.py
+    ssh "$DEPLOY_SSH" "docker exec '$SLICER_CONTAINER' sh -c 'kill \$(cat /config/prints-estimate/watcher.lock)'; sleep 1; docker exec -u '$SLICER_USER' -d '$SLICER_CONTAINER' sh -c 'python3 /config/bin/prints-estimate.py >> /config/prints-estimate/watcher.log 2>&1'"
+    echo deployed slicer
+    ;;
+  *) echo "usage: ./deploy slicer   (the site runs from the image; push to main and switch your container to the new tag)"; exit 1 ;;
+esac

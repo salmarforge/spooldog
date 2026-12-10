@@ -1,0 +1,419 @@
+"""What one install sets up for itself: categories, read-only libraries, filing rules and agents.
+
+Kept in <data>/settings.json and edited from the site's Setup page. With no file the site runs with plain
+defaults: every top-level folder of the library is a category, nothing is read-only, uploads are filed by
+hand and there is no agent.
+
+  categories  [{"name", "short", "minis"}]   top-level folders that hold projects; "minis" picks the fine
+                                             figure profile and the grey default colour. Empty = every folder.
+  protected   [{"path", "label", "inbox", "projects", "catalog"}]
+                                             a folder the site never changes. Uploads that belong to it go to
+                                             <path>/<inbox>; a print made from it becomes a project under the
+                                             category "projects". "catalog": true gives it a catalog page
+                                             (catalog.py; rules in <data>/catalog.json).
+  filing      [{"to", "match"}]              first rule whose regex matches an upload's name decides where it
+                                             goes: a category name or a protected library's label.
+  agents      [{"id", "name", "hash", "perms"}]
+                                             helpers that work through the API with a token. See PERMS.
+  firstrunDismissed  true once the welcome for a first-time visitor has been closed.
+  catalogAll  true: with no read-only library that has a catalog, the whole library gets one (set by the
+              catalog starter, suggest_catalog()).
+"""
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import threading
+import time
+
+from config import BED, CAMERA_URL, DATA, DEMO, PRINTER_KIND, PRINTER_NAME, PRINTER_URL, ROOT, ForbiddenError, ValidationError, catalog
+
+FILE = os.path.join(DATA, "settings.json")
+PERMS = {
+    "ask": "Pick up requests from the Ask button and report the result",
+    "queue": "Add and change queue items (file, title, status, notes, photos)",
+    "send": "Slice a queue item and put it on the printer (never starts a print)",
+    "files": "Add files and reference photos, rename projects, file new uploads",
+    "delete": "Delete files (they stay in the trash for 30 days)",
+    "lists": "Edit the filament list and collections",
+}
+_lock = threading.RLock()
+_cache = {"mtime": None, "data": None}
+_NAME_RE = re.compile(r'[\\/:*?"<>|]')
+
+
+def _blank():
+    return {"categories": [], "protected": [], "filing": [], "agents": []}
+
+
+def load():
+    try:
+        m = os.stat(FILE).st_mtime_ns
+    except OSError:
+        return _blank()
+    with _lock:
+        if _cache["mtime"] != m:
+            try:
+                with open(FILE, encoding="utf-8") as f:
+                    d = json.load(f)
+            except (OSError, ValueError):
+                d = {}
+            out = _blank()
+            for k in out:
+                if isinstance(d.get(k), list):
+                    out[k] = [x for x in d[k] if isinstance(x, dict)]
+            for k in ("firstrunDismissed", "catalogAll"):
+                if d.get(k) is True:
+                    out[k] = True
+            if isinstance(d.get("priorityNames"), dict):
+                out["priorityNames"] = {k: str(v) for k, v in d["priorityNames"].items() if k in PRIORITIES and v}
+            _cache.update(mtime=m, data=out, rules=None)
+        return _cache["data"]
+
+
+PRIORITIES = ("urgent", "high", "normal", "low")
+_PRIORITY_NAMES = {"urgent": "Urgent", "high": "High", "normal": "Normal", "low": "Low"}
+
+
+def priorities():
+    """The queue's priorities in order, with the names the site shows (renamable in Setup)."""
+    names = load().get("priorityNames") or {}
+    return [{"id": p, "name": names.get(p) or _PRIORITY_NAMES[p]} for p in PRIORITIES]
+
+
+def _save(d):
+    tmp = f"{FILE}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, indent=1, ensure_ascii=False)
+    os.replace(tmp, FILE)
+    _cache["mtime"] = None
+
+
+# ------------------------------------------------------------------ Categories
+def _folders():
+    try:
+        return sorted(e.name for e in os.scandir(ROOT) if e.is_dir() and not e.name.startswith(".") and e.name != "Archive")
+    except OSError:
+        return []
+
+
+def categories():
+    """[{"name", "short", "minis"}]: the configured ones, or every top-level folder."""
+    cs = load()["categories"]
+    if cs:
+        return [{"name": c["name"], "short": c.get("short") or c["name"], "minis": bool(c.get("minis"))} for c in cs if c.get("name")]
+    return [{"name": n, "short": n, "minis": False} for n in _folders()]
+
+
+def category_names():
+    return [c["name"] for c in categories()]
+
+
+def category_of(path):
+    top = (path or "").strip("/").split("/", 1)[0]
+    return next((c for c in categories() if c["name"] == top), None)
+
+
+def is_filed(path):
+    """True when the file sits inside a category (not loose at the top of the library)."""
+    return "/" in (path or "").strip("/") and category_of(path) is not None
+
+
+def is_minis(path):
+    c = category_of(path)
+    return bool(c and c["minis"])
+
+
+# ------------------------------------------------------------------ Read-only libraries
+def protected():
+    out = []
+    for p in load()["protected"]:
+        path = str(p.get("path", "")).strip("/")
+        if not path:
+            continue
+        out.append({
+            "path": path,
+            "label": p.get("label") or path.rsplit("/", 1)[-1],
+            "short": p.get("short") or p.get("label") or path.rsplit("/", 1)[-1],
+            "inbox": str(p.get("inbox", "")).strip("/"),
+            "projects": p.get("projects") or "",
+            "catalog": bool(p.get("catalog")),
+        })
+    return out
+
+
+def protected_for(rel):
+    rel = (rel or "").strip("/")
+    return next((p for p in protected() if rel == p["path"] or rel.startswith(p["path"] + "/")), None)
+
+
+def projects_category(lib):
+    """Category that holds projects made from a read-only library."""
+    names = category_names()
+    if lib.get("projects") in names:
+        return lib["projects"]
+    top = lib["path"].split("/", 1)[0]
+    return top if top in names else next((c["name"] for c in categories() if c["minis"]), names[0] if names else top)
+
+
+WHOLE_LIBRARY = {"path": "", "label": "Library", "short": "Library", "inbox": "", "projects": "", "catalog": True}
+
+
+def catalog_lib():
+    """The read-only library that has a catalog; else the whole library once the catalog starter turned it on."""
+    lib = next((p for p in protected() if p["catalog"]), None)
+    return lib or (WHOLE_LIBRARY if load().get("catalogAll") else None)
+
+
+def catalog_rules_file():
+    return os.path.join(DATA, "catalog.json")
+
+
+def suggest_catalog(replace=False):
+    """Write a first <data>/catalog.json from the folder names. Never overwrites one unless `replace`; never
+    touches a file in the library. -> {"ok", "groups", "subgroups"}; {"exists": True} when there is one already."""
+    if catalog is None:
+        raise ValidationError("The catalog is not available on this install.")
+    with _lock:
+        path = catalog_rules_file()
+        if os.path.exists(path) and not replace:
+            return {"exists": True}
+        lib = catalog_lib()
+        if lib is None or not lib["path"]:      # the whole library: the categories (or the top folders) are the groups
+            base, tops = ROOT, category_names()
+        else:
+            base, tops = os.path.join(ROOT, lib["path"]), None
+        d, n_groups, n_subs = catalog.suggest(base, tops)
+        tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, indent=1, ensure_ascii=False)
+        os.replace(tmp, path)
+        if lib is None:
+            s = json.loads(json.dumps(load()))
+            s["catalogAll"] = True
+            _save(s)
+        return {"ok": True, "groups": n_groups, "subgroups": n_subs}
+
+
+# ------------------------------------------------------------------ Filing rules
+def filing_targets():
+    """{name: folder or None}: where an upload can be filed. None = a category (gets its own project folder)."""
+    out = {n: None for n in category_names()}
+    for p in protected():
+        if p["inbox"]:
+            out[p["label"]] = p["path"] + "/" + p["inbox"]
+    return out
+
+
+def filing_rules():
+    with _lock:
+        d = load()
+        if _cache.get("rules") is None or _cache.get("rules_for") is not d:
+            rules = []
+            for r in d["filing"]:
+                try:
+                    rules.append((str(r["to"]), re.compile(str(r["match"]), re.I)))
+                except (KeyError, re.error):
+                    continue
+            _cache.update(rules=rules, rules_for=d)
+        ok = filing_targets()
+        return [(to, rx) for to, rx in _cache["rules"] if to in ok]
+
+
+# ------------------------------------------------------------------ Agents
+def _hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def agents():
+    return [a for a in load()["agents"] if a.get("id") and a.get("hash")]
+
+
+def agent_for(token):
+    """The agent a token belongs to. A token that matches nothing is refused, it never falls back to the owner."""
+    h = _hash(token)
+    for a in agents():
+        if hmac.compare_digest(a["hash"], h):
+            return a
+    raise ForbiddenError("This agent token is not known to the site. Add the agent again under Setup.", status=401, code="bad_token")
+
+
+def may(agent, perm):
+    """agent None = the person using the site."""
+    return agent is None or perm in (agent.get("perms") or [])
+
+
+def need(agent, perm):
+    if not may(agent, perm):
+        raise ForbiddenError(f"{agent.get('name', 'This agent')} is not allowed to do that here (needs “{perm}”: {PERMS.get(perm, perm).lower()}).",
+                             code="agent_not_allowed")
+
+
+def _catalog_public():
+    c = catalog_lib()
+    if c is None or catalog is None:
+        return None
+    return dict({"path": c["path"], "label": c["label"], "short": c["short"]}, **catalog.load_definition(DATA).meta())
+
+
+def configured():
+    """True once anything has been set up: categories, an agent, a read-only library, filing rules or a catalog."""
+    d = load()
+    return bool(d["categories"] or d["agents"] or d["protected"] or d["filing"]
+                or os.path.isfile(os.path.join(DATA, "catalog.json")))
+
+
+def _filer_on():
+    """Are new uploads filed by themselves (PRINTS_FILER=1)?"""
+    try:
+        from config import FILER_ON
+        return bool(FILER_ON)
+    except Exception:
+        return False
+
+
+def _slicer():
+    """Is the slicer helper (estimates for unsliced models, Send to printer) set up, and answering now?"""
+    try:
+        from config import estimate
+        return {"configured": bool(estimate and estimate.configured()), "alive": bool(estimate and estimate.available())}
+    except Exception:
+        return {"configured": False, "alive": False}
+
+
+def _printer_label():
+    if not PRINTER_URL:
+        return ""
+    import printers
+    return printers.label() or PRINTER_KIND
+
+
+def public():
+    """What the page gets: no token hashes."""
+    return {
+        "categories": categories(),
+        "categories_set": bool(load()["categories"]),
+        "folders": _folders(),
+        "protected": protected(),
+        "catalog": _catalog_public(),
+        "filing": [{"to": str(r.get("to", "")), "match": str(r.get("match", ""))} for r in load()["filing"]],
+        "agents": [{"id": a["id"], "name": a.get("name", "Agent"), "perms": a.get("perms") or [], "made": a.get("made", "")} for a in agents()],
+        "perms": PERMS,
+        "version": os.environ.get("SPOOLDOG_VERSION", "dev"),
+        "demo": DEMO,
+        "firstrunDismissed": bool(load().get("firstrunDismissed")),
+        "printer": {"configured": bool(PRINTER_URL), "kind": PRINTER_KIND if PRINTER_URL else "",
+                    "label": _printer_label(), "name": PRINTER_NAME, "camera": "own address" if CAMERA_URL else "",
+                    "bed": BED},
+        "slicer": _slicer(),
+        "filer": _filer_on(),
+        "priorities": priorities(),
+    }
+
+
+def _clean_name(s, n=60):
+    return _NAME_RE.sub("", str(s or "")).strip().lstrip(".")[:n].strip()
+
+
+def _rel(s):
+    parts = [x for x in str(s or "").replace("\\", "/").split("/") if x and x not in (".", "..")]
+    return "/".join(_clean_name(x, 80) for x in parts if _clean_name(x, 80))
+
+
+def update(body):
+    """Change settings from the Setup page. Returns public(), plus "token" once when an agent is made."""
+    out = {}
+    with _lock:
+        d = json.loads(json.dumps(load()))
+        if "categories" in body:
+            cats, seen = [], set()
+            for c in list(body["categories"] or [])[:40]:
+                name = _clean_name((c or {}).get("name"))
+                if not name or name.lower() in seen or "/" in name:
+                    continue
+                seen.add(name.lower())
+                cats.append({"name": name, "short": _clean_name(c.get("short"), 16) or name, "minis": bool(c.get("minis"))})
+            for c in cats:      # a new category gets its folder
+                p = os.path.join(ROOT, c["name"])
+                if not os.path.isdir(p):
+                    try:
+                        os.makedirs(p, exist_ok=True)
+                        os.chmod(p, 0o777)
+                    except OSError:
+                        raise ValidationError(f"Could not make the folder “{c['name']}” in the library (is it read-only?).")
+            d["categories"] = cats
+        if "protected" in body:
+            libs = []
+            for p in list(body["protected"] or [])[:10]:
+                path = _rel((p or {}).get("path"))
+                if not path:
+                    continue
+                if not os.path.isdir(os.path.join(ROOT, path)):
+                    raise ValidationError(f"There is no folder “{path}” in the library.")
+                libs.append({
+                    "path": path, "label": _clean_name(p.get("label")) or path.rsplit("/", 1)[-1],
+                    "short": _clean_name(p.get("short"), 16),
+                    "inbox": _rel(p.get("inbox")), "projects": _clean_name(p.get("projects")),
+                    "catalog": bool(p.get("catalog")),
+                })
+            if sum(1 for x in libs if x["catalog"]) > 1:
+                raise ValidationError("Only one library can have a catalog.")
+            d["protected"] = libs
+        if "filing" in body:
+            rules = []
+            for r in list(body["filing"] or [])[:60]:
+                to, rx = _clean_name((r or {}).get("to")), str((r or {}).get("match", "")).strip()[:2000]
+                if not to or not rx:
+                    continue
+                try:
+                    re.compile(rx)
+                except re.error as e:
+                    raise ValidationError(f"The words for “{to}” are not a valid pattern: {e}")
+                rules.append({"to": to, "match": rx})
+            d["filing"] = rules
+        if isinstance(body.get("priorityNames"), dict):
+            names = dict(d.get("priorityNames") or {})
+            for k, v in body["priorityNames"].items():
+                if k in PRIORITIES:
+                    v = " ".join(str(v or "").split())[:24]
+                    if v:
+                        names[k] = v
+                    else:
+                        names.pop(k, None)      # empty: back to the default name
+            d["priorityNames"] = names
+        if body.get("firstrunDismissed") is True:
+            d["firstrunDismissed"] = True
+        if "catalogAll" in body:
+            if body["catalogAll"] is True:
+                d["catalogAll"] = True
+            else:
+                d.pop("catalogAll", None)
+        a = body.get("agent")
+        if isinstance(a, dict):
+            perms = [p for p in PERMS if p in (a.get("perms") or [])]
+            cur = next((x for x in d["agents"] if x.get("id") == a.get("id")), None) if a.get("id") else None
+            if a.get("id") and cur is None:
+                raise ValidationError("That agent is no longer there.")
+            if a.get("remove"):
+                d["agents"] = [x for x in d["agents"] if x is not cur]
+            else:
+                name = _clean_name(a.get("name"), 24) or (cur or {}).get("name") or ""
+                if not name:
+                    raise ValidationError("Give the agent a name. The button on a queue item reads “Ask <name>”.")
+                if cur is None:
+                    if len(d["agents"]) >= 8:
+                        raise ValidationError("Eight agents is the most. Remove one first.")
+                    cur = {"id": secrets.token_hex(3), "made": time.strftime("%Y-%m-%d")}
+                    d["agents"].append(cur)
+                    a = dict(a, token=True)
+                cur["name"] = name
+                if "perms" in a or "hash" not in cur:
+                    cur["perms"] = perms
+                if a.get("token"):      # a new token replaces the old one; it is shown once and only its hash is kept
+                    out["token"] = "sp_" + secrets.token_urlsafe(32)
+                    cur["hash"] = _hash(out["token"])
+                out["agent"] = cur["id"]
+        _save(d)
+    return dict(public(), **out)

@@ -1,0 +1,102 @@
+// Sliced G-code files: the line a card shows ("2 h 14 m · 38 g · 0.2 mm · printer") and a small sheet with the
+// slicer's picture and the file's facts. No toolpath view.
+
+import { enc, thumbUrl, fmtSize, fmtMin } from './utils.js';
+
+export function gcodeLine(f) {
+  if (!f) return '';
+  return [
+    f.time ? fmtMin(f.time / 60) : '',
+    f.grams ? `${Math.round(f.grams)} g` : '',
+    f.layer ? `${f.layer} mm` : '',
+    f.printer || '',
+  ].filter(Boolean).join(' · ');
+}
+
+function row(dl, label, value) {
+  if (!value) return;
+  const dt = document.createElement('dt');
+  dt.textContent = label;
+  const dd = document.createElement('dd');
+  if (typeof value === 'string') dd.textContent = value;
+  else dd.append(value);
+  dl.append(dt, dd);
+}
+
+export async function openGcode(item) {
+  let f = item.facts;
+  if (!f) {
+    try {
+      const r = await fetch('/api/gcode?path=' + enc(item.path));
+      if (r.ok) f = (await r.json()).facts;
+    } catch { /* the sheet shows what it has */ }
+  }
+  f = f || {};
+  const d = document.createElement('dialog');
+  d.className = 'dlg gsheet';
+  const form = document.createElement('form');
+  form.method = 'dialog';
+  const h = document.createElement('h3');
+  h.textContent = item.name;
+
+  const pic = document.createElement('div');
+  pic.className = 'gs-pic';
+  if (f.picture) {
+    const im = document.createElement('img');
+    im.src = thumbUrl(item.path, item.v);
+    im.alt = '';
+    pic.append(im);
+  } else {
+    pic.textContent = 'No picture in this file';
+  }
+
+  const dl = document.createElement('dl');
+  dl.className = 'gs-facts';
+  row(dl, 'Print time', f.time ? fmtMin(f.time / 60) : '');
+  if (f.filaments && f.filaments.length) {
+    const box = document.createElement('div');
+    box.className = 'gs-fils';
+    for (const x of f.filaments) {
+      const s = document.createElement('span');
+      s.className = 'gs-fil';
+      const dot = document.createElement('i');
+      if (x.colour) dot.style.background = x.colour;
+      s.append(dot, [x.type, x.g != null ? `${x.g.toFixed(1)} g` : '', x.mm != null ? `${(x.mm / 1000).toFixed(2)} m` : '']
+        .filter(Boolean).join(' · '));
+      box.append(s);
+    }
+    row(dl, f.filaments.length > 1 ? 'Filaments' : 'Filament', box);
+  } else {
+    row(dl, 'Filament', f.grams ? `${f.grams} g` : '');
+  }
+  row(dl, 'Layer height', f.layer ? `${f.layer} mm` : '');
+  row(dl, 'Nozzle', f.nozzle ? `${f.nozzle} mm` : '');
+  row(dl, 'Printer', f.printer || '');
+  row(dl, 'Sliced with', f.slicer || '');
+  row(dl, 'File size', item.size ? fmtSize(item.size) : '');
+  if (!dl.children.length) {
+    const p = document.createElement('p');
+    p.textContent = 'This file does not say how long it prints or how much filament it uses.';
+    dl.append(p);
+  }
+
+  const btns = document.createElement('div');
+  btns.className = 'dbtns';
+  const close = document.createElement('button');
+  close.type = 'submit';
+  close.textContent = 'Close';
+  const dlw = document.createElement('a');
+  dlw.className = 'go gs-dl';
+  dlw.href = '/raw?path=' + enc(item.path);
+  dlw.textContent = 'Download';
+  btns.append(close, dlw);
+  form.append(h, pic, dl, btns);
+  d.append(form);
+  document.body.append(d);
+  let downOn = null;
+  d.onpointerdown = (e) => { downOn = e.target; };
+  d.onclick = (e) => { if (e.target === d && downOn === d) d.close(); };
+  d.onclose = () => d.remove();
+  d.showModal();
+  close.focus();
+}
