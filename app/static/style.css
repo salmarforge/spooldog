@@ -3107,6 +3107,10 @@ a.card[data-path] img { -webkit-user-drag: none; }
 }
 #cmenu > button:hover, #cmenu > button:focus-visible { background: var(--surface-3); outline: none; }
 #cmenu i { display: grid; place-items: center; width: 20px; color: var(--dim); flex: none; }
+#cmenu .danger-item { color: var(--danger); }
+#cmenu .danger-item i { color: var(--danger); }
+#cmenu .danger-item:hover, #cmenu .danger-item:focus-visible { background: var(--danger-soft); }
+#delBtn:hover, #delBtn:focus-visible { color: var(--danger); background: var(--danger-soft); }
 
 body.selecting a.card[data-path]::after {
   content: '';

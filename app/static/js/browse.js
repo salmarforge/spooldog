@@ -10,7 +10,7 @@ import {
 } from './api.js';
 import { TEXT, hidQ, hasAllTags, tagQuery, tally, toggleTag, chipRow } from './filters.js';
 import {
-  CTEXT, creditActive, clearCredit, creditQuery, creditMatch, creditTitle, creditChipsFor, homeCredits, creditCards,
+  CTEXT, creditActive, clearCredit, creditQuery, creditMatch, creditTitle, creditChipsFor, creditCards,
 } from './credits.js';
 import {
   ask, sure, toast, toastAction, card, fileCard, resultCard, section,
@@ -25,6 +25,70 @@ let searchTimer = null;
 
 export function bumpListToken() {
   listToken++;
+}
+
+export function canDeleteFolder(path) {
+  if (!path || path.startsWith('@')) return false;
+  const parts = path.split('/');
+  if (parts.length < 2) return false;
+  if (inLib(path) || (cfg.protected || []).some((l) => l.path === path || l.path.startsWith(path + '/'))) return false;
+  if (parts.some((p) => ARCH_RE.test(p) || p.startsWith('.'))) return false;
+  return true;
+}
+
+function currentFolderTarget(path = state.current) {
+  const p = path || '';
+  if (!canDeleteFolder(p)) return '';
+  const parts = p.split('/');
+  const up = state.lastList && state.lastList.path === p ? state.lastList.up : undefined;
+  if (parts.length === 3 && up === parts[0]) return `${parts[0]}/${parts[1]}`;
+  return p;
+}
+
+export async function deleteFolder(path) {
+  if (!canDeleteFolder(path)) return;
+  const printed = state.queueData && state.queueData.items.some((i) => i.path && i.path.startsWith(path + '/') && i.status === 'printed');
+  if (!await sure({
+    title: 'Delete this folder?',
+    quote: baseName(path),
+    text: 'Everything inside this folder moves to the library’s .trash folder for 30 days and can be brought back from there, then it is gone for good.'
+      + (printed ? ' Entries under Printed stay, but will no longer open the models.' : ''),
+    ok: 'Delete folder',
+    danger: true,
+  })) return;
+  try {
+    const r = await qpost('/api/delete', { path });
+    const up = parentOf(path);
+    state.refsCache.clear();
+    state.recentFiles = null;
+    state.catRows = null;
+    forget(path);
+    const inside = state.current === path || (state.current || '').startsWith(path + '/');
+    if (inside && !state.searchMode) {
+      history.replaceState(null, '', dirHash(up));
+      state.current = null;
+      hooks.route();
+    } else if (state.searchMode) {
+      runSearch();
+    } else if (state.current !== null) {
+      const y = window.scrollY;
+      const here = state.current;
+      state.current = null;
+      showDir(here).then(() => window.scrollTo(0, y));
+    }
+    toastAction(`Deleted ${baseName(path)}.`, 'Undo', async () => {
+      try {
+        await qpost('/api/delete', { undo: true, trash: r.trash, was: r.was });
+        state.recentFiles = null;
+        state.catRows = null;
+        toast('Folder put back.');
+        if (!sheetOpen() && $('viewer').hidden) {
+          if (state.searchMode) runSearch();
+          else if (state.current === up) { state.current = null; showDir(up); }
+        }
+      } catch (e) { toast(e.message, 6000); }
+    }, 10000);
+  } catch (e) { toast(e.message, 7000); }
 }
 
 export function crumbs(path) {
@@ -47,7 +111,11 @@ export function crumbs(path) {
   parts.forEach((p, i) => add(p, parts.slice(0, i + 1).join('/')));
   requestAnimationFrame(() => { c.scrollLeft = c.scrollWidth; });
   $('back').style.visibility = path ? 'visible' : 'hidden';
-  $('renBtn').hidden = !(parts.length === 2 && !inLib(path) && !ARCH_RE.test(path));
+  const target = currentFolderTarget(path);
+  $('renBtn').hidden = !(target && target.split('/').length === 2);
+  $('delBtn').hidden = !target;
+  $('delBtn').title = target ? `Delete folder “${baseName(target)}”` : 'Delete this folder';
+  $('delBtn').setAttribute('aria-label', $('delBtn').title);
 }
 
 let rootEmpty = false;
@@ -119,7 +187,7 @@ export function renderList(data) {
       if (!chips.isConnected) return;
       const row = chipRow(d.tags || [], (t) => { toggleTag(t); hooks.showSearch(); runSearch(); }, () => {});
       if (row) chips.append(row);
-    }).catch(() => {}).then(() => homeCredits(chips, () => { hooks.showSearch(); runSearch(); }));
+    }).catch(() => {});
   }
   if (p40 && !p40.includes('/') && !(data.folders || []).length && (data.models || []).length) {
     const n = document.createElement('p');
@@ -131,10 +199,10 @@ export function renderList(data) {
   if (LIB && (p40 === parentOf(LIB) || inCatLib(p40)) && p40 !== '') {
     const b = document.createElement('a');
     b.className = 'kbanner';
-    b.href = '#k';
+    b.href = '#k?s=lib';
     const fac = p40.startsWith(LIB + '/') ? p40.slice(LIB.length + 1).split('/')[0] : '';
     const top = (cfg.catalog.folders || {})[fac];
-    if (fac && top) b.href = '#k?f=' + enc(top);
+    if (fac && top) b.href = '#k?s=lib&f=' + enc(top);
     const ico = document.createElement('span');
     ico.className = 'kb-ico';
     ico.append(svgIcon('shield', 20));
@@ -794,7 +862,8 @@ export async function uploadFiles(files) {
 
 export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveViewerModel }) {
   $('renBtn').onclick = async () => {
-    const path = state.current;
+    const path = currentFolderTarget();
+    if (!path) return;
     const old = baseName(path);
     const name = await ask({
       title: 'Rename project',
@@ -814,6 +883,11 @@ export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveView
       hooks.route();
       loadQueue();
     } catch (e) { toast(e.message, 7000); }
+  };
+
+  $('delBtn').onclick = () => {
+    const path = currentFolderTarget();
+    if (path) deleteFolder(path);
   };
 
   $('q').addEventListener('input', () => {

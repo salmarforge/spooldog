@@ -7,7 +7,7 @@ import { itemsFor, pickOutcome } from './planner.js';
 import { state, sheetOpen, tagsOf, allTags, changeTags, setHidden, hiddenList, loadColl } from './api.js';
 import { toast, toastAction, svgIcon } from './ui.js';
 import { TEXT, setShowHidden } from './filters.js';
-import { showDir, runSearch } from './browse.js';
+import { showDir, runSearch, canDeleteFolder, deleteFolder } from './browse.js';
 import { openCollections } from './sheets.js';
 import { downloadFileList } from './backup.js';
 import { CTEXT, openCreditEditor, initCredits } from './credits.js';
@@ -189,6 +189,9 @@ function openMenu(el, x, y) {
   else if (it.path && /^(model|picture)$/.test(el.dataset.kind || '')) menu.append(menuItem('Add to catalog…', 'layers', () => addToCatalog([it])));
   if (el.dataset.hidden) menu.append(menuItem(TEXT.unhide, 'eye', () => unhide([it])));
   else menu.append(menuItem(it.coll ? 'Hide this collection' : 'Hide', 'hide', () => hide([it])));
+  if (it.path && el.dataset.kind === 'dir' && canDeleteFolder(it.path)) {
+    menu.append(menuItem('Delete folder…', 'trash', () => deleteFolder(it.path), 'danger-item'));
+  }
   menuFor = el;
   menuBack = el;
   menu.setAttribute('aria-label', `Options for ${it.name}`);

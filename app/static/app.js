@@ -61,7 +61,7 @@ function parseHash() {
 }
 
 function setTab(t) {
-  if (state.searchMode && t === 'browse') t = 'search';
+  if ((state.searchMode || !$('searchBar').hidden) && t === 'browse') t = 'search';
   const map = [
     ['browse', 'tabBrowse'],
     ['search', 'searchBtn'],
@@ -160,8 +160,13 @@ async function route() {
   state.tagSel = [];
   state.creditSel = {};
   state.searchMode = false;
-  if (keepSearch) keepSearch = false;
-  else $('searchBar').hidden = true;
+  if (keepSearch) {
+    keepSearch = false;
+    setTab('search');
+  } else {
+    $('searchBar').hidden = true;
+    setTab('browse');
+  }
   lastDir = r.dir;
   if (r.dir !== state.current) await showDir(r.dir);
   else bumpListToken();
@@ -170,27 +175,61 @@ async function route() {
 // ------------------------------------------------------------------ Top-level nav & keyboard shortcuts
 $('tabBrowse').onclick = (e) => {
   e.preventDefault();
-  if (state.searchMode) $('searchBtn').click();
-  go(sheetOpen() ? dirHash(state.current || '') : '#/');
-};
-
-$('searchBtn').onclick = () => {
-  if (sheetOpen()) { keepSearch = true; go(dirHash(state.current || '')); $('searchBar').hidden = true; }
-  const bar = $('searchBar');
-  bar.hidden = !bar.hidden;
-  setTab(bar.hidden ? 'browse' : 'search');
-  if (!bar.hidden) {
-    $('q').focus();
-    window.scrollTo(0, 0);
-  } else if (state.searchMode) {
+  const hadResults = state.searchMode;
+  const barOpen = !$('searchBar').hidden;
+  const fromSheet = sheetOpen();
+  const target = fromSheet ? dirHash(state.current || '') : '#/';
+  if (hadResults || barOpen) {
     state.searchMode = false;
     state.tagSel = [];
     state.creditSel = {};
     $('q').value = '';
     $('qClear').hidden = true;
-    const d = state.current;
-    state.current = null;
-    showDir(d);
+    $('searchBar').hidden = true;
+    searchStash = null;
+  }
+  const sameHash = location.hash === target || (target === '#/' && (!location.hash || location.hash === '#'));
+  if (sameHash) {
+    setTab('browse');
+    if (hadResults && !fromSheet) {
+      const d = state.current || '';
+      state.current = null;
+      showDir(d);
+    }
+  } else {
+    go(target);
+  }
+};
+
+$('searchBtn').onclick = () => {
+  if (sheetOpen()) {
+    keepSearch = true;
+    $('searchBar').hidden = false;
+    setTab('search');
+    go(dirHash(state.current || ''));
+    $('q').focus();
+    window.scrollTo(0, 0);
+    return;
+  }
+  const bar = $('searchBar');
+  bar.hidden = !bar.hidden;
+  if (!bar.hidden) {
+    setTab('search');
+    $('q').focus();
+    window.scrollTo(0, 0);
+  } else {
+    const hadResults = state.searchMode;
+    state.searchMode = false;
+    state.tagSel = [];
+    state.creditSel = {};
+    $('q').value = '';
+    $('qClear').hidden = true;
+    setTab('browse');
+    if (hadResults) {
+      const d = state.current;
+      state.current = null;
+      showDir(d);
+    }
   }
 };
 
@@ -253,7 +292,7 @@ function applySettings() {
   for (const id of ['tabCat', 'moreCat']) $(id).hidden = !c && !state.catalogCount;     // rules, or at least one catalog
   for (const id of ['tabPrinter', 'morePrinter']) $(id).hidden = !hasPrinter();
   $('demoTag').hidden = !cfg.demo;
-  $('kTitle').textContent = c && c.path ? `Catalogs · ${c.label}` : 'Catalogs';
+  $('kTitle').textContent = 'Catalogs';
 }
 hooks.catalogsCounted = applySettings;
 initWhatsNew(back);

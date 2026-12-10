@@ -220,7 +220,7 @@ export function forget(path, to) {
   try {
     const r = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
     const out = to === undefined
-      ? r.filter((p) => p !== path)
+      ? r.filter((p) => p !== path && !p.startsWith(path + '/'))
       : r.map((p) => (p.startsWith(path + '/') ? to + p.slice(path.length) : p));
     localStorage.setItem(RECENT_KEY, JSON.stringify(out));
   } catch { /* private mode */ }

@@ -890,10 +890,63 @@ def save_upload(name, rfile, n, version_of_path="", into_dir=""):
     }
 
 
+def _protected_tree(rel):
+    """The read-only library that contains rel OR sits inside rel, or None."""
+    rel = (rel or "").strip("/")
+    lib = settings.protected_for(rel)
+    if lib is not None:
+        return lib
+    pre = rel + "/"
+    return next((p for p in settings.protected() if p["path"] == rel or p["path"].startswith(pre)), None)
+
+
+def delete_folder(path):
+    """Move a project folder (or subfolder inside a category) to .trash/<date>/ (kept 30 days)."""
+    path = posixpath.normpath(str(path or "").strip("/"))
+    disk, inner = resolve(path)
+    rel = os.path.relpath(disk, ROOT).replace(os.sep, "/")
+    if inner is not None or not os.path.isdir(disk):
+        raise ValidationError("Only a folder of its own can be deleted, not one inside a pack.")
+    lib = _protected_tree(rel)
+    if lib is not None:
+        raise ForbiddenError(f"Files in the {lib['label']} library cannot be changed from here.")
+    parts = [p for p in rel.split("/") if p]
+    if len(parts) < 2 or any(p.startswith(".") for p in parts):
+        raise ValidationError("Only a project folder (inside a category) can be deleted here.")
+    if not os.access(ROOT, os.W_OK):
+        raise ValidationError(no_write("change"))
+    pre = rel + "/"
+    with QUEUE_STORE.lock:
+        for it in QUEUE_STORE.load()["items"]:
+            p = it.get("path", "")
+            if p == rel or p.startswith(pre):
+                if it.get("sending") or (it.get("ask") or {}).get("state") in ("waiting", "working"):
+                    raise ValidationError("Something from this folder is being prepared right now. Delete it when that is done.")
+                if it.get("status") != "printed":
+                    raise ValidationError("A file in this folder is in the print queue. Remove it from the queue first.")
+    with fs_lock:
+        dst = os.path.join(ROOT, TRASH, time.strftime("%Y-%m-%d"), rel)
+        old_umask = os.umask(0)
+        try:
+            os.makedirs(os.path.dirname(dst), mode=0o777, exist_ok=True)
+        finally:
+            os.umask(old_umask)
+        i, base = 2, dst
+        while os.path.exists(dst):
+            dst = f"{base}.{i}"
+            i += 1
+        os.rename(disk, dst)
+    log(f"deleted folder {rel} (in {TRASH} for {TRASH_DAYS} days)")
+    INDEX_WAKE.set()
+    return {"ok": True, "trash": os.path.relpath(dst, ROOT).replace(os.sep, "/"), "was": rel, "folder": True}
+
+
 def delete_file(path):
-    """Move a model or picture inside a project to .trash/<date>/ (kept 30 days). Never touches a read-only library."""
+    """Move a model, picture or project folder to .trash/<date>/ (kept 30 days). Never touches a read-only library."""
     path = (path or "").strip("/")
     disk, inner = resolve(path)
+    if inner is None and os.path.isdir(disk):
+        return delete_folder(path)
     rel = os.path.relpath(disk, ROOT).replace(os.sep, "/")
     if inner not in (None, "") or not os.path.isfile(disk):
         raise ValidationError("Only a file of its own can be deleted, not one inside a pack.")
@@ -926,15 +979,20 @@ def undelete_file(trash, was):
     src = os.path.realpath(os.path.join(ROOT, (trash or "").strip("/")))
     dst = os.path.realpath(os.path.join(ROOT, (was or "").strip("/")))
     troot = os.path.realpath(os.path.join(ROOT, TRASH))
-    if not src.startswith(troot + os.sep) or not os.path.isfile(src) or not dst.startswith(ROOT + os.sep):
-        raise ValidationError("That file is no longer in the trash.")
+    is_dir = os.path.isdir(src)
+    if not src.startswith(troot + os.sep) or not (os.path.isfile(src) or is_dir) or not dst.startswith(ROOT + os.sep):
+        raise ValidationError("That item is no longer in the trash.")
     orig = os.path.relpath(src, troot).replace(os.sep, "/").split("/", 1)[-1]
     rel = os.path.relpath(dst, ROOT).replace(os.sep, "/")
+    orig_base = os.path.basename(orig)
+    rel_base = os.path.basename(rel)
+    same_base = orig_base == rel_base or (orig_base.startswith(rel_base + ".") and orig_base[len(rel_base) + 1:].isdigit())
     if (
         os.path.dirname(rel) != os.path.dirname(orig)
-        or is_protected(rel)
+        or not same_base
+        or _protected_tree(rel) is not None
         or any(x.startswith(".") for x in rel.split("/"))
-        or ext_of(rel) not in MODEL_EXT | IMAGE_EXT
+        or (len(rel.split("/")) < 2 if is_dir else ext_of(rel) not in MODEL_EXT | IMAGE_EXT)
     ):
         raise ValidationError("It can only be put back where it was.")
     with fs_lock:

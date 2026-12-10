@@ -26,6 +26,9 @@
   <button id="renBtn" class="icon" aria-label="Rename this project folder" title="Rename this project folder" hidden>
     <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>
   </button>
+  <button id="delBtn" class="icon" aria-label="Delete this folder" title="Delete this folder" hidden>
+    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>
+  </button>
   <button id="selBtn" class="icon" aria-label="Select cards" title="Select cards" aria-pressed="false">
     <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12.2l2.4 2.4 4.6-5"/></svg>
   </button>
@@ -348,17 +351,18 @@
   <div id="queueBody" class="sbody"></div>
 </section>
 
-<section id="kcat" class="sheet" hidden aria-label="Catalog">
+<section id="kcat" class="sheet" hidden aria-label="Catalogs">
   <header class="fhead">
-    <button id="kclose" class="icon" aria-label="Close catalog">
+    <button id="kclose" class="icon" aria-label="Close catalogs">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
     </button>
-    <div class="ftitle" id="kTitle">Catalog</div>
+    <div class="ftitle" id="kTitle">Catalogs</div>
     <button id="kReset" class="mini head-act" type="button" hidden>Clear filters</button>
     <span id="kcount"></span>
   </header>
   <div class="kbar">
-    <input id="kq" type="search" placeholder="Search the catalogs…" autocomplete="off" enterkeyhint="search" aria-label="Search the catalogs">
+    <input id="kq" type="search" placeholder="Search all catalogs…" autocomplete="off" enterkeyhint="search" aria-label="Search all catalogs">
+    <div class="krow" id="kScope" hidden></div>
     <div class="krow" id="kFac"></div>
     <div class="krow" id="kGrp" hidden></div>
     <div class="krow" id="kUnit"></div>

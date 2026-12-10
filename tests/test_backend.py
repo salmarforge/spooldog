@@ -1232,6 +1232,66 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertTrue(os.path.exists(os.path.join(self.root, new_path)))
 
+    def test_delete_folder_trash_undo_and_guards(self):
+        proj = "Home & Office/Outlet Plates"
+        sub = f"{proj}/source"
+        m1 = f"{proj}/plate_single.stl"
+        m2 = f"{sub}/plate_double.stl"
+        _make_box_stl(os.path.join(self.root, m1))
+        _make_box_stl(os.path.join(self.root, m2))
+        pack = os.path.join(self.root, proj, "extra.zip")
+        with zipfile.ZipFile(pack, "w") as z:
+            z.writestr("inner/part.stl", "solid p\nendsolid p\n")
+        try:
+            # Top-level category and read-only library folders cannot be deleted
+            st, _, _ = self.json_req("POST", "/api/delete", {"path": "Home & Office"})
+            self.assertEqual(st, 400)
+            st, _, _ = self.json_req("POST", "/api/delete", {"path": "Figures & Minis/Big Collection"})
+            self.assertEqual(st, 403)
+            st, _, _ = self.json_req("POST", "/api/delete", {"path": "Figures & Minis/Big Collection/Robots"})
+            self.assertEqual(st, 403)
+            # A folder inside a pack cannot be deleted
+            st, _, _ = self.json_req("POST", "/api/delete", {"path": f"{proj}/extra.zip/inner"})
+            self.assertEqual(st, 400)
+
+            # Cannot delete while any file inside (even in a subfolder) is in an unprinted queue item
+            st, _, qit = self.json_req("POST", "/api/queue", {"path": m2})
+            self.assertEqual(st, 200)
+            st, _, _ = self.json_req("POST", "/api/delete", {"path": proj})
+            self.assertEqual(st, 400)
+
+            # Once marked printed, the folder can be deleted to .trash and restored with Undo
+            st, _, _ = self.json_req("POST", f"/api/queue/{qit['id']}", {"status": "printed"})
+            self.assertEqual(st, 200)
+            st, _, d = self.json_req("POST", "/api/delete", {"path": proj})
+            self.assertEqual(st, 200, d)
+            self.assertTrue(d.get("folder"))
+            self.assertFalse(os.path.exists(os.path.join(self.root, proj)))
+            self.assertTrue(os.path.isdir(os.path.join(self.root, d["trash"])))
+            self.assertTrue(os.path.isfile(os.path.join(self.root, d["trash"], "source", "plate_double.stl")))
+
+            # Undo refuses restoring to a different location
+            st, _, _ = self.json_req("POST", "/api/delete", {"undo": True, "trash": d["trash"], "was": "Home & Office/Elsewhere"})
+            self.assertEqual(st, 400)
+
+            # Undo restores the whole folder and its files
+            st, _, u = self.json_req("POST", "/api/delete", {"undo": True, "trash": d["trash"], "was": d["was"]})
+            self.assertEqual(st, 200, u)
+            self.assertTrue(os.path.isfile(os.path.join(self.root, m1)))
+            self.assertTrue(os.path.isfile(os.path.join(self.root, m2)))
+
+            # Deleting a subfolder inside a project also works and can be undone
+            st, _, d2 = self.json_req("POST", "/api/delete", {"path": sub})
+            self.assertEqual(st, 200, d2)
+            self.assertFalse(os.path.exists(os.path.join(self.root, sub)))
+            st, _, _ = self.json_req("POST", "/api/delete", {"undo": True, "trash": d2["trash"], "was": d2["was"]})
+            self.assertEqual(st, 200)
+            self.assertTrue(os.path.isfile(os.path.join(self.root, m2)))
+
+            self.json_req("DELETE", f"/api/queue/{qit['id']}")
+        finally:
+            shutil.rmtree(os.path.join(self.root, proj), ignore_errors=True)
+
     def test_tags_hidden_orphans_and_rename(self):
         import tags
         q = urllib.parse.quote

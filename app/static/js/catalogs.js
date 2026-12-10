@@ -312,7 +312,7 @@ export function mergeView(d) {
   }
   for (const s of lv.stored || []) {
     const r = s.row;
-    r._s = { thumbs: s.thumbs, cover: s.cover };
+    r._s = { thumbs: s.thumbs, cover: s.cover, folder: s.folder || '' };
     r._members = s.members;
     r._tagged = s.tagged;
     r._hidden = s.hidden;

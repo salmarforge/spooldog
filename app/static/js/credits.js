@@ -210,15 +210,6 @@ export function creditChipsFor(rows, onChange) {
   }, onChange);
 }
 
-// Home: chips for the whole library, under the tag chips. onPick opens the filtered list.
-export function homeCredits(box, onPick) {
-  creditSummary(true).then((d) => {
-    if (!box.isConnected) return;
-    const row = creditChips(d, onPick, 5);
-    if (row) box.append(row);
-  }).catch(() => {});
-}
-
 // ------------------------------------------------------------------ The edit sheet
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
