@@ -66,6 +66,21 @@ export async function openFilaments() {
 
   const list = data.filaments || [];
   const pr = data.printer || {};
+  // Which head each listed spool is loaded on, by the same matching as the "In the printer now" cards.
+  // Nothing when no printer is set up or it did not answer.
+  const onHeads = new Map();
+  if (hasPrinter() && pr.heads) {
+    const mine = list.filter(usable);
+    for (const h of pr.heads) {
+      if (!h.present) continue;
+      const m = headName(h, mine);
+      if (!m.matched) continue;
+      const hit = mine.find((x) => x.line === m.line);
+      if (!hit) continue;
+      if (!onHeads.has(hit)) onHeads.set(hit, []);
+      onHeads.get(hit).push(h.head);
+    }
+  }
   const h2 = (t) => { const h = document.createElement('h2'); h.textContent = t; return h; };
 
   if (hasPrinter()) body.append(h2(pr.state ? `In the printer now · ${pr.state}` : 'In the printer now'));
@@ -118,8 +133,6 @@ export async function openFilaments() {
       for (const f of fs) {
         const r = document.createElement('div');
         r.className = 'frow tap' + (!usable(f) ? ' dim' : '');
-        r.tabIndex = 0;
-        r.setAttribute('role', 'button');
         const sw = document.createElement('i');
         sw.style.background = swatchBg(f.hex, f.hex2);
         const t = document.createElement('div');
@@ -127,18 +140,46 @@ export async function openFilaments() {
         b.textContent = f.colour;
         const sm = document.createElement('small');
         sm.textContent = [f.brand, f.spool, f.notes].filter(Boolean).join(' · ');
-        t.append(b, sm);
-        const right = document.createElement('em');
+        // Where the spool is and its status sit beside the name, so the row's right side only holds its buttons.
+        const tags = document.createElement('span');
+        tags.className = 'ftags';
+        const hs = onHeads.get(f);
+        if (hs) {
+          const tag = document.createElement('span');
+          tag.className = 'status-tag onhead';
+          tag.textContent = (hs.length > 1 ? 'on heads ' : 'on head ') + hs.join(', ');
+          tags.append(tag);
+        }
         if (f.status && f.status !== 'have') {
           const tag = document.createElement('span');
           tag.className = 'status-tag ' + f.status;
           tag.textContent = f.status;
-          right.append(tag);
+          tags.append(tag);
         }
-        right.append(svgIcon('edit', 15));
+        const top = document.createElement('span');
+        top.className = 'fname';
+        top.append(b);
+        if (tags.childNodes.length) top.append(tags);
+        t.append(top, sm);
+        // Two real buttons instead of one row-button, so keyboards and screen readers reach both; a tap
+        // anywhere else on the row still opens the spool.
+        const right = document.createElement('em');
+        const copy = document.createElement('button');
+        copy.type = 'button';
+        copy.className = 'fcopy';
+        copy.setAttribute('aria-label', `Add another like ${f.colour}`);
+        copy.title = 'Add another like this';
+        copy.append(svgIcon('plus', 14), document.createElement('span'));
+        copy.lastChild.textContent = 'Another';
+        copy.onclick = (e) => { e.stopPropagation(); filForm(null, likePreset(f)); };
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'fedit';
+        edit.setAttribute('aria-label', `Change ${f.colour}`);
+        edit.append(svgIcon('edit', 15));
+        right.append(copy, edit);
         r.append(sw, t, right);
         r.onclick = () => filForm(f);
-        r.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); filForm(f); } };
         grp.append(r);
       }
       body.append(grp);
@@ -169,7 +210,21 @@ export function headPreset(h) {
   return { hex: h.hex, material: (h.type || 'PLA').toUpperCase(), finish, brand: [vendor, h.sub].filter(Boolean).join(' ') };
 }
 
-// preset: values to start a new spool from (a spool that is in the printer now).
+// A spool on the list as the start of another one: what makes it this filament is kept, what belongs to
+// one roll (size, status, notes) starts empty.
+export function likePreset(f) {
+  return {
+    like: f.colour,
+    colour: f.colour,
+    hex: f.hex,
+    hex2: f.hex2 || '',
+    material: f.material,
+    finish: f.finish,
+    brand: f.brand,
+  };
+}
+
+// preset: values to start a new spool from (a spool that is in the printer now, or one already listed).
 export function filForm(f, preset) {
   const body = $('filBody');
   const y = $('fil').scrollTop;
@@ -178,6 +233,12 @@ export function filForm(f, preset) {
   const h = document.createElement('h2');
   h.textContent = f ? 'Change spool' : 'Add a spool';
   body.append(h);
+  if (!f && preset && preset.like) {
+    const c = document.createElement('p');
+    c.className = 'fnote flike';
+    c.textContent = `Copied from “${preset.like}”. Change what differs, such as the spool size.`;
+    body.append(c);
+  }
 
   const form = document.createElement('form');
   form.className = 'fform';
@@ -280,7 +341,7 @@ export function filForm(f, preset) {
 
   const p0 = (!f && preset) || {};
   // What is loaded in the printer now: one tap fills the form from that head.
-  const heads = !f && hasPrinter() && state.filaments && state.filaments.printer && state.filaments.printer.heads
+  const heads = !f && !p0.like && hasPrinter() && state.filaments && state.filaments.printer && state.filaments.printer.heads
     ? state.filaments.printer.heads.filter((x) => x.present && x.hex) : [];
   if (heads.length) {
     const wrap = document.createElement('div');
@@ -318,8 +379,9 @@ export function filForm(f, preset) {
   hexWrap.className = 'hexwrap';
   const known = ((state.filaments && state.filaments.filaments) || []).filter((x) => x.hex && x.hex !== 'rainbow')
     .map((x) => ({ hex: x.hex, label: x.colour }));
-  const hex = colorPicker(f && f.hex !== 'rainbow' ? f.hex : (p0.hex || '#808080'), known);
-  const hex2 = colorPicker((f && f.hex2) || '#C0C0C0', known);
+  const h0 = f ? f.hex : p0.hex;
+  const hex = colorPicker(h0 && h0 !== 'rainbow' ? h0 : '#808080', known);
+  const hex2 = colorPicker((f ? f.hex2 : p0.hex2) || '#C0C0C0', known);
   hex2.el.classList.add('second');
   const check = (labelText, on) => {
     const c = document.createElement('input');
@@ -330,8 +392,8 @@ export function filForm(f, preset) {
     l.append(c, ' ' + labelText);
     return [c, l];
   };
-  const [dual, dualL] = check('dual colour (two colours side by side in one strand)', !!(f && f.hex2));
-  const [rb, rbl] = check('rainbow / gradient', !!f && f.hex === 'rainbow');
+  const [dual, dualL] = check('dual colour (two colours side by side in one strand)', !!(f ? f.hex2 : p0.hex2));
+  const [rb, rbl] = check('rainbow / gradient', h0 === 'rainbow');
   const cap2 = document.createElement('small');
   cap2.className = 'cap2';
   cap2.textContent = 'Second colour';
@@ -424,6 +486,14 @@ export function filForm(f, preset) {
   cancel.textContent = 'Cancel';
   cancel.onclick = async () => { await openFilaments(); $('fil').scrollTop = y; };
   btns.append(save, cancel);
+  if (f) {
+    const again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'mini';
+    again.textContent = '+ Add another like this';
+    again.onclick = () => filForm(null, likePreset(f));
+    btns.append(again);
+  }
   if (f) {
     const del = document.createElement('button');
     del.type = 'button';

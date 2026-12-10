@@ -1673,6 +1673,23 @@ body:has(#photo:not([hidden])) #tabs {
 }
 .status-tag.out { color: var(--danger); border-color: var(--danger-border); background: var(--danger-soft); }
 .status-tag.unopened { color: var(--info); border-color: var(--info-border); background: var(--info-soft); }
+.status-tag.onhead { color: var(--acc); border-color: var(--acc-border); background: var(--acc-soft); white-space: nowrap; }
+/* A spool row's two buttons: "Another" (add one like it) and the pencil (change it). 40px tall for a thumb. */
+.frow .fcopy, .frow .fedit {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 40px; min-width: 40px; padding: 0 8px; border-radius: var(--r-pill);
+  background: transparent; border: 1px solid transparent; color: var(--dim); font-size: 12px; font-weight: 600;
+}
+.frow .fcopy { border-color: var(--border); }
+.frow .fcopy:hover, .frow .fedit:hover { color: var(--text); background: var(--surface-1); }
+.frow .fcopy:focus-visible, .frow .fedit:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.frow em { gap: 4px; }
+.frow .fname { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.frow .ftags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+@media (max-width: 420px) {
+  .frow { padding: 8px 6px 8px 12px; gap: 10px; }
+}
+.flike { margin: -4px 2px 12px; }
 
 .fnote { color: var(--dim); font-size: 13px; margin: 18px 2px; line-height: 1.5; }
 .fnote a { color: var(--acc); }
