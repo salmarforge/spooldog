@@ -20,7 +20,7 @@ and keep a photo and a note of how every print turned out.
 
 </div>
 
-![The Spooldog home page: what is up next in the queue, your categories and what is new this week](screenshots/library-desktop.png)
+![A category in the library: one card per project, showing what is printed and what is on the printer](screenshots/library-desktop.png)
 
 ## Quickstart
 
@@ -56,7 +56,7 @@ or stops a print.
 
 | In a spool you own | Size and bed fit | AR at real size |
 |:-:|:-:|:-:|
-| ![A painted model shown in the colours of your own spools](screenshots/viewer-spools-phone.png){ width="230" } | ![The size panel: scale, height in mm and whether it fits the printer bed](screenshots/viewer-size-phone.png){ width="230" } | ![The AR sheet on a phone, with the files for iPhone and Android](screenshots/viewer-ar-phone.png){ width="230" } |
+| ![A model painted in four colours, with a picker for each colour](screenshots/viewer-spools-phone.png){ width="230" } | ![The size panel: scale, height in mm and whether it fits the printer bed](screenshots/viewer-size-phone.png){ width="230" } | ![The AR sheet on a phone, with the files for iPhone and Android](screenshots/viewer-ar-phone.png){ width="230" } |
 
 ## Where next
 
