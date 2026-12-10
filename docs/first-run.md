@@ -4,7 +4,7 @@ Plain steps, in the order most people take them. Nothing here needs a printer.
 
 ## 1. Look around with the demo (two minutes)
 
-Start Spooldog with `SPOOLDOG_DEMO=1` and no models folder (see the README's Quick start). It builds a
+Start Spooldog with `SPOOLDOG_DEMO=1` and no models folder (see the README's Quickstart). It builds a
 made-up library inside its own cache folder and puts a small "Demo" label in the page header.
 
 ![Home page of the demo library](screenshots/home-phone.png)
@@ -61,4 +61,4 @@ Leave the printer address empty. Then:
 - When you do get a printer, set `PRINTS_PRINTER_URL` to its address and the printer pages
   light up. Spooldog still never starts, pauses or stops a print; that button stays on the printer.
 
-Next: the [README](../README.md) covers filing rules, agents and configuration.
+Next: [installing and configuring](configuration.md) covers filing rules, agents and every setting; [printers and cameras](printers.md) and [security](security.md) have their own pages.
