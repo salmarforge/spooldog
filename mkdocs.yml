@@ -39,5 +39,6 @@ nav:
   - First ten minutes: first-run.md
   - Install and configure: configuration.md
   - Printers and cameras: printers.md
+  - Slicers and profiles: slicer.md
   - Security: security.md
   - How it is built: development.md

@@ -58,6 +58,7 @@ SLICER_PRINTER = os.environ.get("PRINTS_SLICER_PRINTER", "").strip()
 SLICER_PROCESS = os.environ.get("PRINTS_SLICER_PROCESS", "").strip()
 SLICER_PROCESS_MINIS = os.environ.get("PRINTS_SLICER_PROCESS_MINIS", "").strip()
 SLICER_FILAMENT = os.environ.get("PRINTS_SLICER_FILAMENT", "").strip()
+SLICER_DOC_URL = "https://spooldog.com/slicer/"
 
 
 def _bed():

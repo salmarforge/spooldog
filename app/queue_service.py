@@ -15,10 +15,11 @@ from PIL import Image, ImageOps
 
 import catalogs
 import meshio
+import profiles
 import settings
 from config import (
     EST_ID_RE, HEX_RE, MAX_PHOTO_BYTES,
-    BED, MODEL_EXT, PHOTO_DIR, PRINTER_URL, ROOT, STATUSES, NotFound, PayloadTooLarge,
+    BED, MODEL_EXT, PHOTO_DIR, PRINTER_URL, ROOT, SLICER_DOC_URL, STATUSES, NotFound, PayloadTooLarge,
     ValidationError, estimate, ext_of, log, stem_of,
 )
 from library import INDEX_WAKE, gcode_facts, read_bytes, resolve, version_of
@@ -753,17 +754,30 @@ def c_change(cid, body):
 
 
 # ------------------------------------------------------------------ Estimates
-def estimate_start(path, scale, profile, slicer=None):
+def estimate_start(path, scale, profile, slicer=None, tune=None):
     """Start an estimate. slicer: None for the default (the Orca helper when set up), or "pancakeslicer"."""
     slicer = slicer if slicer in ("orca", "pancakeslicer") else None
-    if estimate is None or not estimate.available(slicer):
-        return {"state": "unavailable"}
+    if estimate is None or not estimate.configured(slicer):
+        return {
+            "state": "unconfigured",
+            "error": "No slicer is set up on this install.",
+            "doc": SLICER_DOC_URL,
+        }
+    if not estimate.available(slicer):
+        return {"state": "unavailable", "doc": SLICER_DOC_URL}
     path = (path or "").strip("/")
     try:
         sc = max(1.0, min(float(scale or 100), 2000.0))
     except (TypeError, ValueError):
         sc = 100.0
-    profile = profile if profile in ("standard", "minis", "minis02") else "standard"
+    raw_profile = str(profile or "everyday").strip()
+    resolved = profiles.resolve(raw_profile, tune=tune, saved_presets=settings.presets())
+    # Keep exact legacy Orca cache keys/presets when using standard/minis/minis02 untuned on Orca.
+    legacy_untuned = raw_profile in ("standard", "minis", "minis02") and not resolved["tuned"]
+    target_is_pancake = (slicer == "pancakeslicer") or (slicer is None and estimate.default() == "pancakeslicer")
+    overrides = None if (legacy_untuned and not target_is_pancake) else resolved["settings"]
+    orca_prof = raw_profile if legacy_untuned else resolved["orca_profile"]
+    prof_label = raw_profile if legacy_untuned else resolved["id"]
     key = f"{path}|{version_of(path)}"
     with heavy_view:
         data = read_bytes(path)
@@ -772,7 +786,17 @@ def estimate_start(path, scale, profile, slicer=None):
         del data
         if multi and abs(sc - 100) < 0.01 and os.path.isfile(os.path.join(ROOT, path)):
             return estimate_get(estimate.submit_project(key, path, os.path.basename(path), slicer=slicer))
-        jid = estimate.submit(key, tris, sc, profile, os.path.basename(path), slicer=slicer)
+        jid = estimate.submit(
+            key,
+            tris,
+            sc,
+            orca_prof,
+            os.path.basename(path),
+            slicer=slicer,
+            overrides=overrides,
+            nozzle=resolved["nozzle"],
+            profile_name=prof_label,
+        )
     return estimate_get(jid)
 
 
@@ -979,7 +1003,11 @@ def _q_send(qid):
     if not PRINTER_URL:
         raise ValidationError("No printer is set up. Add the printer's address to send jobs to it.", code="no_printer")
     if estimate is None or not estimate.configured():
-        raise ValidationError("Send to printer needs the slicer helper, which is not set up on this install." + _ask_hint(), code="no_slicer")
+        raise ValidationError(
+            f"Send to printer needs a slicer helper, which is not set up on this install. See {SLICER_DOC_URL} to set one up."
+            + _ask_hint(),
+            code="no_slicer",
+        )
     if not estimate.supports_send():
         raise ValidationError(
             "Send to printer needs the Orca slicer helper. Estimates work, and you can slice and send in your slicer."

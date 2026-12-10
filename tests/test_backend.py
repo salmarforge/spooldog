@@ -3024,8 +3024,12 @@ class PancakeSlicerTest(unittest.TestCase):
             "http_fail_next": None,
             "printers": {
                 "p_old": {"id": "p_old", "name": "Retired Printer", "deleted": True},
+                "p_arch": {"id": "p_arch", "name": "Archived Printer", "archived": 1700000000000},
                 "p_main": {"id": "p_main", "name": "Workshop CoreXY"},
             },
+            "catalog": [
+                {"id": "Workshop U1", "vendor": "Workshop"},
+            ],
         }
         lock = threading.Lock()
 
@@ -3055,7 +3059,7 @@ class PancakeSlicerTest(unittest.TestCase):
                         return self._send(503, {"detail": "starting"}, "application/problem+json")
                     return self._send(200, {"ok": True})
                 if u.path == "/api/v1/printers":
-                    return self._send(200, {"library": state["printers"], "catalog": []})
+                    return self._send(200, {"library": state["printers"], "catalog": state["catalog"]})
                 if u.path.startswith("/api/v1/slices/"):
                     sid = u.path.split("/api/v1/slices/", 1)[1].split("/", 1)[0]
                     with lock:
@@ -3375,6 +3379,160 @@ class PancakeSlicerTest(unittest.TestCase):
         while len(state["slice_calls"]) < 2 and time.monotonic() - t0 < 5.0:
             time.sleep(0.05)
         self.assertEqual(state["slice_calls"][1]["spec"]["files"][0]["name"], "b.stl")
+
+    def test_pancakeslicer_catalog_model_resolution_and_archived_skip(self):
+        import numpy as np
+        app_dir = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "app"))
+        if app_dir not in sys.path:
+            sys.path.insert(0, app_dir)
+        tmp = tempfile.mkdtemp(prefix="spooldog-ps-cat-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+
+        import pancakeslicer
+
+        url, state = self._start_mock(token="")
+        state["printers"] = {"p_arch": {"id": "p_arch", "name": "Old", "archived": 1700000000000}}
+        tris = np.array([[[0, 0, 0], [10, 0, 0], [0, 10, 0]]], dtype=np.float32)
+
+        # Plain model name without "(0.4 nozzle)" resolves via catalog to {printer_model, nozzle_diameter}
+        b1 = pancakeslicer.PancakeSlicer(url=url, cache_dir=os.path.join(tmp, "c1"), root_dir=tmp, printer="Workshop U1")
+        j1 = b1.submit("Parts/a.stl|v1", tris, 100.0, "fine", "a.stl", overrides={"layer_height": "0.08"}, nozzle=0.2)
+        t0 = time.monotonic()
+        while (b1.result(j1) or {}).get("pending") and time.monotonic() - t0 < 5.0:
+            time.sleep(0.05)
+        self.assertTrue(b1.result(j1).get("ok"))
+        self.assertEqual(state["slice_calls"][0]["spec"]["printer"], {"printer_model": "Workshop U1", "nozzle_diameter": "0.2"})
+
+        # With empty/archived library and no PRINTS_SLICER_PRINTER, printer_hint matches catalog automatically
+        b2 = pancakeslicer.PancakeSlicer(url=url, cache_dir=os.path.join(tmp, "c2"), root_dir=tmp, printer_hint="Workshop U1")
+        j2 = b2.submit("Parts/b.stl|v1", tris, 100.0, "everyday", "b.stl", nozzle=0.4)
+        t0 = time.monotonic()
+        while (b2.result(j2) or {}).get("pending") and time.monotonic() - t0 < 5.0:
+            time.sleep(0.05)
+        self.assertTrue(b2.result(j2).get("ok"))
+        self.assertEqual(state["slice_calls"][1]["spec"]["printer"], {"printer_model": "Workshop U1", "nozzle_diameter": "0.4"})
+
+    def test_no_slicer_guidance_and_universal_dynamic_profiles(self):
+        import numpy as np
+        app_dir = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "app"))
+        if app_dir not in sys.path:
+            sys.path.insert(0, app_dir)
+        tmp = tempfile.mkdtemp(prefix="spooldog-prof-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        os.environ.setdefault("PRINTS_ROOT", os.path.join(tmp, "models"))
+        os.environ.setdefault("PRINTS_DATA", os.path.join(tmp, "data"))
+        os.environ.setdefault("PRINTS_CACHE", os.path.join(tmp, "cache"))
+
+        import config
+        import estimate
+        import pancakeslicer
+        import profiles
+        import queue_service
+        import settings
+
+        # 1. No slicer set up: estimate_start returns state='unconfigured' with docs link; q_send mentions docs link
+        old_dir = estimate.ESTIMATE_DIR
+        estimate.ESTIMATE_DIR = os.path.join(tmp, "missing-orca")
+        estimate.set_backend(None)
+        self.addCleanup(setattr, estimate, "ESTIMATE_DIR", old_dir)
+        r_un = queue_service.estimate_start("Parts/a.stl", 100, "everyday")
+        self.assertEqual(r_un["state"], "unconfigured")
+        self.assertEqual(r_un["doc"], config.SLICER_DOC_URL)
+
+        old_printer = queue_service.PRINTER_URL
+        queue_service.PRINTER_URL = "http://printer.lan:7125"
+        try:
+            with self.assertRaises(config.ValidationError) as ctx:
+                queue_service.q_send("00000000")
+            self.assertEqual(ctx.exception.code, "no_slicer")
+            self.assertIn(config.SLICER_DOC_URL, str(ctx.exception))
+        finally:
+            queue_service.PRINTER_URL = old_printer
+
+        # 2. Four universal profiles + predictable math-driven line widths across nozzle sizes
+        cat = profiles.catalog()
+        self.assertEqual([u["id"] for u in cat["universal"]], ["draft", "everyday", "strong", "fine"])
+
+        r04 = profiles.resolve("everyday", tune={"nozzle": 0.4})
+        self.assertEqual((r04["layer_height"], r04["walls"], r04["infill"], r04["supports"]), (0.2, 2, 15, "off"))
+        self.assertEqual(r04["settings"]["line_width"], "0.45")
+        self.assertEqual(r04["settings"]["outer_wall_line_width"], "0.4")
+        self.assertEqual(r04["settings"]["initial_layer_line_width"], "0.5")
+        self.assertEqual(r04["settings"]["initial_layer_print_height"], "0.2")
+
+        r02 = profiles.resolve("fine", tune={"nozzle": 0.2, "walls": 4, "infill": 20})
+        self.assertEqual(r02["orca_profile"], "minis02")
+        self.assertEqual(r02["layer_height"], 0.06)
+        self.assertEqual(r02["settings"]["line_width"], "0.225")
+        self.assertEqual(r02["settings"]["outer_wall_line_width"], "0.2")
+        self.assertEqual(r02["settings"]["initial_layer_line_width"], "0.25")
+        self.assertEqual(r02["settings"]["wall_loops"], "4")
+        self.assertEqual(r02["settings"]["sparse_infill_density"], "20%")
+        self.assertEqual(r02["settings"]["enable_support"], "1")
+        self.assertEqual(r02["settings"]["support_type"], "tree(auto)")
+
+        # Clamps unsafe layer heights to [0.2*nozzle, 0.75*nozzle]
+        r_clamp = profiles.resolve("draft", tune={"nozzle": 0.4, "layer_height": 0.9})
+        self.assertEqual(r_clamp["layer_height"], 0.3)
+
+        # 3. Save, update, use, and remove a named preset via settings.update
+        saved_file = settings.FILE
+        settings.FILE = os.path.join(tmp, "settings.json")
+        settings._cache["mtime"] = None
+        self.addCleanup(setattr, settings, "FILE", saved_file)
+        self.addCleanup(settings._cache.__setitem__, "mtime", None)
+
+        out = settings.update({"preset": {
+            "name": "Heavy Bracket",
+            "base": "strong",
+            "nozzle": 0.6,
+            "layer_height": 0.24,
+            "infill": 40,
+            "walls": 5,
+            "supports": "normal",
+        }})
+        pid = out["preset_id"]
+        self.assertTrue(pid)
+        self.assertEqual(len(out["profiles"]["presets"]), 1)
+        rp = profiles.resolve(pid, saved_presets=settings.presets())
+        self.assertEqual((rp["name"], rp["nozzle"], rp["layer_height"], rp["infill"], rp["walls"], rp["supports"]),
+                         ("Heavy Bracket", 0.6, 0.24, 40, 5, "normal"))
+        self.assertEqual(rp["settings"]["line_width"], "0.675")
+        self.assertEqual(rp["settings"]["support_type"], "normal(auto)")
+
+        # 4. Dynamic overrides flow to both Orca folder requests and PancakeSlicer
+        orca = os.path.join(tmp, "orca")
+        for d in ("req", "done", "out"):
+            os.makedirs(os.path.join(orca, d))
+        open(os.path.join(orca, "alive"), "w").close()
+        estimate.ESTIMATE_DIR = orca
+
+        url, state = self._start_mock(token="")
+        backend = pancakeslicer.PancakeSlicer(url=url, cache_dir=os.path.join(tmp, "cache"), root_dir=tmp)
+        estimate.set_backend(backend)
+        self.addCleanup(estimate.set_backend, None)
+
+        tris = np.array([[[0, 0, 0], [10, 0, 0], [0, 10, 0]]], dtype=np.float32)
+        ojid = estimate.submit("Parts/bracket.stl|v1", tris, 100.0, rp["orca_profile"], "bracket.stl",
+                               overrides=rp["settings"], nozzle=rp["nozzle"], profile_name=pid)
+        with open(os.path.join(orca, "req", ojid + ".json"), encoding="utf-8") as f:
+            oreq = json.load(f)
+        self.assertEqual(oreq["profile"], "minis")
+        self.assertEqual(oreq["overrides"]["wall_loops"], "5")
+        self.assertEqual(oreq["overrides"]["line_width"], "0.675")
+
+        pjid = estimate.submit("Parts/bracket.stl|v1", tris, 100.0, rp["orca_profile"], "bracket.stl",
+                               slicer="pancakeslicer", overrides=rp["settings"], nozzle=rp["nozzle"], profile_name=pid)
+        t0 = time.monotonic()
+        while (estimate.result(pjid) or {}).get("pending") and time.monotonic() - t0 < 5.0:
+            time.sleep(0.05)
+        self.assertTrue(estimate.result(pjid).get("ok"))
+        self.assertEqual(state["slice_calls"][0]["spec"]["settings"]["wall_loops"], "5")
+        self.assertEqual(state["slice_calls"][0]["spec"]["settings"]["line_width"], "0.675")
+
+        # Remove preset cleanly
+        out2 = settings.update({"preset": {"id": pid, "remove": True}})
+        self.assertEqual(out2["profiles"]["presets"], [])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

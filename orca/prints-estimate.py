@@ -164,9 +164,16 @@ def hms_to_min(s):
     return t
 
 
-def slice_job(jid, profile, src=None):
+def slice_job(jid, profile, src=None, overrides=None, profile_name=None):
     """src: a saved Orca project to slice as it is (multicolour estimate); else the request's STL with the profile."""
     cfg = None if src else json.load(open(os.path.join(PROF, profile + '.json')))
+    if cfg is not None and isinstance(overrides, dict):
+        for k, v in overrides.items():
+            if not re.match(r'^[a-z0-9_]{1,64}$', str(k)) or k not in cfg:
+                continue
+            cur = cfg[k]
+            sval = str(v)
+            cfg[k] = [sval] * len(cur) if isinstance(cur, list) else sval
     wd = os.path.join(TMP, jid); shutil.rmtree(wd, ignore_errors=True); os.makedirs(wd)
     try:
         if src: ntri = 0; shutil.copyfile(src, os.path.join(wd, 'job.3mf'))
@@ -207,7 +214,7 @@ def slice_job(jid, profile, src=None):
         total = lambda s: sum(float(x) for x in re.findall(r'[\d.]+', s or ''))
         grams = total(head.get('total filament used [g]')) or total(head.get('filament used [g]'))
         res = {'ok': True, 'grams': round(grams, 1), 'minutes': round(hms_to_min(head.get('estimated printing time (normal mode)', '')), 1),
-               'filament_m': round(total(head.get('filament used [mm]')) / 1000, 2), 'profile': profile,
+               'filament_m': round(total(head.get('filament used [mm]')) / 1000, 2), 'profile': profile_name or profile,
                'sliced_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
         if not res['grams'] or not res['minutes']: return {'ok': False, 'error': 'no grams/time in slicer output'}
         if src:
@@ -353,7 +360,7 @@ def watch():
             elif not os.path.exists(os.path.join(REQ, jid + '.stl')): res = {'ok': False, 'error': 'STL missing'}
             elif os.path.getsize(os.path.join(REQ, jid + '.stl')) > MAX_STL: res = {'ok': False, 'error': 'STL too large'}
             elif req.get('kind') == 'send': res = send_job(jid, req)
-            else: res = slice_job(jid, req['profile'])
+            else: res = slice_job(jid, req['profile'], overrides=req.get('overrides'), profile_name=req.get('profile_name'))
         except Exception as e:
             res = {'ok': False, 'error': str(e)[:200] or type(e).__name__}
         if ID_RE.match(jid):

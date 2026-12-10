@@ -299,13 +299,48 @@
       </div>
       <textarea id="qnote" rows="3" placeholder="Note (optional), e.g. which plate or when you need it" aria-label="Note for this print"></textarea>
       <div class="srow est">
-        <select id="estProfile" aria-label="Print quality profile">
-          <option value="standard">Standard (0.20 mm layers)</option>
-          <option value="minis">Fine, for figures (0.12 mm, with supports)</option>
-          <option value="minis02">Tabletop minis, 0.2 mm nozzle (0.08 mm, with supports)</option>
+        <select id="estProfile" aria-label="Print profile">
+          <option value="draft">Draft</option>
+          <option value="everyday" selected>Everyday</option>
+          <option value="strong">Strong</option>
+          <option value="fine">Fine detail</option>
         </select>
+        <button id="estTuneBtn" class="mini" type="button" aria-expanded="false">Tune</button>
         <button id="estBtn" class="mini" type="button">Estimate filament and time</button>
         <button id="estXBtn" class="mini" type="button" hidden>Also with the extra slicer</button>
+      </div>
+      <div id="estTune" class="est-tune" hidden>
+        <div class="est-grid">
+          <label>Nozzle
+            <select id="estNozzle" aria-label="Nozzle diameter">
+              <option value="0.2">0.2 mm</option>
+              <option value="0.4" selected>0.4 mm</option>
+              <option value="0.6">0.6 mm</option>
+              <option value="0.8">0.8 mm</option>
+            </select>
+          </label>
+          <label>Layer (mm)
+            <input id="estLayer" type="number" min="0.04" max="1.2" step="0.02" value="0.20" inputmode="decimal">
+          </label>
+          <label>Infill (%)
+            <input id="estInfill" type="number" min="0" max="100" step="5" value="15" inputmode="numeric">
+          </label>
+          <label>Walls
+            <input id="estWalls" type="number" min="1" max="12" step="1" value="2" inputmode="numeric">
+          </label>
+          <label>Supports
+            <select id="estSupports" aria-label="Supports">
+              <option value="off">Off</option>
+              <option value="tree">Tree</option>
+              <option value="normal">Normal</option>
+            </select>
+          </label>
+        </div>
+        <div id="estMath" class="est-math"></div>
+        <div class="est-actions">
+          <button id="estSavePreset" class="mini" type="button">Save as preset</button>
+          <button id="estResetTune" class="mini" type="button">Reset</button>
+        </div>
       </div>
       <div id="estOut" aria-live="polite"></div>
       <div id="estXOut" aria-live="polite"></div>

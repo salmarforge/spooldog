@@ -63,5 +63,6 @@ or stops a print.
 - [The first ten minutes](first-run.md)
 - [Installing and configuring](configuration.md)
 - [Printers and cameras](printers.md)
+- [Slicers and profiles](slicer.md)
 - [Security](security.md): read this before you put Spooldog anywhere but your own network
 - [How it is built](development.md)

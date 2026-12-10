@@ -28,7 +28,8 @@ import secrets
 import threading
 import time
 
-from config import BED, CAMERA_URL, DATA, DEMO, PRINTER_KIND, PRINTER_NAME, PRINTER_URL, ROOT, ForbiddenError, ValidationError, catalog
+from config import BED, CAMERA_URL, DATA, DEMO, PRINTER_KIND, PRINTER_NAME, PRINTER_URL, ROOT, SLICER_DOC_URL, ForbiddenError, ValidationError, catalog
+import profiles
 
 FILE = os.path.join(DATA, "settings.json")
 PERMS = {
@@ -45,7 +46,7 @@ _NAME_RE = re.compile(r'[\\/:*?"<>|]')
 
 
 def _blank():
-    return {"categories": [], "protected": [], "filing": [], "agents": []}
+    return {"categories": [], "protected": [], "filing": [], "agents": [], "presets": []}
 
 
 def load():
@@ -303,6 +304,16 @@ def _printer_label():
     return printers.label() or PRINTER_KIND
 
 
+def presets():
+    """User-saved dynamic print presets from settings.json."""
+    out = []
+    for raw in load().get("presets") or []:
+        c = profiles.clean_preset(raw)
+        if c and c["id"]:
+            out.append(c)
+    return out
+
+
 def public():
     """What the page gets: no token hashes."""
     return {
@@ -321,6 +332,8 @@ def public():
                     "label": _printer_label(), "name": PRINTER_NAME, "camera": "own address" if CAMERA_URL else "",
                     "bed": BED},
         "slicer": _slicer(),
+        "slicer_doc": SLICER_DOC_URL,
+        "profiles": profiles.catalog(presets()),
         "filer": _filer_on(),
         "priorities": priorities(),
     }
@@ -403,6 +416,38 @@ def update(body):
                 d["catalogAll"] = True
             else:
                 d.pop("catalogAll", None)
+        if "presets" in body:
+            saved, seen = [], set()
+            for raw in list(body["presets"] or [])[:40]:
+                c = profiles.clean_preset(raw)
+                if not c:
+                    continue
+                if not c["id"] or c["id"] in seen:
+                    c["id"] = secrets.token_hex(4)
+                seen.add(c["id"])
+                saved.append(c)
+            d["presets"] = saved
+        pr = body.get("preset")
+        if isinstance(pr, dict):
+            cur_list = [c for c in (profiles.clean_preset(x) for x in d.get("presets") or []) if c and c["id"]]
+            pid = str(pr.get("id") or "").strip().lower()
+            cur = next((x for x in cur_list if x["id"] == pid), None) if pid else None
+            if pr.get("remove"):
+                if cur is None:
+                    raise ValidationError("That preset is no longer there.")
+                cur_list = [x for x in cur_list if x["id"] != cur["id"]]
+            else:
+                if cur is None and len(cur_list) >= 40:
+                    raise ValidationError("Forty saved presets is the most. Remove one first.")
+                cleaned = profiles.clean_preset(pr, existing_id=cur["id"] if cur else secrets.token_hex(4))
+                if not cleaned:
+                    raise ValidationError("Give the preset a name.")
+                if cur is not None:
+                    cur_list = [cleaned if x["id"] == cur["id"] else x for x in cur_list]
+                else:
+                    cur_list.append(cleaned)
+                out["preset_id"] = cleaned["id"]
+            d["presets"] = cur_list
         a = body.get("agent")
         if isinstance(a, dict):
             perms = [p for p in PERMS if p in (a.get("perms") or [])]

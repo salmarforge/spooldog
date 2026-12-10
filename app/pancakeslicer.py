@@ -20,7 +20,7 @@ import numpy as np
 
 from config import log
 
-PROFILES = ("standard", "minis", "minis02")
+PROFILES = ("standard", "minis", "minis02", "draft", "everyday", "strong", "fine")
 HEALTH_TTL = 10.0
 PROFILE_TTL = 60.0
 ERROR_TTL = 86400.0
@@ -77,6 +77,7 @@ class PancakeSlicer:
         root_dir: str,
         token: str = "",
         printer: str = "",
+        printer_hint: str = "",
         process: str = "",
         process_minis: str = "",
         filament: str = "",
@@ -87,13 +88,14 @@ class PancakeSlicer:
         self.root_dir = os.path.realpath(root_dir)
         self.token = (token or "").strip()
         self.printer = (printer or "").strip()
+        self.printer_hint = (printer_hint or "").strip()
         self.process = (process or "").strip()
         self.process_minis = (process_minis or "").strip()
         self.filament = (filament or "").strip()
 
         self._lock = threading.Lock()
         self._health = (0.0, False)
-        self._auto_printer = (0.0, "")
+        self._printers_doc = (0.0, None)
         self._inflight = {}          # jid -> {"queued_ahead": int, "t0": float}
         self._sem = threading.Semaphore(max(1, int(max_concurrent)))
 
@@ -175,46 +177,104 @@ class PancakeSlicer:
                 return None
         return d
 
-    def job_id(self, key: str, scale_pct: float, profile: str) -> str:
+    def job_id(self, key: str, scale_pct: float, profile: str, overrides: dict | None = None, nozzle: float = 0.4) -> str:
+        ov = json.dumps(overrides, sort_keys=True, separators=(",", ":")) if overrides else ""
         sig = (
-            f"ps|{key}|{float(scale_pct):.3f}|{profile}|"
+            f"ps|{key}|{float(scale_pct):.3f}|{profile}|{float(nozzle):.2f}|{ov}|"
             f"{self.printer}|{self.process}|{self.process_minis}|{self.filament}"
         )
         return "ps-" + hashlib.sha1(sig.encode("utf-8")).hexdigest()
 
-    def _pick_printer(self) -> str:
-        if self.printer:
-            return self.printer
+    def _fetch_printers(self) -> dict:
         now = time.monotonic()
         with self._lock:
-            ts, cached = self._auto_printer
-            if cached and now - ts < PROFILE_TTL:
+            ts, cached = self._printers_doc
+            if cached is not None and now - ts < PROFILE_TTL:
                 return cached
         _, raw = self._req("GET", "/api/v1/printers", timeout=10.0)
         doc = json.loads(raw.decode("utf-8"))
+        if not isinstance(doc, dict):
+            doc = {}
+        with self._lock:
+            self._printers_doc = (time.monotonic(), doc)
+        return doc
+
+    @staticmethod
+    def _live_library_printers(doc: dict) -> list[tuple[str, str]]:
+        """Return [(id, name), ...] of live (non-archived, non-deleted) library printers."""
         lib = doc.get("library")
-        picked = ""
+        out = []
         if isinstance(lib, dict):
             for pid in sorted(lib):
                 rec = lib[pid]
-                if isinstance(rec, dict) and not rec.get("deleted"):
-                    picked = str(rec.get("id") or pid)
-                    break
+                if isinstance(rec, dict) and not rec.get("archived") and not rec.get("deleted"):
+                    out.append((str(rec.get("id") or pid), str(rec.get("name") or "")))
         elif isinstance(lib, list):
             for rec in lib:
-                if isinstance(rec, dict) and not rec.get("deleted") and (rec.get("id") or rec.get("name")):
-                    picked = str(rec.get("id") or rec.get("name"))
-                    break
-        if not picked:
-            raise RuntimeError(
-                "No printer is set up in PancakeSlicer. Add a printer there or set PRINTS_SLICER_PRINTER."
-            )
-        with self._lock:
-            self._auto_printer = (time.monotonic(), picked)
-        return picked
+                if isinstance(rec, dict) and not rec.get("archived") and not rec.get("deleted"):
+                    pid = str(rec.get("id") or rec.get("name") or "")
+                    if pid:
+                        out.append((pid, str(rec.get("name") or "")))
+        return out
 
-    def _build_spec(self, digest: str, filename: str, profile: str) -> dict:
-        printer = self._pick_printer()
+    @staticmethod
+    def _catalog_model_match(doc: dict, want: str) -> str:
+        """Match a printer model name (e.g. 'Snapmaker U1') against PancakeSlicer's bundled catalog."""
+        if not want:
+            return ""
+        wl = want.strip().lower()
+        cat = doc.get("catalog")
+        if not isinstance(cat, list):
+            return ""
+        for entry in cat:
+            if not isinstance(entry, dict):
+                continue
+            cid = str(entry.get("id") or "").strip()
+            if cid and cid.lower() == wl:
+                return cid
+        return ""
+
+    def _pick_printer(self, nozzle: float = 0.4):
+        """Resolve a printer reference for /api/v1/slices (library ID, variant name, or {printer_model, nozzle_diameter})."""
+        nozzle_str = f"{round(float(nozzle), 2):g}"
+        doc = None
+        try:
+            doc = self._fetch_printers()
+        except Exception:
+            if self.printer:
+                return self.printer
+            raise
+
+        live = self._live_library_printers(doc)
+        if self.printer:
+            wl = self.printer.lower()
+            for pid, pname in live:
+                if pid.lower() == wl or (pname and pname.lower() == wl):
+                    return pid
+            model = self._catalog_model_match(doc, self.printer)
+            if model:
+                return {"printer_model": model, "nozzle_diameter": nozzle_str}
+            return self.printer
+
+        if live:
+            return live[0][0]
+        if self.printer_hint:
+            model = self._catalog_model_match(doc, self.printer_hint)
+            if model:
+                return {"printer_model": model, "nozzle_diameter": nozzle_str}
+        raise RuntimeError(
+            "No printer is set up in PancakeSlicer. Add a printer there or set PRINTS_SLICER_PRINTER."
+        )
+
+    def _build_spec(
+        self,
+        digest: str,
+        filename: str,
+        profile: str,
+        overrides: dict | None = None,
+        nozzle: float = 0.4,
+    ) -> dict:
+        printer = self._pick_printer(nozzle=nozzle)
         spec = {
             "files": [{"name": filename, "sha256": digest}],
             "printer": printer,
@@ -222,12 +282,14 @@ class PancakeSlicer:
             "force_planar": True,
             "priority": "batch",
         }
-        proc = self.process_minis if profile in ("minis", "minis02") and self.process_minis else self.process
+        proc = self.process_minis if profile in ("minis", "minis02", "fine") and self.process_minis else self.process
         if proc:
             spec["process"] = proc
         if self.filament:
             spec["filaments"] = [self.filament]
-        if profile == "minis" and not self.process_minis:
+        if overrides:
+            spec["settings"] = {str(k): str(v) for k, v in overrides.items()}
+        elif profile == "minis" and not self.process_minis:
             spec["settings"] = {
                 "layer_height": "0.12",
                 "enable_support": "1",
@@ -288,12 +350,21 @@ class PancakeSlicer:
             out["colours"] = sum(1 for x in per_g if x > 0)
         return out
 
-    def _run_slice(self, jid: str, data: bytes, filename: str, profile: str, is_project: bool):
+    def _run_slice(
+        self,
+        jid: str,
+        data: bytes,
+        filename: str,
+        profile: str,
+        is_project: bool,
+        overrides: dict | None = None,
+        nozzle: float = 0.4,
+    ):
         try:
             with self._sem:
                 t0 = time.monotonic()
                 digest = self._upload_blob(data)
-                spec = self._build_spec(digest, filename, profile)
+                spec = self._build_spec(digest, filename, profile, overrides=overrides, nozzle=nozzle)
                 # One key per attempt: a retry after a failure must start a new slice, not get the old failed one back
                 idem = f"{jid}-{int(time.time() * 1000)}"
                 _, raw = self._req(
@@ -339,7 +410,16 @@ class PancakeSlicer:
             with self._lock:
                 self._inflight.pop(jid, None)
 
-    def _enqueue(self, jid: str, data: bytes, filename: str, profile: str, is_project: bool) -> str:
+    def _enqueue(
+        self,
+        jid: str,
+        data: bytes,
+        filename: str,
+        profile: str,
+        is_project: bool,
+        overrides: dict | None = None,
+        nozzle: float = 0.4,
+    ) -> str:
         if self._read_cache(jid) is not None:
             return jid
         with self._lock:
@@ -348,15 +428,24 @@ class PancakeSlicer:
             self._inflight[jid] = {"queued_ahead": len(self._inflight), "t0": time.monotonic()}
         threading.Thread(
             target=self._run_slice,
-            args=(jid, data, filename, profile, is_project),
+            args=(jid, data, filename, profile, is_project, overrides, nozzle),
             daemon=True,
         ).start()
         return jid
 
-    def submit(self, key: str, tris, scale_pct: float, profile: str, name: str) -> str:
-        if profile not in PROFILES:
+    def submit(
+        self,
+        key: str,
+        tris,
+        scale_pct: float,
+        profile: str,
+        name: str,
+        overrides: dict | None = None,
+        nozzle: float = 0.4,
+    ) -> str:
+        if not overrides and profile not in PROFILES:
             raise ValueError(f"unknown profile {profile!r}")
-        jid = self.job_id(key, scale_pct, profile)
+        jid = self.job_id(key, scale_pct, profile, overrides=overrides, nozzle=nozzle)
         if self._read_cache(jid) is not None:
             return jid
         with self._lock:
@@ -365,7 +454,15 @@ class PancakeSlicer:
         t = np.asarray(tris, dtype=np.float32) * np.float32(float(scale_pct) / 100.0)
         # The mesh always goes up as STL bytes, so the name must say .stl whatever the source file was (3MF, OBJ, ...)
         stem = os.path.splitext(os.path.basename(str(name or "").replace("\\", "/")))[0]
-        return self._enqueue(jid, stl_bytes(t), _safe_filename(stem + ".stl", ".stl"), profile, is_project=False)
+        return self._enqueue(
+            jid,
+            stl_bytes(t),
+            _safe_filename(stem + ".stl", ".stl"),
+            profile,
+            is_project=False,
+            overrides=overrides,
+            nozzle=nozzle,
+        )
 
     def submit_project(self, key: str, relpath: str, name: str) -> str:
         jid = self.job_id(key, 100.0, "project")

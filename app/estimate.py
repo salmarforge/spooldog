@@ -58,6 +58,7 @@ def _extra():
                 root_dir=config.ROOT,
                 token=config.SLICER_TOKEN,
                 printer=config.SLICER_PRINTER,
+                printer_hint=config.PRINTER_NAME,
                 process=config.SLICER_PROCESS,
                 process_minis=config.SLICER_PROCESS_MINIS,
                 filament=config.SLICER_FILAMENT,
@@ -131,10 +132,13 @@ def label() -> str:
     return ex.label() if name == PANCAKE else ""
 
 
-def job_id(key: str, scale_pct: float, profile: str, slicer=None) -> str:
+def job_id(key: str, scale_pct: float, profile: str, slicer=None, overrides: dict | None = None, nozzle: float = 0.4) -> str:
     name, ex = _pick(slicer)
     if name == PANCAKE:
-        return ex.job_id(key, scale_pct, profile)
+        return ex.job_id(key, scale_pct, profile, overrides=overrides, nozzle=nozzle)
+    if overrides:
+        ov = json.dumps(overrides, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha1(f"{key}|{float(scale_pct):.3f}|{profile}|{float(nozzle):.2f}|{ov}".encode()).hexdigest()
     return hashlib.sha1(f"{key}|{float(scale_pct):.3f}|{profile}".encode()).hexdigest()
 
 
@@ -153,21 +157,35 @@ def _stl_bytes(tris) -> bytes:
     return b"prints estimate".ljust(80, b"\0") + np.uint32(len(t)).tobytes() + rec.tobytes()
 
 
-def submit(key: str, tris, scale_pct: float, profile: str, name: str, slicer=None) -> str:
+def submit(
+    key: str,
+    tris,
+    scale_pct: float,
+    profile: str,
+    name: str,
+    slicer=None,
+    overrides: dict | None = None,
+    nozzle: float = 0.4,
+    profile_name: str | None = None,
+) -> str:
     """Queue a slice of tris (float32 (n,3,3), mm) scaled by scale_pct/100. Returns the job id.
-    Reuses a finished, failed (until dropped after a day) or queued job with the same key+scale+profile."""
+    Reuses a finished, failed (until dropped after a day) or queued job with the same key+scale+profile+overrides."""
     sname, ex = _pick(slicer)
     if sname == PANCAKE:
-        return ex.submit(key, tris, scale_pct, profile, name)
+        return ex.submit(key, tris, scale_pct, profile_name or profile, name, overrides=overrides, nozzle=nozzle)
     if profile not in PROFILES:
         raise ValueError(f"unknown profile {profile!r}")
-    jid = job_id(key, scale_pct, profile)
+    jid = job_id(key, scale_pct, profile, overrides=overrides, nozzle=nozzle)
     if any(os.path.exists(p) for p in (_p("done", jid + ".json"), _p("out", jid + ".json"), _p("req", jid + ".json"))):
         return jid
     t = np.asarray(tris, dtype=np.float32) * np.float32(float(scale_pct) / 100.0)
     _write_atomic(_p("req", jid + ".stl"), _stl_bytes(t))
-    _write_atomic(_p("req", jid + ".json"),
-                  json.dumps({"id": jid, "profile": profile, "name": str(name)[:200]}).encode())
+    req = {"id": jid, "profile": profile, "name": str(name)[:200]}
+    if overrides:
+        req["overrides"] = {str(k): str(v) for k, v in overrides.items()}
+    if profile_name:
+        req["profile_name"] = str(profile_name)[:60]
+    _write_atomic(_p("req", jid + ".json"), json.dumps(req).encode())
     return jid
 
 

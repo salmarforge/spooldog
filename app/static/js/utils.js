@@ -15,6 +15,46 @@ export const hasPrinter = () => !(cfg.printer && cfg.printer.configured === fals
 export const hasSlicer = () => !(cfg.slicer && cfg.slicer.configured === false);
 // False when no slicer is set up or when the configured slicer is estimates-only.
 export const canSend = () => hasSlicer() && !(cfg.slicer && cfg.slicer.send === false);
+export const slicerDocUrl = () => (cfg && cfg.slicer_doc) || 'https://spooldog.com/slicer/';
+
+const DEFAULT_UNIVERSAL = [
+  { id: 'draft', name: 'Draft', description: 'Fast test prints with thicker layers and light infill', layer_ratio: 0.70, nozzle: 0.4, layer_height: 0.28, infill: 10, walls: 2, top_layers: 3, bottom_layers: 3, supports: 'off' },
+  { id: 'everyday', name: 'Everyday', description: 'Balanced speed and strength for daily prints', layer_ratio: 0.50, nozzle: 0.4, layer_height: 0.20, infill: 15, walls: 2, top_layers: 4, bottom_layers: 3, supports: 'off' },
+  { id: 'strong', name: 'Strong', description: 'Four walls, 25% infill and thicker shells for functional parts', layer_ratio: 0.50, nozzle: 0.4, layer_height: 0.20, infill: 25, walls: 4, top_layers: 6, bottom_layers: 5, supports: 'off' },
+  { id: 'fine', name: 'Fine detail', description: 'Thin layers, extra shells and tree supports for figures and detail', layer_ratio: 0.30, nozzle: 0.4, layer_height: 0.12, infill: 15, walls: 3, top_layers: 5, bottom_layers: 4, supports: 'tree' },
+];
+export const profileCatalog = () => (cfg && cfg.profiles && cfg.profiles.universal ? cfg.profiles : {
+  universal: DEFAULT_UNIVERSAL,
+  presets: [],
+  nozzles: [0.2, 0.4, 0.6, 0.8],
+  supports: ['off', 'tree', 'normal'],
+});
+export function layerBounds(nozzle) {
+  const n = Math.max(0.15, Math.min(2.0, Number(nozzle) || 0.4));
+  const lo = Math.max(0.04, Math.round(0.20 * n * 100) / 100);
+  const hi = Math.max(lo, Math.round(0.75 * n * 100) / 100);
+  return [lo, hi];
+}
+export function defaultLayerFor(nozzle, ratio = 0.5) {
+  const [lo, hi] = layerBounds(nozzle);
+  const snapped = Math.round(((Number(nozzle) || 0.4) * ratio) / 0.02) * 0.02;
+  return Math.round(Math.max(lo, Math.min(hi, snapped)) * 100) / 100;
+}
+export function profileMath(nozzle, layerHeight) {
+  const n = Math.max(0.15, Math.min(2.0, Number(nozzle) || 0.4));
+  const [lo, hi] = layerBounds(n);
+  const lh = Math.round(Math.max(lo, Math.min(hi, Number(layerHeight) || defaultLayerFor(n, 0.5))) * 100) / 100;
+  const r3 = (x) => Number(x.toFixed(3)).toString();
+  const initH = Math.round(Math.max(lh, Math.min(hi, Math.max(lo, 0.5 * n))) * 100) / 100;
+  return {
+    layerHeight: r3(lh),
+    initHeight: r3(initH),
+    lineWidth: r3(1.125 * n),
+    outerWall: r3(1.0 * n),
+    initWidth: r3(1.25 * n),
+    supportZ: r3(lh),
+  };
+}
 export async function loadSettings() {
   try {
     const r = await fetch('/api/settings');

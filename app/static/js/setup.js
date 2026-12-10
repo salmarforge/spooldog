@@ -1,6 +1,6 @@
 // Setup: what this install decides for itself. Categories, read-only libraries, filing rules and agents.
 
-import { $, cfg, loadSettings, hasPrinter, hasSlicer, canSend, bed } from './utils.js';
+import { $, cfg, loadSettings, hasPrinter, hasSlicer, canSend, bed, slicerDocUrl, profileCatalog, defaultLayerFor } from './utils.js';
 import { state, back, qpost } from './api.js';
 import { ask, sure, toast } from './ui.js';
 import { priorityCard } from './planner.js';
@@ -115,11 +115,16 @@ function topCard() {
   if (cfg.demo) s.prepend(el('p', { class: 'sdemo' }, 'Demo library'));
   s.append(el('p', { class: 'sline' }, hasPrinter() ? `Printer: ${[cfg.printer && cfg.printer.name, cfg.printer && cfg.printer.label].filter(Boolean).join(', ') || 'set up'}${cfg.printer && cfg.printer.camera ? ', camera from its own address' : ''} · build space ${bed().join(' × ')} mm` : 'Printer: not set up (set the printer address to connect one)'));
   const sName = (cfg.slicer && cfg.slicer.label) ? `Slicer (${cfg.slicer.label})` : 'Slicer helper (Orca)';
-  s.append(el('p', { class: 'sline' }, !hasSlicer()
-    ? 'Slicer helper: not set up. Sliced files show their own time and grams; estimates for unsliced models need a slicer (see the README).'
-    : cfg.slicer && cfg.slicer.alive === false
-      ? `${sName}: set up, but not answering right now`
-      : canSend() ? `${sName}: connected` : `${sName}: connected (estimates only)`));
+  const docLink = (txt) => el('a', { class: 'doclink', href: slicerDocUrl(), target: '_blank', rel: 'noopener', textContent: txt });
+  if (!hasSlicer()) {
+    s.append(el('p', { class: 'sline' },
+      'Slicer: not set up. Sliced files show their own time and grams; estimates for unsliced models and Send to printer need a slicer. ',
+      docLink('How to set up a slicer'), '.'));
+  } else if (cfg.slicer && cfg.slicer.alive === false) {
+    s.append(el('p', { class: 'sline' }, `${sName}: set up, but not answering right now · `, docLink('Setup guide')));
+  } else {
+    s.append(el('p', { class: 'sline' }, canSend() ? `${sName}: connected` : `${sName}: connected (estimates only)`));
+  }
   const ex = cfg.slicer && cfg.slicer.extra;
   if (ex) s.append(el('p', { class: 'sline' }, `Extra slicer (${ex.label}): ${ex.alive ? 'connected' : 'set up, but not answering right now'} · offered next to the default estimate in the viewer; Send to printer stays with the slicer helper`));
   const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Suggest catalog rules from my folders' });
@@ -268,11 +273,57 @@ function agentsCard() {
   return s;
 }
 
+function presetsCard() {
+  const cat = profileCatalog();
+  const s = section('Print presets',
+    'Four universal profiles (Draft, Everyday, Strong, Fine detail) adapt automatically across printers, nozzles and layer heights, '
+    + 'calculating line widths and first-layer heights for you. Save your own named presets here—or from Tune in the viewer—for settings you reuse often.');
+  const baseOpts = cat.universal.map((u) => [u.id, u.name]);
+  const nozzleOpts = (cat.nozzles || [0.2, 0.4, 0.6, 0.8]).map((n) => [String(n), `${n} mm`]);
+  const supOpts = [['off', 'Off'], ['tree', 'Tree'], ['normal', 'Normal']];
+  const r = rows(cat.presets || [], (row, p) => {
+    const name = text(p.name, 'Preset name');
+    const base = select(p.base || 'everyday', baseOpts);
+    const nozzle = select(String(p.nozzle || 0.4), nozzleOpts);
+    const layer = el('input', { type: 'number', min: '0.04', max: '1.2', step: '0.02', value: Number(p.layer_height || 0.2).toFixed(2) });
+    const infill = el('input', { type: 'number', min: '0', max: '100', step: '5', value: String(p.infill ?? 15) });
+    const walls = el('input', { type: 'number', min: '1', max: '12', step: '1', value: String(p.walls ?? 2) });
+    const supports = select(p.supports || 'off', supOpts);
+    nozzle.onchange = () => {
+      const u = cat.universal.find((x) => x.id === base.value);
+      layer.value = defaultLayerFor(Number(nozzle.value) || 0.4, (u && u.layer_ratio) || 0.5).toFixed(2);
+    };
+    row.append(
+      field('Name', name),
+      field('Base', base),
+      field('Nozzle', nozzle),
+      field('Layer (mm)', layer),
+      field('Infill (%)', infill),
+      field('Walls', walls),
+      field('Supports', supports),
+    );
+    return () => ({
+      id: p.id || '',
+      name: name.value.trim(),
+      base: base.value,
+      nozzle: Number(nozzle.value) || 0.4,
+      layer_height: Number(layer.value) || 0.2,
+      infill: Number(infill.value) || 0,
+      walls: Number(walls.value) || 2,
+      supports: supports.value,
+    });
+  }, () => ({ name: '', base: 'everyday', nozzle: 0.4, layer_height: 0.2, infill: 15, walls: 2, supports: 'off' }), '+ Add preset');
+  const saveB = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save presets' });
+  saveB.onclick = async () => { if (await save({ presets: r.read().filter((x) => x.name) }, 'Presets saved')) render(); };
+  s.append(r.list, el('div', { class: 'sacts' }, r.addBtn, saveB));
+  return s;
+}
+
 function render() {
   const body = $('setupBody');
   const y = $('setup').scrollTop;
   body.innerHTML = '';
-  body.append(topCard(), categoriesCard(), librariesCard(), filingCard(), priorityCard({ el, section, save, render }), agentsCard());
+  body.append(topCard(), presetsCard(), categoriesCard(), librariesCard(), filingCard(), priorityCard({ el, section, save, render }), agentsCard());
   body.append(backupCard({ el, section, changed: () => { onChange(); render(); } }), fileListCard({ el, section }));
   body.append(el('p', { class: 'snote' }, `Spooldog ${cfg.version || ''}`));
   $('setup').scrollTop = y;

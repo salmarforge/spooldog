@@ -7,14 +7,15 @@ import { OrbitControls } from '/vendor/OrbitControls.js';
 import {
   $, enc, bed, cfg, inLib, isMinis, DEFAULT_COLOUR, parentOf, baseName, stem,
   dirHash, viewHash, srcHash, thumbUrl, fmtSize, fmtMin, fmtEst, mm, usable, swatchBg,
-  hexDist, qDescribe, isPack, hasSlicer,
+  hexDist, qDescribe, isPack, hasSlicer, loadSettings, slicerDocUrl, profileCatalog,
+  layerBounds, defaultLayerFor, profileMath,
 } from './utils.js';
 import {
   state, hooks, RECENT_KEY, go, back, qpost, uploadOne, loadQueue,
   loadFilaments, remember, forget,
 } from './api.js';
 import {
-  sure, toast, toastAction, card, section, svgIcon, emptyState, openPhoto, logPhotos,
+  ask, sure, toast, toastAction, card, section, svgIcon, emptyState, openPhoto, logPhotos,
 } from './ui.js';
 import { PREP_HELP, askHelp, askName, sendBox, askBox, logView, printPhotos } from './queue.js';
 import { headName, groupBy, openSaveTo, updateStar } from './sheets.js';
@@ -1573,49 +1574,171 @@ function arPrefetch() {
 
 // ------------------------------------------------------------------ Viewer Queue Pane, Estimates & Model History
 const estimates = new Map();
-const estKey = (md, slicer = '') => `${md.path}|${md.scale}|${$('estProfile').value}|${slicer}`;
+let estLastModel = '';
+
+function findProfile(id) {
+  const cat = profileCatalog();
+  return cat.presets.find((p) => p.id === id)
+    || cat.universal.find((p) => p.id === id)
+    || cat.universal.find((p) => p.id === 'everyday')
+    || cat.universal[0];
+}
+
+function ratioForProfile(p) {
+  const cat = profileCatalog();
+  if (p && p.layer_ratio) return p.layer_ratio;
+  const base = p && p.base ? cat.universal.find((u) => u.id === p.base) : null;
+  return (base && base.layer_ratio) || 0.5;
+}
+
+function populateProfiles(preferred) {
+  const sel = $('estProfile');
+  if (!sel) return;
+  const cat = profileCatalog();
+  const prev = preferred || sel.value || 'everyday';
+  sel.innerHTML = '';
+  const ug = document.createElement('optgroup');
+  ug.label = 'Universal profiles';
+  for (const p of cat.universal) {
+    const o = document.createElement('option');
+    o.value = p.id;
+    o.textContent = `${p.name} (${p.layer_height.toFixed(2)} mm · ${p.walls}w · ${p.infill}%${p.supports !== 'off' ? ' · ' + p.supports : ''})`;
+    ug.append(o);
+  }
+  sel.append(ug);
+  if (cat.presets && cat.presets.length) {
+    const pg = document.createElement('optgroup');
+    pg.label = 'Saved presets';
+    for (const p of cat.presets) {
+      const o = document.createElement('option');
+      o.value = p.id;
+      o.textContent = `${p.name} (${p.nozzle} mm / ${p.layer_height.toFixed(2)} mm)`;
+      pg.append(o);
+    }
+    sel.append(pg);
+  }
+  const has = Array.from(sel.options).some((o) => o.value === prev);
+  sel.value = has ? prev : 'everyday';
+}
+
+function updateEstMath() {
+  const out = $('estMath');
+  if (!out) return;
+  const n = Number($('estNozzle').value) || 0.4;
+  const [lo, hi] = layerBounds(n);
+  const inp = $('estLayer');
+  inp.min = String(lo);
+  inp.max = String(hi);
+  const m = profileMath(n, Number(inp.value));
+  out.textContent = `Auto line widths: ${m.lineWidth} mm · outer ${m.outerWall} mm · first layer ${m.initHeight} mm / ${m.initWidth} mm · support Z ${m.supportZ} mm`;
+}
+
+function syncTuneFromProfile() {
+  const p = findProfile($('estProfile').value);
+  if (!p) return;
+  $('estNozzle').value = String(p.nozzle || 0.4);
+  $('estLayer').value = Number(p.layer_height || 0.2).toFixed(2);
+  $('estInfill').value = String(p.infill ?? 15);
+  $('estWalls').value = String(p.walls ?? 2);
+  $('estSupports').value = p.supports || 'off';
+  updateEstMath();
+}
+
+function currentTune() {
+  const p = findProfile($('estProfile').value);
+  if (!p) return null;
+  const nozzle = Number($('estNozzle').value) || 0.4;
+  const [lo, hi] = layerBounds(nozzle);
+  const layer = Math.round(Math.max(lo, Math.min(hi, Number($('estLayer').value) || p.layer_height)) * 100) / 100;
+  const infill = Math.max(0, Math.min(100, Math.round(Number($('estInfill').value) || 0)));
+  const walls = Math.max(1, Math.min(12, Math.round(Number($('estWalls').value) || 1)));
+  const supports = $('estSupports').value || 'off';
+  const changed = Math.abs(nozzle - (p.nozzle || 0.4)) > 1e-4
+    || Math.abs(layer - (p.layer_height || 0.2)) > 1e-4
+    || infill !== (p.infill ?? 15)
+    || walls !== (p.walls ?? 2)
+    || supports !== (p.supports || 'off');
+  return changed ? { nozzle, layer_height: layer, infill, walls, supports } : null;
+}
+
+const estKey = (md, slicer = '') => `${md.path}|${md.scale}|${$('estProfile').value}|${JSON.stringify(currentTune() || '')}|${slicer}`;
 const estFor = (md, slicer = '') => estimates.get(estKey(md, slicer));
 // The extra slicer (e.g. PancakeSlicer) offered next to the default Orca helper, or null.
 const extraSlicer = () => (cfg.slicer && cfg.slicer.extra) || null;
 
+function docAnchor(label = 'How to set up a slicer', url = slicerDocUrl()) {
+  const a = document.createElement('a');
+  a.className = 'doclink';
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.textContent = label;
+  return a;
+}
+
 function showEstimate(md) {
-  $('estBtn').parentElement.hidden = !hasSlicer();      // no slicer helper: no estimate to offer
+  if (md && estLastModel !== md.path) {
+    estLastModel = md.path;
+    populateProfiles(isMinis(md.path) ? 'fine' : 'everyday');
+    syncTuneFromProfile();
+  } else {
+    populateProfiles($('estProfile').value);
+  }
   const ex = extraSlicer();
   $('estXBtn').hidden = !ex;
   if (ex) $('estXBtn').textContent = `Also with ${ex.label}`;
   const e = estFor(md);
   const xe = ex ? estFor(md, 'pancakeslicer') : null;
-  $('estProfile').hidden = !!(e && e.profile === 'project') && !xe;
+  const hidePick = !!(e && e.profile === 'project') && !xe;
+  $('estProfile').hidden = hidePick;
+  $('estTuneBtn').hidden = hidePick;
+  if (hidePick) {
+    $('estTune').hidden = true;
+    $('estTuneBtn').setAttribute('aria-expanded', 'false');
+  }
   writeEstimate($('estOut'), e, '');
   writeEstimate($('estXOut'), xe, ex ? ex.label : '');
 }
 
 function writeEstimate(out, e, who) {
+  out.classList.remove('est-err');
   if (!e) { out.textContent = ''; return; }
+  if (e.state === 'unconfigured' || e.state === 'error' || e.state === 'unavailable') out.classList.add('est-err');
+  out.textContent = '';
   if (who && e.state !== 'pending') {
     const k = document.createElement('b');
     k.textContent = who + ': ';
-    out.textContent = '';
-    writeEstimateText(out, e, true);
-    out.prepend(k);
-    return;
+    out.append(k);
   }
   writeEstimateText(out, e, !!who);
 }
 
 function writeEstimateText(out, e, extra) {
+  if (e.state === 'unconfigured') {
+    out.append(
+      (e.error || 'No slicer is set up on this install.') + ' Set up OrcaSlicer or PancakeSlicer to estimate unsliced models — ',
+      docAnchor('How to set up a slicer', e.doc || slicerDocUrl()),
+      '.',
+    );
+    return;
+  }
   if (extra && e.state === 'ready') {
     out.append(`≈ ${fmtEst(e)}${e.profile === 'project' ? ' for the file as saved' : ' per copy'}, with its own profile (compare with the estimate above).`);
     return;
   }
-  if (e.state === 'pending') out.textContent = `Working out the estimate… ${e.queued_ahead ? e.queued_ahead + ' ahead of it · ' : ''}about a minute.`;
+  if (e.state === 'pending') out.append(`Working out the estimate… ${e.queued_ahead ? e.queued_ahead + ' ahead of it · ' : ''}about a minute.`);
   else if (e.state === 'ready' && e.profile === 'project') {
     const parts = (e.per_g || []).map((g, i) => (g > 0 ? `head ${i + 1}: ${Math.round(g)} g` : '')).filter(Boolean).join(', ');
     const detail = [parts, e.changes != null ? `${e.changes} colour changes` : ''].filter(Boolean).join('; ');
-    out.textContent = `≈ ${Math.round(e.grams)} g · ${fmtMin(e.minutes)} for this multicolour print as it is saved${detail ? ` (${detail})` : ''}. Estimate only: nothing is sent to the printer.`;
-  } else if (e.state === 'ready') out.textContent = `≈ ${fmtEst(e)} per copy, printed in one colour. Estimate only: nothing is sent to the printer.`;
-  else if (e.state === 'unavailable') out.textContent = `${extra ? 'This slicer' : 'The slicer helper'} is not answering right now, so there is no estimate. Check that it is running.`;
-  else out.textContent = 'Could not work out the estimate: ' + (e.error || 'unknown');
+    out.append(`≈ ${Math.round(e.grams)} g · ${fmtMin(e.minutes)} for this multicolour print as it is saved${detail ? ` (${detail})` : ''}. Estimate only: nothing is sent to the printer.`);
+  } else if (e.state === 'ready') out.append(`≈ ${fmtEst(e)} per copy, printed in one colour. Estimate only: nothing is sent to the printer.`);
+  else if (e.state === 'unavailable') {
+    out.append(
+      `${extra ? 'This slicer' : 'The slicer helper'} is not answering right now, so there is no estimate. Check that it is running (`,
+      docAnchor('Slicer setup guide', e.doc || slicerDocUrl()),
+      ').',
+    );
+  } else out.append('Could not work out the estimate: ' + (e.error || 'unknown'));
 }
 
 function queueColours(md) {
@@ -1881,17 +2004,82 @@ export function initViewer() {
     $('qadd').disabled = false;
   };
 
-  $('estProfile').onchange = () => { if (models[active]) showEstimate(models[active]); };
+  $('estProfile').onchange = () => {
+    syncTuneFromProfile();
+    if (models[active]) showEstimate(models[active]);
+  };
+  $('estTuneBtn').onclick = () => {
+    const open = $('estTune').hidden;
+    $('estTune').hidden = !open;
+    $('estTuneBtn').setAttribute('aria-expanded', String(open));
+    if (open) updateEstMath();
+  };
+  $('estNozzle').onchange = () => {
+    const p = findProfile($('estProfile').value);
+    const n = Number($('estNozzle').value) || 0.4;
+    $('estLayer').value = defaultLayerFor(n, ratioForProfile(p)).toFixed(2);
+    updateEstMath();
+    if (models[active]) showEstimate(models[active]);
+  };
+  for (const id of ['estLayer', 'estInfill', 'estWalls', 'estSupports']) {
+    $(id).addEventListener('change', () => {
+      updateEstMath();
+      if (models[active]) showEstimate(models[active]);
+    });
+  }
+  $('estResetTune').onclick = () => {
+    syncTuneFromProfile();
+    if (models[active]) showEstimate(models[active]);
+  };
+  $('estSavePreset').onclick = async () => {
+    const p = findProfile($('estProfile').value);
+    const name = await ask({
+      title: 'Save print preset',
+      placeholder: 'Name, e.g. Minis 0.08 (0.2 nozzle)',
+      ok: 'Save preset',
+    });
+    if (!name || !name.trim()) return;
+    const base = (p && (p.base || p.id)) || 'everyday';
+    const nozzle = Number($('estNozzle').value) || 0.4;
+    const [lo, hi] = layerBounds(nozzle);
+    const layer_height = Math.round(Math.max(lo, Math.min(hi, Number($('estLayer').value) || 0.2)) * 100) / 100;
+    const preset = {
+      name: name.trim(),
+      base,
+      nozzle,
+      layer_height,
+      infill: Math.max(0, Math.min(100, Math.round(Number($('estInfill').value) || 0))),
+      walls: Math.max(1, Math.min(12, Math.round(Number($('estWalls').value) || 1))),
+      supports: $('estSupports').value || 'off',
+    };
+    try {
+      const r = await qpost('/api/settings', { preset });
+      await loadSettings();
+      populateProfiles(r.preset_id);
+      syncTuneFromProfile();
+      toast(`Saved preset “${preset.name}”.`);
+      if (models[active]) showEstimate(models[active]);
+    } catch (e) { toast('Could not save preset: ' + e.message); }
+  };
   const runEstimate = async (slicer) => {
     const md = models[active];
     if (!md) return;
     const k = estKey(md, slicer);
+    if (!slicer && !hasSlicer()) {
+      estimates.set(k, { state: 'unconfigured', error: 'No slicer is set up on this install.', doc: slicerDocUrl() });
+      showEstimate(md);
+      return;
+    }
     const profile = $('estProfile').value;
+    const tune = currentTune();
     if ((estimates.get(k) || {}).state === 'pending') return;
     estimates.set(k, { state: 'pending' });
     showEstimate(md);
     try {
-      let r = await qpost('/api/estimate', slicer ? { path: md.path, scale: md.scale, profile, slicer } : { path: md.path, scale: md.scale, profile });
+      const payload = { path: md.path, scale: md.scale, profile };
+      if (slicer) payload.slicer = slicer;
+      if (tune) payload.tune = tune;
+      let r = await qpost('/api/estimate', payload);
       while (r.state === 'pending') {
         estimates.set(k, r);
         if (models[active] === md) showEstimate(md);
