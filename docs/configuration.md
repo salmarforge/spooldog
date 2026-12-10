@@ -41,13 +41,13 @@ cd app && PRINTS_ROOT=/path/to/models PRINTS_DATA=/tmp/sp-data PRINTS_CACHE=/tmp
 | `PRINTS_CAMERA_URL` | any address that gives one picture or an MJPEG stream. Empty: the printer's own camera |
 | `PRINTS_BED` | build space in mm for the fit check, e.g. `256x256x256` (default `270x270x270`) |
 | `PRINTS_PRINTER_NAME` | a name for the printer, shown in Setup |
-| `PRINTS_SLICER_URL` | address of a [PancakeSlicer](https://github.com/ZimengXiong/PancakeSlicer) server for unsliced model estimates, e.g. `http://slicer.lan:6868` (estimates only; never sends to a printer) |
+| `PRINTS_SLICER_URL` | address of a [PancakeSlicer](https://github.com/ZimengXiong/PancakeSlicer) server as an extra slicer next to the Orca helper, e.g. `http://slicer.lan:6868` (estimates only; never sends to a printer). Used by default only when `PRINTS_ESTIMATE` is not set up |
 | `PRINTS_SLICER_TOKEN` | optional Bearer token for PancakeSlicer (a `slice`-scoped token is enough) |
-| `PRINTS_SLICER_PRINTER` | optional printer name or ID in PancakeSlicer (default: first printer in its library) |
+| `PRINTS_SLICER_PRINTER` | printer name or ID in PancakeSlicer, e.g. a bundled variant such as `Snapmaker U1 (0.4 nozzle)` (default: first printer in its library; needed when the library is empty) |
 | `PRINTS_SLICER_PROCESS` | optional process profile name or ID for standard estimates (default: the printer's default process) |
 | `PRINTS_SLICER_PROCESS_MINIS` | optional process profile name or ID for figures/miniatures (default: standard process with fine layer height and tree supports) |
 | `PRINTS_SLICER_FILAMENT` | optional filament name or ID (default: the printer's assigned filament in PancakeSlicer) |
-| `PRINTS_ESTIMATE` | folder shared with the legacy folder-drop slicer watcher (`orca/prints-estimate.py`). Ignored when `PRINTS_SLICER_URL` is set |
+| `PRINTS_ESTIMATE` | folder shared with the OrcaSlicer helper (`orca/prints-estimate.py`), the default slicer for estimates and Send to printer |
 | `PRINTS_FILAMENTS` | name of the filament list in the library (default `Filaments.md`) |
 | `PRINTS_FILAMENTS_LINK` | optional link to where that list can be edited by hand |
 

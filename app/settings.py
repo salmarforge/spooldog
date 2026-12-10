@@ -288,6 +288,9 @@ def _slicer():
         lbl = estimate.label()
         if lbl:
             out["label"] = lbl
+        ex = estimate.extra_label()
+        if ex:
+            out["extra"] = {"label": ex, "alive": bool(estimate.available("pancakeslicer"))}
         return out
     except Exception:
         return {"configured": False, "alive": False}

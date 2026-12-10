@@ -11,17 +11,22 @@
 
 ## The slicer helper (advanced)
 
-Unsliced model estimates (grams and print time) can come from either of two optional backends:
+Unsliced model estimates (grams and print time) and Send to printer come from OrcaSlicer, the most widely used
+slicer of the family Spooldog reads. A second slicer can be added next to it for comparison.
 
-1. **PancakeSlicer over HTTP (estimates only).** Point `PRINTS_SLICER_URL` at a self-hosted
+1. **OrcaSlicer helper (default; `orca/prints-estimate.py`).** A folder-drop watcher that runs next to a
+   command-line OrcaSlicer and shares one folder with the site (`PRINTS_ESTIMATE`). It makes every estimate,
+   the queue's automatic estimates and Send to printer. As it stands it expects Snapmaker Orca in a container,
+   slicer profiles for the Snapmaker U1, and for Send a helper script from your own slicer setup that is not
+   part of this repository. Treat it as a working example to adapt.
+2. **PancakeSlicer over HTTP (optional extra, estimates only).** Point `PRINTS_SLICER_URL` at a self-hosted
    [PancakeSlicer](https://github.com/ZimengXiong/PancakeSlicer) container (`http://slicer.lan:6868`).
-   `app/pancakeslicer.py` uploads models by SHA-256 to PancakeSlicer's `/api/v1/` endpoints, requests a
-   planar batch slice (`force_planar: true`, `priority: "batch"`), and caches results in `<PRINTS_CACHE>/estimates/`.
-   Send to printer stays disabled for this backend until upload-only sending is tested across printer types.
-2. **Folder-drop watcher (`orca/prints-estimate.py`).** Runs next to a command-line OrcaSlicer and shares
-   one folder with the site (`PRINTS_ESTIMATE`) for estimates and Send to printer. As it stands it expects
-   Snapmaker Orca in a container, slicer profiles for the Snapmaker U1, and for Send a helper script from
-   your own slicer setup that is not part of this repository. Treat it as a working example to adapt.
+   With the Orca helper set up, the viewer shows a second button, "Also with PancakeSlicer", and both
+   estimates side by side; nothing else changes. Without the Orca helper, PancakeSlicer makes the estimates and
+   Send to printer is not offered. `app/pancakeslicer.py` uploads models by SHA-256 to PancakeSlicer's
+   `/api/v1/` endpoints, asks for a planar batch slice (`force_planar: true`, `priority: "batch"`) and caches
+   results in `<PRINTS_CACHE>/estimates/`. PancakeSlicer uses its own profiles, not the settings saved in a
+   3MF, so its numbers can differ from Orca's. It never sends to a printer.
 
 ## Development
 

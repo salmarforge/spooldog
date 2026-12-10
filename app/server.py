@@ -393,7 +393,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/estimate":
                 _heavy_limiter.check(ip)
                 b = self.body_json()
-                return self.send_json(estimate_start(str(b.get("path", "")), b.get("scale"), b.get("profile")))
+                return self.send_json(estimate_start(str(b.get("path", "")), b.get("scale"), b.get("profile"), b.get("slicer")))
             m = _RE_Q_SEND.match(u.path)
             if m:
                 _heavy_limiter.check(ip)

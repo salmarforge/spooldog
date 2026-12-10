@@ -114,12 +114,14 @@ function topCard() {
     'What this site is set up with. Everything below can be changed here and takes effect straight away.');
   if (cfg.demo) s.prepend(el('p', { class: 'sdemo' }, 'Demo library'));
   s.append(el('p', { class: 'sline' }, hasPrinter() ? `Printer: ${[cfg.printer && cfg.printer.name, cfg.printer && cfg.printer.label].filter(Boolean).join(', ') || 'set up'}${cfg.printer && cfg.printer.camera ? ', camera from its own address' : ''} · build space ${bed().join(' × ')} mm` : 'Printer: not set up (set the printer address to connect one)'));
-  const sName = (cfg.slicer && cfg.slicer.label) ? `Slicer (${cfg.slicer.label})` : 'Slicer helper';
+  const sName = (cfg.slicer && cfg.slicer.label) ? `Slicer (${cfg.slicer.label})` : 'Slicer helper (Orca)';
   s.append(el('p', { class: 'sline' }, !hasSlicer()
     ? 'Slicer helper: not set up. Sliced files show their own time and grams; estimates for unsliced models need a slicer (see the README).'
     : cfg.slicer && cfg.slicer.alive === false
       ? `${sName}: set up, but not answering right now`
       : canSend() ? `${sName}: connected` : `${sName}: connected (estimates only)`));
+  const ex = cfg.slicer && cfg.slicer.extra;
+  if (ex) s.append(el('p', { class: 'sline' }, `Extra slicer (${ex.label}): ${ex.alive ? 'connected' : 'set up, but not answering right now'} · offered next to the default estimate in the viewer; Send to printer stays with the slicer helper`));
   const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Suggest catalog rules from my folders' });
   b.onclick = async () => { b.disabled = true; const ok = await suggestCatalog(); b.disabled = false; if (ok) render(); };
   libraryHasFolders().then((ok) => {

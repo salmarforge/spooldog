@@ -3177,7 +3177,8 @@ class PancakeSlicerTest(unittest.TestCase):
         self.assertEqual(len(state["upload_calls"]), 1)
         self.assertEqual(len(state["slice_calls"]), 1)
         call = state["slice_calls"][0]
-        self.assertEqual(call["idem"], jid)
+        self.assertTrue(jid.startswith("ps-"))
+        self.assertTrue(call["idem"].startswith(jid + "-"))           # one key per attempt, so retries re-slice
         self.assertEqual(call["spec"]["printer"], "p_main")          # skipped deleted p_old
         self.assertIs(call["spec"]["force_planar"], True)
         self.assertEqual(call["spec"]["priority"], "batch")
@@ -3236,6 +3237,21 @@ class PancakeSlicerTest(unittest.TestCase):
         finally:
             queue_service.PRINTER_URL = old_printer
         self.assertEqual(state["send_calls"], 0)
+
+        # A failed slice is sliced again once its cached error is gone (new idempotency key, not the old failed job)
+        os.remove(os.path.join(cache, "estimates", jid_fail + ".json"))
+        n = len(state["slice_calls"])
+        estimate.submit("Parts/too-big.stl|v1", tris, 200.0, "standard", "too-big.stl")
+        t0 = time.monotonic()
+        res_retry = estimate.result(jid_fail)
+        while (res_retry is None or res_retry.get("pending")) and time.monotonic() - t0 < 5.0:
+            time.sleep(0.05)
+            res_retry = estimate.result(jid_fail)
+        self.assertTrue(res_retry.get("ok"), res_retry)
+        self.assertEqual(len(state["slice_calls"]), n + 1)
+        tries = [c["idem"] for c in state["slice_calls"] if c["idem"].startswith(jid_fail + "-")]
+        self.assertEqual(len(tries), 2)
+        self.assertNotEqual(tries[0], tries[1])
 
         # Unhealthy / unreachable server reports available() == False
         state["healthy"] = False
@@ -3297,6 +3313,62 @@ class PancakeSlicerTest(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             estimate.submit_project("bad|v1", "../../etc/passwd", "passwd")
 
+
+    def test_orca_stays_default_with_an_extra_slicer(self):
+        import numpy as np
+        app_dir = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "app"))
+        if app_dir not in sys.path:
+            sys.path.insert(0, app_dir)
+        tmp = tempfile.mkdtemp(prefix="spooldog-ps-orca-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        os.environ.setdefault("PRINTS_ROOT", os.path.join(tmp, "models"))
+        os.environ.setdefault("PRINTS_DATA", os.path.join(tmp, "data"))
+        os.environ.setdefault("PRINTS_CACHE", os.path.join(tmp, "cache"))
+
+        import estimate
+        import pancakeslicer
+        import settings
+
+        orca = os.path.join(tmp, "orca")
+        for d in ("req", "done", "out"):
+            os.makedirs(os.path.join(orca, d))
+        open(os.path.join(orca, "alive"), "w").close()
+        old_dir = estimate.ESTIMATE_DIR
+        estimate.ESTIMATE_DIR = orca
+        self.addCleanup(setattr, estimate, "ESTIMATE_DIR", old_dir)
+
+        url, state = self._start_mock(token="")
+        cache = os.path.join(tmp, "cache")
+        os.makedirs(cache, exist_ok=True)
+        backend = pancakeslicer.PancakeSlicer(url=url, cache_dir=cache, root_dir=tmp)
+        estimate.set_backend(backend)
+        self.addCleanup(estimate.set_backend, None)
+
+        # Orca is the default and keeps Send to printer; PancakeSlicer is offered as the extra slicer
+        self.assertEqual(estimate.default(), "orca")
+        self.assertTrue(estimate.supports_send())
+        pub = settings.public()["slicer"]
+        self.assertEqual((pub["configured"], pub["alive"], pub["send"]), (True, True, True))
+        self.assertNotIn("label", pub)
+        self.assertEqual(pub["extra"], {"label": "PancakeSlicer", "alive": True})
+
+        tris = np.array([[[0, 0, 0], [10, 0, 0], [0, 10, 0]]], dtype=np.float32)
+        # Default estimate goes to the Orca folder, not to PancakeSlicer
+        jid = estimate.submit("Parts/a.stl|v1", tris, 100.0, "standard", "a.stl")
+        self.assertTrue(os.path.exists(os.path.join(orca, "req", jid + ".json")))
+        self.assertEqual(state["slice_calls"], [])
+        self.assertEqual(estimate.result(jid), {"pending": True, "queued_ahead": 0})
+        # Asking for the extra slicer goes to PancakeSlicer, and its result is found by id
+        xid = estimate.submit("Parts/a.stl|v1", tris, 100.0, "standard", "a.stl", slicer="pancakeslicer")
+        self.assertTrue(xid.startswith("ps-"))
+        t0 = time.monotonic()
+        r = estimate.result(xid)
+        while (r is None or r.get("pending")) and time.monotonic() - t0 < 5.0:
+            time.sleep(0.05)
+            r = estimate.result(xid)
+        self.assertTrue(r.get("ok"), r)
+        self.assertEqual(len(state["slice_calls"]), 1)
+        self.assertFalse(os.path.exists(os.path.join(orca, "req", xid + ".json")))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

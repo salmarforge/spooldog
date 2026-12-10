@@ -1573,22 +1573,48 @@ function arPrefetch() {
 
 // ------------------------------------------------------------------ Viewer Queue Pane, Estimates & Model History
 const estimates = new Map();
-const estKey = (md) => `${md.path}|${md.scale}|${$('estProfile').value}`;
-const estFor = (md) => estimates.get(estKey(md));
+const estKey = (md, slicer = '') => `${md.path}|${md.scale}|${$('estProfile').value}|${slicer}`;
+const estFor = (md, slicer = '') => estimates.get(estKey(md, slicer));
+// The extra slicer (e.g. PancakeSlicer) offered next to the default Orca helper, or null.
+const extraSlicer = () => (cfg.slicer && cfg.slicer.extra) || null;
 
 function showEstimate(md) {
-  const e = estFor(md);
-  const out = $('estOut');
   $('estBtn').parentElement.hidden = !hasSlicer();      // no slicer helper: no estimate to offer
-  $('estProfile').hidden = !!(e && e.profile === 'project');
+  const ex = extraSlicer();
+  $('estXBtn').hidden = !ex;
+  if (ex) $('estXBtn').textContent = `Also with ${ex.label}`;
+  const e = estFor(md);
+  const xe = ex ? estFor(md, 'pancakeslicer') : null;
+  $('estProfile').hidden = !!(e && e.profile === 'project') && !xe;
+  writeEstimate($('estOut'), e, '');
+  writeEstimate($('estXOut'), xe, ex ? ex.label : '');
+}
+
+function writeEstimate(out, e, who) {
   if (!e) { out.textContent = ''; return; }
+  if (who && e.state !== 'pending') {
+    const k = document.createElement('b');
+    k.textContent = who + ': ';
+    out.textContent = '';
+    writeEstimateText(out, e, true);
+    out.prepend(k);
+    return;
+  }
+  writeEstimateText(out, e, !!who);
+}
+
+function writeEstimateText(out, e, extra) {
+  if (extra && e.state === 'ready') {
+    out.append(`≈ ${fmtEst(e)}${e.profile === 'project' ? ' for the file as saved' : ' per copy'}, with its own profile (compare with the estimate above).`);
+    return;
+  }
   if (e.state === 'pending') out.textContent = `Working out the estimate… ${e.queued_ahead ? e.queued_ahead + ' ahead of it · ' : ''}about a minute.`;
   else if (e.state === 'ready' && e.profile === 'project') {
     const parts = (e.per_g || []).map((g, i) => (g > 0 ? `head ${i + 1}: ${Math.round(g)} g` : '')).filter(Boolean).join(', ');
     const detail = [parts, e.changes != null ? `${e.changes} colour changes` : ''].filter(Boolean).join('; ');
     out.textContent = `≈ ${Math.round(e.grams)} g · ${fmtMin(e.minutes)} for this multicolour print as it is saved${detail ? ` (${detail})` : ''}. Estimate only: nothing is sent to the printer.`;
   } else if (e.state === 'ready') out.textContent = `≈ ${fmtEst(e)} per copy, printed in one colour. Estimate only: nothing is sent to the printer.`;
-  else if (e.state === 'unavailable') out.textContent = 'The slicer helper is not answering right now, so there is no estimate. Check that it is running.';
+  else if (e.state === 'unavailable') out.textContent = `${extra ? 'This slicer' : 'The slicer helper'} is not answering right now, so there is no estimate. Check that it is running.`;
   else out.textContent = 'Could not work out the estimate: ' + (e.error || 'unknown');
 }
 
@@ -1856,16 +1882,16 @@ export function initViewer() {
   };
 
   $('estProfile').onchange = () => { if (models[active]) showEstimate(models[active]); };
-  $('estBtn').onclick = async () => {
+  const runEstimate = async (slicer) => {
     const md = models[active];
     if (!md) return;
-    const k = estKey(md);
+    const k = estKey(md, slicer);
     const profile = $('estProfile').value;
     if ((estimates.get(k) || {}).state === 'pending') return;
     estimates.set(k, { state: 'pending' });
     showEstimate(md);
     try {
-      let r = await qpost('/api/estimate', { path: md.path, scale: md.scale, profile });
+      let r = await qpost('/api/estimate', slicer ? { path: md.path, scale: md.scale, profile, slicer } : { path: md.path, scale: md.scale, profile });
       while (r.state === 'pending') {
         estimates.set(k, r);
         if (models[active] === md) showEstimate(md);
@@ -1876,6 +1902,8 @@ export function initViewer() {
     } catch (e) { estimates.set(k, { state: 'error', error: e.message }); }
     if (models[active] === md) showEstimate(md);
   };
+  $('estBtn').onclick = () => runEstimate('');
+  $('estXBtn').onclick = () => runEstimate('pancakeslicer');
 
   $('scale').addEventListener('input', () => setScale(+$('scale').value, false));
   $('scale').addEventListener('change', () => setScale(+$('scale').value, true));

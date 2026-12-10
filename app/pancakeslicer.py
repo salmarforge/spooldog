@@ -180,7 +180,7 @@ class PancakeSlicer:
             f"ps|{key}|{float(scale_pct):.3f}|{profile}|"
             f"{self.printer}|{self.process}|{self.process_minis}|{self.filament}"
         )
-        return hashlib.sha1(sig.encode("utf-8")).hexdigest()
+        return "ps-" + hashlib.sha1(sig.encode("utf-8")).hexdigest()
 
     def _pick_printer(self) -> str:
         if self.printer:
@@ -294,11 +294,13 @@ class PancakeSlicer:
                 t0 = time.monotonic()
                 digest = self._upload_blob(data)
                 spec = self._build_spec(digest, filename, profile)
+                # One key per attempt: a retry after a failure must start a new slice, not get the old failed one back
+                idem = f"{jid}-{int(time.time() * 1000)}"
                 _, raw = self._req(
                     "POST",
                     "/api/v1/slices",
                     spec,
-                    headers={"Idempotency-Key": jid, "Prefer": f"wait={WAIT_SECONDS}"},
+                    headers={"Idempotency-Key": idem, "Prefer": f"wait={WAIT_SECONDS}"},
                     timeout=WAIT_SECONDS + 30.0,
                 )
                 view = json.loads(raw.decode("utf-8"))

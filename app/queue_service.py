@@ -753,8 +753,10 @@ def c_change(cid, body):
 
 
 # ------------------------------------------------------------------ Estimates
-def estimate_start(path, scale, profile):
-    if estimate is None or not estimate.available():
+def estimate_start(path, scale, profile, slicer=None):
+    """Start an estimate. slicer: None for the default (the Orca helper when set up), or "pancakeslicer"."""
+    slicer = slicer if slicer in ("orca", "pancakeslicer") else None
+    if estimate is None or not estimate.available(slicer):
         return {"state": "unavailable"}
     path = (path or "").strip("/")
     try:
@@ -769,8 +771,8 @@ def estimate_start(path, scale, profile):
         multi = slots is not None and len(np.unique(slots)) > 1 and b"Metadata/project_settings.config" in data
         del data
         if multi and abs(sc - 100) < 0.01 and os.path.isfile(os.path.join(ROOT, path)):
-            return estimate_get(estimate.submit_project(key, path, os.path.basename(path)))
-        jid = estimate.submit(key, tris, sc, profile, os.path.basename(path))
+            return estimate_get(estimate.submit_project(key, path, os.path.basename(path), slicer=slicer))
+        jid = estimate.submit(key, tris, sc, profile, os.path.basename(path), slicer=slicer)
     return estimate_get(jid)
 
 
@@ -980,7 +982,7 @@ def _q_send(qid):
         raise ValidationError("Send to printer needs the slicer helper, which is not set up on this install." + _ask_hint(), code="no_slicer")
     if not estimate.supports_send():
         raise ValidationError(
-            "Send to printer is not turned on for this slicer yet. Estimates work, and you can slice and send in your slicer."
+            "Send to printer needs the Orca slicer helper. Estimates work, and you can slice and send in your slicer."
             + _ask_hint(),
             code="send_unsupported",
         )
