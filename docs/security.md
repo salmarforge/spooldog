@@ -1,7 +1,5 @@
 # Security
 
-[Back to the README](../README.md)
-
 Spooldog is made for a home network you trust. Read this page before you put it anywhere else, and before
 you connect an AI helper.
 
@@ -27,7 +25,7 @@ you connect an AI helper.
 - Publish the port only where it is needed, for example `127.0.0.1:8080:8080` when a reverse proxy on
   the same machine is the way in.
 - Give the container a memory limit (the example Compose file sets one) and keep the hardening in
-  [`docker-compose.example.yml`](../docker-compose.example.yml): read-only, no capabilities, not root.
+  [`docker-compose.example.yml`](https://github.com/salmarforge/spooldog/blob/main/docker-compose.example.yml): read-only, no capabilities, not root.
 - Mount the library read-only (`:ro`) if you only want to look.
 
 ## The AI helper (`ask/`)
@@ -44,4 +42,4 @@ name or picture in a downloaded pack, can therefore try to steer that run.
 
 ## Reporting a problem
 
-Please report security problems privately, not in a public issue: see [`SECURITY.md`](../SECURITY.md).
+Please report security problems privately, not in a public issue: see [`SECURITY.md`](https://github.com/salmarforge/spooldog/blob/main/SECURITY.md).

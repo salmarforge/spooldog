@@ -1,7 +1,5 @@
 # Installing and configuring Spooldog
 
-[Back to the README](../README.md)
-
 ## Folders and user
 
 - `/models` is your print library. Mount it read-only (`:ro`) to only look; the site then files and

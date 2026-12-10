@@ -4,7 +4,7 @@ Plain steps, in the order most people take them. Nothing here needs a printer.
 
 ## 1. Look around with the demo (two minutes)
 
-Start Spooldog with `SPOOLDOG_DEMO=1` and no models folder (see the README's Quickstart). It builds a
+Start Spooldog with `SPOOLDOG_DEMO=1` and no models folder (see the [quickstart](index.md#quickstart)). It builds a
 made-up library inside its own cache folder and puts a small "Demo" label in the page header.
 
 ![Home page of the demo library](screenshots/home-phone.png)

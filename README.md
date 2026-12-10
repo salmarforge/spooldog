@@ -18,7 +18,7 @@
   <a href="#more">Docs</a>
 </p>
 
-![A category in Spooldog: one card per project, with badges for what is on the printer and what has been printed](docs/screenshots/library-desktop.png)
+![The Spooldog home page: what is up next in the queue, your categories and what is new this week](docs/screenshots/library-desktop.png)
 
 ## Quickstart
 
@@ -54,14 +54,14 @@ its size against your printer's bed, and stand it on your desk in AR at real siz
 
 | In a spool you own | Size and bed fit | AR at real size |
 |:-:|:-:|:-:|
-| <img src="docs/screenshots/viewer-spools-phone.png" width="250" alt="A model shown in a red spool picked from the filament list"> | <img src="docs/screenshots/viewer-size-phone.png" width="250" alt="The size panel: scale, height in mm and whether it fits the printer bed"> | <img src="docs/screenshots/viewer-ar-phone.png" width="250" alt="The AR sheet on a phone, with the files for iPhone and Android"> |
+| <img src="docs/screenshots/viewer-spools-phone.png" width="250" alt="A painted model shown in the colours of your own spools"> | <img src="docs/screenshots/viewer-size-phone.png" width="250" alt="The size panel: scale, height in mm and whether it fits the printer bed"> | <img src="docs/screenshots/viewer-ar-phone.png" width="250" alt="The AR sheet on a phone, with the files for iPhone and Android"> |
 
 ### A print log that remembers
 
 Every print keeps its settings, photos and notes, so "which version worked?" has an answer. With a
 printer connected, the camera takes a photo when a print finishes.
 
-![A print's card: the 3D model, the camera photo from the moment it finished, and a note on what to do differently next time](docs/screenshots/print-notes-desktop.jpg)
+![The Printed page: each print with its date, colour, notes and a place for photos](docs/screenshots/printed-desktop.png)
 
 ### A queue for what is next
 
@@ -106,4 +106,4 @@ Copyright (C) 2026 salmarforge. Spooldog is free software under the
 over a network, you must offer them its source code under the same licence.
 
 [three.js](https://threejs.org/) is included under its MIT licence (`app/static/vendor/three-LICENSE`).
-The screenshots show a real library; the models in them belong to their designers.
+The screenshots show the built-in demo library.

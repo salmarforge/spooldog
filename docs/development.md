@@ -1,7 +1,5 @@
 # How Spooldog is built
 
-[Back to the README](../README.md)
-
 | Folder | Runs in | What it is |
 |---|---|---|
 | `app/` | the site's container | Python standard-library HTTP server in small modules, mesh reading, upload filing, catalog, one read-only driver per kind of printer. The page in `static/` is plain ES modules with three.js vendored |
@@ -35,6 +33,6 @@ image, runs the tests inside it and pushes it to the GitHub Container Registry. 
 
 ## Brand
 
-The artwork lives in [`docs/brand/`](brand/): `logo.png` (the pup on its spool), `pup.png` and
+The artwork lives in [`docs/brand/`](https://github.com/salmarforge/spooldog/tree/main/docs/brand): `logo.png` (the pup on its spool), `pup.png` and
 `spool.png` on their own, each 1024 px on a clear background. The browser tab shows the spool alone so it
 is easy to spot; the menu and home-screen icons use the full logo.

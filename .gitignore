@@ -28,3 +28,5 @@ ask/worker.lock
 agent-token
 *.pem
 *.key
+# the documentation website as built by mkdocs
+/site/

@@ -1,0 +1,43 @@
+# The documentation website (https://spooldog.com), built from docs/ by .github/workflows/docs.yml.
+# Try it locally: pip install -r docs/requirements.txt && mkdocs serve
+site_name: Spooldog
+site_url: https://spooldog.com/
+site_description: Your 3D print library, queue and print log in one self-hosted page.
+repo_url: https://github.com/salmarforge/spooldog
+repo_name: salmarforge/spooldog
+edit_uri: ""
+copyright: Copyright &copy; 2026 salmarforge. Free software under the AGPL-3.0.
+theme:
+  name: material
+  logo: logo.png
+  favicon: brand/favicon.png
+  palette:
+    - scheme: slate
+      primary: custom
+      accent: custom
+      toggle: { icon: material/weather-sunny, name: Light mode }
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle: { icon: material/weather-night, name: Dark mode }
+  features:
+    - navigation.tabs
+    - navigation.top
+    - content.code.copy
+extra_css: [site.css]
+markdown_extensions:
+  - attr_list
+  - md_in_html
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.highlight
+  - pymdownx.superfences
+exclude_docs: |
+  requirements.txt
+nav:
+  - Home: index.md
+  - First ten minutes: first-run.md
+  - Install and configure: configuration.md
+  - Printers and cameras: printers.md
+  - Security: security.md
+  - How it is built: development.md

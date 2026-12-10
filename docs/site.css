@@ -1,0 +1,12 @@
+:root, [data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #17191d;
+  --md-primary-bg-color: #ffffff;
+  --md-accent-fg-color: #22b573;
+  --md-typeset-a-color: #22b573;
+}
+[data-md-color-scheme="default"] { --md-typeset-a-color: #15803d; }
+.md-typeset .md-button--primary { background-color: #22b573; border-color: #22b573; color: #0b0d10; }
+.md-typeset .hero { text-align: center; margin-bottom: 1.5rem; }
+.md-typeset .hero h1 { margin-bottom: .4em; }
+.md-typeset .md-button:not(.md-button--primary) { color: #22b573; border-color: #22b573; }
+.md-typeset .md-button:not(.md-button--primary):hover { background-color: #22b573; color: #0b0d10; }
