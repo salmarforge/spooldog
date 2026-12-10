@@ -304,11 +304,20 @@ def _use_spool(item, entry):
         entry["spool"] = {"colour": row.get("colour", ""), "hex": row["hex"], "g": int(round(g)), "took": took}
 
 
+def _recorded_row(rows, sp):
+    """The filament row a print's spool record means: the row with its colour name and hex, else (the hex was
+    fixed since, say from a photo) the row with its colour name nearest the recorded hex. None when no row has
+    that name."""
+    hx, name = str(sp.get("hex", "")).upper(), sp.get("colour", "")
+    named = [r for r in rows if r.get("colour", "") == name and r.get("hex") not in (None, "rainbow")]
+    return next((r for r in named if r["hex"].upper() == hx), None) \
+        or min(named, key=lambda r: _hexdist(r["hex"].upper(), hx), default=None)
+
+
 def _give_back(entry):
     """A print changed from printed to failed or cancelled: what it took goes back on the same spool."""
     sp = entry.pop("spool")
-    pick = lambda rows: next((r for r in rows if r.get("hex") == sp.get("hex")  # noqa: E731
-                              and r.get("colour") == sp.get("colour")), None)
+    pick = lambda rows: _recorded_row(rows, sp)  # noqa: E731
     try:
         FILAMENT_STORE.take(pick, -int(sp.get("took") or 0))
     except Exception as e:
@@ -770,7 +779,8 @@ def q_history(frm=None, to=None):
 def spool_prints(line, hx, limit=50):
     """The prints one spool made (its row's line and hex in the filament list), newest first. A print recorded with
     a spool counts by that record; an older one by the colour it was queued with, when that spool is the nearest
-    one to it (the same closeness as _spool_row). Empty when there is no filament list or no such spool."""
+    one to it (the same closeness as _spool_row). A recorded spool whose hex was fixed since still counts by its
+    colour name. Empty when there is no filament list or no such spool."""
     hx = str(hx or "").upper()
     rows = [r for r in FILAMENT_STORE.parse()[0] if r.get("hex") not in (None, "rainbow")]
     try:
@@ -793,7 +803,7 @@ def spool_prints(line, hx, limit=50):
                 continue
             sp = r.get("spool")
             if sp:
-                if str(sp.get("hex", "")).upper() != hx or sp.get("colour", "") != row.get("colour", ""):
+                if _recorded_row(rows, sp) is not row:
                     continue
             elif not near:
                 continue

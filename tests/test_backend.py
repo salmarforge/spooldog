@@ -1262,6 +1262,40 @@ class BackendTestSuite(unittest.TestCase):
         self.assertNotIn("spool", x["log"][-1])
         self.assertEqual(open(fpath, encoding="utf-8").read(), before)
 
+    def test_spool_prints_kept_after_its_colour_is_fixed(self):
+        fpath = os.path.join(self.root, "Filaments.md")
+        with open(fpath, encoding="utf-8") as f:
+            orig = f.read()
+        self.addCleanup(lambda: open(fpath, "w", encoding="utf-8").write(orig))
+        fil = lambda: {r["colour"]: r for r in self.json_req("GET", "/api/filaments")[2]["filaments"]}  # noqa: E731
+        self.assertEqual(self.json_req("POST", "/api/filaments", {"op": "add", "row": {
+            "colour": "Sage", "hex": "#7a9a7a", "material": "PETG", "left_g": 800}})[0], 200)
+        it = self.json_req("POST", "/api/queue", {"path": "Home & Office/Test Bracket/bracket.stl",
+                                                  "colours": [{"hex": "#7A9A7A", "colour": "Sage"}],
+                                                  "estimate": {"minutes": 30, "grams": 25}})[2]
+        self.addCleanup(lambda: self.json_req("DELETE", f"/api/queue/{it['id']}"))
+        self.json_req("PATCH", f"/api/queue/{it['id']}", {"outcome": "printed"})
+
+        def prints(r):
+            b = self.json_req("GET", "/api/filaments/prints?line=%s&hex=%s" % (
+                r["line"], urllib.parse.quote(r["hex"])))[2]
+            return [p["id"] for p in b["prints"]]
+
+        # the colour is fixed from a photo, far enough that the queued colour no longer reaches it
+        sage = fil()["Sage"]
+        self.assertEqual(prints(sage), [it["id"]])
+        self.assertEqual(sage["left_g"], 775)
+        st, _, b = self.json_req("POST", "/api/filaments", {"op": "save", "line": sage["line"],
+                                 "was": {"colour": sage["colour"], "hex": sage["hex"]},
+                                 "row": dict(sage, hex="#4F6B55", left_g=775)})
+        self.assertEqual(st, 200, b)
+        sage = fil()["Sage"]
+        self.assertEqual(sage["hex"].upper(), "#4F6B55")
+        self.assertEqual(prints(sage), [it["id"]])          # the print that recorded this spool is still listed
+        # and relabelling it failed still puts its grams back on that spool
+        self.json_req("PATCH", f"/api/queue/{it['id']}", {"outcome": "failed", "relabel": True})
+        self.assertEqual(fil()["Sage"]["left_g"], 800)
+
     def test_spool_prints_by_record_and_by_colour(self):
         fpath = os.path.join(self.root, "Filaments.md")
         with open(fpath, encoding="utf-8") as f:
