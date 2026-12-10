@@ -11,11 +11,17 @@
 
 ## The slicer helper (advanced)
 
-Estimates and Send to printer come from `orca/prints-estimate.py`, a watcher that runs next to a
-command-line OrcaSlicer and shares one folder with the site (`PRINTS_ESTIMATE`). As it stands it expects
-Snapmaker Orca in a container, slicer profiles for the Snapmaker U1, and for Send a helper script from
-your own slicer setup that is not part of this repository. Treat it as a working example to adapt, not a
-turnkey feature; making it work for other printers is on the list.
+Unsliced model estimates (grams and print time) can come from either of two optional backends:
+
+1. **PancakeSlicer over HTTP (estimates only).** Point `PRINTS_SLICER_URL` at a self-hosted
+   [PancakeSlicer](https://github.com/ZimengXiong/PancakeSlicer) container (`http://slicer.lan:6868`).
+   `app/pancakeslicer.py` uploads models by SHA-256 to PancakeSlicer's `/api/v1/` endpoints, requests a
+   planar batch slice (`force_planar: true`, `priority: "batch"`), and caches results in `<PRINTS_CACHE>/estimates/`.
+   Send to printer stays disabled for this backend until upload-only sending is tested across printer types.
+2. **Folder-drop watcher (`orca/prints-estimate.py`).** Runs next to a command-line OrcaSlicer and shares
+   one folder with the site (`PRINTS_ESTIMATE`) for estimates and Send to printer. As it stands it expects
+   Snapmaker Orca in a container, slicer profiles for the Snapmaker U1, and for Send a helper script from
+   your own slicer setup that is not part of this repository. Treat it as a working example to adapt.
 
 ## Development
 

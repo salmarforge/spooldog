@@ -1,6 +1,6 @@
 // Setup: what this install decides for itself. Categories, read-only libraries, filing rules and agents.
 
-import { $, cfg, loadSettings, hasPrinter, hasSlicer, bed } from './utils.js';
+import { $, cfg, loadSettings, hasPrinter, hasSlicer, canSend, bed } from './utils.js';
 import { state, back, qpost } from './api.js';
 import { ask, sure, toast } from './ui.js';
 import { priorityCard } from './planner.js';
@@ -114,9 +114,12 @@ function topCard() {
     'What this site is set up with. Everything below can be changed here and takes effect straight away.');
   if (cfg.demo) s.prepend(el('p', { class: 'sdemo' }, 'Demo library'));
   s.append(el('p', { class: 'sline' }, hasPrinter() ? `Printer: ${[cfg.printer && cfg.printer.name, cfg.printer && cfg.printer.label].filter(Boolean).join(', ') || 'set up'}${cfg.printer && cfg.printer.camera ? ', camera from its own address' : ''} · build space ${bed().join(' × ')} mm` : 'Printer: not set up (set the printer address to connect one)'));
+  const sName = (cfg.slicer && cfg.slicer.label) ? `Slicer (${cfg.slicer.label})` : 'Slicer helper';
   s.append(el('p', { class: 'sline' }, !hasSlicer()
-    ? 'Slicer helper: not set up. Sliced files show their own time and grams; estimates for unsliced models and Send to printer need the helper (see the README).'
-    : cfg.slicer && cfg.slicer.alive === false ? 'Slicer helper: set up, but not answering right now' : 'Slicer helper: connected'));
+    ? 'Slicer helper: not set up. Sliced files show their own time and grams; estimates for unsliced models need a slicer (see the README).'
+    : cfg.slicer && cfg.slicer.alive === false
+      ? `${sName}: set up, but not answering right now`
+      : canSend() ? `${sName}: connected` : `${sName}: connected (estimates only)`));
   const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Suggest catalog rules from my folders' });
   b.onclick = async () => { b.disabled = true; const ok = await suggestCatalog(); b.disabled = false; if (ok) render(); };
   libraryHasFolders().then((ok) => {

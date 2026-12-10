@@ -1584,7 +1584,9 @@ function showEstimate(md) {
   if (!e) { out.textContent = ''; return; }
   if (e.state === 'pending') out.textContent = `Working out the estimate… ${e.queued_ahead ? e.queued_ahead + ' ahead of it · ' : ''}about a minute.`;
   else if (e.state === 'ready' && e.profile === 'project') {
-    out.textContent = `≈ ${Math.round(e.grams)} g · ${fmtMin(e.minutes)} for this multicolour print as it is saved (${(e.per_g || []).map((g, i) => (g > 0 ? `head ${i + 1}: ${Math.round(g)} g` : '')).filter(Boolean).join(', ')}; ${e.changes} colour changes). Estimate only: nothing is sent to the printer.`;
+    const parts = (e.per_g || []).map((g, i) => (g > 0 ? `head ${i + 1}: ${Math.round(g)} g` : '')).filter(Boolean).join(', ');
+    const detail = [parts, e.changes != null ? `${e.changes} colour changes` : ''].filter(Boolean).join('; ');
+    out.textContent = `≈ ${Math.round(e.grams)} g · ${fmtMin(e.minutes)} for this multicolour print as it is saved${detail ? ` (${detail})` : ''}. Estimate only: nothing is sent to the printer.`;
   } else if (e.state === 'ready') out.textContent = `≈ ${fmtEst(e)} per copy, printed in one colour. Estimate only: nothing is sent to the printer.`;
   else if (e.state === 'unavailable') out.textContent = 'The slicer helper is not answering right now, so there is no estimate. Check that it is running.';
   else out.textContent = 'Could not work out the estimate: ' + (e.error || 'unknown');

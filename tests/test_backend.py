@@ -3008,5 +3008,295 @@ class CatalogsTest(unittest.TestCase):
         self.assertEqual(self.get("/api/list", path="Models")[0], 200)
 
 
+class PancakeSlicerTest(unittest.TestCase):
+    """Headless estimate backend against a stand-in PancakeSlicer /api/v1/ server."""
+
+    def _start_mock(self, token="test-slice-token"):
+        import http.server
+        state = {
+            "healthy": True,
+            "blobs": {},
+            "slices": {},
+            "slice_calls": [],
+            "upload_calls": [],
+            "send_calls": 0,
+            "fail_next": None,
+            "http_fail_next": None,
+            "printers": {
+                "p_old": {"id": "p_old", "name": "Retired Printer", "deleted": True},
+                "p_main": {"id": "p_main", "name": "Workshop CoreXY"},
+            },
+        }
+        lock = threading.Lock()
+
+        class MockHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code, obj, ctype="application/json"):
+                raw = json.dumps(obj).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def _auth_ok(self):
+                if not token:
+                    return True
+                return self.headers.get("Authorization") == f"Bearer {token}"
+
+            def do_GET(self):
+                u = urllib.parse.urlsplit(self.path)
+                if not self._auth_ok():
+                    return self._send(401, {"detail": "unauthorized", "code": "unauthorized"}, "application/problem+json")
+                if u.path in ("/healthz", "/api/healthz"):
+                    if not state["healthy"]:
+                        return self._send(503, {"detail": "starting"}, "application/problem+json")
+                    return self._send(200, {"ok": True})
+                if u.path == "/api/v1/printers":
+                    return self._send(200, {"library": state["printers"], "catalog": []})
+                if u.path.startswith("/api/v1/slices/"):
+                    sid = u.path.split("/api/v1/slices/", 1)[1].split("/", 1)[0]
+                    with lock:
+                        job = state["slices"].get(sid)
+                        if job is None:
+                            return self._send(404, {"detail": "not found"}, "application/problem+json")
+                        job["polls"] += 1
+                        if job["polls"] >= 2:
+                            if job["fail"]:
+                                return self._send(200, {"id": sid, "state": "failed", "error": job["fail"]})
+                            return self._send(200, {
+                                "id": sid,
+                                "state": "done",
+                                "result": {
+                                    "time_s": 5400.0,
+                                    "method": "off",
+                                    "filament": [{"slot": "1", "type": "PLA", "g": 24.6, "mm": 8250.0}],
+                                },
+                            })
+                        return self._send(200, {"id": sid, "state": "slicing", "queue_position": 2})
+                return self._send(404, {"detail": "not found"}, "application/problem+json")
+
+            def do_PUT(self):
+                if not self._auth_ok():
+                    return self._send(401, {"detail": "unauthorized"}, "application/problem+json")
+                if self.path.startswith("/api/v1/files/"):
+                    digest = self.path.split("/api/v1/files/", 1)[1]
+                    n = int(self.headers.get("Content-Length") or 0)
+                    body = self.rfile.read(n)
+                    with lock:
+                        state["blobs"][digest] = body
+                        state["upload_calls"].append(digest)
+                    return self._send(201, {"sha256": digest})
+                return self._send(404, {"detail": "not found"}, "application/problem+json")
+
+            def do_POST(self):
+                if not self._auth_ok():
+                    return self._send(401, {"detail": "unauthorized"}, "application/problem+json")
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}")
+                if self.path == "/api/v1/files/missing":
+                    with lock:
+                        missing = [d for d in body.get("sha256", []) if d not in state["blobs"]]
+                    return self._send(200, {"missing": missing})
+                if self.path == "/api/v1/slices":
+                    with lock:
+                        if state["http_fail_next"]:
+                            code, msg = state["http_fail_next"]
+                            state["http_fail_next"] = None
+                            return self._send(code, {"detail": msg, "code": "profile_unresolved"}, "application/problem+json")
+                        sid = f"ps-{len(state['slices']) + 1}"
+                        fail = state["fail_next"]
+                        state["fail_next"] = None
+                        state["slices"][sid] = {"spec": body, "polls": 0, "fail": fail}
+                        state["slice_calls"].append({"id": sid, "spec": body, "idem": self.headers.get("Idempotency-Key")})
+                    return self._send(202, {"id": sid, "state": "queued", "queue_position": 2})
+                if "/send" in self.path:
+                    with lock:
+                        state["send_calls"] += 1
+                    return self._send(202, {"ok": True})
+                return self._send(404, {"detail": "not found"}, "application/problem+json")
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return f"http://127.0.0.1:{srv.server_address[1]}", state
+
+    def test_pancakeslicer_estimates_cache_errors_and_send_guard(self):
+        import numpy as np
+        app_dir = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "app"))
+        if app_dir not in sys.path:
+            sys.path.insert(0, app_dir)
+        tmp = tempfile.mkdtemp(prefix="spooldog-ps-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        os.environ.setdefault("PRINTS_ROOT", os.path.join(tmp, "models"))
+        os.environ.setdefault("PRINTS_DATA", os.path.join(tmp, "data"))
+        os.environ.setdefault("PRINTS_CACHE", os.path.join(tmp, "cache"))
+
+        import config
+        import estimate
+        import pancakeslicer
+        import queue_service
+        import settings
+
+        url, state = self._start_mock(token="test-slice-token")
+        root = os.path.join(tmp, "models")
+        cache = os.path.join(tmp, "cache")
+        os.makedirs(os.path.join(root, "Parts"), exist_ok=True)
+        os.makedirs(cache, exist_ok=True)
+
+        backend = pancakeslicer.PancakeSlicer(
+            url=url,
+            cache_dir=cache,
+            root_dir=root,
+            token="test-slice-token",
+        )
+        estimate.set_backend(backend)
+        self.addCleanup(estimate.set_backend, None)
+
+        # Settings reports PancakeSlicer as connected, estimates-only (send=False), never exposing token
+        pub = settings.public()
+        self.assertEqual(pub["slicer"], {"configured": True, "alive": True, "send": False, "label": "PancakeSlicer"})
+        self.assertNotIn("test-slice-token", json.dumps(pub))
+
+        # Submit an unsliced mesh estimate (minis profile -> fine layer + tree supports + force_planar + batch)
+        tris = np.array([[[0, 0, 0], [10, 0, 0], [0, 10, 0]], [[0, 0, 10], [10, 0, 10], [0, 10, 10]]], dtype=np.float32)
+        jid = estimate.submit("Parts/test-cube.stl|v1", tris, 100.0, "minis", "test-cube.stl")
+        t0 = time.monotonic()
+        res = estimate.result(jid)
+        while res and res.get("pending") and time.monotonic() - t0 < 5.0:
+            time.sleep(0.05)
+            res = estimate.result(jid)
+        self.assertIsNotNone(res)
+        self.assertTrue(res.get("ok"), res)
+        self.assertEqual((res["grams"], res["minutes"], res["filament_m"], res["profile"]), (24.6, 90.0, 8.25, "minis"))
+
+        # Verify request details sent to PancakeSlicer
+        self.assertEqual(len(state["upload_calls"]), 1)
+        self.assertEqual(len(state["slice_calls"]), 1)
+        call = state["slice_calls"][0]
+        self.assertEqual(call["idem"], jid)
+        self.assertEqual(call["spec"]["printer"], "p_main")          # skipped deleted p_old
+        self.assertIs(call["spec"]["force_planar"], True)
+        self.assertEqual(call["spec"]["priority"], "batch")
+        self.assertEqual(call["spec"]["settings"]["layer_height"], "0.12")
+        self.assertEqual(call["spec"]["settings"]["enable_support"], "1")
+
+        # Second submit with same inputs hits disk cache (no extra upload or slice call)
+        jid2 = estimate.submit("Parts/test-cube.stl|v1", tris, 100.0, "minis", "test-cube.stl")
+        self.assertEqual(jid2, jid)
+        self.assertEqual(len(state["slice_calls"]), 1)
+        self.assertEqual(len(state["upload_calls"]), 1)
+
+        # Different profile reuses the already-uploaded blob (/files/missing skips upload)
+        jid3 = estimate.submit("Parts/test-cube.stl|v1", tris, 100.0, "standard", "test-cube.stl")
+        t0 = time.monotonic()
+        res3 = estimate.result(jid3)
+        while res3 and res3.get("pending") and time.monotonic() - t0 < 5.0:
+            time.sleep(0.05)
+            res3 = estimate.result(jid3)
+        self.assertTrue(res3.get("ok"), res3)
+        self.assertEqual(len(state["upload_calls"]), 1)              # blob dedup worked
+        self.assertEqual(len(state["slice_calls"]), 2)
+        self.assertNotIn("settings", state["slice_calls"][1]["spec"])
+
+        # Failed slice surfaces PancakeSlicer's error cleanly
+        state["fail_next"] = "model outside build plate"
+        jid_fail = estimate.submit("Parts/too-big.stl|v1", tris, 200.0, "standard", "too-big.stl")
+        t0 = time.monotonic()
+        res_fail = estimate.result(jid_fail)
+        while res_fail and res_fail.get("pending") and time.monotonic() - t0 < 5.0:
+            time.sleep(0.05)
+            res_fail = estimate.result(jid_fail)
+        self.assertIs(res_fail.get("ok"), False)
+        self.assertIn("outside build plate", res_fail.get("error", ""))
+
+        # HTTP problem+json error (e.g. 422 profile unresolved) surfaces detail cleanly
+        state["http_fail_next"] = (422, "couldn't find process 'Missing'")
+        jid_http = estimate.submit("Parts/bad-prof.stl|v1", tris, 150.0, "standard", "bad-prof.stl")
+        t0 = time.monotonic()
+        res_http = estimate.result(jid_http)
+        while res_http and res_http.get("pending") and time.monotonic() - t0 < 5.0:
+            time.sleep(0.05)
+            res_http = estimate.result(jid_http)
+        self.assertIs(res_http.get("ok"), False)
+        self.assertIn("couldn't find process", res_http.get("error", ""))
+
+        # Send to printer is strictly blocked at both estimate and queue_service layers
+        with self.assertRaises(RuntimeError):
+            estimate.submit_send(tris, "standard", "test-cube.stl", {})
+        old_printer = queue_service.PRINTER_URL
+        queue_service.PRINTER_URL = "http://printer.lan:7125"
+        try:
+            with self.assertRaises(config.ValidationError) as ctx:
+                queue_service.q_send("00000000")
+            self.assertEqual(ctx.exception.code, "send_unsupported")
+        finally:
+            queue_service.PRINTER_URL = old_printer
+        self.assertEqual(state["send_calls"], 0)
+
+        # Unhealthy / unreachable server reports available() == False
+        state["healthy"] = False
+        backend._health = (0.0, True)
+        self.assertFalse(estimate.available())
+
+    def test_pancakeslicer_project_3mf_and_explicit_profiles(self):
+        app_dir = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "app"))
+        if app_dir not in sys.path:
+            sys.path.insert(0, app_dir)
+        tmp = tempfile.mkdtemp(prefix="spooldog-ps-proj-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        os.environ.setdefault("PRINTS_ROOT", os.path.join(tmp, "models"))
+        os.environ.setdefault("PRINTS_DATA", os.path.join(tmp, "data"))
+        os.environ.setdefault("PRINTS_CACHE", os.path.join(tmp, "cache"))
+
+        import estimate
+        import pancakeslicer
+
+        url, state = self._start_mock(token="")
+        root = os.path.join(tmp, "models")
+        cache = os.path.join(tmp, "cache")
+        os.makedirs(os.path.join(root, "Painted"), exist_ok=True)
+        os.makedirs(cache, exist_ok=True)
+        proj_path = os.path.join(root, "Painted", "two-colour.3mf")
+        with zipfile.ZipFile(proj_path, "w") as z:
+            z.writestr("3D/3dmodel.model", "<model/>")
+
+        backend = pancakeslicer.PancakeSlicer(
+            url=url,
+            cache_dir=cache,
+            root_dir=root,
+            printer="Custom CoreXY 0.4",
+            process="0.20mm Standard",
+            process_minis="0.12mm Fine",
+            filament="Generic PLA",
+        )
+        estimate.set_backend(backend)
+        self.addCleanup(estimate.set_backend, None)
+
+        # Project 3MF slice preserves .3mf filename, sets profile="project", per_g and colours
+        jid = estimate.submit_project("Painted/two-colour.3mf|v1", "Painted/two-colour.3mf", "two-colour.3mf")
+        t0 = time.monotonic()
+        res = estimate.result(jid)
+        while res and res.get("pending") and time.monotonic() - t0 < 5.0:
+            time.sleep(0.05)
+            res = estimate.result(jid)
+        self.assertTrue(res.get("ok"), res)
+        self.assertEqual(res["profile"], "project")
+        self.assertEqual(res["per_g"], [24.6])
+        self.assertEqual(res["colours"], 1)
+        spec = state["slice_calls"][0]["spec"]
+        self.assertEqual(spec["files"][0]["name"], "two-colour.3mf")
+        self.assertEqual(spec["printer"], "Custom CoreXY 0.4")
+        self.assertEqual(spec["process"], "0.20mm Standard")
+        self.assertEqual(spec["filaments"], ["Generic PLA"])
+
+        # Traversal outside library root is rejected
+        with self.assertRaises(FileNotFoundError):
+            estimate.submit_project("bad|v1", "../../etc/passwd", "passwd")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

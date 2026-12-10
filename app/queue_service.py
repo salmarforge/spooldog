@@ -978,6 +978,12 @@ def _q_send(qid):
         raise ValidationError("No printer is set up. Add the printer's address to send jobs to it.", code="no_printer")
     if estimate is None or not estimate.configured():
         raise ValidationError("Send to printer needs the slicer helper, which is not set up on this install." + _ask_hint(), code="no_slicer")
+    if not estimate.supports_send():
+        raise ValidationError(
+            "Send to printer is not turned on for this slicer yet. Estimates work, and you can slice and send in your slicer."
+            + _ask_hint(),
+            code="send_unsupported",
+        )
     if not estimate.available():
         raise ValidationError("The slicer helper is not answering right now. Check that it is running, then try again." + _ask_hint())
     item = next((x for x in QUEUE_STORE.load()["items"] if x["id"] == qid), None)

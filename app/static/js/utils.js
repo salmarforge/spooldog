@@ -11,8 +11,10 @@ export const bed = () => (cfg.printer && Array.isArray(cfg.printer.bed) && cfg.p
 export const cfg = { categories: [], protected: [], catalog: null, agents: [], folders: [], filing: [], perms: {} };
 // False only when the server says no printer is set up; an older server (no field) counts as set up.
 export const hasPrinter = () => !(cfg.printer && cfg.printer.configured === false);
-// False only when the server says the slicer helper (estimates for unsliced models, Send to printer) is not set up.
+// False only when the server says no slicer backend (estimates for unsliced models) is set up.
 export const hasSlicer = () => !(cfg.slicer && cfg.slicer.configured === false);
+// False when no slicer is set up or when the configured slicer is estimates-only.
+export const canSend = () => hasSlicer() && !(cfg.slicer && cfg.slicer.send === false);
 export async function loadSettings() {
   try {
     const r = await fetch('/api/settings');

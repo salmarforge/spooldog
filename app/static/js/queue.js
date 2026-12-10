@@ -2,7 +2,7 @@
 
 import {
   $, enc, STATUSES, STATUS_TEXT, parentOf, dirHash, srcHash, thumbUrl, swatchBg,
-  fmtMin, fmtEst, doneAt, qDescribe, isPack, multiColour, isTyping, stripText, hasPrinter, hasSlicer,
+  fmtMin, fmtEst, doneAt, qDescribe, isPack, multiColour, isTyping, stripText, hasPrinter, hasSlicer, canSend,
 } from './utils.js';
 import {
   state, hooks, qpost, loadQueue, nowPrintingId, addList, changeList, deleteList, moveToList, copyDone,
@@ -218,7 +218,7 @@ export function addPhoto(it, after) {
 }
 
 export function sendBox(it, after) {
-  if (!hasPrinter() || !hasSlicer()) return null;      // no printer, or no slicer helper to prepare the job: nothing to offer
+  if (!hasPrinter() || !canSend()) return null;         // no printer, or slicer cannot send: nothing to offer
   const box = document.createElement('div');
   box.className = 'qsend';
   if (it.sending) {

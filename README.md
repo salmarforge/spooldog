@@ -81,7 +81,7 @@ Everything above works with just the container and your folder. These need a lit
 | Extra | What it adds | Needs |
 |---|---|---|
 | A printer | live status and camera, photos at finish, prints ticked off by themselves | Klipper (Moonraker), OctoPrint, PrusaLink or Bambu Lab: [Printers and cameras](docs/printers.md) |
-| A slicer helper | grams and time for unsliced models, and Send to printer | your own setup; today written for the Snapmaker U1: [details](docs/development.md#the-slicer-helper-advanced) |
+| A slicer | grams and time for unsliced models (and optionally Send to printer) | a self-hosted [PancakeSlicer](https://github.com/ZimengXiong/PancakeSlicer) container (`PRINTS_SLICER_URL`, estimates only), or the folder-drop helper: [details](docs/development.md#the-slicer-helper-advanced) |
 | An AI helper | an **Ask** button on queue items: say what you want changed and get the prepared job back | an assistant you connect yourself: [`ask/`](ask/), and read [Security](docs/security.md) first |
 
 ## Security

@@ -275,10 +275,20 @@ def _filer_on():
 
 
 def _slicer():
-    """Is the slicer helper (estimates for unsliced models, Send to printer) set up, and answering now?"""
+    """Is a slicer backend (estimates for unsliced models, optionally Send to printer) set up, and answering now?"""
     try:
         from config import estimate
-        return {"configured": bool(estimate and estimate.configured()), "alive": bool(estimate and estimate.available())}
+        if not (estimate and estimate.configured()):
+            return {"configured": False, "alive": False}
+        out = {
+            "configured": True,
+            "alive": bool(estimate.available()),
+            "send": bool(estimate.supports_send()),
+        }
+        lbl = estimate.label()
+        if lbl:
+            out["label"] = lbl
+        return out
     except Exception:
         return {"configured": False, "alive": False}
 

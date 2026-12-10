@@ -19,6 +19,7 @@ services:
       # PRINTS_PRINTER_KIND: octoprint                 # or prusalink, bambu: see docs/printers.md
       # PRINTS_CAMERA_URL: http://camera.lan/snapshot  # any snapshot or MJPEG address instead of the printer's camera
       # PRINTS_BED: 256x256x256                        # your printer's build space in mm
+      # PRINTS_SLICER_URL: http://slicer.lan:6868      # optional PancakeSlicer server for unsliced model estimates
     volumes:
       - ./models:/models                    # your print library
       - spooldog-data:/data                # queue, collections, print photos, settings: keep this
