@@ -363,7 +363,9 @@ class PancakeSlicer:
             if jid in self._inflight:
                 return jid
         t = np.asarray(tris, dtype=np.float32) * np.float32(float(scale_pct) / 100.0)
-        return self._enqueue(jid, stl_bytes(t), _safe_filename(name, ".stl"), profile, is_project=False)
+        # The mesh always goes up as STL bytes, so the name must say .stl whatever the source file was (3MF, OBJ, ...)
+        stem = os.path.splitext(os.path.basename(str(name or "").replace("\\", "/")))[0]
+        return self._enqueue(jid, stl_bytes(t), _safe_filename(stem + ".stl", ".stl"), profile, is_project=False)
 
     def submit_project(self, key: str, relpath: str, name: str) -> str:
         jid = self.job_id(key, 100.0, "project")

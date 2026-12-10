@@ -3369,6 +3369,12 @@ class PancakeSlicerTest(unittest.TestCase):
         self.assertTrue(r.get("ok"), r)
         self.assertEqual(len(state["slice_calls"]), 1)
         self.assertFalse(os.path.exists(os.path.join(orca, "req", xid + ".json")))
+        # A mesh read from a 3MF goes up as STL bytes, so it must be named .stl (PancakeSlicer unzips a .3mf)
+        estimate.submit("Parts/b.3mf|v1", tris, 100.0, "standard", "b.3mf", slicer="pancakeslicer")
+        t0 = time.monotonic()
+        while len(state["slice_calls"]) < 2 and time.monotonic() - t0 < 5.0:
+            time.sleep(0.05)
+        self.assertEqual(state["slice_calls"][1]["spec"]["files"][0]["name"], "b.stl")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
