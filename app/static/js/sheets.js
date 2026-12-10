@@ -83,6 +83,19 @@ export async function openFilaments() {
   }
   const h2 = (t) => { const h = document.createElement('h2'); h.textContent = t; return h; };
 
+  // One tap to what needs buying: spools marked out or running low.
+  if (list.length) {
+    const need = toBuy(list).length;
+    const shop = document.createElement('button');
+    shop.type = 'button';
+    shop.className = 'fshopbtn' + (need ? ' has' : '');
+    shop.append(svgIcon('cart', 18), document.createElement('span'), document.createElement('small'));
+    shop.children[1].textContent = 'Shopping list';
+    shop.children[2].textContent = need ? `${need} to buy` : 'nothing needed';
+    shop.onclick = () => openShopping(list);
+    body.append(shop);
+  }
+
   if (hasPrinter()) body.append(h2(pr.state ? `In the printer now · ${pr.state}` : 'In the printer now'));
   if (!hasPrinter()) { /* no printer set up: nothing about one */ } else if (pr.heads) {
     const grid = document.createElement('div');
@@ -139,7 +152,7 @@ export async function openFilaments() {
         const b = document.createElement('b');
         b.textContent = f.colour;
         const sm = document.createElement('small');
-        sm.textContent = [f.brand, f.spool, f.notes].filter(Boolean).join(' · ');
+        sm.textContent = [f.brand, f.spool, leftText(f), f.notes].filter(Boolean).join(' · ');
         // Where the spool is and its status sit beside the name, so the row's right side only holds its buttons.
         const tags = document.createElement('span');
         tags.className = 'ftags';
@@ -154,6 +167,12 @@ export async function openFilaments() {
           const tag = document.createElement('span');
           tag.className = 'status-tag ' + f.status;
           tag.textContent = f.status;
+          tags.append(tag);
+        }
+        if (f.low && !f.out) {
+          const tag = document.createElement('span');
+          tag.className = 'status-tag low';
+          tag.textContent = 'running low';
           tags.append(tag);
         }
         const top = document.createElement('span');
@@ -199,6 +218,70 @@ export async function openFilaments() {
   }
   if (list.length) p.append('Tap a spool to change it or mark it used up.');
   body.append(p);
+}
+
+// "about 80 g left" for a spool whose amount is known; nothing when it is not (or the spool is used up).
+export function leftText(f) {
+  return f.left_g == null || f.out ? '' : `about ${f.left_g} g left`;
+}
+
+// Spools to buy again: marked out, or running low.
+export function toBuy(list) {
+  return list.filter((f) => f.out || f.low);
+}
+
+// The shopping list: one plain view to read in a shop, big swatches first.
+export function openShopping(list) {
+  const body = $('filBody');
+  const y = $('fil').scrollTop;
+  $('filAddBtn').hidden = true;
+  body.innerHTML = '';
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.className = 'mini fshopback';
+  back.textContent = '‹ All spools';
+  back.onclick = async () => { await openFilaments(); $('fil').scrollTop = y; };
+  const h = document.createElement('h2');
+  h.textContent = 'Shopping list';
+  body.append(back, h);
+  const items = toBuy(list).sort((a, b) => (b.out - a.out) || (a.left_g ?? 0) - (b.left_g ?? 0));
+  if (!items.length) {
+    body.append(emptyState({
+      icon: 'check',
+      title: 'Nothing to buy',
+      text: 'No spool is used up or running low.',
+    }));
+  } else {
+    const ul = document.createElement('ul');
+    ul.className = 'fshop';
+    for (const f of items) {
+      const li = document.createElement('li');
+      const sw = document.createElement('i');
+      sw.style.background = swatchBg(f.hex, f.hex2);
+      const t = document.createElement('div');
+      const b = document.createElement('b');
+      b.textContent = f.colour;
+      const kind = document.createElement('span');
+      kind.textContent = [f.material, f.finish && f.finish !== 'plain' ? f.finish : ''].filter(Boolean).join(' ');
+      const more = document.createElement('small');
+      more.textContent = [f.brand, f.spool].filter(Boolean).join(' · ');
+      const why = document.createElement('span');
+      why.className = 'status-tag ' + (f.out ? 'out' : 'low');
+      why.textContent = f.out ? 'used up' : `running low · ${leftText(f).replace('about ', '')}`;
+      t.append(b, kind);
+      if (more.textContent) t.append(more);
+      t.append(why);
+      li.append(sw, t);
+      ul.append(li);
+    }
+    body.append(ul);
+  }
+  const p = document.createElement('p');
+  p.className = 'fnote';
+  p.textContent = 'A spool shows here when its status is out, or when only a little of it is left (with grams left filled in).';
+  body.append(p);
+  $('fil').scrollTop = 0;
+  back.focus();
 }
 
 // What a printer head reports, as the start of a new spool row. The printer's maker name is only kept when it
@@ -409,6 +492,15 @@ export function filForm(f, preset) {
 
   const spool = pickOr('Spool size', f ? f.spool : '', [['', SPOOL_SIZES]], 'e.g. 750 g, 250 g x 4');
   const status = pick('Status', f ? f.status : 'have', ['have', 'unopened', 'out']);
+  // Grams left on this roll: empty means not known. Printed jobs take their grams off it.
+  const left = document.createElement('input');
+  left.type = 'number';
+  left.inputMode = 'numeric';
+  left.min = '0';
+  left.step = '1';
+  left.placeholder = 'not known';
+  left.value = f && f.left_g != null ? String(f.left_g) : '';
+  field('Grams left (optional)', left);
   const notes = text('Notes', f && f.notes, '');
 
   // The maker's own named colours for this line, when the table has them: one tap sets name and colour.
@@ -523,6 +615,7 @@ export function filForm(f, preset) {
       spool: spool.value,
       status: status.value,
       notes: notes.value.trim(),
+      left_g: left.value.trim() === '' ? '' : Math.max(0, Math.round(Number(left.value))),
     };
     send(f ? { op: 'save', line: f.line, was: { colour: f.colour, hex: f.hex }, row } : { op: 'add', row });
   };

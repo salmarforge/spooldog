@@ -1184,6 +1184,23 @@ class BackendTestSuite(unittest.TestCase):
         st, _, _ = self.json_req("POST", "/api/filaments", {"op": "add", "row": {**row, "hex2": "nope"}})
         self.assertEqual(st, 400)
 
+    def test_spool_form_grams_left_empty_means_not_known(self):
+        fpath = os.path.join(self.root, "Filaments.md")
+        with open(fpath, encoding="utf-8") as f:
+            orig = f.read()
+        self.addCleanup(lambda: open(fpath, "w", encoding="utf-8").write(orig))
+        fil = lambda: {r["colour"]: r for r in self.json_req("GET", "/api/filaments")[2]["filaments"]}  # noqa: E731
+        save = lambda r, **kw: self.json_req("POST", "/api/filaments", {  # noqa: E731
+            "op": "save", "line": r["line"], "was": {"colour": r["colour"], "hex": r["hex"]}, "row": {**r, **kw}})
+        # the form sends an empty field as "": no amount, and no new column for it
+        self.assertEqual(save(fil()["Grey"], left_g="")[0], 200)
+        self.assertNotIn("Left (g)", open(fpath, encoding="utf-8").read())
+        self.assertEqual(save(fil()["Grey"], left_g=40)[0], 200)
+        self.assertEqual((fil()["Grey"]["left_g"], fil()["Grey"]["low"]), (40, True))
+        # clearing the field makes the amount unknown again, and the spool no longer runs low
+        self.assertEqual(save(fil()["Grey"], left_g="")[0], 200)
+        self.assertEqual((fil()["Grey"]["left_g"], fil()["Grey"]["low"]), (None, False))
+
     def test_spool_grams_left_printed_jobs_and_queue_warning(self):
         fpath = os.path.join(self.root, "Filaments.md")
         with open(fpath, encoding="utf-8") as f:
