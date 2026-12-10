@@ -17,6 +17,7 @@ import { addPhoto, printPhotos } from './queue.js';
 import { renderDays } from './planner.js';
 import { suggestCatalog, libraryHasFolders } from './setup.js';
 import { colorPicker } from './colorpick.js';
+import { spoolPrints } from './spoolprints.js';
 import { MAKERS, SPOOL_SIZES, splitBrand, makerColours } from './filament-data.js';
 import { rowCard, collectionCard, isCatId, TEXT as CAT } from './catalogs.js';
 
@@ -308,7 +309,8 @@ export function likePreset(f) {
 }
 
 // preset: values to start a new spool from (a spool that is in the printer now, or one already listed).
-export function filForm(f, preset) {
+// undo: { which: 'hex' | 'hex2', old } after a colour was fixed from a photo, shown with Undo while the form is open.
+export function filForm(f, preset, undo) {
   const body = $('filBody');
   const y = $('fil').scrollTop;
   $('filAddBtn').hidden = true;
@@ -488,6 +490,28 @@ export function filForm(f, preset) {
   rb.onchange = () => { if (rb.checked) dual.checked = false; kinds(); };
   kinds();
   hexWrap.append(hex.el, dualL, cap2, hex2.el, rbl);
+  if (undo) {
+    const u = document.createElement('p');
+    u.className = 'fundo';
+    const sw = document.createElement('i');
+    sw.style.background = undo.old;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'mini';
+    b.textContent = 'Undo';
+    b.onclick = () => {
+      (undo.which === 'hex2' ? hex2 : hex).set(undo.old);
+      submit({ stay: 'Colour put back.' });
+    };
+    u.append(`${undo.which === 'hex2' ? 'Second colour' : 'Colour'} fixed from a photo. It was `, sw, ` ${undo.old}`, b);
+    hexWrap.append(u);
+  }
+  const fromPhoto = document.createElement('button');
+  fromPhoto.type = 'button';
+  fromPhoto.className = 'mini';
+  fromPhoto.textContent = 'Fix from a print photo…';
+  fromPhoto.hidden = true;
+  hexWrap.append(fromPhoto);
   block('Colour', hexWrap);
 
   const spool = pickOr('Spool size', f ? f.spool : '', [['', SPOOL_SIZES]], 'e.g. 750 g, 250 g x 4');
@@ -552,15 +576,23 @@ export function filForm(f, preset) {
     toast('Filled in from the printer. Give it a name and check the maker.');
   }
 
-  const send = async (payload) => {
+  // after: { stay: toast text, undo } keeps the form open on the saved spool instead of going back to the list.
+  const send = async (payload, after) => {
     save.disabled = true;
     try {
       state.filaments = await qpost('/api/filaments', payload);
-      toast(payload.op === 'delete' ? 'Spool removed.' : 'Spool saved.');
+      if (!after) toast(payload.op === 'delete' ? 'Spool removed.' : 'Spool saved.');
     } catch (e) {
       toast(e.message, 5000);
       save.disabled = false;
       return;
+    }
+    if (after) {
+      const rows = state.filaments.filaments || [];
+      const r = rows.find((x) => x.line === f.line && x.colour === payload.row.colour)
+        || rows.find((x) => x.colour === payload.row.colour && x.hex === payload.row.hex);
+      toast(after.stay);
+      if (r) { filForm(r, null, after.undo); return; }
     }
     await openFilaments();
     $('fil').scrollTop = y;
@@ -602,8 +634,8 @@ export function filForm(f, preset) {
     btns.append(del);
   }
   form.append(btns);
-  form.onsubmit = (e) => {
-    e.preventDefault();
+  form.onsubmit = (e) => { e.preventDefault(); submit(); };
+  function submit(after) {
     if (!colour.value.trim()) { toast('Enter a colour name first.'); colour.focus(); return; }
     const row = {
       colour: colour.value.trim(),
@@ -617,11 +649,24 @@ export function filForm(f, preset) {
       notes: notes.value.trim(),
       left_g: left.value.trim() === '' ? '' : Math.max(0, Math.round(Number(left.value))),
     };
-    send(f ? { op: 'save', line: f.line, was: { colour: f.colour, hex: f.hex }, row } : { op: 'add', row });
-  };
+    send(f ? { op: 'save', line: f.line, was: { colour: f.colour, hex: f.hex }, row } : { op: 'add', row }, after);
+  }
   body.append(form);
+  if (f) {
+    // What this spool printed, with photos; one of them can set its true colour.
+    const ctl = {
+      current: (which) => (which === 'hex2' ? hex2 : hex).value,
+      fix: (which, v) => {
+        const old = ctl.current(which);
+        (which === 'hex2' ? hex2 : hex).set(v);
+        submit({ stay: 'Colour fixed from the photo.', undo: { which, old } });
+      },
+      onPhotos: () => { fromPhoto.hidden = rb.checked; fromPhoto.onclick = () => ctl.offer(); },
+    };
+    body.append(spoolPrints(f, ctl));
+  }
   $('fil').scrollTop = 0;
-  colour.focus();
+  if (!undo) colour.focus();
 }
 
 // ================================================================== Printed history

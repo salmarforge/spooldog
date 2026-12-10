@@ -1812,6 +1812,38 @@ body:has(#photo:not([hidden])) #tabs {
   .head-card .mini { flex: 1 1 100%; margin-left: 0; }
 }
 .fform label.inline { flex-direction: row; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: var(--text); }
+/* A spool's own prints in its form, and fixing its colour from one of their photos */
+.fundo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-size: 13.5px; color: var(--dim); }
+.fundo i, .spsw { display: inline-block; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--border-strong); flex: none; }
+.fundo .mini { margin-left: 6px; }
+.spprints { max-width: 520px; margin: 26px 0 8px; padding-top: 16px; border-top: 1px solid var(--border-subtle); }
+.spprints h3 { margin: 0 0 10px; font-size: 15px; }
+.spprints .spquiet { margin: 6px 2px; }
+.spstrip { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x proximity; }
+.sptile { flex: none; width: 132px; display: flex; flex-direction: column; gap: 6px; padding: 0; background: none;
+  border: 0; color: var(--text); text-align: left; text-decoration: none; cursor: pointer; scroll-snap-align: start; font: inherit; }
+.sptile img { width: 132px; height: 132px; object-fit: cover; border-radius: var(--r-sm); background: var(--surface-thumb);
+  border: 1px solid var(--border-subtle); display: block; }
+.sptile img.gone { visibility: hidden; }
+.sptile.nophoto img { object-fit: contain; }
+.sptile:focus-visible img { outline: 2px solid var(--acc); outline-offset: 2px; }
+.spcap { display: flex; flex-direction: column; min-width: 0; }
+.spcap b { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spcap small { font-size: 12px; color: var(--dim); }
+.spfixbtn { margin-top: 12px; }
+.spfix h4 { margin: 0 0 10px; font-size: 15px; }
+.spstage { width: 100%; }
+.spcanvas { display: block; max-width: 100%; border-radius: var(--r-sm); cursor: crosshair; touch-action: manipulation; }
+.spcanvas:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.spcmp { display: flex; gap: 12px; margin: 14px 0; }
+.spside { flex: 1; display: grid; grid-template-columns: 44px 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: center;
+  padding: 10px; border: 1px solid var(--border-subtle); border-radius: var(--r-sm); min-width: 0; }
+.spside .spsw { width: 44px; height: 44px; border-radius: var(--r-sm); grid-row: span 2; }
+.spside span { font-size: 13px; color: var(--dim); }
+.spside code { font-size: 14px; }
+.spacts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.spacts .mini i, .spfix .mini .spsw { margin-right: 6px; vertical-align: -4px; }
+.spacts .wide { flex: 1 1 200px; }
 .fbtns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }
 .fbtns .wide { flex: 1 1 100%; }
 
