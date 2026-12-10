@@ -1673,6 +1673,7 @@ body:has(#photo:not([hidden])) #tabs {
 }
 .status-tag.out { color: var(--danger); border-color: var(--danger-border); background: var(--danger-soft); }
 .status-tag.unopened { color: var(--info); border-color: var(--info-border); background: var(--info-soft); }
+.status-tag.low { color: #e3a54a; border-color: rgba(227, 165, 74, 0.4); background: rgba(227, 165, 74, 0.12); }
 .status-tag.onhead { color: var(--acc); border-color: var(--acc-border); background: var(--acc-soft); white-space: nowrap; }
 /* A spool row's two buttons: "Another" (add one like it) and the pencil (change it). 40px tall for a thumb. */
 .frow .fcopy, .frow .fedit {
@@ -1690,6 +1691,32 @@ body:has(#photo:not([hidden])) #tabs {
   .frow { padding: 8px 6px 8px 12px; gap: 10px; }
 }
 .flike { margin: -4px 2px 12px; }
+
+/* The way into the shopping list, at the top of the spool list. */
+.fshopbtn {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; margin: 0 0 14px;
+  padding: 10px 14px; border-radius: var(--r-md); background: var(--surface-2);
+  border: 1px solid var(--border-subtle); color: var(--text); font-size: 14px; font-weight: 600; text-align: left;
+}
+.fshopbtn span { flex: 1; }
+.fshopbtn small { color: var(--dim); font-size: 12.5px; font-weight: 500; }
+.fshopbtn.has small { color: #e3a54a; font-weight: 650; }
+.fshopbtn:hover { background: var(--surface-3); }
+.fshopbtn:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.fshopback { margin-bottom: 6px; }
+/* Shopping list: readable at arm's length in a shop. */
+.fshop { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.fshop li {
+  display: flex; align-items: center; gap: 16px; padding: 14px 16px;
+  background: var(--surface-2); border: 1px solid var(--border-subtle); border-radius: var(--r-md);
+}
+.fshop i { flex: none; width: 64px; height: 64px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.24); }
+.fshop div { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.fshop b { font-size: 19px; font-weight: 650; line-height: 1.2; }
+.fshop div > span:not(.status-tag) { font-size: 15px; color: var(--text-secondary); }
+.fshop small { font-size: 14px; color: var(--dim); }
+.fshop .status-tag { margin-top: 4px; font-size: 12px; }
+@media (min-width: 900px) { .fshop { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); } }
 
 .fnote { color: var(--dim); font-size: 13px; margin: 18px 2px; line-height: 1.5; }
 .fnote a { color: var(--acc); }
