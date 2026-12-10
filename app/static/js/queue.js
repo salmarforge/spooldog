@@ -886,6 +886,13 @@ function queueRow(it, i, n) {
       + (it.copies > 1 ? ` each · ${Math.round(it.estimate.grams * it.copies)} g · ${fmtMin(it.estimate.minutes * it.copies)} for ${it.copies}` : '');
     mid.append(nn);
   }
+  if (it.spool_warn) {      // the server's plain sentence: the estimate needs more than the spool has left
+    const nn = document.createElement('div');
+    nn.className = 'qinfo';
+    nn.style.color = 'var(--danger)';
+    nn.textContent = 'Spool: ' + it.spool_warn;
+    mid.append(nn);
+  }
   if (it.log && it.log.length) {
     const dt = document.createElement('details');
     dt.className = 'qmore';
