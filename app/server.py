@@ -37,7 +37,7 @@ from config import (
 from library import (
     INDEX_WAKE, delete_file, gcode_facts, path_exists, recent, filer_loop, get_index, indexer, library_counts, list_dir, read_bytes,
     refs_add, refs_bundle, refs_delete, refs_list, rename_project, resolve,
-    save_upload, undelete_file, upload_file, upload_undo, uploads,
+    save_upload, undelete_file, upload_file, upload_undo, uploads, learn_rule, learned_rules,
 )
 from media import ar_path, ar_prepare, ar_status, make_mesh, make_thumb, make_usdz, warmer
 from printer import (
@@ -79,7 +79,7 @@ _AGENT_ROUTES = [(re.compile(rx), p) for rx, p in (
     (r"^/api/queue/[0-9a-f]{8}/send$", "send"),
     (r"^/api/queue(/|$)", "queue"),
     (r"^/api/delete$", "delete"),
-    (r"^/api/(refs|upload|rename-project|uploads/file|uploads/undo)$", "files"),
+    (r"^/api/(refs|upload|rename-project|uploads/file|uploads/undo|filing/learned)$", "files"),
     (r"^/api/(filaments|collections|presets)(/|$)", "lists"),
     (r"^/api/(tags|hidden|credits)$", "lists"),
     (r"^/api/catalogs(/|$)", "lists"),
@@ -426,6 +426,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(upload_file(self.body_json()))
             if u.path == "/api/uploads/undo":
                 return self.send_json(upload_undo(self.body_json()))
+            if u.path == "/api/filing/learned":
+                return self.send_json(learn_rule(self.body_json()))
             if u.path == "/api/presets":
                 return self.send_json(settings.save_preset(self.body_json()))
             m = _RE_PRESET_ID.match(u.path)
@@ -580,6 +582,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(cat)
             if u.path == "/api/uploads":
                 return self.send_json(uploads())
+            if u.path == "/api/filing/learned":
+                return self.send_json(learned_rules())
             if u.path.startswith(("/api/backup", "/api/files.csv")) and backup.handle_get(
                     self, u.path, q, SECURITY_HEADERS, lambda: _heavy_limiter.check(self._client_ip())):
                 return None

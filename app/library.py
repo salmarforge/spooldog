@@ -1115,6 +1115,7 @@ def upload_file(body):
     e = filer.file_one(
         ROOT, DATA, str(body.get("path", "")), str(body.get("category", "")),
         str(body.get("name", "")) or None, auto=False, targets=settings.filing_targets(),
+        into=str(body.get("into", "")) or None,
     )
     repath(e["src"], e["dst"])
     INDEX_WAKE.set()
@@ -1128,6 +1129,28 @@ def upload_undo(body):
     repath(e["dst"], e["back"])
     INDEX_WAKE.set()
     return e
+
+
+def learned_rules():
+    """The rules learned from the user's choices, as Setup shows them."""
+    if filer is None:
+        return {"rules": []}
+    return {"rules": filer.learned(DATA, settings.filing_targets())}
+
+
+def learn_rule(body):
+    """{"words", "to", "project"} saves a learned rule; {"remove": id} drops one."""
+    if filer is None:
+        raise ValidationError("Filing is not available on this install.")
+    try:
+        if body.get("remove"):
+            filer.forget(DATA, str(body["remove"]))
+        else:
+            filer.learn(DATA, body.get("words") or [], str(body.get("to", "")), str(body.get("project", "")),
+                        targets=settings.filing_targets())
+    except ValueError as e:
+        raise ValidationError(str(e))
+    return learned_rules()
 
 
 def filer_loop():

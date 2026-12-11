@@ -2,6 +2,7 @@
 
 ## 2026-12-11
 - Assistants can now ask for changes over /mcp: tags, adding to a collection, queueing a model, a note, or a print preset. Each one waits for you to approve or deny it (the Approvals page comes soon); an agent you mark trusted has its changes made at once. Nothing an assistant asks for prints, deletes, moves or renames anything.
+- Filing learns from you: after you pick a category for a new upload on Home, the site asks "Always put files like this here?" with the words it would look for (tap one to leave it out). Say yes and the next upload with those words is filed there by itself, with the usual Undo. Setup › Filing lists what it learned as plain sentences, with how many files each has filed and a Remove button; your own word rules still come first.
 - Assistants: an MCP app (a coding assistant or a chat app) can now read your library at the site's /mcp address with an agent token from Setup → Agents: search, folders, packs and catalogs, a model's facts and picture, the queue, your filament and the print presets. It only reads, and an agent can be kept to some folders (the setting comes to the Setup page soon).
 - Send to printer keeps a saved slicer project the way it was laid out: it no longer turns the parts onto another side or adds supports the project did not ask for, which could more than double the print time compared with the estimate. Plain model files are still turned onto their best side.
 
