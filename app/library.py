@@ -1162,16 +1162,40 @@ def uploads():
     }
 
 
+def _picked_suggestion(path, category, into):
+    """(why, how) of the suggestion for this upload when the place picked by hand is the one suggested, else
+    ("", None): a choice of the user's own has no reason to show. Worked out here, not taken from the request."""
+    rel = path.strip("/")
+    full = os.path.join(ROOT, rel)
+    if not rel or "/" in rel or rel.startswith(".") or not os.path.isfile(full):
+        return "", None
+    targets = settings.filing_targets()
+    try:
+        inner = _inner_names(full) if filer._split(rel)[1] in filer.PACK_EXT else ()
+    except Exception:
+        inner = ()
+    try:
+        s = filer.suggest(full, inner, settings.filing_rules(), filer.learned(DATA), targets,
+                          _library_names(targets), FILING_ABOUT)
+    except Exception:
+        return "", None
+    if s.get("category") != category or (s.get("project") or None) != into:
+        return "", None
+    return s.get("why") or "", s.get("rule")
+
+
 def upload_file(body):
     if filer is None or not os.access(ROOT, os.W_OK):
         raise ValidationError(no_write("move"))
     category = str(body.get("category", ""))
     rid = str(body.get("rule") or "")      # a learned rule accepted by hand counts toward its "filed N"
     rule = next((r["id"] for r in filer.learned(DATA) if r["id"] == rid and r["to"] == category), None)
+    path, into = str(body.get("path", "")), str(body.get("into", "")) or None
+    why, how = _picked_suggestion(path, category, into)
     e = filer.file_one(
-        ROOT, DATA, str(body.get("path", "")), category,
+        ROOT, DATA, path, category,
         str(body.get("name", "")) or None, auto=False, targets=settings.filing_targets(),
-        into=str(body.get("into", "")) or None, rule=rule,
+        into=into, rule=rule, why=why, how=how,
     )
     repath(e["src"], e["dst"])
     INDEX_WAKE.set()

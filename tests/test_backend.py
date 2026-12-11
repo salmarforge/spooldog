@@ -1593,6 +1593,11 @@ class BackendTestSuite(unittest.TestCase):
             done = filer.auto_pass(self.root, self.data, settings.filing_targets(), settings.filing_rules(), log=lambda *a: None)
             self.assertEqual([x["dst"] for x in done], ["Home & Office/Desk Lamp Shade V2 20mm/source/Desk Lamp Arm.stl"])
             self.assertEqual(self.json_req("GET", "/api/filing/learned")[2]["rules"][0]["filed"], 1)
+            # the reason stays with the entry, so Home can say why once the file has moved
+            filed = {x["id"]: x for x in self.json_req("GET", "/api/uploads")[2]["filed"]}
+            self.assertEqual(filed[done[0]["id"]]["why"], "Files with desk, lamp in the name go to Home & Office › Desk Lamp Shade V2 20mm")
+            self.assertEqual(filed[done[0]["id"]]["how"], rid)
+            self.assertEqual(filed[e["id"]]["why"], "")              # a by-hand choice without a suggestion
             # Undo puts it back and takes the count down again
             st, _, u = self.json_req("POST", "/api/uploads/undo", {"id": done[0]["id"]})
             self.assertEqual((st, u["back"]), (200, "Desk-Lamp-Arm.stl"))
@@ -1602,6 +1607,13 @@ class BackendTestSuite(unittest.TestCase):
             self.json_req("POST", "/api/filing/learned", {"words": ["hook"], "to": "Figures & Minis"})
             up("big_wall_hook.stl")
             self.assertEqual((pend()["big_wall_hook.stl"]["category"], pend()["big_wall_hook.stl"]["rule"]), ("Home & Office", "words"))
+            # its reason names the word that matched, and a by-hand pick of it keeps that reason in the log
+            self.assertEqual(pend()["big_wall_hook.stl"]["why"], "Your filing rule for Home & Office: the name has hook")
+            st, _, h = self.json_req("POST", "/api/uploads/file", {"path": "big_wall_hook.stl", "category": "Home & Office"})
+            made.append(h["project"])
+            self.assertEqual((st, h["why"], h["how"]), (200, "Your filing rule for Home & Office: the name has hook", "words"))
+            self.assertEqual(next(x for x in self.json_req("GET", "/api/uploads")[2]["filed"] if x["id"] == h["id"])["why"],
+                             h["why"])
             # removing the rule stops it
             st, _, r = self.json_req("POST", "/api/filing/learned", {"remove": rid})
             self.assertEqual((st, [x["words"] for x in r["rules"]]), (200, [["hook"]]))
@@ -1814,7 +1826,7 @@ class BackendTestSuite(unittest.TestCase):
             # a word rule, into a new project of the category or a read-only library's inbox under its own name
             st, _, r = try_("wall_hook.stl")
             self.assertEqual((st, r["category"], r["rule"], r["sure"], r["why"], r["into"]),
-                             (200, "Home & Office", "words", True, "Your filing rule for Home & Office",
+                             (200, "Home & Office", "words", True, "Your filing rule for Home & Office: the name has hook",
                               "Home & Office/Wall Hook/source/Wall Hook.stl"))
             self.assertEqual(try_("robot_arm.stl")[2]["into"], "Figures & Minis/Big Collection/_Unsorted uploads/robot_arm.stl")
             # a learned rule
