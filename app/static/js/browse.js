@@ -573,15 +573,17 @@ function uploadRow(p, d, soon) {
   let name = s.name || stem(p.path);
   a.querySelector('b').textContent = name;
   const dest = s.category ? ((d.inboxes || []).includes(s.category) ? `${s.category} library` : `${s.category} › ${s.project || name}`) : '';
-  if (s.why) a.title = s.why;
+  const why = dest && !p.ignored ? (s.why || '').trim() : '';
+  if (why) a.title = why;
   a.querySelector('small').textContent = soon
-    ? `Filing itself in a minute or two → ${dest}`
+    ? `Filing itself within about 3 minutes → ${dest}`
     : !d.writable
       ? (dest ? `Goes to ${dest} (filing is off for now)` : `${p.path} · ${fmtSize(p.size)}`)
-      : (dest && !p.ignored ? (['file', 'library'].includes(s.rule) && s.why ? s.why : `${p.path} · suggested ${dest}${s.why ? ` (${s.why})` : ''}`)
+      : (dest && !p.ignored ? `Suggested: ${dest} · ${p.path}`
         : (d.categories.length ? `${p.path} · ${fmtSize(p.size)} · choose where it goes` : `${p.path} · ${fmtSize(p.size)} · sits directly in the library folder`));
-  if (s.why && dest && !p.ignored) a.querySelector('small').classList.add('why');   // the reason, in full
   row.append(a);
+  // The reason, as plain text under the row (a tooltip never shows on a phone).
+  const whyLine = why ? Object.assign(document.createElement('p'), { className: 'upwhy', textContent: why }) : null;
 
   if (d.writable) {
     const chips = document.createElement('div');
@@ -597,8 +599,9 @@ function uploadRow(p, d, soon) {
       const n = await ask({ title: 'Project name', value: name, ok: 'Save' });
       if (n && n.trim()) { name = n.trim(); renamed = true; a.querySelector('b').textContent = name; }
     };
-    chips.append(ren);
-    for (const c of d.categories) {
+    // The suggested place comes first, so it is in view on a phone; the other places follow in Setup's order.
+    const sug = dest && !p.ignored && d.categories.includes(s.category) ? s.category : '';
+    for (const c of sug ? [sug, ...d.categories.filter((x) => x !== sug)] : d.categories) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'mini' + (c === s.category ? ' on' : '');
@@ -621,8 +624,10 @@ function uploadRow(p, d, soon) {
       };
       chips.append(b);
     }
+    chips.append(ren);
     row.append(chips);
   }
+  if (whyLine) row.append(whyLine);
   return row;
 }
 
@@ -674,6 +679,12 @@ function uploadRows(which) {
       im.onerror = () => im.remove();
       a.querySelector('b').textContent = (d.inboxes || []).includes(e.category) ? baseName(e.dst) : e.project.split('/').pop();
       a.querySelector('small').textContent = `${e.category} · was ${e.src}`;
+      if ((e.why || '').trim()) {
+        const w = document.createElement('small');
+        w.className = 'why';
+        w.textContent = e.why.trim();
+        a.querySelector('span').append(w);
+      }
       const u = document.createElement('button');
       u.type = 'button';
       u.className = 'mini';
@@ -926,7 +937,7 @@ export async function uploadFiles(files) {
     return;
   }
   if (failed.length) toast('Not added: ' + failed.join('; '), 8000);
-  else toast(`Added ${done === 1 ? good[0].name : done + ' files'}${skipped ? ` (${skipped} skipped: not a model)` : ''}. It is under New uploads${cfg.filer && (cfg.filing || []).length ? ' and gets filed in about two minutes' : ': pick where it goes there'}.`, 6000);
+  else toast(`Added ${done === 1 ? good[0].name : done + ' files'}${skipped ? ` (${skipped} skipped: not a model)` : ''}. It is under New uploads${cfg.filer && cfg.filing_mode !== 'ask' ? ' and, when its place is clear, is filed within about 3 minutes' : ': pick where it goes there'}.`, 6000);
   if (done) {
     if ($('viewer').hidden && !sheetOpen() && state.current !== '') go('#/');
     else refreshUploads();
