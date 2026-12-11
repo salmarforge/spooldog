@@ -3436,5 +3436,184 @@ class SlicerAndProfilesTest(unittest.TestCase):
         self.assertEqual((st, deleted["profiles"]["presets"]), (200, []))
 
 
+class McpTest(unittest.TestCase):
+    """Assistants over MCP: a JSON-RPC session on /mcp against the demo library, with agent tokens and folders."""
+
+    @classmethod
+    def setUpClass(cls):
+        import socket
+        cls.tmp = tempfile.mkdtemp(prefix="spooldog-mcp-")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            cls.port = s.getsockname()[1]
+        app_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app"))
+        env = dict(os.environ, SPOOLDOG_DEMO="1", PRINTS_ROOT=os.path.join(cls.tmp, "root"), PRINTS_DATA=os.path.join(cls.tmp, "data"),
+                   PRINTS_CACHE=os.path.join(cls.tmp, "cache"), PRINTS_PORT=str(cls.port), PRINTS_PRINTER_URL="",
+                   PRINTS_ESTIMATE="/nonexistent", PRINTS_FILER="0", PRINTS_WARM="0")
+        cls.proc = subprocess.Popen([sys.executable, "-s", "server.py"], cwd=app_dir, env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        t0 = time.time()
+        while True:
+            try:
+                st, _, _ = cls._req("GET", "/api/settings")
+                if st == 200:
+                    break
+            except OSError:
+                pass
+            if time.time() - t0 > 60 or cls.proc.poll() is not None:
+                raise RuntimeError("the demo server did not start")
+            time.sleep(0.2)
+        st, _, made = cls._req("POST", "/api/settings", {"agent": {"name": "Helper", "perms": ["queue"]}})
+        cls.token = made["token"]
+        st, _, made = cls._req("POST", "/api/settings", {"agent": {"name": "Gardener", "perms": []}})
+        cls.garden_token, cls.garden_id = made["token"], made["agent"]
+        st, _, pub = cls._req("POST", "/api/settings", {"agent": {"id": cls.garden_id, "folders": ["Garden"], "mode": "trusted"}})
+        assert st == 200, pub
+        t0 = time.time()        # the index is built in the background
+        while not cls._call(cls.token, "search_library", {"words": "dragon"})["result"].get("structuredContent", {}).get("count"):
+            if time.time() - t0 > 60:
+                raise RuntimeError("the demo library was not indexed")
+            time.sleep(0.3)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        try:
+            cls.proc.wait(10)
+        except subprocess.TimeoutExpired:
+            cls.proc.kill()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    @classmethod
+    def _req(cls, method, path, body=None, headers=None, raw=None):
+        conn = http.client.HTTPConnection("127.0.0.1", cls.port, timeout=30)
+        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+        conn.request(method, path, body=data, headers=dict({"Content-Type": "application/json"} if data else {}, **(headers or {})))
+        r = conn.getresponse()
+        out = r.read()
+        conn.close()
+        try:
+            return r.status, dict(r.getheaders()), json.loads(out) if out else None
+        except ValueError:
+            return r.status, dict(r.getheaders()), out
+
+    @classmethod
+    def _rpc(cls, token, method, params=None, mid=1):
+        msg = {"jsonrpc": "2.0", "id": mid, "method": method}
+        if params is not None:
+            msg["params"] = params
+        st, _, out = cls._req("POST", "/mcp", msg, {"Authorization": "Bearer " + token, "Accept": "application/json, text/event-stream"})
+        assert st == 200, (st, out)
+        return out
+
+    @classmethod
+    def _call(cls, token, name, args=None):
+        return cls._rpc(token, "tools/call", {"name": name, "arguments": args or {}})
+
+    def _ok(self, token, name, args=None):
+        res = self._call(token, name, args)["result"]
+        self.assertFalse(res.get("isError"), res)
+        self.assertEqual(json.loads(res["content"][0]["text"]), res["structuredContent"])
+        return res["structuredContent"]
+
+    def test_session(self):
+        out = self._rpc(self.token, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                                   "clientInfo": {"name": "test", "version": "1"}})
+        self.assertEqual(out["result"]["protocolVersion"], "2025-06-18")
+        self.assertIn("tools", out["result"]["capabilities"])
+        st, _, body = self._req("POST", "/mcp", {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                                {"Authorization": "Bearer " + self.token})
+        self.assertEqual((st, body), (202, None))
+        self.assertEqual(self._rpc(self.token, "ping")["result"], {})
+        tools = {t["name"]: t for t in self._rpc(self.token, "tools/list")["result"]["tools"]}
+        self.assertEqual(set(tools), {"search_library", "list_folder", "get_model", "get_thumbnail", "get_queue",
+                                      "get_filaments", "list_presets"})
+        self.assertTrue(all(t["description"] and t["inputSchema"]["type"] == "object" and t["annotations"]["readOnlyHint"]
+                            for t in tools.values()))
+        self.assertEqual(self._rpc(self.token, "nope/never")["error"]["code"], -32601)
+        self.assertEqual(self._call(self.token, "delete_file", {"path": "x"})["error"]["code"], -32602)
+
+    def test_search_and_model(self):
+        found = self._ok(self.token, "search_library", {"words": "dragon"})
+        paths = [r["path"] for r in found["results"]]
+        self.assertIn("Toys & Games/Maple Dragon/source/dragon.stl", paths)
+        self.assertIn("Tabletop Minis/Warband Library/Fantasy/Monsters/dragon_whelp.stl", paths)
+        only = self._ok(self.token, "search_library", {"words": "dragon", "format": "3mf"})
+        self.assertTrue(all(r["path"].endswith(".3mf") for r in only["results"]))
+        self.assertTrue(self._ok(self.token, "search_library", {"words": "planter"})["count"])
+        m = self._ok(self.token, "get_model", {"path": "Toys & Games/Maple Dragon/source/dragon.stl"})
+        self.assertEqual((m["format"], m["credit"].get("creator")), ("STL", "Maple Workshop"))
+        self.assertGreater(m["size_bytes"], 0)
+        self.assertIn("own", m["tags"])
+        m = self._ok(self.token, "get_model", {"path": "Garden/Herb Planter/source/planter.stl"})
+        self.assertEqual([p["status"] for p in m["printed"]], ["printed"])
+        self.assertIn("seam", json.dumps(m["printed"]))
+        bad = self._call(self.token, "get_model", {"path": "Garden/Nothing/here.stl"})["result"]
+        self.assertTrue(bad["isError"])
+        self.assertIn("nothing", bad["content"][0]["text"])
+        self.assertTrue(self._call(self.token, "get_model", {})["result"]["isError"])
+        self.assertTrue(self._call(self.token, "get_model", {"path": "x", "rm": 1})["result"]["isError"])
+
+    def test_folder_queue_filaments_presets_thumbnail(self):
+        top = self._ok(self.token, "list_folder")
+        self.assertIn("Garden", [f["name"] for f in top["folders"]])
+        pack = self._ok(self.token, "list_folder", {"path": "Tabletop Minis/Orc Pack/Orc Warband.zip"})
+        self.assertIn("orc_archer.stl", json.dumps(pack))
+        cat = self._ok(self.token, "list_folder", {"catalog": "Tabletop Minis/Orc Pack/Orc Warband.zip"})
+        self.assertGreaterEqual(len(cat["parts"]), 2)
+        desk = self._ok(self.token, "list_folder", {"catalog": "@catalog/d3c00002"})        # a hand-made catalog
+        self.assertEqual((desk["name"], len(desk["parts"])), ("Desk set", 3))
+        q = self._ok(self.token, "get_queue")
+        self.assertIn("Bird Feeder roof", [it["title"] for it in q["items"]])
+        self.assertIn("ready_by", q["totals"])
+        fil = self._ok(self.token, "get_filaments")
+        self.assertTrue(fil["spools"])
+        self.assertTrue(all(r.get("low") or r.get("out") for r in fil["shopping_list"]))
+        self.assertTrue(self._ok(self.token, "list_presets"))
+        res = self._call(self.token, "get_thumbnail", {"path": "Kitchen/Egg Cup/source/egg_cup.stl"})["result"]
+        self.assertFalse(res.get("isError"), res)
+        img = res["content"][0]
+        self.assertEqual((img["type"], img["mimeType"]), ("image", "image/webp"))
+        import base64
+        raw = base64.b64decode(img["data"])
+        self.assertTrue(raw[:4] == b"RIFF" and len(raw) < 100_000)
+
+    def test_folders_scope(self):
+        T = self.garden_token
+        self.assertEqual(self._ok(T, "search_library", {"words": "dragon"})["count"], 0)
+        self.assertTrue(self._ok(T, "search_library", {"words": "planter"})["count"])
+        self.assertTrue(self._call(T, "get_model", {"path": "Toys & Games/Maple Dragon/source/dragon.stl"})["result"]["isError"])
+        self.assertTrue(self._call(T, "get_thumbnail", {"path": "Kitchen/Egg Cup/source/egg_cup.stl"})["result"]["isError"])
+        self.assertTrue(self._call(T, "list_folder", {"path": "Kitchen"})["result"]["isError"])
+        self.assertTrue(self._call(T, "list_folder", {"catalog": "Tabletop Minis/Orc Pack/Orc Warband.zip"})["result"]["isError"])
+        self.assertTrue(self._call(T, "list_folder", {"catalog": "@catalog/d3c00002"})["result"]["isError"])
+        self.assertEqual([f["name"] for f in self._ok(T, "list_folder")["folders"]], ["Garden"])
+        self.assertTrue(self._ok(T, "get_model", {"path": "Garden/Herb Planter/source/planter.stl"})["printed"])
+        q = self._ok(T, "get_queue")
+        self.assertTrue(q["items"] and all(it["path"].startswith("Garden/") for it in q["items"]))
+        self.assertEqual(q["totals"]["copies"], sum(it["copies"] for it in q["items"]))
+        a = next(x for x in self._req("GET", "/api/settings")[2]["agents"] if x["id"] == self.garden_id)
+        self.assertEqual((a["folders"], a["mode"]), (["Garden"], "trusted"))
+
+    def test_auth_and_http(self):
+        msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        st, hdrs, _ = self._req("POST", "/mcp", msg)
+        self.assertEqual(st, 401)
+        self.assertIn("Bearer", hdrs.get("WWW-Authenticate", ""))
+        self.assertEqual(self._req("POST", "/mcp", msg, {"Authorization": "Bearer sp_wrong"})[0], 401)
+        self.assertEqual(self._req("GET", "/mcp")[0], 405)
+        H = {"Authorization": "Bearer " + self.token}
+        st, _, out = self._req("POST", "/mcp", raw=b"{not json", headers=H)
+        self.assertEqual((st, out["error"]["code"]), (400, -32700))
+        self.assertEqual(self._req("POST", "/mcp", [msg], H)[0], 400)
+        self.assertEqual(self._req("POST", "/mcp", msg, dict(H, Origin="http://elsewhere.example"))[0], 403)
+        self.assertEqual(self._req("POST", "/mcp", msg, dict(H, **{"MCP-Protocol-Version": "1999-01-01"}))[0], 400)
+        # folders and mode are a person's to set, checked like the rest of Setup
+        self.assertEqual(self._req("POST", "/api/settings", {"agent": {"id": self.garden_id, "folders": ["No Such Folder"]}})[0], 400)
+        self.assertEqual(self._req("POST", "/api/settings", {"agent": {"id": self.garden_id, "mode": "boss"}})[0], 400)
+        self.assertEqual(self._req("POST", "/api/settings", {"agent": {"id": self.garden_id, "folders": []}},
+                                   {"X-Agent-Token": self.garden_token})[0], 403)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

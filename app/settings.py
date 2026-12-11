@@ -13,8 +13,10 @@ hand and there is no agent.
                                              (catalog.py; rules in <data>/catalog.json).
   filing      [{"to", "match"}]              first rule whose regex matches an upload's name decides where it
                                              goes: a category name or a protected library's label.
-  agents      [{"id", "name", "hash", "perms"}]
+  agents      [{"id", "name", "hash", "perms", "folders", "mode"}]
                                              helpers that work through the API with a token. See PERMS.
+                                             "folders": library folders it sees through MCP (empty = all);
+                                             "mode": "propose" (default) or "trusted" (mcp.py).
   firstrunDismissed  true once the welcome for a first-time visitor has been closed.
   catalogAll  true: with no read-only library that has a catalog, the whole library gets one (set by the
               catalog starter, suggest_catalog()).
@@ -241,6 +243,16 @@ def agent_for(token):
     raise ForbiddenError("This agent token is not known to the site. Add the agent again under Setup.", status=401, code="bad_token")
 
 
+MODES = {
+    "propose": "Changes it asks for wait on the Approvals page",
+    "trusted": "Changes it is allowed to make happen at once",
+}
+
+
+def agent_mode(agent):
+    return agent.get("mode") if agent.get("mode") in MODES else "propose"
+
+
 def may(agent, perm):
     """agent None = the person using the site."""
     return agent is None or perm in (agent.get("perms") or [])
@@ -375,7 +387,9 @@ def public():
         "protected": protected(),
         "catalog": _catalog_public(),
         "filing": [{"to": str(r.get("to", "")), "match": str(r.get("match", ""))} for r in load()["filing"]],
-        "agents": [{"id": a["id"], "name": a.get("name", "Agent"), "perms": a.get("perms") or [], "made": a.get("made", "")} for a in agents()],
+        "agents": [{"id": a["id"], "name": a.get("name", "Agent"), "perms": a.get("perms") or [], "made": a.get("made", ""),
+                    "folders": a.get("folders") or [], "mode": agent_mode(a)} for a in agents()],
+        "modes": MODES,
         "perms": PERMS,
         "version": os.environ.get("SPOOLDOG_VERSION", "dev"),
         "demo": DEMO,
@@ -521,6 +535,20 @@ def update(body):
                 cur["name"] = name
                 if "perms" in a or "hash" not in cur:
                     cur["perms"] = perms
+                if "folders" in a:
+                    folders = []
+                    for f in list(a.get("folders") or [])[:20]:
+                        f = _rel(f)
+                        if not f or f in folders:
+                            continue
+                        if not os.path.isdir(os.path.join(ROOT, f)):
+                            raise ValidationError(f"There is no folder “{f}” in the library.")
+                        folders.append(f)
+                    cur["folders"] = folders
+                if "mode" in a:
+                    if a["mode"] not in MODES:
+                        raise ValidationError("An agent's mode is “propose” or “trusted”.")
+                    cur["mode"] = a["mode"]
                 if a.get("token"):      # a new token replaces the old one; it is shown once and only its hash is kept
                     out["token"] = "sp_" + secrets.token_urlsafe(32)
                     cur["hash"] = _hash(out["token"])
