@@ -1564,6 +1564,59 @@ class BackendTestSuite(unittest.TestCase):
                 shutil.rmtree(os.path.join(self.root, p), ignore_errors=True)
             self.library.build_index()
 
+    def test_learned_filing_rule_files_the_next_upload_and_undoes(self):
+        import filer
+        import settings
+        up = lambda n: _make_box_stl(os.path.join(self.root, n), 5, 5, 5)
+        pend = lambda: {p["name"]: p["suggest"] for p in filer.pending(self.root, self.data, None, settings.filing_rules())}
+        made = []
+        try:
+            # the words offered: no numbers, sizes or versions
+            self.assertEqual(filer.rule_words("desk_lamp-shade_v2_20mm.stl"), ["desk", "lamp", "shade"])
+            up("desk_lamp-shade_v2_20mm.stl")
+            self.assertIsNone(pend()["desk_lamp-shade_v2_20mm.stl"]["category"])
+            st, _, e = self.json_req("POST", "/api/uploads/file", {"path": "desk_lamp-shade_v2_20mm.stl", "category": "Home & Office"})
+            made.append(e["project"])
+            st, _, r = self.json_req("POST", "/api/filing/learned",
+                                     {"words": ["desk", "lamps"], "to": "Home & Office", "project": e["project"].split("/", 1)[1]})
+            self.assertEqual((st, r["rules"][0]["words"], r["rules"][0]["filed"]), (200, ["desk", "lamp"], 0))
+            rid = r["rules"][0]["id"]
+            # the next similar upload is filed by itself into that project, through the log
+            up("Desk-Lamp-Arm.stl")
+            s = pend()["Desk-Lamp-Arm.stl"]
+            self.assertEqual((s["category"], s["project"], s["rule"]), ("Home & Office", "Desk Lamp Shade V2 20mm", rid))
+            old = time.time() - 600
+            os.utime(os.path.join(self.root, "Desk-Lamp-Arm.stl"), (old, old))
+            filer._seen.pop("Desk-Lamp-Arm.stl", None)
+            filer.auto_pass(self.root, self.data, settings.filing_targets(), settings.filing_rules(), log=lambda *a: None)
+            filer._seen["Desk-Lamp-Arm.stl"] = filer._seen["Desk-Lamp-Arm.stl"][:2] + (old,)
+            done = filer.auto_pass(self.root, self.data, settings.filing_targets(), settings.filing_rules(), log=lambda *a: None)
+            self.assertEqual([x["dst"] for x in done], ["Home & Office/Desk Lamp Shade V2 20mm/source/Desk Lamp Arm.stl"])
+            self.assertEqual(self.json_req("GET", "/api/filing/learned")[2]["rules"][0]["filed"], 1)
+            # Undo puts it back and takes the count down again
+            st, _, u = self.json_req("POST", "/api/uploads/undo", {"id": done[0]["id"]})
+            self.assertEqual((st, u["back"]), (200, "Desk-Lamp-Arm.stl"))
+            self.assertTrue(os.path.isfile(os.path.join(self.root, "Desk-Lamp-Arm.stl")))
+            self.assertEqual(self.json_req("GET", "/api/filing/learned")[2]["rules"][0]["filed"], 0)
+            # a user's own word rule wins over a learned one
+            self.json_req("POST", "/api/filing/learned", {"words": ["hook"], "to": "Figures & Minis"})
+            up("big_wall_hook.stl")
+            self.assertEqual((pend()["big_wall_hook.stl"]["category"], pend()["big_wall_hook.stl"]["rule"]), ("Home & Office", "words"))
+            # removing the rule stops it
+            st, _, r = self.json_req("POST", "/api/filing/learned", {"remove": rid})
+            self.assertEqual((st, [x["words"] for x in r["rules"]]), (200, [["hook"]]))
+            self.assertIsNone(pend()["Desk-Lamp-Arm.stl"]["category"])
+            self.assertEqual(self.json_req("POST", "/api/filing/learned", {"words": ["12"], "to": "Home & Office"})[0], 400)
+            self.assertEqual(self.json_req("POST", "/api/filing/learned", {"words": ["x"], "to": "Nowhere"})[0], 400)
+        finally:
+            for n in ("Desk-Lamp-Arm.stl", "big_wall_hook.stl", "desk_lamp-shade_v2_20mm.stl"):
+                if os.path.exists(os.path.join(self.root, n)):
+                    os.remove(os.path.join(self.root, n))
+            for p in made:
+                shutil.rmtree(os.path.join(self.root, p), ignore_errors=True)
+            if os.path.exists(os.path.join(self.data, "filing.json")):
+                os.remove(os.path.join(self.data, "filing.json"))
+
     def test_settings_categories_filing_and_agents(self):
         import filer
         import settings
