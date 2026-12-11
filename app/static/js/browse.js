@@ -573,13 +573,14 @@ function uploadRow(p, d, soon) {
   let name = s.name || stem(p.path);
   a.querySelector('b').textContent = name;
   const dest = s.category ? ((d.inboxes || []).includes(s.category) ? `${s.category} library` : `${s.category} › ${s.project || name}`) : '';
+  if (s.why) a.title = s.why;
   a.querySelector('small').textContent = soon
     ? `Filing itself in a minute or two → ${dest}`
     : !d.writable
       ? (dest ? `Goes to ${dest} (filing is off for now)` : `${p.path} · ${fmtSize(p.size)}`)
-      : (dest && !p.ignored ? (s.rule === 'file' && s.why ? s.why : `${p.path} · suggested ${dest}`)
+      : (dest && !p.ignored ? (['file', 'library'].includes(s.rule) && s.why ? s.why : `${p.path} · suggested ${dest}${s.why ? ` (${s.why})` : ''}`)
         : (d.categories.length ? `${p.path} · ${fmtSize(p.size)} · choose where it goes` : `${p.path} · ${fmtSize(p.size)} · sits directly in the library folder`));
-  if (s.rule === 'file' && s.why) a.querySelector('small').classList.add('why');   // the reason, in full
+  if (s.why && dest && !p.ignored) a.querySelector('small').classList.add('why');   // the reason, in full
   row.append(a);
 
   if (d.writable) {
@@ -605,7 +606,8 @@ function uploadRow(p, d, soon) {
       b.onclick = async () => {
         try {
           const into = c === s.category && s.project && !renamed ? s.project : '';
-          const e = await qpost('/api/uploads/file', { path: p.path, category: c, name, into });
+          const rule = c === s.category && s.rule && s.rule !== 'words' && s.rule !== 'library' ? s.rule : '';
+          const e = await qpost('/api/uploads/file', { path: p.path, category: c, name, into, rule });
           filingOffer = c !== s.category && (s.words || []).length ? {
             words: [...s.words], to: c, short: (d.short || {})[c] || c,
             project: (d.inboxes || []).includes(c) ? '' : e.project.split('/').slice(1).join('/'),
