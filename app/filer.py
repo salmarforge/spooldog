@@ -168,11 +168,14 @@ def _count(data_dir, rid, delta):
 # Each takes the upload's facts and answers {"category", "project", "rule", "why", "sure"} or None. They are tried
 # in order and the first answer wins, so a user's own word rule beats a learned one, and both beat the library.
 def _by_word_rules(f):
-    for text in (f["text"], f["inner"]):
+    for text, where in ((f["text"], "the name has"), (f["inner"], "a file inside has")):
         if text:
             for c, rx in f["rules"]:
-                if rx.search(text):
-                    return {"category": c, "rule": "words", "why": f"Your filing rule for {c}", "sure": True}
+                m = rx.search(text)
+                if m:
+                    word = m.group(0).strip()[:40]
+                    return {"category": c, "rule": "words", "sure": True,
+                            "why": f"Your filing rule for {c}" + (f": {where} {word}" if word else "")}
     return None
 
 
@@ -452,9 +455,11 @@ def would_go(root, name, s, targets):
     return os.path.relpath(dst, root).replace(os.sep, "/")
 
 
-def file_one(root, data_dir, rel, category, name=None, auto=False, targets=None, into=None, rule=None):
+def file_one(root, data_dir, rel, category, name=None, auto=False, targets=None, into=None, rule=None, why="", how=None):
     """Move a top-level upload into place. `into`: a project of the category it joins (the file keeps `name`);
-    `rule`: the learned rule that filed it (its count goes up, and down again on Undo). Returns the log entry."""
+    `rule`: the learned rule that filed it (its count goes up, and down again on Undo); `why` and `how`: the
+    suggestion's reason and the suggester that gave it ("words", "library", "file" or a learned rule's id), kept
+    with the entry so Home can still say why once the file has moved. Returns the log entry."""
     targets = targets or {}
     rel = rel.strip("/")
     if "/" in rel or rel.startswith("."):
@@ -479,6 +484,10 @@ def file_one(root, data_dir, rel, category, name=None, auto=False, targets=None,
         if rule:
             entry["rule"] = rule
             _count(data_dir, rule, 1)
+        if why:
+            entry["why"] = str(why)[:300]
+            if how:
+                entry["how"] = str(how)[:40]
         d["log"].append(entry)
         d["log"] = d["log"][-500:]
         _save(data_dir, d)
@@ -570,7 +579,7 @@ def auto_pass(root, data_dir, targets, rules, inner_fn=None, log=print, library=
         try:
             lr = s["rule"] if s.get("rule") not in (None, "words", "library", "file") else None
             e = file_one(root, data_dir, key, s["category"], s["name"], auto=True, targets=targets,
-                         into=s.get("project") or None, rule=lr)
+                         into=s.get("project") or None, rule=lr, why=s.get("why") or "", how=s.get("rule"))
             log(f"filed {e['src']} -> {e['dst']}")
             made.append(e)
         except Exception as ex:
@@ -581,4 +590,4 @@ def auto_pass(root, data_dir, targets, rules, inner_fn=None, log=print, library=
 def recent_log(data_dir, days=7):
     d = _load(data_dir)
     cut = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - days * 86400))
-    return [e for e in reversed(d["log"]) if e["t"] >= cut][:20]
+    return [dict(e, why=e.get("why") or "") for e in reversed(d["log"]) if e["t"] >= cut][:20]   # older entries: no reason
