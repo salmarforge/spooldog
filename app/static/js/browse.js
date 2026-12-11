@@ -572,13 +572,14 @@ function uploadRow(p, d, soon) {
   im.onerror = () => im.remove();
   let name = s.name || stem(p.path);
   a.querySelector('b').textContent = name;
-  const dest = s.category ? ((d.inboxes || []).includes(s.category) ? `${s.category} library` : `${s.category} › ${name}`) : '';
+  const dest = s.category ? ((d.inboxes || []).includes(s.category) ? `${s.category} library` : `${s.category} › ${s.project || name}`) : '';
   a.querySelector('small').textContent = soon
     ? `Filing itself in a minute or two → ${dest}`
     : !d.writable
       ? (dest ? `Goes to ${dest} (filing is off for now)` : `${p.path} · ${fmtSize(p.size)}`)
-      : (dest && !p.ignored ? `${p.path} · suggested ${dest}`
+      : (dest && !p.ignored ? (s.rule === 'file' && s.why ? s.why : `${p.path} · suggested ${dest}`)
         : (d.categories.length ? `${p.path} · ${fmtSize(p.size)} · choose where it goes` : `${p.path} · ${fmtSize(p.size)} · sits directly in the library folder`));
+  if (s.rule === 'file' && s.why) a.querySelector('small').classList.add('why');   // the reason, in full
   row.append(a);
 
   if (d.writable) {
@@ -627,7 +628,7 @@ function uploadRows(which) {
   const d = state.uploadsData;
   if (!d) return null;
   const frag = document.createDocumentFragment();
-  const todo = d.pending.filter((p) => !(d.auto && d.writable && p.suggest.category && (p.suggest.name || (d.inboxes || []).includes(p.suggest.category)) && !p.ignored));
+  const todo = d.pending.filter((p) => !(d.auto && d.writable && p.suggest.category && p.suggest.sure && (p.suggest.name || (d.inboxes || []).includes(p.suggest.category)) && !p.ignored));
   const soon = d.pending.filter((p) => !todo.includes(p));
   if (which === 'pending' && filingOffer) frag.append(offerCard());
   if (which === 'pending' && d.pending.length) {
