@@ -184,10 +184,74 @@ function librariesCard() {
   return s;
 }
 
+// Filing: what the site does by itself, one choice, what it learned, a box to try a name, and the typed word
+// rules folded away under Advanced (they work as before and still come first).
 function filingCard() {
-  const s = section('Filing rules',
-    'Where a new upload goes, so you do not have to sort it by hand. The rules are tried from the top and the first one whose words appear in the file name wins. '
-    + 'Put a | between words to match any of them. An upload that matches nothing waits for you on the home page.');
+  const s = section('Filing',
+    'New uploads are filed by what you chose before, by what is already in your library and by what the file says about itself. '
+    + 'An upload it cannot place waits for you on the home page.');
+  s.append(modeChoice());
+  const learnedBox = el('div', { class: 'slearned' });
+  s.append(learnedBox, tryBox(), wordRules());
+  learnedList(learnedBox);
+  return s;
+}
+
+const filingMode = () => (cfg.filing_mode === 'ask' ? 'ask' : 'auto');
+
+function modeChoice() {
+  const modes = [['auto', 'File by itself when sure', 'Clear matches are filed at once, with Undo; the rest wait on Home'],
+    ['ask', 'Always ask me', 'Every upload waits on Home with its suggestion']];
+  const radios = modes.map(([v, label, hint]) => {
+    const r = el('input', { type: 'radio', name: 'filing-mode', value: v, checked: filingMode() === v });
+    r.onchange = () => { if (r.checked) save({ filing_mode: v }, v === 'ask' ? 'Uploads will wait for you' : 'Sure uploads will file themselves'); };
+    return el('label', { class: 'scheck' }, r, el('span', {}, label, el('small', { class: 'sdim', textContent: ' · ' + hint })));
+  });
+  return el('fieldset', { class: 'sgroup sfmode' }, el('legend', { textContent: 'New uploads' }), el('div', { class: 'smodes' }, ...radios));
+}
+
+// Type or paste a file name: where it would go and why, in one sentence. Nothing is moved.
+function tryBox() {
+  const input = el('input', { type: 'text', placeholder: 'A file name, like wall_hook_v2.stl', autocomplete: 'off', spellcheck: false, 'aria-label': 'Try a file name' });
+  const go = el('button', { type: 'button', class: 'mini sendb', textContent: 'Try' });
+  const out = el('div', { class: 'stryout', 'aria-live': 'polite' });
+  let n = 0;
+  const run = async () => {
+    const name = input.value.trim();
+    const mine = ++n;
+    if (!name) { out.replaceChildren(); return; }
+    let r;
+    try { r = await qpost('/api/filing/try', { name }); }
+    catch (e) { if (mine === n) out.replaceChildren(el('p', { class: 'sdim', textContent: e.message })); return; }
+    if (mine !== n) return;
+    out.replaceChildren(...tryAnswer(r || {}));
+  };
+  let t = 0;
+  input.oninput = () => { clearTimeout(t); t = setTimeout(run, 350); };
+  input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(t); run(); } };
+  go.onclick = () => { clearTimeout(t); run(); };
+  return el('div', { class: 'stry' }, el('h4', { textContent: 'Try a file name' }),
+    el('div', { class: 'stryrow' }, input, go), out);
+}
+
+function tryAnswer(r) {
+  const why = (r.why || '').trim();
+  if (!r.category) {
+    return [el('p', {}, el('strong', { textContent: 'Would wait on Home' }), ' for you to choose a place.'),
+      why && el('small', { class: 'sdim', textContent: why })].filter(Boolean);
+  }
+  const place = r.category + (r.project ? ' › ' + r.project : '');
+  const auto = r.sure && filingMode() === 'auto';
+  const head = auto ? 'Would be filed by itself' : 'Would wait on Home with this suggestion';
+  const p = el('p', {}, el('strong', { textContent: head }), ': ', el('em', { textContent: place }));
+  const same = [r.category, r.project].filter(Boolean).join('/');
+  const small = [why, r.into && r.into !== same && r.into !== place ? `Into ${r.into}` : ''].filter(Boolean).join(' · ');
+  const note = !auto && r.sure ? 'You chose to be asked every time.' : '';
+  return [p, small && el('small', { class: 'sdim', textContent: small }), note && el('small', { class: 'sdim', textContent: note })].filter(Boolean);
+}
+
+// The typed word rules, unchanged inside: tried from the top, first match wins, before anything learned.
+function wordRules() {
   const targets = [...cfg.categories.map((c) => c.name), ...cfg.protected.filter((p) => p.inbox).map((p) => p.label)];
   const r = rows(cfg.filing, (row, f) => {
     const to = select(f.to, [...new Set([...targets, f.to].filter(Boolean))].map((t) => [t, t]));
@@ -198,14 +262,17 @@ function filingCard() {
   }, 'Add a rule', () => ({ to: targets[0] || '', match: '' }));
   const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save rules' });
   b.onclick = async () => { if (await save({ filing: r.read() }, 'Rules saved')) render(); };
-  const learnedBox = el('div', { class: 'slearned' });
-  s.append(learnedBox, r.list, el('div', { class: 'sacts' }, r.addBtn, b));
-  learnedList(learnedBox);
-  return s;
+  const n = (cfg.filing || []).length;
+  const d = el('details', { class: 'sadv' }, el('summary', {}, 'Advanced: match by pattern',
+    n ? el('small', { class: 'sdim', textContent: ` · ${n} rule${n === 1 ? '' : 's'}` }) : null),
+  el('p', { class: 'sintro', textContent: 'Rules you write yourself come before everything above. They are tried from the top and the first one whose words appear in the file name wins. '
+    + 'Put a | between words to match any of them.' }),
+  r.list, el('div', { class: 'sacts' }, r.addBtn, b));
+  return d;
 }
 
 // Rules learned from "Always put files like this here?" on the home page, one sentence each. They are tried
-// after the rules below, so a rule you write yourself wins.
+// after the word rules under Advanced, so a rule you write yourself wins.
 async function learnedList(box) {
   let rules = [];
   try { rules = (await (await fetch('/api/filing/learned')).json()).rules || []; } catch { return; }

@@ -3200,6 +3200,21 @@ dialog.dlg input, dialog.dlg textarea {
 .slearn { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
 .slearn p { margin: 0 0 2px; line-height: 1.4; }
 .slearn small { color: var(--dim); font-size: 12px; }
+/* Setup → Filing: the mode choice, the "try a file name" box and the folded word rules */
+.sfmode { margin: 0 0 16px; }
+.sfmode .smodes { flex-direction: column; }
+.sfmode .scheck { align-items: flex-start; }
+.sfmode .scheck span { line-height: 1.4; }
+.stry h4 { margin: 4px 0 8px; font-size: 14px; }
+.stryrow { display: flex; gap: 8px; }
+.stryrow input { flex: 1 1 auto; min-width: 0; padding: 8px 10px; font: inherit; font-size: 14px; }
+.stryrow .mini { min-height: 38px; padding: 0 18px; }
+.stryout:not(:empty) { margin-top: 10px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border-subtle); }
+.stryout p { margin: 0 0 2px; line-height: 1.45; overflow-wrap: anywhere; }
+.stryout small { display: block; line-height: 1.4; overflow-wrap: anywhere; }
+.sadv { margin-top: 18px; border-top: 1px solid var(--border-subtle); padding-top: 10px; }
+.sadv > summary { cursor: pointer; font-size: 14px; font-weight: 600; padding: 8px 0; }
+.sadv[open] > summary { margin-bottom: 6px; }
 .sintro, .snote { color: var(--dim); font-size: 13px; line-height: 1.5; margin: 0 0 12px; }
 .snote { margin: 12px 0 0; }
 .srows { display: flex; flex-direction: column; gap: 8px; }
