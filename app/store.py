@@ -259,8 +259,11 @@ class FilamentStore:
             raise ValidationError("Could not read Filaments.md.")
 
     def _write_lines(self, lines):
-        with open(self.path, "w", encoding="utf-8") as f:  # in place: same inode for sync clients
-            f.write("\n".join(lines))
+        try:
+            with open(self.path, "w", encoding="utf-8") as f:  # in place: same inode for sync clients
+                f.write("\n".join(lines))
+        except OSError:
+            raise ValidationError("The filament list can't be changed here: this site can only read the library.")
         self._sig = None
 
     @staticmethod
