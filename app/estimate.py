@@ -148,6 +148,9 @@ def submit_send(tris, profile: str, name: str, opts: dict) -> str:
     _write_atomic(_p("req", jid + ".stl"), _stl_bytes(tris))
     req = {"id": jid, "kind": "send", "profile": profile, "name": str(name)[:200]}
     req.update({k: opts[k] for k in ("head", "preset", "colour", "set", "gcode", "project_dir", "project_name") if k in opts})
+    import config
+    if config.SEND_DRY:
+        req["dry"] = True       # the helper slices and reports, uploads nothing and keeps no project
     _write_atomic(_p("req", jid + ".json"), json.dumps(req).encode())
     return jid
 

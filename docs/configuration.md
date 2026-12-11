@@ -50,7 +50,7 @@ cd app && PRINTS_ROOT=/path/to/models PRINTS_DATA=/tmp/sp-data PRINTS_CACHE=/tmp
 | `PRINTS_CAMERA_URL` | any address that gives one picture or an MJPEG stream. Empty: the printer's own camera |
 | `PRINTS_BED` | build space in mm for the fit check, e.g. `256x256x256` (default `270x270x270`) |
 | `PRINTS_PRINTER_NAME` | a name for the printer, shown in Setup |
-| `PRINTS_SEND` | `0` turns Send to printer off even when the slicer helper could send, e.g. on a test copy of the site (default on) |
+| `PRINTS_SEND` | `0` turns Send to printer off even when the slicer helper could send, e.g. on a test copy of the site (default on). `dry` makes Send a trial: the job is sliced and the queue shows its head, layout, grams and time, but nothing is uploaded to the printer and no project is saved |
 | `PRINTS_ESTIMATE` | folder shared with the OrcaSlicer helper (`orca/prints-estimate.py`) for estimates and Send to printer |
 | `PRINTS_FILAMENTS` | name of the filament list in the library (default `Filaments.md`) |
 | `PRINTS_FILAMENTS_LINK` | optional link to where that list can be edited by hand |

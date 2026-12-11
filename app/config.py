@@ -73,6 +73,7 @@ SITE_NAME = (os.environ.get("PRINTS_SITE_NAME", "").strip() or "Spooldog")[:30]
 FILER_ON = os.environ.get("PRINTS_FILER", "0") == "1"
 # "0" turns Send to printer off even when the slicer helper could send (e.g. a test copy of the site).
 SEND_ON = os.environ.get("PRINTS_SEND", "1") != "0"
+SEND_DRY = os.environ.get("PRINTS_SEND", "1").strip().lower() == "dry"   # slice a Send, never upload: a test site
 
 # Constants
 MODEL_EXT = frozenset({".stl", ".3mf", ".obj", ".amf"})

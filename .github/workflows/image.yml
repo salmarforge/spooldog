@@ -2,6 +2,7 @@
 #   every push to main ->  :edge and :sha-<commit>, so a running copy can pin one exact commit
 #   a tag like v1.2.3  ->  :1.2.3, :1.2 and :latest (the stable release)
 #   every night        ->  :nightly, the main branch as it stood that night
+# A tag also gets a release on GitHub, with the What's new lines added since the tag before it.
 # Needs no secrets: it signs in with the workflow's own token. The package's visibility is set on its own
 # page on GitHub (Packages), separately from the repository's.
 name: image
@@ -58,3 +59,34 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: VERSION=${{ github.ref_type == 'tag' && steps.meta.outputs.version || format('edge-{0}', github.sha) }}
           cache-from: type=gha
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Release with notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          git fetch -q --force origin "refs/tags/$TAG:refs/tags/$TAG"   # the checkout drops the tag's own message
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)
+          {
+            git tag -l --format='%(contents:body)' "$TAG"
+            echo; echo "## What's new"
+            if [ -n "$prev" ]; then
+              git diff "$prev" "$TAG" -- app/static/whatsnew.md | grep '^+- ' | cut -c2- || echo "- Fixes only."
+            else
+              grep '^- ' app/static/whatsnew.md
+            fi
+            echo; echo "Image: \`ghcr.io/${GITHUB_REPOSITORY}:${TAG#v}\` (also \`:latest\`)"
+          } > notes.md
+          gh release create "$TAG" --title "Spooldog ${TAG#v}" --notes-file notes.md --verify-tag \
+            || gh release edit "$TAG" --title "Spooldog ${TAG#v}" --notes-file notes.md
+
