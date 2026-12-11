@@ -497,6 +497,69 @@ export function refreshHomeQueue() {
   }
 }
 
+// "Always put files like this here?": offered once after someone picks a place for a waiting upload.
+// Yes saves a learned rule from the words left as chips; No (or Yes) closes it.
+let filingOffer = null;
+
+function offerCard() {
+  const o = filingOffer;
+  const box = document.createElement('div');
+  box.className = 'uprow upoffer';
+  const q = document.createElement('p');
+  q.textContent = 'Always put files like this here?';
+  const sub = document.createElement('small');
+  sub.textContent = 'Files with these words in the name. Tap a word to leave it out.';
+  const words = document.createElement('div');
+  words.className = 'krow upchips';
+  const close = () => { filingOffer = null; box.remove(); };
+  const yes = document.createElement('button');
+  const drawWords = () => {
+    words.innerHTML = '';
+    for (const w of o.words) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mini on';
+      b.title = `Leave out “${w}”`;
+      b.append(w, svgIcon('close', 12));
+      b.onclick = () => { o.words = o.words.filter((x) => x !== w); drawWords(); };
+      words.append(b);
+    }
+    yes.disabled = !o.words.length;
+  };
+  const place = document.createElement('select');
+  place.className = 'upplace';
+  place.setAttribute('aria-label', 'Where they go');
+  for (const [v, label] of [['', o.short], ...(o.project ? [['p', `${o.short} › ${o.project}`]] : [])]) {
+    const op = document.createElement('option');
+    op.value = v;
+    op.textContent = label;
+    place.append(op);
+  }
+  place.value = o.place || '';
+  place.onchange = () => { o.place = place.value; };     // the list redraws when uploads change: keep the choice
+  const acts = document.createElement('div');
+  acts.className = 'krow upchips';
+  yes.type = 'button';
+  yes.className = 'mini sendb';
+  yes.textContent = 'Yes';
+  yes.onclick = async () => {
+    try {
+      await qpost('/api/filing/learned', { words: o.words, to: o.to, project: place.value ? o.project : '' });
+      close();
+      toast(`Next time files with ${o.words.join(', ')} in the name go there by themselves. Setup › Filing lists it.`, 6000);
+    } catch (err) { toast(err.message, 4000); }
+  };
+  const no = document.createElement('button');
+  no.type = 'button';
+  no.className = 'mini';
+  no.textContent = 'No';
+  no.onclick = close;
+  acts.append(place, yes, no);
+  drawWords();
+  box.append(q, sub, words, acts);
+  return box;
+}
+
 function uploadRow(p, d, soon) {
   const s = p.suggest;
   const row = document.createElement('div');
@@ -527,9 +590,10 @@ function uploadRow(p, d, soon) {
     ren.title = 'Change the name this project is filed under';
     ren.append(svgIcon('edit', 13));
     ren.append(document.createTextNode('Name'));
+    let renamed = false;
     ren.onclick = async () => {
       const n = await ask({ title: 'Project name', value: name, ok: 'Save' });
-      if (n && n.trim()) { name = n.trim(); a.querySelector('b').textContent = name; }
+      if (n && n.trim()) { name = n.trim(); renamed = true; a.querySelector('b').textContent = name; }
     };
     chips.append(ren);
     for (const c of d.categories) {
@@ -539,7 +603,12 @@ function uploadRow(p, d, soon) {
       b.textContent = (d.short || {})[c] || c;
       b.onclick = async () => {
         try {
-          const e = await qpost('/api/uploads/file', { path: p.path, category: c, name });
+          const into = c === s.category && s.project && !renamed ? s.project : '';
+          const e = await qpost('/api/uploads/file', { path: p.path, category: c, name, into });
+          filingOffer = c !== s.category && (s.words || []).length ? {
+            words: [...s.words], to: c, short: (d.short || {})[c] || c,
+            project: (d.inboxes || []).includes(c) ? '' : e.project.split('/').slice(1).join('/'),
+          } : null;
           toastAction(`Filed in ${e.category}.`, 'Undo', async () => {
             try { await qpost('/api/uploads/undo', { id: e.id }); refreshUploads(); }
             catch (err) { toast(err.message, 4000); }
@@ -560,10 +629,11 @@ function uploadRows(which) {
   const frag = document.createDocumentFragment();
   const todo = d.pending.filter((p) => !(d.auto && d.writable && p.suggest.category && (p.suggest.name || (d.inboxes || []).includes(p.suggest.category)) && !p.ignored));
   const soon = d.pending.filter((p) => !todo.includes(p));
+  if (which === 'pending' && filingOffer) frag.append(offerCard());
   if (which === 'pending' && d.pending.length) {
     const h = document.createElement('h2');
     h.textContent = `New uploads · ${d.pending.length}`;
-    frag.append(h);
+    frag.insertBefore(h, frag.firstChild);
     if (d.writable && !d.categories.length) {
       const n = document.createElement('p');
       n.className = 'snote';

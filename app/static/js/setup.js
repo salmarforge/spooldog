@@ -198,8 +198,33 @@ function filingCard() {
   }, 'Add a rule', () => ({ to: targets[0] || '', match: '' }));
   const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save rules' });
   b.onclick = async () => { if (await save({ filing: r.read() }, 'Rules saved')) render(); };
-  s.append(r.list, el('div', { class: 'sacts' }, r.addBtn, b));
+  const learnedBox = el('div', { class: 'slearned' });
+  s.append(learnedBox, r.list, el('div', { class: 'sacts' }, r.addBtn, b));
+  learnedList(learnedBox);
   return s;
+}
+
+// Rules learned from "Always put files like this here?" on the home page, one sentence each. They are tried
+// after the rules below, so a rule you write yourself wins.
+async function learnedList(box) {
+  let rules = [];
+  try { rules = (await (await fetch('/api/filing/learned')).json()).rules || []; } catch { return; }
+  box.innerHTML = '';
+  if (!rules.length) return;
+  box.append(el('h4', { textContent: 'Learned from your choices' }));
+  for (const r of rules) {
+    const line = el('p', {});
+    line.append('Files with ');
+    r.words.forEach((w, i) => line.append(...(i ? [', '] : []), el('em', { textContent: w })));
+    line.append(` in the name go to ${r.to}${r.project ? ' › ' + r.project : ''}`);
+    const n = r.filed || 0;
+    const rm = el('button', { type: 'button', class: 'mini', textContent: 'Remove' });
+    rm.onclick = async () => {
+      try { await qpost('/api/filing/learned', { remove: r.id }); state.uploadsData = null; toast('Rule removed'); learnedList(box); }
+      catch (e) { toast(e.message, 6000); }
+    };
+    box.append(el('div', { class: 'srow slearn' }, el('div', {}, line, el('small', { textContent: n ? `Filed ${n} file${n === 1 ? '' : 's'} so far` : 'Has not filed anything yet' })), rm));
+  }
 }
 
 function permBoxes(have) {

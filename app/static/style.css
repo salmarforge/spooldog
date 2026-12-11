@@ -986,6 +986,11 @@ main#list > h2:first-child,
 .uprow b { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .uprow small { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .upchips { padding: 0; }
+.upoffer { border-color: var(--acc-border); }
+.upoffer p { margin: 0; font-weight: 600; }
+.upoffer small { color: var(--dim); font-size: 12px; margin-top: -6px; }
+.upoffer .mini.on svg { margin-left: 4px; opacity: .7; }
+.upplace { max-width: 100%; min-width: 0; flex: 1 1 160px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); color: inherit; font: inherit; font-size: 13px; }
 .filedbox { margin: 18px 0 0; }
 .filedbox summary {
   color: var(--dim);
@@ -3148,6 +3153,11 @@ dialog.dlg input, dialog.dlg textarea {
   max-width: 860px;
 }
 .scard h3 { margin: 0 0 6px; font-size: 16px; font-weight: 650; }
+.slearned h4 { margin: 4px 0 8px; font-size: 14px; }
+.slearned:not(:empty) { margin-bottom: 16px; }
+.slearn { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.slearn p { margin: 0 0 2px; line-height: 1.4; }
+.slearn small { color: var(--dim); font-size: 12px; }
 .sintro, .snote { color: var(--dim); font-size: 13px; line-height: 1.5; margin: 0 0 12px; }
 .snote { margin: 12px 0 0; }
 .srows { display: flex; flex-direction: column; gap: 8px; }
