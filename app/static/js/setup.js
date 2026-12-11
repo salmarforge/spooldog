@@ -248,6 +248,75 @@ async function showToken(name, token) {
   }).then((yes) => { if (yes && navigator.clipboard) navigator.clipboard.writeText(token).then(() => toast('Token copied'), () => {}); });
 }
 
+// What an assistant on /mcp sees (top-level folders; none ticked = all) and whether its changes wait for you.
+function scopeBoxes(a) {
+  const wrap = el('div', {});
+  const name = `mode-${a.id}`;
+  const modes = [['propose', 'Ask me first', 'Changes it asks for wait on the Approvals page'],
+    ['trusted', 'Trusted', 'Changes it may make happen at once']];
+  const radios = modes.map(([v, label, hint]) => {
+    const r = el('input', { type: 'radio', name, value: v, checked: (a.mode || 'propose') === v });
+    return [v, r, el('label', { class: 'scheck', title: hint }, r, el('span', {}, label, el('small', { class: 'sdim', textContent: ' · ' + hint })))];
+  });
+  wrap.append(el('fieldset', { class: 'sgroup' }, el('legend', { textContent: 'Changes from an assistant' }),
+    el('div', { class: 'smodes' }, ...radios.map((x) => x[2]))));
+  const have = new Set(a.folders || []);
+  const folders = [...new Set([...(cfg.folders || []), ...have])];
+  const boxes = folders.map((f) => {
+    const c = el('input', { type: 'checkbox', checked: have.has(f) });
+    return [f, c, el('label', { class: 'scheck' }, c, f)];
+  });
+  if (boxes.length) {
+    wrap.append(el('fieldset', { class: 'sgroup' }, el('legend', { textContent: 'Folders it can see (none ticked: the whole library)' }),
+      el('div', { class: 'sfolders' }, ...boxes.map((x) => x[2]))));
+  }
+  return {
+    wrap,
+    read: () => ({
+      mode: (radios.find((x) => x[1].checked) || ['propose'])[0],
+      folders: boxes.filter(([, c]) => c.checked).map(([f]) => f),
+    }),
+  };
+}
+
+// Ready-made settings for connecting an assistant to /mcp. The token is pasted here by you and stays in this page:
+// the site never shows a token again after it was made.
+function integrationsCard() {
+  const s = section('Integrations',
+    'Connect an AI assistant (Claude Code, Codex or any MCP client) to this site. It can look through your library and ask for changes, '
+    + 'which wait on the Approvals page unless you made the agent Trusted. It can never delete, move or rename files, change Setup or print.');
+  const url = location.origin + '/mcp';
+  const slug = (document.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'spooldog';
+  const tok = el('input', { type: 'text', placeholder: 'sp_…', autocomplete: 'off', spellcheck: false, autocapitalize: 'off' });
+  const steps = cfg.agents.length
+    ? 'Paste the token you were shown when you added the agent under Agents (or make it a new token there), then copy the setting for your assistant.'
+    : 'Add an agent under Agents first; paste the token it shows you here, then copy the setting for your assistant.';
+  s.append(el('p', { class: 'sintro' }, steps), field('Agent token', tok, 'Only kept in this page while it is open.'));
+  const snips = [
+    ['Claude Code', 'Run in a terminal', (t) => `claude mcp add --transport http ${slug} ${url} --header "Authorization: Bearer ${t}"`],
+    ['Codex', 'Add to ~/.codex/config.toml', (t) => `[mcp_servers.${slug.replace(/-/g, '_')}]\nurl = "${url}"\nhttp_headers = { "Authorization" = "Bearer ${t}" }`],
+    ['Other MCP clients', 'mcpServers JSON', (t) => JSON.stringify({
+      mcpServers: { [slug]: { type: 'http', url, headers: { Authorization: `Bearer ${t}` } } } }, null, 2)],
+  ];
+  const pres = snips.map(([name, hint, make]) => {
+    const pre = el('pre', {});
+    const copy = el('button', { type: 'button', class: 'mini', textContent: 'Copy' });
+    copy.onclick = () => {
+      if (!tok.value.trim()) toast('Paste the agent’s token first, or replace sp_YOUR_TOKEN after pasting.', 5000);
+      const txt = pre.textContent;
+      if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => toast(`${name} setting copied`), () => toast('Select the text and copy it by hand.'));
+      else toast('Select the text and copy it by hand.');
+    };
+    s.append(el('div', { class: 'snip' }, el('div', { class: 'shead' }, el('span', {}, el('b', {}, name), el('small', { textContent: ' ' + hint })), copy), pre));
+    return [pre, make];
+  });
+  const draw = () => { const t = tok.value.trim() || 'sp_YOUR_TOKEN'; for (const [pre, make] of pres) pre.textContent = make(t); };
+  tok.oninput = draw;
+  draw();
+  s.append(el('p', { class: 'snote' }, `The address is ${url}. Away from home, reach it through your own VPN or tunnel (for example Tailscale or a Cloudflare tunnel) with the same token; the guide in the project’s docs explains how.`));
+  return s;
+}
+
 function agentsCard() {
   const s = section('Agents',
     'A helper that works on the site for you, such as an AI assistant running on another machine. Each agent has its own token and can only do what you tick here. '
@@ -255,11 +324,12 @@ function agentsCard() {
   const alive = new Map(((state.queueData && state.queueData.agents) || []).map((a) => [a.id, a.alive]));
   for (const a of cfg.agents) {
     const p = permBoxes(a.perms);
+    const sc = scopeBoxes(a);
     const st = a.perms.includes('ask')
       ? (alive.get(a.id) ? 'Helper is running' : 'Helper is not running right now')
       : 'Does not answer the Ask button';
-    const saveB = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save permissions' });
-    saveB.onclick = async () => { if (await save({ agent: { id: a.id, perms: p.read() } }, `${a.name} updated`)) render(); };
+    const saveB = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save' });
+    saveB.onclick = async () => { if (await save({ agent: { id: a.id, perms: p.read(), ...sc.read() } }, `${a.name} updated`)) render(); };
     const ren = el('button', { type: 'button', class: 'mini', textContent: 'Rename' });
     ren.onclick = async () => {
       const n = await ask({ title: 'Agent name', text: 'The button on a queue item reads “Ask <name>”.', value: a.name, ok: 'Save', mustChange: true });
@@ -278,7 +348,7 @@ function agentsCard() {
     };
     s.append(el('div', { class: 'sagent' },
       el('div', { class: 'shead' }, el('b', {}, a.name), el('small', {}, `${st} · added ${a.made || ''}`)),
-      p.wrap, el('div', { class: 'sacts' }, saveB, ren, tok, rm)));
+      p.wrap, sc.wrap, el('div', { class: 'sacts' }, saveB, ren, tok, rm)));
   }
   const name = text('', 'Name, for example Claude');
   const p = permBoxes(['ask', 'queue']);
@@ -359,7 +429,7 @@ function render() {
   const body = $('setupBody');
   const y = $('setup').scrollTop;
   body.innerHTML = '';
-  body.append(topCard(), presetsCard(), categoriesCard(), librariesCard(), filingCard(), priorityCard({ el, section, save, render }), agentsCard());
+  body.append(topCard(), presetsCard(), categoriesCard(), librariesCard(), filingCard(), priorityCard({ el, section, save, render }), agentsCard(), integrationsCard());
   body.append(backupCard({ el, section, changed: () => { onChange(); render(); } }), fileListCard({ el, section }));
   body.append(el('p', { class: 'snote' }, `Spooldog ${cfg.version || ''}`));
   $('setup').scrollTop = y;
