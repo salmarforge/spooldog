@@ -1,6 +1,7 @@
 # What's new
 
 ## 2026-12-10
+- Filaments: fixing a spool's colour from a photo no longer empties its list of prints: the prints it already made stay on its form, and marking one of them failed later still puts its grams back on that spool.
 - Filaments: a spool's form now shows the prints made with it, with their photos. "Fix the colour from a photo" lets you tap the spot of a print photo that shows the real colour, compare the old and new colour side by side, and save it; Undo puts the old colour back while the form is open. A two-colour spool asks which colour to fix.
 - Filaments: a spool's form takes the grams left (leave it empty when you don't know), the list shows "about 80 g left" and a calm "running low" mark, and a Shopping list at the top of the page shows the spools that are used up or running low, with big colour swatches to read in a shop.
 - Filaments: "Another" on a spool (and "Add another like this" on its form) starts a new spool with the same maker, material, finish and colour, so you only fill in what differs, such as the size. With a printer set up, each spool in the list shows which head it is on.
