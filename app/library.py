@@ -1151,7 +1151,8 @@ def uploads():
         return {"writable": False, "auto": False, "pending": [], "filed": [], "categories": []}
     return {
         "writable": os.access(ROOT, os.W_OK),
-        "auto": FILER_ON,
+        "auto": bool(FILER_ON) and settings.filing_mode() == "auto",     # the Home card's "filing itself" list
+        "mode": settings.filing_mode(),
         "categories": list(settings.filing_targets()),
         "inboxes": [k for k, v in settings.filing_targets().items() if v],
         "short": dict({c["name"]: c["short"] for c in settings.categories()}, **{p["label"]: p["short"] for p in settings.protected()}),
@@ -1208,17 +1209,41 @@ def learn_rule(body):
     return learned_rules()
 
 
+def filing_try(body):
+    """{"name"}: where an upload of that name would go, with the same suggesters as a real upload but the name
+    only (nothing is read or moved) -> the suggestion plus "into", the path it would get."""
+    if filer is None:
+        raise ValidationError("Filing is not available on this install.")
+    name = os.path.basename(str(body.get("name") or "").replace("\\", "/")).strip()[:200]
+    if not name or name.startswith(".") or filer._split(name)[1] not in filer.UPLOAD_EXT:
+        raise ValidationError("Try a file name that ends in " + ", ".join(sorted(filer.UPLOAD_EXT)) + ".")
+    targets = settings.filing_targets()
+    s = filer.suggest(name, (), settings.filing_rules(), filer.learned(DATA), targets, _library_names(targets),
+                      {"places": _filing_places}, ondisk=False)
+    if not s.get("category"):
+        return {"category": None, "why": "Nothing matches yet: it would wait on Home", "words": s["words"]}
+    return {k: s.get(k) for k in ("category", "project", "why", "sure", "rule", "words")} | {
+        "into": filer.would_go(ROOT, name, s, targets)}
+
+
+def filer_pass():
+    """One pass of filing by itself, as Setup's filing mode says. Returns the entries made."""
+    if not FILER_ON or filer is None:
+        return []
+    targets = settings.filing_targets()
+    made = filer.auto_pass(ROOT, DATA, targets, settings.filing_rules(), _inner_names, log,
+                           library=_library_names(targets), about=FILING_ABOUT, mode=settings.filing_mode())
+    for e in made:
+        repath(e["src"], e["dst"])
+    if made:
+        INDEX_WAKE.set()
+    return made
+
+
 def filer_loop():
     while True:
         time.sleep(60)
         try:
-            if FILER_ON and filer is not None:
-                targets = settings.filing_targets()
-                made = filer.auto_pass(ROOT, DATA, targets, settings.filing_rules(), _inner_names, log,
-                                       library=_library_names(targets), about=FILING_ABOUT)
-                for e in made:
-                    repath(e["src"], e["dst"])
-                if made:
-                    INDEX_WAKE.set()
+            filer_pass()
         except Exception:
             traceback.print_exc()

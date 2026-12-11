@@ -217,7 +217,8 @@ def library_index(paths, targets, skip=()):
         key = (parts[0], parts[1])
         p = idx.get(key)
         if p is None:
-            p = idx[key] = {"name": _sig(parts[1])[0], "files": []}
+            p = idx[key] = {"name": _sig(parts[1])[0], "joined": "".join(re.findall(r"[^\W_]+", parts[1].lower())),
+                            "files": []}
         ws, lead = _sig(_split(parts[-1])[0])
         if ws:
             p["files"].append((ws, lead))
@@ -238,15 +239,18 @@ def _by_library(f):
     scores = []
     for (cat, proj), p in idx.items():
         n = sum(1 for fw, fl in p["files"] if _close(ws, fw) or (lead and fl == lead))
+        same = sum(1 for fw, fl in p["files"] if fw == ws or (_close(ws, fw) and len(fw & ws) >= 2))
         named = bool(p["name"]) and p["name"] <= ws and 2 * len(p["name"]) >= len(ws)
+        # one shared word ('box_lid' beside 'box_a', 'box_b') is only sure where the project is named by it
+        lead_named = bool(lead) and (lead in p["name"] or _norm(p.get("joined", "")) == lead)
         if n or named:
-            scores.append((n + (2 if named else 0), n, named, cat, proj))
+            scores.append((n + (2 if named else 0), n, named, cat, proj, same >= 2 or (n >= 2 and lead_named)))
     if not scores:
         return None
     scores.sort(key=lambda x: (-x[0], -x[1], x[3].lower(), x[4].lower()))
-    score, n, named, cat, proj = scores[0]
+    score, n, named, cat, proj, alike = scores[0]
     runner = scores[1][0] if len(scores) > 1 else 0
-    sure = (n >= 2 or named) and 2 * runner < score
+    sure = (alike or named) and 2 * runner < score
     place = f"{cat} › {proj}"
     files = f"{n} file{'s' if n != 1 else ''} with this name {'are' if n != 1 else 'is'}"
     if named:
@@ -285,11 +289,11 @@ def _about(f):
         return "", []
     base = os.path.basename(f["path"])
     designer, titles = "", [f["title"]] if latinish(f["title"]) else []
-    if base.lower().endswith(".3mf"):
+    if base.lower().endswith(".3mf") and f.get("ondisk", True):
         designer = credits.read_3mf(f["path"]).get("creator", "")
     designer = designer or credits.creator_from_name(base)
     lib = f.get("about") or {}
-    if _split(base)[1] in PACK_EXT and lib.get("note"):
+    if _split(base)[1] in PACK_EXT and lib.get("note") and f.get("ondisk", True):
         try:
             text = lib["note"](f["path"]) or ""
         except Exception:
@@ -355,13 +359,14 @@ def _by_file(f):
 SUGGESTERS = [_by_word_rules, _by_learned, _by_library, _by_file]
 
 
-def suggest(path, inner_names=(), rules=(), learned_rules=(), targets=None, library=None, about=None):
+def suggest(path, inner_names=(), rules=(), learned_rules=(), targets=None, library=None, about=None, ondisk=True):
     """-> {"name", "category" or None, "project", "rule", "why", "sure", "words", "designer"} for an upload at the top
     level. `targets`: the places that exist (learned rules for a gone place are skipped); `library`: library_index();
     `about`: {"places": fn() -> the projects and their files' designers,
-    "note": fn(pack) -> its readme}, for what the upload says about itself."""
+    "note": fn(pack) -> its readme}, for what the upload says about itself. `ondisk` False: only the name is
+    known (Setup's "try a file name"), nothing is read."""
     base = os.path.basename(path)
-    title, designer = title_3mf(path) if base.lower().endswith(".3mf") else ("", "")
+    title, designer = title_3mf(path) if ondisk and base.lower().endswith(".3mf") else ("", "")
     name = clean_name(title) if latinish(title) else ""
     if not name:
         cn = clean_name(base)
@@ -369,7 +374,8 @@ def suggest(path, inner_names=(), rules=(), learned_rules=(), targets=None, libr
     text = " ".join(x for x in (title, base.replace("+", " ").replace("_", " "), name) if x)
     inner = " ".join(os.path.basename(n).replace("_", " ") for n in list(inner_names)[:40])
     facts = {"path": path, "name": name, "title": title, "text": text, "inner": inner,
-             "rules": rules, "learned": list(learned_rules), "targets": targets, "library": library, "about": about}
+             "rules": rules, "learned": list(learned_rules), "targets": targets, "library": library, "about": about,
+             "ondisk": ondisk}
     out = {"name": name, "category": None, "project": "", "rule": None, "why": "", "sure": False, "designer": designer,
            "words": rule_words(title if latinish(title) and rule_words(title) else base)}
     first = None
@@ -423,6 +429,29 @@ def _mkdirs(p):
             pass
 
 
+def _dest(root, rel, category, name, into, targets):
+    """(folder, path, project) a top-level upload `rel` gets when filed into `category`. Nothing is changed."""
+    if targets[category]:      # a read-only library's inbox: the file keeps its name
+        dst_dir = os.path.join(root, targets[category])
+        return dst_dir, _free(os.path.join(dst_dir, rel)), targets[category]
+    ext = _split(rel)[1]
+    name = (name or "").strip() or clean_name(rel) or _split(rel)[0]
+    name = re.sub(r'[\\/:*?"<>|]', "", name)[:80].strip().lstrip(".") or "Upload"
+    into = re.sub(r'[\\/:*?"<>|]', "", into or "")[:80].strip().lstrip(".")
+    project = f"{category}/{into or name}"
+    dst_dir = os.path.join(root, project, "source")
+    kind = pack_kind(rel)       # "x-print_files.zip" joins project x as "x - print files.zip"
+    return dst_dir, _free(os.path.join(dst_dir, name + (f" - {kind} files" if kind in ("print", "other") else "") + ext)), project
+
+
+def would_go(root, name, s, targets):
+    """Where an upload called `name` with suggestion `s` would be filed, relative to the library, or None."""
+    if not s.get("category") or s["category"] not in targets or (not targets[s["category"]] and not s.get("name")):
+        return None
+    _, dst, _ = _dest(root, name, s["category"], s.get("name"), s.get("project") or None, targets)
+    return os.path.relpath(dst, root).replace(os.sep, "/")
+
+
 def file_one(root, data_dir, rel, category, name=None, auto=False, targets=None, into=None, rule=None):
     """Move a top-level upload into place. `into`: a project of the category it joins (the file keeps `name`);
     `rule`: the learned rule that filed it (its count goes up, and down again on Undo). Returns the log entry."""
@@ -435,20 +464,8 @@ def file_one(root, data_dir, rel, category, name=None, auto=False, targets=None,
         raise ValueError("not an upload")
     if category not in targets:
         raise ValueError("unknown category")
-    ext = _split(rel)[1]
     with _lock:
-        if targets[category]:      # a read-only library's inbox: the file keeps its name
-            dst_dir = os.path.join(root, targets[category])
-            dst = _free(os.path.join(dst_dir, rel))
-            project = targets[category]
-        else:
-            name = (name or "").strip() or clean_name(rel) or _split(rel)[0]
-            name = re.sub(r'[\\/:*?"<>|]', "", name)[:80].strip().lstrip(".") or "Upload"
-            into = re.sub(r'[\\/:*?"<>|]', "", into or "")[:80].strip().lstrip(".")
-            project = f"{category}/{into or name}"
-            dst_dir = os.path.join(root, project, "source")
-            kind = pack_kind(rel)       # "x-print_files.zip" joins project x as "x - print files.zip"
-            dst = _free(os.path.join(dst_dir, name + (f" - {kind} files" if kind in ("print", "other") else "") + ext))
+        dst_dir, dst, project = _dest(root, rel, category, name, into, targets)
         _mkdirs(dst_dir)
         os.rename(src, dst)
         d = _load(data_dir)
@@ -534,9 +551,10 @@ def pending(root, data_dir, inner_fn=None, rules=(), targets=None, library=None,
     return out
 
 
-def auto_pass(root, data_dir, targets, rules, inner_fn=None, log=print, library=None, about=None):
-    """File every settled upload that has a sure suggestion and a usable name. Returns the entries made."""
-    if not os.access(root, os.W_OK):
+def auto_pass(root, data_dir, targets, rules, inner_fn=None, log=print, library=None, about=None, mode="auto"):
+    """File every settled upload that has a sure suggestion and a usable name. Returns the entries made.
+    `mode` "ask" (Setup's "always ask"): nothing is filed by itself, everything waits on Home."""
+    if mode == "ask" or not os.access(root, os.W_OK):
         return []
     made = []
     now = time.time()
