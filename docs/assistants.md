@@ -1,0 +1,77 @@
+# Connecting an AI assistant
+
+Spooldog speaks MCP (the Model Context Protocol), so an assistant such as Claude Code, Codex or any other
+MCP client can look through your library and ask for changes. Every change it asks for waits for you on
+the **Approvals** page, unless you decide to trust it.
+
+An assistant can never delete, move or rename files, change Setup, or send anything to a printer.
+
+## Connect one
+
+1. On the site, open **Setup → Agents**, give the agent a name (for example "Claude") and tick what it may
+   do. **Edit the filament list, collections, tags and print presets** lets it ask for tags, collections,
+   notes and presets; **Add and change queue items** lets it ask to queue a model.
+2. Copy the token it shows you. It is shown only once; the site keeps no readable copy. Lost it? Press
+   **New token** on that agent.
+3. Under **Setup → Integrations**, paste the token and press **Copy** next to your assistant. The settings
+   there already carry your site's own address.
+
+For Claude Code that is one line in a terminal:
+
+```sh
+claude mcp add --transport http spooldog http://your-site:8080/mcp --header "Authorization: Bearer sp_YOUR_TOKEN"
+```
+
+For Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.spooldog]
+url = "http://your-site:8080/mcp"
+http_headers = { "Authorization" = "Bearer sp_YOUR_TOKEN" }
+```
+
+Other clients take the same address and header, usually as JSON:
+
+```json
+{ "mcpServers": { "spooldog": { "type": "http", "url": "http://your-site:8080/mcp",
+  "headers": { "Authorization": "Bearer sp_YOUR_TOKEN" } } } }
+```
+
+Then ask it something like "find the planters and tag the ones without supports as easy".
+
+## What it can see and do
+
+- **Read:** search the library, open folders, packs and catalogs, a model's facts and picture, the queue,
+  filament on the shelf and print presets.
+- **Ask for:** tags, adding to a collection, queueing a model (never printing it), notes, and print presets.
+  Each one needs the matching permission ticked under Agents.
+- **Folders it can see:** under Agents, tick the top-level folders an agent may see. With none ticked it
+  sees the whole library. Anything outside its folders does not exist for it.
+
+## Approvals
+
+Under Agents, each agent is either:
+
+- **Ask me first** (the default): what it asks for waits on the **Approvals** page. Each card says in plain
+  words what will change, who asked and why. **Approve** makes the change, **Deny** leaves everything as it
+  was, and **Approve all** takes every waiting change from one agent at once. A number on the Approvals link
+  shows how many are waiting.
+- **Trusted:** its changes are made at once. They still show under **History** on the Approvals page.
+
+History keeps approved, denied and failed changes with what happened, for example when a model was
+removed before you approved a change to it.
+
+## From outside your home network
+
+Spooldog has no sign-in of its own and offers no relay service. To reach it from elsewhere, bring the
+assistant onto your network yourself and use the same token:
+
+- **Tailscale:** install it on the machine that runs Spooldog and on the one that runs the assistant. Use
+  the Tailscale address or name in the settings, for example `http://spooldog-host:8080/mcp`.
+- **Cloudflare Tunnel:** run `cloudflared` next to Spooldog and put **Cloudflare Access** in front of the
+  whole site, so only you can open the page. `/mcp` always needs an agent token, so you can let only that
+  path through Access (a Bypass rule for `/mcp`) for assistants that cannot sign in. An open tunnel without
+  Access would let anyone with the address use the whole site.
+
+Read [Security](security.md) before you open the site to anything beyond your home network. A token is
+the agent's key: keep it in the assistant's settings only, and press **New token** if it leaks.
