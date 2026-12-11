@@ -9,7 +9,8 @@ agent's record (settings.py) says what it may do:
   folders  library folders it can see (empty = all). Anything outside them does not exist for it: searches,
            folders, catalogs, the queue and the print history leave it out, and asking for it by path says
            "not found".
-  mode     "propose" (default) or "trusted"; for the tools that change things, which come later.
+  mode     "propose" (default): a change it asks for waits for a person (proposals.py); "trusted": the change is
+           made at once and recorded as approved. Either way it needs the permission that change needs on the site.
 
 Never through MCP: deleting, moving or renaming files, Setup, or anything that sends to a printer.
 
@@ -22,6 +23,7 @@ import traceback
 
 from config import AppError, NotFound, ext_of, log
 import catalogs
+import proposals
 import credits
 import profiles
 import settings
@@ -29,14 +31,16 @@ import tags
 from library import get_index, list_dir, path_exists, gcode_facts
 from media import make_thumb
 from queue_service import file_estimate, history_for, q_list, queue_totals
-from store import FILAMENT_STORE, LOW_G
+from store import COLL_STORE, FILAMENT_STORE, LOW_G, QUEUE_STORE
 
 PROTOCOL = "2025-06-18"
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")     # older clients get the same tools
 SERVER = {"name": "Spooldog", "version": os.environ.get("SPOOLDOG_VERSION", "dev")}
 INSTRUCTIONS = ("Spooldog is a home 3D-print library: folders of models (STL, 3MF, OBJ), packs (zip archives), "
                 "catalogs, a print queue and the filament on the shelf. Paths are library paths like "
-                "\"Category/Project/source/part.stl\". These tools only read; nothing here prints or changes files.")
+                "\"Category/Project/source/part.stl\". The get_, list_ and search_ tools only read. The propose_ tools ask "
+                "for a change (tags, a collection, the queue, a note, a print preset) that usually waits for a person "
+                "to approve it on the site. Nothing here prints, deletes, moves or renames files.")
 
 
 class ToolError(Exception):
@@ -257,7 +261,128 @@ def list_presets(agent):
     return profiles.catalog(settings.presets())
 
 
+# ------------------------------------------------------------------ the tools that ask for a change
+def _strs(v, what, most=40):
+    xs = v if isinstance(v, list) else ([v] if v not in (None, "") else [])
+    xs = [" ".join(str(x).split()) for x in xs if str(x).strip()]
+    if len(xs) > most:
+        raise ToolError(f"At most {most} {what} at a time.")
+    return xs
+
+
+def _file(agent, path):
+    path = _need(agent, path)
+    if not path_exists(path):
+        raise ToolError(f"There is nothing at “{path}”.")
+    return path
+
+
+def _propose(agent, kind, change, reason):
+    """Record the change (a trusted agent's is made at once) and say what happened to it."""
+    p = proposals.add(kind, change, "agent", reason, by=agent.get("name", ""), agent_id=agent.get("id", ""),
+                      apply_now=settings.agent_mode(agent) == "trusted")
+    if p["state"] == "failed":
+        raise ToolError(f"{p['summary']}: {p['message']}")
+    said = {"pending": "It waits for a person to approve it on the site.",
+            "approved": "Done: this agent is trusted, so the change was made at once. " + p["message"]}[p["state"]]
+    return {"proposal": p["id"], "state": p["state"], "summary": p["summary"], "message": said.strip()}
+
+
+def propose_tags(agent, paths=None, add=None, remove=None, reason=""):
+    settings.need(agent, "lists")
+    ps = _strs(paths, "paths", tags.MAX_PATHS)
+    if not ps:
+        raise ToolError("Give the paths to tag.")
+    ps = list(dict.fromkeys(_file(agent, p) for p in ps))
+    a = [t for t in (tags.clean_tag(x) for x in _strs(add, "tags")) if t]
+    r = [t for t in (tags.clean_tag(x) for x in _strs(remove, "tags")) if t]
+    if not a and not r:
+        raise ToolError("Give tags to add or remove.")
+    return _propose(agent, "tags", {"paths": ps, "add": a, "remove": r}, reason)
+
+
+def propose_collection_add(agent, collection="", path="", reason=""):
+    settings.need(agent, "lists")
+    want = " ".join(str(collection or "").split())
+    cols = COLL_STORE.load()["collections"]
+    col = next((c for c in cols if c["id"] == want), None) or next((c for c in cols if c["name"].lower() == want.lower()), None)
+    if col is None:
+        raise ToolError(f"There is no collection “{want}”. The collections are: {', '.join(c['name'] for c in cols)}.")
+    p = str(path or "").strip().strip("/")
+    if catalogs.is_id(p):
+        if not (catalogs.exists(p) and _catalog_visible(agent, p)):
+            raise ToolError("That catalog is not here.")
+    else:
+        p = _file(agent, p)
+    if p in col["items"]:
+        raise ToolError(f"{p} is in {col['name']} already.")
+    return _propose(agent, "collection_add", {"collection": col["id"], "name": col["name"], "add": p}, reason)
+
+
+def propose_queue_add(agent, path="", copies=1, list="", title="", note="", reason=""):
+    settings.need(agent, "queue")
+    p = _file(agent, path)
+    try:
+        n = int(copies or 1)
+    except (TypeError, ValueError):
+        raise ToolError("Copies must be a whole number.")
+    if not 1 <= n <= 100:
+        raise ToolError("Copies must be between 1 and 100.")
+    change = {"path": p, "copies": n, "by": str(agent.get("name") or "agent")[:20]}
+    lid = str(list or "").strip()
+    if lid:
+        lists = QUEUE_STORE.load()["lists"]
+        lst = next((x for x in lists if x["id"] == lid), None) or next((x for x in lists if x["name"].lower() == lid.lower()), None)
+        if lst is None:
+            raise ToolError(f"There is no queue list “{lid}”. The lists are: {', '.join(x['name'] for x in lists)}.")
+        change["list"] = lst["id"]
+    if str(title or "").strip():
+        change["title"] = str(title).strip()[:200]
+    if str(note or "").strip():
+        change["note"] = str(note).strip()[:2000]
+    return _propose(agent, "queue_add", change, reason)
+
+
+def propose_note(agent, note="", queue_item="", catalog="", reason=""):
+    qid, cid = str(queue_item or "").strip(), str(catalog or "").strip().strip("/")
+    if bool(qid) == bool(cid):
+        raise ToolError("Give either a queue_item id or a catalog (an id or a pack path), not both.")
+    text = str(note or "").strip()
+    if qid:
+        settings.need(agent, "queue")
+        it = next((x for x in QUEUE_STORE.load()["items"] if x["id"] == qid), None)
+        if it is None or not allowed(agent, it.get("path")) or (it.get("source") and not allowed(agent, it["source"])):
+            raise ToolError("There is no such queue item.")
+        return _propose(agent, "note", {"queue_item": qid, "title": it.get("title") or "", "note": text[:2000]}, reason)
+    settings.need(agent, "lists")
+    if catalogs.is_id(cid):
+        if not (catalogs.exists(cid) and _catalog_visible(agent, cid)):
+            raise ToolError("That catalog is not here.")
+        name = (catalogs.live().cats.get(cid) or {}).get("name") or cid
+    else:
+        cid = _file(agent, cid)
+        name = cid.rpartition("/")[2]
+    return _propose(agent, "note", {"catalog": cid, "title": name, "notes": text}, reason)
+
+
+def propose_preset(agent, preset=None, id="", reason=""):
+    settings.need(agent, "lists")
+    if not isinstance(preset, dict) or not preset:
+        raise ToolError("Give the preset's settings (at least a name for a new one).")
+    pid = str(id or "").strip().lower()
+    if pid:
+        cur = next((x for x in settings.presets() if x["id"] == pid), None)
+        if cur is None:
+            raise ToolError(f"There is no saved preset “{pid}”. list_presets shows them.")
+        preset = dict(preset, name=preset.get("name") or cur["name"])
+    elif not profiles.clean_preset(preset):
+        raise ToolError("Give the new preset a name.")
+    preset = {k: v for k, v in preset.items() if k != "id"}
+    return _propose(agent, "preset", dict({"preset": preset}, **({"id": pid} if pid else {})), reason)
+
+
 S = {"type": "string"}
+WHY = dict(S, description="Why, in a sentence, for the person who approves it.")
 TOOLS = [
     ("search_library", search_library, "Search the library",
      "Find models, packs, folders and catalogs by words in their names, paths, tags, notes and creator. "
@@ -288,6 +413,37 @@ TOOLS = [
     ("list_presets", list_presets, "Print presets",
      "The print profiles and the saved print presets (layer height, walls, infill, supports…) that queue items "
      "and estimates use.", {}, []),
+    ("propose_tags", propose_tags, "Propose tags",
+     "Ask to add or remove tags on models, packs or folders (needs the lists permission). It waits for a person to "
+     "approve it, unless this agent is trusted.",
+     {"paths": {"type": "array", "items": S, "description": "Library paths to tag."},
+      "add": {"type": "array", "items": S, "description": "Tags to add, e.g. [\"painted\", \"gift\"]."},
+      "remove": {"type": "array", "items": S, "description": "Tags to take off."},
+      "reason": WHY}, ["paths"]),
+    ("propose_collection_add", propose_collection_add, "Propose adding to a collection",
+     "Ask to add a model, pack, folder or catalog to one of the collections (needs the lists permission).",
+     {"collection": dict(S, description="The collection's name or id."),
+      "path": dict(S, description="A library path or a catalog id."), "reason": WHY}, ["collection", "path"]),
+    ("propose_queue_add", propose_queue_add, "Propose queueing a model",
+     "Ask to put a model on the print queue (needs the queue permission). It is only queued: nothing is sent "
+     "to the printer.",
+     {"path": dict(S, description="The file's library path."),
+      "copies": {"type": "integer", "minimum": 1, "maximum": 100, "description": "How many (1 if left out)."},
+      "list": dict(S, description="A queue list's name or id (the first list if left out)."),
+      "title": dict(S, description="A title for the queue item."),
+      "note": dict(S, description="A note on the queue item."), "reason": WHY}, ["path"]),
+    ("propose_note", propose_note, "Propose a note",
+     "Ask to set the note of a queue item (needs the queue permission) or the notes of a catalog or pack (needs "
+     "the lists permission). The new text replaces the old one.",
+     {"note": dict(S, description="The whole new note."),
+      "queue_item": dict(S, description="A queue item's id (from get_queue)."),
+      "catalog": dict(S, description="A catalog id or a pack path."), "reason": WHY}, ["note"]),
+    ("propose_preset", propose_preset, "Propose a print preset",
+     "Ask to save a new print preset, or change a saved one by its id (needs the lists permission). Settings are "
+     "the ones list_presets shows: name, base, nozzle, layer_height, infill, walls, supports and the rest.",
+     {"preset": {"type": "object", "description": "The preset's settings; a new one needs a name."},
+      "id": dict(S, description="A saved preset's id, to change it; leave out for a new preset."),
+      "reason": WHY}, ["preset"]),
 ]
 _BY_NAME = {t[0]: t for t in TOOLS}
 
@@ -296,7 +452,8 @@ def tools_list():
     return [{"name": n, "title": title, "description": desc,
              "inputSchema": {"type": "object", "properties": props, **({"required": req} if req else {}),
                              "additionalProperties": False},
-             "annotations": {"title": title, "readOnlyHint": True, "openWorldHint": False}}
+             "annotations": {"title": title, "readOnlyHint": not n.startswith("propose_"), "openWorldHint": False,
+                             **({"destructiveHint": False} if n.startswith("propose_") else {})}}
             for n, _fn, title, desc, props, req in TOOLS]
 
 
