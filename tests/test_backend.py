@@ -1797,6 +1797,86 @@ class BackendTestSuite(unittest.TestCase):
                 filer._seen.pop(n, None)
             self.library.build_index()
 
+    def test_filing_mode_and_trying_a_file_name(self):
+        import filer
+        mk = lambda n: _make_box_stl(os.path.join(self.root, n), 5, 5, 5)
+        projects = ["Home & Office/Gift Crate", "Home & Office/Ring Stand"]
+        for n in ("box_a", "box_b"):
+            mk(f"Home & Office/Gift Crate/source/{n}.stl")
+        for n in ("ring_0", "ring_1"):
+            mk(f"Home & Office/Ring Stand/source/{n}.stl")
+        mk("ring_5.stl")
+        learned_file = os.path.join(self.data, "filing.json")
+        old_on, agent = self.library.FILER_ON, None
+        try:
+            self.library.build_index()
+            try_ = lambda n: self.json_req("POST", "/api/filing/try", {"name": n})
+            # a word rule, into a new project of the category or a read-only library's inbox under its own name
+            st, _, r = try_("wall_hook.stl")
+            self.assertEqual((st, r["category"], r["rule"], r["sure"], r["why"], r["into"]),
+                             (200, "Home & Office", "words", True, "Your filing rule for Home & Office",
+                              "Home & Office/Wall Hook/source/Wall Hook.stl"))
+            self.assertEqual(try_("robot_arm.stl")[2]["into"], "Figures & Minis/Big Collection/_Unsorted uploads/robot_arm.stl")
+            # a learned rule
+            st, _, lr = self.json_req("POST", "/api/filing/learned", {"words": ["planter"], "to": "Home & Office", "project": "Pots"})
+            st, _, r = try_("planter_round.3mf")
+            self.assertEqual((r["category"], r["project"], r["rule"], r["sure"], r["into"]),
+                             ("Home & Office", "Pots", lr["rules"][0]["id"], True, "Home & Office/Pots/source/Planter Round.3mf"))
+            self.assertIn("planter", r["why"])
+            # the library: like two files there is sure, with the count in the reason
+            st, _, r = try_("ring_7.stl")
+            self.assertEqual((r["project"], r["rule"], r["sure"], r["into"]),
+                             ("Ring Stand", "library", True, "Home & Office/Ring Stand/source/Ring 7.stl"))
+            self.assertEqual(r["why"], "2 files with this name are in Home & Office › Ring Stand")
+            # the leading word alone, where the project is not named by it, is a suggestion only
+            st, _, r = try_("box_lid.stl")
+            self.assertEqual((r["project"], r["sure"]), ("Gift Crate", False))
+            # nothing matches: it would wait on Home
+            st, _, r = try_("zqvx_thing.stl")
+            self.assertEqual((st, r["category"], r["why"]), (200, None, "Nothing matches yet: it would wait on Home"))
+            self.assertEqual(try_("../notes.txt")[0], 400)
+            self.assertFalse(os.path.exists(os.path.join(self.root, "Home & Office/Wall Hook")))     # nothing was made
+            # trying is for a person, like Setup
+            st, _, made = self.json_req("POST", "/api/settings", {"agent": {"name": "Filer", "perms": ["files"]}})
+            agent = made["agent"]
+            st, _, err = self.json_req("POST", "/api/filing/try", {"name": "wall_hook.stl"}, {"X-Agent-Token": made["token"]})
+            self.assertEqual((st, err["code"]), (403, "agent_not_allowed"))
+
+            # "ask": a sure upload is not filed by itself and waits on Home
+            self.library.FILER_ON = True
+            self.assertEqual(self.json_req("GET", "/api/settings")[2]["filing_mode"], "auto")
+            self.assertEqual(self.json_req("POST", "/api/settings", {"filing_mode": "sometimes"})[0], 400)
+            st, _, pub = self.json_req("POST", "/api/settings", {"filing_mode": "ask"})
+            self.assertEqual((st, pub["filing_mode"]), (200, "ask"))
+            old = time.time() - 600
+            os.utime(os.path.join(self.root, "ring_5.stl"), (old, old))
+            filer._seen["ring_5.stl"] = (os.path.getsize(os.path.join(self.root, "ring_5.stl")), old, old)
+            self.assertEqual(self.library.filer_pass(), [])
+            self.assertTrue(os.path.isfile(os.path.join(self.root, "ring_5.stl")))
+            _, _, u = self.json_req("GET", "/api/uploads")
+            card = next(p["suggest"] for p in u["pending"] if p["name"] == "ring_5.stl")
+            self.assertEqual((u["auto"], u["mode"], card["project"], card["sure"]), (False, "ask", "Ring Stand", True))
+            # "auto" files it as before
+            self.json_req("POST", "/api/settings", {"filing_mode": "auto"})
+            self.assertTrue(self.json_req("GET", "/api/uploads")[2]["auto"])
+            done = self.library.filer_pass()
+            self.assertEqual([x["dst"] for x in done], ["Home & Office/Ring Stand/source/Ring 5.stl"])
+            self.json_req("POST", "/api/uploads/undo", {"id": done[0]["id"]})
+            self.assertTrue(os.path.isfile(os.path.join(self.root, "ring_5.stl")))
+        finally:
+            self.library.FILER_ON = old_on
+            self.json_req("POST", "/api/settings", {"filing_mode": "auto"})
+            if agent:
+                self.json_req("POST", "/api/settings", {"agent": {"id": agent, "remove": True}})
+            for p in projects:
+                shutil.rmtree(os.path.join(self.root, p), ignore_errors=True)
+            if os.path.exists(os.path.join(self.root, "ring_5.stl")):
+                os.remove(os.path.join(self.root, "ring_5.stl"))
+            if os.path.exists(learned_file):
+                os.remove(learned_file)
+            filer._seen.pop("ring_5.stl", None)
+            self.library.build_index()
+
     def test_settings_categories_filing_and_agents(self):
         import filer
         import settings

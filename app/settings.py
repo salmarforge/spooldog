@@ -13,6 +13,8 @@ hand and there is no agent.
                                              (catalog.py; rules in <data>/catalog.json).
   filing      [{"to", "match"}]              first rule whose regex matches an upload's name decides where it
                                              goes: a category name or a protected library's label.
+  filing_mode  "auto" (default): an upload with a sure suggestion is filed by itself; "ask": nothing is, every
+               upload waits on Home with its suggestion first.
   agents      [{"id", "name", "hash", "perms", "folders", "mode"}]
                                              helpers that work through the API with a token. See PERMS.
                                              "folders": library folders it sees through MCP (empty = all);
@@ -70,6 +72,8 @@ def load():
             for k in ("firstrunDismissed", "catalogAll"):
                 if d.get(k) is True:
                     out[k] = True
+            if d.get("filing_mode") in FILING_MODES:
+                out["filing_mode"] = d["filing_mode"]
             if isinstance(d.get("priorityNames"), dict):
                 out["priorityNames"] = {k: str(v) for k, v in d["priorityNames"].items() if k in PRIORITIES and v}
             _cache.update(mtime=m, data=out, rules=None)
@@ -208,6 +212,14 @@ def filing_targets():
         if p["inbox"]:
             out[p["label"]] = p["path"] + "/" + p["inbox"]
     return out
+
+
+FILING_MODES = ("auto", "ask")
+
+
+def filing_mode():
+    """"auto": sure suggestions are filed by themselves; "ask": every upload waits on Home."""
+    return load().get("filing_mode") or "auto"
 
 
 def filing_rules():
@@ -401,6 +413,7 @@ def public():
         "slicer_doc": SLICER_DOC_URL,
         "profiles": profiles.catalog(presets()),
         "filer": _filer_on(),
+        "filing_mode": filing_mode(),
         "priorities": priorities(),
     }
 
@@ -465,6 +478,10 @@ def update(body):
                     raise ValidationError(f"The words for “{to}” are not a valid pattern: {e}")
                 rules.append({"to": to, "match": rx})
             d["filing"] = rules
+        if "filing_mode" in body:
+            if body["filing_mode"] not in FILING_MODES:
+                raise ValidationError("Filing is either “auto” (files by itself when sure) or “ask” (always asks).")
+            d["filing_mode"] = body["filing_mode"]
         if isinstance(body.get("priorityNames"), dict):
             names = dict(d.get("priorityNames") or {})
             for k, v in body["priorityNames"].items():

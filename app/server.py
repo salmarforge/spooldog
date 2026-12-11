@@ -37,7 +37,7 @@ from config import (
 from library import (
     INDEX_WAKE, delete_file, gcode_facts, path_exists, recent, filer_loop, get_index, indexer, library_counts, list_dir, read_bytes,
     refs_add, refs_bundle, refs_delete, refs_list, rename_project, resolve,
-    save_upload, undelete_file, upload_file, upload_undo, uploads, learn_rule, learned_rules,
+    save_upload, undelete_file, upload_file, upload_undo, uploads, learn_rule, learned_rules, filing_try,
 )
 from media import ar_path, ar_prepare, ar_status, make_mesh, make_thumb, make_usdz, warmer
 from printer import (
@@ -294,7 +294,7 @@ class Handler(BaseHTTPRequestHandler):
         ag = self.agent()
         if ag is None or method == "GET":
             return ag
-        if path in ("/api/settings", "/api/catalog/suggest"):
+        if path in ("/api/settings", "/api/catalog/suggest", "/api/filing/try"):
             raise ForbiddenError("Setup is changed by a person on the site, not by an agent.", code="agent_not_allowed")
         if path.startswith("/api/proposals"):
             raise ForbiddenError("Approvals are for a person on the site, not for an agent.", code="agent_not_allowed")
@@ -428,6 +428,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(upload_undo(self.body_json()))
             if u.path == "/api/filing/learned":
                 return self.send_json(learn_rule(self.body_json()))
+            if u.path == "/api/filing/try":
+                return self.send_json(filing_try(self.body_json()))
             if u.path == "/api/presets":
                 return self.send_json(settings.save_preset(self.body_json()))
             m = _RE_PRESET_ID.match(u.path)
