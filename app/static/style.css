@@ -985,6 +985,7 @@ main#list > h2:first-child,
 .uprow span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .uprow b { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .uprow small { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uprow small.why { white-space: normal; }
 .upchips { padding: 0; }
 .upoffer { border-color: var(--acc-border); }
 .upoffer p { margin: 0; font-weight: 600; }

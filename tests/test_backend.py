@@ -1617,6 +1617,81 @@ class BackendTestSuite(unittest.TestCase):
             if os.path.exists(os.path.join(self.data, "filing.json")):
                 os.remove(os.path.join(self.data, "filing.json"))
 
+    def test_filing_suggests_a_place_from_what_the_file_says(self):
+        import filer
+        import settings
+        lib = self.library
+
+        def threemf(path, **meta):
+            md = "".join(f'<metadata name="{k}">{v}</metadata>' for k, v in meta.items())
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("3D/3dmodel.model", f"<model>{md}<resources/></model>")
+
+        def pack(path, readme):
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("README.txt", readme)
+                z.writestr("part_a.stl", "solid x\nendsolid x\n")
+
+        pend = lambda: {p["name"]: p["suggest"] for p in filer.pending(self.root, self.data, lib._inner_names,
+                                                                         settings.filing_rules(), lib.FILING_LIBRARY)}
+        made = ["Home & Office/Owl Lamp", "Home & Office/Clockwork Owl", "Figures & Minis/Big Collection/Owls"]
+        ups = ["owl_base.3mf", "parts_dump.zip", "odd_cup.3mf", "wall_hook_stand.3mf", "tin_soldier.3mf", "bits.zip"]
+        try:
+            for i in range(3):          # three files by one made-up designer in one project
+                _make_box_stl(os.path.join(self.root, f"Home & Office/Owl Lamp/source/lamp_{i} [Quillmoss Works].stl"), 5, 5, 5)
+            _make_box_stl(os.path.join(self.root, "Home & Office/Clockwork Owl/source/gear [Brindle Works].stl"), 5, 5, 5)
+            _make_box_stl(os.path.join(self.root, "Figures & Minis/Clockwork Owl/source/wing [Brindle Works].stl"), 5, 5, 5)
+            _make_box_stl(os.path.join(self.root, "Figures & Minis/Big Collection/Owls/owl [Tinmouse Studio].stl"), 5, 5, 5)
+            made.append("Figures & Minis/Clockwork Owl")
+            lib.build_index()
+            threemf(os.path.join(self.root, "owl_base.3mf"), Title="Base piece", Designer="Quillmoss Works")
+            pack(os.path.join(self.root, "parts_dump.zip"), "# Clockwork Owl\n\nPrint the gears flat.\n")
+            threemf(os.path.join(self.root, "odd_cup.3mf"), Title="Odd Cup", Designer="Brindle Works")
+            threemf(os.path.join(self.root, "wall_hook_stand.3mf"), Designer="Quillmoss Works")
+            threemf(os.path.join(self.root, "tin_soldier.3mf"), Designer="Tinmouse Studio")
+            p = pend()
+            # the same designer as the files in one project: suggested there, with a reason, and sure
+            s = p["owl_base.3mf"]
+            self.assertEqual((s["category"], s["project"], s["sure"], s["rule"]), ("Home & Office", "Owl Lamp", True, "file"))
+            self.assertEqual(s["why"], "The file says it is by Quillmoss Works, like 3 files in Home & Office › Owl Lamp")
+            # a pack whose readme names a project that exists: suggested into it (one place with that name wins)
+            s = p["parts_dump.zip"]
+            self.assertEqual((s["category"], s["project"]), ("Figures & Minis", "Clockwork Owl"))
+            self.assertFalse(s["sure"])                     # two projects carry that name: it waits on Home
+            # a designer whose files are in two categories: a suggestion that waits on Home
+            s = p["odd_cup.3mf"]
+            self.assertEqual((s["category"] is not None, s["sure"]), (True, False))
+            # a word rule still wins over what the file says
+            self.assertEqual((p["wall_hook_stand.3mf"]["category"], p["wall_hook_stand.3mf"]["rule"]), ("Home & Office", "words"))
+            # a read-only library is never filed into, also when the designer's files are only there
+            self.assertIsNone(p["tin_soldier.3mf"]["category"])
+            # a learned rule still wins too
+            filer.learn(self.data, ["base", "piece"], "Figures & Minis")
+            self.assertEqual(pend()["owl_base.3mf"]["category"], "Figures & Minis")
+            os.remove(os.path.join(self.data, "filing.json"))
+            # a readme whose title is one project's name: sure
+            pack(os.path.join(self.root, "bits.zip"), "Title: Owl Lamp\nShade and base.\n")
+            s = pend()["bits.zip"]
+            self.assertEqual((s["category"], s["project"], s["sure"]), ("Home & Office", "Owl Lamp", True))
+            # only sure hits are filed by themselves: the designer's one goes, the unclear pack waits on Home
+            old = time.time() - 600
+            for n in ("owl_base.3mf", "parts_dump.zip"):
+                os.utime(os.path.join(self.root, n), (old, old))
+                filer._seen[n] = (os.path.getsize(os.path.join(self.root, n)), old, old)
+            done = filer.auto_pass(self.root, self.data, settings.filing_targets(), settings.filing_rules(),
+                                   lib._inner_names, lambda *a: None, lib.FILING_LIBRARY)
+            self.assertEqual([x["dst"] for x in done], ["Home & Office/Owl Lamp/source/Base piece.3mf"])
+            self.assertTrue(os.path.isfile(os.path.join(self.root, "parts_dump.zip")))
+        finally:
+            for n in ups:
+                if os.path.exists(os.path.join(self.root, n)):
+                    os.remove(os.path.join(self.root, n))
+            for d in made:
+                shutil.rmtree(os.path.join(self.root, d), ignore_errors=True)
+            if os.path.exists(os.path.join(self.data, "filing.json")):
+                os.remove(os.path.join(self.data, "filing.json"))
+            lib.build_index()
+
     def test_settings_categories_filing_and_agents(self):
         import filer
         import settings

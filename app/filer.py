@@ -3,7 +3,9 @@
 
 Where a file goes is decided by the suggesters in SUGGESTERS, tried in order, first answer wins: the install's
 word rules (settings.py, an ordered list of (target, regex)), then the rules learned from the user's own choices
-(DATA/filing.json: "files with these words in the name go here", saved from the offer on the home page). A target is a category, or the inbox folder of a read-only library, where files keep their
+(DATA/filing.json: "files with these words in the name go here", saved from the offer on the home page), then what
+the file says about itself (its designer or title, matched against the library's projects; only a `sure` answer is
+filed by itself, the others wait on Home). A target is a category, or the inbox folder of a read-only library, where files keep their
 own name. When no rule matches the file stays put and the site offers category buttons. Every move is logged in DATA/filer.json and can be undone.
 """
 import json
@@ -185,11 +187,108 @@ def _by_learned(f):
     return None
 
 
-SUGGESTERS = [_by_word_rules, _by_learned]
+def _sig_words(text):
+    """The words of a name that say what it is: no numbers or filler words."""
+    return {_norm(w) for w in re.findall(r"[^\W_]+", (text or "").lower())
+            if len(w) > 1 and not any(ch.isdigit() for ch in w) and w not in _STOP}
 
 
-def suggest(path, inner_names=(), rules=(), learned_rules=()):
-    """-> {"name", "category" or None, "project", "rule", "why", "words", "designer"} for an upload at the top level."""
+def _readme_title(text):
+    """A readme's title: a "Title:" or "Name:" line, else its first short line."""
+    if "<" in text and re.search(r"<(html|body|p|div|br|h1)\b", text, re.I):
+        text = re.sub(r"<[^>]{0,300}>", "\n", text)
+    m = re.search(r"^[ \t>*#-]*(?:title|name|model)[ \t]*[:=][ \t]*(.{2,80})$", text, re.I | re.M)
+    if m:
+        return m.group(1).strip()
+    for line in text.splitlines()[:10]:
+        t = line.strip(" \t#*=_>-")
+        if t:
+            return t if len(t.split()) <= 8 else ""
+    return ""
+
+
+def _about(f):
+    """What the upload says about itself: (designer, [titles]). Only the 3MF's metadata, the name and one readme
+    are read, through credits.py's readers."""
+    try:
+        import credits
+    except Exception:
+        return "", []
+    base = os.path.basename(f["path"])
+    designer, titles = "", [f["title"]] if latinish(f["title"]) else []
+    if base.lower().endswith(".3mf"):
+        designer = credits.read_3mf(f["path"]).get("creator", "")
+    designer = designer or credits.creator_from_name(base)
+    lib = f.get("library") or {}
+    if _split(base)[1] in PACK_EXT and lib.get("note"):
+        try:
+            text = lib["note"](f["path"]) or ""
+        except Exception:
+            text = ""
+        if text:
+            designer = designer or credits.read_note(text).get("creator", "")
+            t = _readme_title(text)
+            if latinish(t):
+                titles.append(t)
+    return designer, titles
+
+
+def _by_file(f):
+    """A place the upload's own designer or title points at: the project (or category) whose files are by the same
+    designer, or the project whose name is the 3MF's or the readme's title. `sure` only when one place clearly wins."""
+    lib = f.get("library") or {}
+    if not lib.get("places"):
+        return None
+    designer, titles = _about(f)
+    if not designer and not titles:
+        return None
+    places = lib["places"]()           # {"Category/Project": {"designers": {lower name: [name, count]}}}
+    found = []
+    if designer:
+        hits = {p: v["designers"][designer.lower()][1] for p, v in places.items()
+                if designer.lower() in v.get("designers", {})}
+        if hits:
+            ranked = sorted(hits.items(), key=lambda x: (-x[1], x[0].lower()))
+            (top, n), total = ranked[0], sum(hits.values())
+            cats = {p.split("/", 1)[0] for p in hits}
+            who = f"The file says it is by {designer}, like {total} file{'s' if total != 1 else ''} in "
+            if len(hits) == 1 or (n >= 3 and n >= 2 * ranked[1][1]):
+                cat, proj = top.split("/", 1)
+                found.append({"category": cat, "project": proj, "sure": True,
+                              "why": f"The file says it is by {designer}, like {n} file{'s' if n != 1 else ''} in {cat} › {proj}"})
+            elif len(cats) == 1:
+                cat = cats.pop()
+                found.append({"category": cat, "project": "", "sure": True, "why": who + cat})
+            else:
+                cat, proj = top.split("/", 1)
+                found.append({"category": cat, "project": proj, "sure": False,
+                              "why": f"The file says it is by {designer}; most of their files are in {cat} › {proj}"})
+    for t in titles:
+        want = _sig_words(t)
+        if not want:
+            continue
+        hits = []
+        for p in sorted(places):
+            have = _sig_words(p.split("/", 1)[1])      # the project's name, all of it in the title
+            if have and (have == want or len(have) >= 2 and have <= want):
+                hits.append(p)
+        if hits:
+            cat, proj = hits[0].split("/", 1)
+            found.append({"category": cat, "project": proj, "sure": len(hits) == 1,
+                          "why": f"The file is called {t}, like the project {cat} › {proj}"})
+            break
+    if not found:
+        return None
+    hit = next((h for h in found if h["sure"]), found[0])
+    return dict(hit, rule="file")
+
+
+SUGGESTERS = [_by_word_rules, _by_learned, _by_file]
+
+
+def suggest(path, inner_names=(), rules=(), learned_rules=(), library=None):
+    """-> {"name", "category" or None, "project", "rule", "why", "sure", "words", "designer"} for an upload at the top
+    level. library: {"places": fn() -> the library's projects and their designers, "note": fn(pack) -> its readme}."""
     base = os.path.basename(path)
     title, designer = title_3mf(path) if base.lower().endswith(".3mf") else ("", "")
     name = clean_name(title) if latinish(title) else ""
@@ -199,13 +298,14 @@ def suggest(path, inner_names=(), rules=(), learned_rules=()):
     text = " ".join(x for x in (title, base.replace("+", " ").replace("_", " "), name) if x)
     inner = " ".join(os.path.basename(n).replace("_", " ") for n in list(inner_names)[:40])
     facts = {"path": path, "name": name, "title": title, "text": text, "inner": inner,
-             "rules": rules, "learned": list(learned_rules)}
-    out = {"name": name, "category": None, "project": "", "rule": None, "why": "", "designer": designer,
+             "rules": rules, "learned": list(learned_rules), "library": library}
+    out = {"name": name, "category": None, "project": "", "rule": None, "why": "", "sure": False, "designer": designer,
            "words": rule_words(title if latinish(title) and rule_words(title) else base)}
     for fn in SUGGESTERS:
         hit = fn(facts)
         if hit and hit.get("category"):
             out.update(hit)
+            out["sure"] = hit.get("sure", True)       # word and learned rules are the user's own: sure
             break
     return out
 
@@ -330,7 +430,7 @@ def undo(root, data_dir, eid):
         return e
 
 
-def pending(root, data_dir, inner_fn=None, rules=()):
+def pending(root, data_dir, inner_fn=None, rules=(), library=None):
     """Top-level uploads not filed yet, each with a suggestion."""
     d = _load(data_dir)
     ignore = {tuple(x) for x in d.get("ignore", [])}
@@ -349,29 +449,29 @@ def pending(root, data_dir, inner_fn=None, rules=()):
                 inner = inner_fn(e.path)
             except Exception:
                 inner = ()
-        s = suggest(e.path, inner, rules, taught)
+        s = suggest(e.path, inner, rules, taught, library)
         out.append({"path": e.name, "name": e.name, "size": st.st_size, "v": f"{int(st.st_mtime)}-{st.st_size}",
                     "mtime": st.st_mtime, "suggest": s, "ignored": (e.name, st.st_size) in ignore})
     return out
 
 
-def auto_pass(root, data_dir, targets, rules, inner_fn=None, log=print):
-    """File every settled upload that has a clear category and a usable name. Returns the entries made."""
+def auto_pass(root, data_dir, targets, rules, inner_fn=None, log=print, library=None):
+    """File every settled upload that has a sure category and a usable name. Returns the entries made."""
     if not os.access(root, os.W_OK):
         return []
     made = []
     now = time.time()
-    for p in pending(root, data_dir, inner_fn, rules):
+    for p in pending(root, data_dir, inner_fn, rules, library):
         key = p["path"]
         prev = _seen.get(key)
         _seen[key] = (p["size"], p["mtime"], prev[2] if prev and prev[:2] == (p["size"], p["mtime"]) else now)
         if p["ignored"] or now - p["mtime"] < SETTLE_S or now - _seen[key][2] < 50:
             continue
         s = p["suggest"]
-        if s["category"] not in targets or (not targets[s["category"]] and not s["name"]):
+        if not s.get("sure") or s["category"] not in targets or (not targets[s["category"]] and not s["name"]):
             continue
         try:
-            lr = s["rule"] if s.get("rule") not in (None, "words") else None
+            lr = s["rule"] if s.get("rule") not in (None, "words", "file") else None
             e = file_one(root, data_dir, key, s["category"], s["name"], auto=True, targets=targets,
                          into=s.get("project") or None, rule=lr)
             log(f"filed {e['src']} -> {e['dst']}")
