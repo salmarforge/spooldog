@@ -3527,9 +3527,12 @@ class McpTest(unittest.TestCase):
         self.assertEqual(self._rpc(self.token, "ping")["result"], {})
         tools = {t["name"]: t for t in self._rpc(self.token, "tools/list")["result"]["tools"]}
         self.assertEqual(set(tools), {"search_library", "list_folder", "get_model", "get_thumbnail", "get_queue",
-                                      "get_filaments", "list_presets"})
-        self.assertTrue(all(t["description"] and t["inputSchema"]["type"] == "object" and t["annotations"]["readOnlyHint"]
-                            for t in tools.values()))
+                                      "get_filaments", "list_presets", "propose_tags", "propose_collection_add",
+                                      "propose_queue_add", "propose_note", "propose_preset"})
+        self.assertTrue(tools["get_queue"]["annotations"]["readOnlyHint"])
+        self.assertFalse(tools["propose_tags"]["annotations"]["readOnlyHint"])
+        self.assertTrue(all(t["description"] and t["inputSchema"]["type"] == "object"
+                            and t["annotations"]["readOnlyHint"] != n.startswith("propose_") for n, t in tools.items()))
         self.assertEqual(self._rpc(self.token, "nope/never")["error"]["code"], -32601)
         self.assertEqual(self._call(self.token, "delete_file", {"path": "x"})["error"]["code"], -32602)
 
@@ -3614,6 +3617,144 @@ class McpTest(unittest.TestCase):
         self.assertEqual(self._req("POST", "/api/settings", {"agent": {"id": self.garden_id, "folders": []}},
                                    {"X-Agent-Token": self.garden_token})[0], 403)
 
+
+    # ---------------------------------------------------------------- proposals: what an assistant asks to change
+    PLANTER = "Garden/Herb Planter/source/planter.stl"
+    TRAY = "Garden/Herb Planter/source/planter_drip_tray.stl"
+
+    @classmethod
+    def _agent(cls, name, perms, **more):
+        st, _, made = cls._req("POST", "/api/settings", {"agent": {"name": name, "perms": perms}})
+        assert st == 200, made
+        if more:
+            st, _, out = cls._req("POST", "/api/settings", {"agent": dict(more, id=made["agent"])})
+            assert st == 200, out
+        return made["token"]
+
+    def _own_tags(self, path):
+        return self._req("GET", "/api/tags?path=" + urllib.parse.quote(path))[2]
+
+    def _propose(self, token, name, args):
+        out = self._ok(token, name, args)
+        self.assertTrue(out["proposal"])
+        return out
+
+    def test_proposal_waits_then_approve_or_deny(self):
+        tok = self._agent("Tagger", ["lists"])
+        before = json.dumps(self._own_tags(self.PLANTER), sort_keys=True)
+        out = self._propose(tok, "propose_tags", {"paths": [self.PLANTER], "add": ["painted", "gift"],
+                                                  "reason": "It was painted last week."})
+        self.assertEqual(out["state"], "pending")
+        self.assertIn("painted, gift", out["summary"])
+        self.assertEqual(json.dumps(self._own_tags(self.PLANTER), sort_keys=True), before)     # nothing yet
+        st, _, ls = self._req("GET", "/api/proposals?state=pending")
+        self.assertEqual(st, 200)
+        p = next(x for x in ls["proposals"] if x["id"] == out["proposal"])
+        self.assertEqual((p["kind"], p["source"], p["by"], p["state"], p["reason"]),
+                         ("tags", "agent", "Tagger", "pending", "It was painted last week."))
+        self.assertEqual(p["change"]["add"], ["painted", "gift"])
+        # an agent token cannot see, approve or deny proposals, not even its own
+        H = {"Authorization": "Bearer " + tok}
+        self.assertEqual(self._req("POST", f"/api/proposals/{p['id']}/approve", {}, H)[0], 403)
+        self.assertEqual(self._req("POST", f"/api/proposals/{p['id']}/deny", {}, H)[0], 403)
+        self.assertEqual(self._req("GET", "/api/proposals", headers=H)[0], 403)
+        self.assertEqual(self._req("GET", "/api/proposals?state=pending")[2]["proposals"][0]["state"], "pending")
+        # a person approves: the page's own tag change runs
+        st, _, done = self._req("POST", f"/api/proposals/{p['id']}/approve", {})
+        self.assertEqual((st, done["state"]), (200, "approved"), done)
+        own = self._req("GET", "/api/tags?path=" + urllib.parse.quote(self.PLANTER))[2]
+        self.assertIn("painted", json.dumps(own))
+        self.assertEqual(self._req("POST", f"/api/proposals/{p['id']}/approve", {})[0], 400)     # only once
+        # deny leaves things as they were
+        out = self._propose(tok, "propose_tags", {"paths": [self.PLANTER], "add": ["unwanted"]})
+        st, _, den = self._req("POST", f"/api/proposals/{out['proposal']}/deny", {})
+        self.assertEqual((st, den["state"]), (200, "denied"))
+        self.assertNotIn("unwanted", json.dumps(self._own_tags(self.PLANTER)))
+        self.assertEqual(self._req("GET", "/api/proposals?state=bogus")[0], 400)
+        self.assertEqual(self._req("POST", "/api/proposals/00000000/approve", {})[0], 400)
+
+    def test_proposal_checks_permission_and_folders(self):
+        res = self._call(self.token, "propose_tags", {"paths": [self.PLANTER], "add": ["x"]})["result"]   # queue only
+        self.assertTrue(res["isError"])
+        self.assertIn("lists", res["content"][0]["text"])
+        tok = self._agent("Shed", ["lists", "queue"], folders=["Garden"])
+        other = next(f["path"] for f in self._ok(self.token, "list_folder")["folders"] if f["name"] != "Garden")
+        res = self._call(tok, "propose_tags", {"paths": [other], "add": ["x"]})["result"]
+        self.assertTrue(res["isError"])
+        self.assertIn("nothing", res["content"][0]["text"])
+        n = len(self._req("GET", "/api/proposals")[2]["proposals"])
+        res = self._call(tok, "propose_queue_add", {"path": self.PLANTER, "list": "No such list"})["result"]
+        self.assertTrue(res["isError"])
+        self.assertEqual(len(self._req("GET", "/api/proposals")[2]["proposals"]), n)     # a refused ask is not kept
+        # queue, collection, note and preset proposals each wait, then apply with the page's function
+        q0 = len(self._req("GET", "/api/queue")[2]["items"])
+        ids = [self._propose(tok, "propose_queue_add", {"path": self.TRAY, "copies": 2, "note": "for the window"})["proposal"],
+               self._propose(tok, "propose_collection_add", {"collection": "Favourites", "path": self.TRAY})["proposal"],
+               self._propose(tok, "propose_preset", {"preset": {"name": "Strong planter", "walls": 5}})["proposal"]]
+        self.assertEqual(len(self._req("GET", "/api/queue")[2]["items"]), q0)
+        for pid in ids:
+            st, _, done = self._req("POST", f"/api/proposals/{pid}/approve", {})
+            self.assertEqual(done["state"], "approved", done)
+        items = self._req("GET", "/api/queue")[2]["items"]
+        it = next(x for x in items if x["path"] == self.TRAY and x.get("note") == "for the window")
+        self.assertEqual(it["copies"], 2)
+        fav = next(c for c in self._req("GET", "/api/collections")[2]["collections"] if c["id"] == "fav")
+        self.assertEqual(fav["items"][0], self.TRAY)
+        pr = next(x for x in self._req("GET", "/api/presets")[2]["presets"] if x["name"] == "Strong planter")
+        self.assertEqual(pr["walls"], 5)
+        pid = self._propose(tok, "propose_note", {"queue_item": it["id"], "note": "Use the green"})["proposal"]
+        self.assertEqual(self._req("POST", f"/api/proposals/{pid}/approve", {})[2]["state"], "approved")
+        self.assertEqual(next(x for x in self._req("GET", "/api/queue")[2]["items"] if x["id"] == it["id"])["note"], "Use the green")
+
+    def test_trusted_applies_at_once(self):
+        tok = self._agent("Trusty", ["lists"], mode="trusted")
+        out = self._ok(tok, "propose_tags", {"paths": [self.PLANTER], "add": ["trusted-tag"]})
+        self.assertEqual(out["state"], "approved")
+        self.assertIn("trusted-tag", json.dumps(self._own_tags(self.PLANTER)))
+        p = next(x for x in self._req("GET", "/api/proposals?state=approved")[2]["proposals"] if x["id"] == out["proposal"])
+        self.assertEqual((p["by"], p["state"]), ("Trusty", "approved"))
+        self.assertTrue(p["decided"])
+
+    def test_proposal_that_cannot_be_written_fails_plainly(self):
+        tok = self._agent("Late", ["lists"])
+        pid = self._propose(tok, "propose_tags", {"paths": [self.PLANTER], "add": ["blocked"]})["proposal"]
+        tags_file = os.path.join(self.tmp, "cache", "demo", "data", "tags.json")     # the demo's data folder
+        keep = tags_file + ".keep"
+        os.replace(tags_file, keep) if os.path.exists(tags_file) else None
+        os.mkdir(tags_file)         # the tag list can't be written: like a library that is only readable
+        try:
+            st, _, out = self._req("POST", f"/api/proposals/{pid}/approve", {})
+        finally:
+            os.rmdir(tags_file)
+            os.replace(keep, tags_file) if os.path.exists(keep) else None
+        self.assertEqual((st, out["state"]), (200, "failed"), out)
+        self.assertIn("could not be saved", out["message"])
+        self.assertNotIn("blocked", json.dumps(self._own_tags(self.PLANTER)))
+        self.assertEqual(next(x for x in self._req("GET", "/api/proposals?state=failed")[2]["proposals"] if x["id"] == pid)["message"],
+                         out["message"])
+        # something gone by the time a person approves also fails with a plain message
+        q = self._req("POST", "/api/queue", {"path": self.TRAY})[2]
+        tq = self._agent("Noter", ["queue"])
+        pid = self._propose(tq, "propose_note", {"queue_item": q["id"], "note": "hi"})["proposal"]
+        self._req("DELETE", f"/api/queue/{q['id']}")
+        out = self._req("POST", f"/api/proposals/{pid}/approve", {})[2]
+        self.assertEqual(out["state"], "failed")
+        self.assertIn("not there", out["message"])
+
+    def test_proposals_from_other_helpers(self):
+        """The filing helper and AI suggestions add theirs with the same function (in the server's process)."""
+        env = {"PRINTS_DATA": os.path.join(self.tmp, "data2"), "PRINTS_ROOT": os.path.join(self.tmp, "root"),
+               "PRINTS_CACHE": os.path.join(self.tmp, "cache2")}
+        code = ("import proposals,json;p=proposals.add('tags',{'paths':['A/b.stl'],'add':['sorted']},'filing','Looks like a planter');"
+                "print(json.dumps([p,proposals.listing('pending')['pending']]))")
+        app_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app"))
+        env["PYTHONPATH"] = os.pathsep.join([os.path.join(app_dir, "lib"), app_dir])
+        out = subprocess.run([sys.executable, "-s", "-c", code], cwd=app_dir, env=dict(os.environ, **env),
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        p, n = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertEqual((p["source"], p["state"], p["summary"], n), ("filing", "pending", "Add tags sorted to b.stl", 1))
+        self.assertNotIn("by", p)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

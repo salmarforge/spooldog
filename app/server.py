@@ -55,6 +55,7 @@ import catalogs
 import mcp
 import meshio
 import profiles
+import proposals
 import settings
 import tags
 from store import COLL_STORE, FILAMENT_STORE
@@ -69,6 +70,7 @@ _RE_Q_LIST = re.compile(r"^/api/queue/lists/([0-9a-z]{4,8})$")
 _RE_Q_LIST_CSV = re.compile(r"^/api/queue/lists/([0-9a-z]{4,8})\.csv$")
 _RE_COLL_ID = re.compile(r"^/api/collections/([0-9a-z]{3,8})$")
 _RE_PRESET_ID = re.compile(r"^/api/presets/([a-z0-9_-]{1,24})$")
+_RE_PROPOSAL = re.compile(r"^/api/proposals/([0-9a-f]{8})/(approve|deny)$")
 _RE_AR_FILE = re.compile(r"^/ar/([0-9a-f]{20})\.(usdz|glb)$")
 _RE_PHOTO_FILE = re.compile(r"^/photo/([0-9a-f]{8}-[0-9a-f]{6})\.jpg$")
 
@@ -294,6 +296,8 @@ class Handler(BaseHTTPRequestHandler):
             return ag
         if path in ("/api/settings", "/api/catalog/suggest"):
             raise ForbiddenError("Setup is changed by a person on the site, not by an agent.", code="agent_not_allowed")
+        if path.startswith("/api/proposals"):
+            raise ForbiddenError("Approvals are for a person on the site, not for an agent.", code="agent_not_allowed")
         perm = next((p for rx, p in _AGENT_ROUTES if rx.match(path)), None)
         if perm is None:
             raise ForbiddenError("Agents can't use this part of the site.", code="agent_not_allowed")
@@ -333,6 +337,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/mcp":
                 return self.mcp_post()
             ag = self.allow("POST", u.path)
+            m = _RE_PROPOSAL.match(u.path)
+            if m:           # a person only: allow() has refused every agent token already (no route for agents)
+                self.body_json()        # read it, or a kept-alive connection takes it as its next request
+                return self.send_json(proposals.decide(m.group(1), m.group(2) == "approve"))
             if u.path == "/api/settings":
                 out = settings.update(self.body_json())
                 INDEX_WAKE.set()
@@ -561,6 +569,10 @@ class Handler(BaseHTTPRequestHandler):
                     "Content-Disposition": "attachment; filename*=UTF-8''" + urllib.parse.quote(fname)})
             if u.path == "/api/settings":
                 return self.send_json(settings.public())
+            if u.path == "/api/proposals":         # what assistants and helpers asked to change; a person's page
+                if self.agent() is not None:
+                    raise ForbiddenError("Approvals are for a person on the site, not for an agent.", code="agent_not_allowed")
+                return self.send_json(proposals.listing(q("state")))
             if u.path == "/api/presets":
                 cat = profiles.catalog(settings.presets())
                 if q("resolve"):
