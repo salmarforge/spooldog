@@ -52,6 +52,7 @@ from queue_service import (
 import backup
 import credits
 import catalogs
+import mcp
 import meshio
 import profiles
 import settings
@@ -300,6 +301,26 @@ class Handler(BaseHTTPRequestHandler):
             settings.need(ag, perm)
         return ag
 
+    def mcp_post(self):
+        """POST /mcp: one MCP JSON-RPC message from an assistant with an agent token (mcp.py)."""
+        origin = self.headers.get("Origin")
+        if origin and urllib.parse.urlsplit(origin).netloc != (self.headers.get("Host") or ""):
+            raise ForbiddenError("Requests from another web page are not allowed here.", code="bad_origin")
+        ver = self.headers.get("MCP-Protocol-Version")
+        if ver and ver not in mcp.PROTOCOLS:
+            raise ValidationError(f"This site speaks MCP {mcp.PROTOCOL}, not {ver[:20]}.")
+        ag = self.agent()
+        if ag is None:
+            self._close_if_body()
+            body = json.dumps({"error": "Connect with an agent token from Setup → Agents (Authorization: Bearer sp_…).",
+                               "code": "no_token"}, ensure_ascii=False).encode()
+            return self.send_bytes(body, "application/json", status=401, extra={"WWW-Authenticate": 'Bearer realm="mcp"'})
+        n = self._content_length(MAX_JSON_BYTES)
+        status, out = mcp.handle_body(ag, self._read_exact(n) if n else b"")
+        if out is None:
+            return self.send_bytes(b"", "application/json", status=status)
+        return self.send_json(out, status)
+
     def do_HEAD(self):
         self.do_GET()
 
@@ -309,6 +330,8 @@ class Handler(BaseHTTPRequestHandler):
 
         def go():
             _write_limiter.check(ip)
+            if u.path == "/mcp":
+                return self.mcp_post()
             ag = self.allow("POST", u.path)
             if u.path == "/api/settings":
                 out = settings.update(self.body_json())
@@ -473,6 +496,8 @@ class Handler(BaseHTTPRequestHandler):
         q = lambda k, d="": qs.get(k, [d])[0]  # noqa: E731
 
         def go():
+            if u.path == "/mcp":        # no event stream: every answer comes back on its POST
+                return self.send_bytes(b"", "application/json", status=405, extra={"Allow": "POST"})
             self.agent()        # a token the site does not know is refused, also for reading
             show_hidden = q("hidden") == "1"
             if u.path == "/api/list":

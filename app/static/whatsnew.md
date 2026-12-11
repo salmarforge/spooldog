@@ -1,6 +1,7 @@
 # What's new
 
 ## 2026-12-11
+- Assistants: an MCP app (a coding assistant or a chat app) can now read your library at the site's /mcp address with an agent token from Setup → Agents: search, folders, packs and catalogs, a model's facts and picture, the queue, your filament and the print presets. It only reads, and an agent can be kept to some folders (the setting comes to the Setup page soon).
 - Send to printer keeps a saved slicer project the way it was laid out: it no longer turns the parts onto another side or adds supports the project did not ask for, which could more than double the print time compared with the estimate. Plain model files are still turned onto their best side.
 
 ## 2026-12-10
