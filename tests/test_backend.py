@@ -3193,6 +3193,24 @@ class SlicerAndProfilesTest(unittest.TestCase):
         os.environ.setdefault("PRINTS_CACHE", os.path.join(tmp, "cache"))
         return tmp
 
+    def test_send_keeps_a_saved_project_as_arranged(self):
+        import numpy as np
+        import queue_service as qs
+        x, y, z = 2.0, 40.0, 60.0       # a thin plate standing on its edge: a plain model gets laid flat
+        v = np.array([[0, 0, 0], [x, 0, 0], [x, y, 0], [0, y, 0], [0, 0, z], [x, 0, z], [x, y, z], [0, y, z]], dtype=np.float32)
+        f = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4), (1, 2, 6), (1, 6, 5), (2, 3, 7), (2, 7, 6), (3, 0, 4), (3, 4, 7)]
+        tris = v[np.array(f)]
+        turned, _sets, how = qs._layout(tris, False, None)
+        self.assertIn("turned onto", how)
+        self.assertLess(float(np.ptp(turned.reshape(-1, 3), axis=0)[2]), 5)
+        kept, sets, how = qs._layout(tris, True, "0")
+        self.assertIs(kept, tris)
+        self.assertEqual(sets, [])
+        self.assertEqual(how, "as the project has it")
+        kept, sets, how = qs._layout(tris, True, "1")
+        self.assertIs(kept, tris)
+        self.assertIn("enable_support=1", sets)
+
     def test_no_slicer_guidance_and_send_toggle(self):
         tmp = self._app_ready()
         import config

@@ -1,5 +1,8 @@
 # What's new
 
+## 2026-12-11
+- Send to printer keeps a saved slicer project the way it was laid out: it no longer turns the parts onto another side or adds supports the project did not ask for, which could more than double the print time compared with the estimate. Plain model files are still turned onto their best side.
+
 ## 2026-12-10
 - Filaments: fixing a spool's colour from a photo no longer empties its list of prints: the prints it already made stay on its form, and marking one of them failed later still puts its grams back on that spool.
 - Filaments: a spool's form now shows the prints made with it, with their photos. "Fix the colour from a photo" lets you tap the spot of a print photo that shows the real colour, compare the old and new colour side by side, and save it; Undo puts the old colour back while the form is open. A two-colour spool asks which colour to fix.

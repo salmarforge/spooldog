@@ -1035,6 +1035,21 @@ def orient(tris):
     return out, float(steep), how
 
 
+def _layout(tris, arranged, designer_support):
+    """How a part that is not a figure goes on the bed -> (tris, extra settings, description). A saved slicer
+    project (arranged) is never turned and gets supports only when it has them on: someone already laid it out,
+    and holes and bridges look like overhang to orient(). A plain model is turned onto its best side."""
+    on = ["enable_support=1", "support_type=tree(auto)"]
+    if arranged:
+        if str(designer_support) == "1":
+            return tris, on, "as the project has it, tree supports (the project has them on)"
+        return tris, [], "as the project has it"
+    tris, over, how = orient(tris)
+    if over > 300:
+        return tris, on, how + f", tree supports for {over:.0f} mm² of overhang"
+    return tris, [], how
+
+
 def _hexdist(a, b):
     try:
         x = [int(a[i:i + 2], 16) for i in (1, 3, 5)]
@@ -1161,6 +1176,7 @@ def _q_send(qid):
     plan = send_plan(item)
     scale = float(item.get("scale") or 100)
     designer_support = None
+    arranged = False        # a saved slicer project: someone already laid it out and chose its supports
     with heavy_view:
         data = read_bytes(item["path"])
         ext = ext_of(item["path"])
@@ -1169,6 +1185,7 @@ def _q_send(qid):
             try:
                 with zipfile.ZipFile(io.BytesIO(data)) as z:
                     designer_support = json.loads(z.read("Metadata/project_settings.config")).get("enable_support")
+                    arranged = True
             except Exception:
                 designer_support = None
         del data
@@ -1188,13 +1205,8 @@ def _q_send(qid):
             "support_top_z_distance=0.24", "sparse_infill_density=15%", "brim_type=no_brim",
         ]
     else:
-        tris, over, how = orient(tris)
-        if designer_support == "1" and over <= 300:
-            sets += ["enable_support=1", "support_type=tree(auto)"]
-            how += ", tree supports (the designer's project has them on)"
-        elif over > 300:
-            sets += ["enable_support=1", "support_type=tree(auto)"]
-            how += f", tree supports for {over:.0f} mm² of overhang"
+        tris, more, how = _layout(tris, arranged, designer_support)
+        sets += more
     ext_mm = np.ptp(tris.reshape(-1, 3), axis=0)
     if ext_mm[0] > BED[0] - 2 or ext_mm[1] > BED[1] - 2 or ext_mm[2] > BED[2]:
         raise ValidationError(f"Too big for the printer at this size ({ext_mm[0]:.0f} × {ext_mm[1]:.0f} × {ext_mm[2]:.0f} mm).")
