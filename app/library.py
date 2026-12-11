@@ -1095,6 +1095,19 @@ def _inner_names(disk):
         return []
 
 
+_names_cache = [None, None, None]      # (index snapshot, (targets, skip), library_index) — rebuilt once per index build
+
+
+def _library_names(targets):
+    """The library's name index for filing suggestions, built once per index build, not per upload."""
+    snap = _index
+    skip = [p["path"] for p in settings.protected()]      # read-only libraries are never a place to file into
+    if _names_cache[0] is not snap or _names_cache[1] != (targets, skip):
+        paths = [e[1] for e in snap.entries if e[0] in ("model", "archive")]
+        _names_cache[:] = [snap, (dict(targets), skip), filer.library_index(paths, targets, skip)]
+    return _names_cache[2]
+
+
 def uploads():
     if filer is None:
         return {"writable": False, "auto": False, "pending": [], "filed": [], "categories": []}
@@ -1104,7 +1117,8 @@ def uploads():
         "categories": list(settings.filing_targets()),
         "inboxes": [k for k, v in settings.filing_targets().items() if v],
         "short": dict({c["name"]: c["short"] for c in settings.categories()}, **{p["label"]: p["short"] for p in settings.protected()}),
-        "pending": filer.pending(ROOT, DATA, _inner_names, settings.filing_rules()),
+        "pending": filer.pending(ROOT, DATA, _inner_names, settings.filing_rules(), settings.filing_targets(),
+                                 _library_names(settings.filing_targets())),
         "filed": filer.recent_log(DATA),
     }
 
@@ -1112,10 +1126,13 @@ def uploads():
 def upload_file(body):
     if filer is None or not os.access(ROOT, os.W_OK):
         raise ValidationError(no_write("move"))
+    category = str(body.get("category", ""))
+    rid = str(body.get("rule") or "")      # a learned rule accepted by hand counts toward its "filed N"
+    rule = next((r["id"] for r in filer.learned(DATA) if r["id"] == rid and r["to"] == category), None)
     e = filer.file_one(
-        ROOT, DATA, str(body.get("path", "")), str(body.get("category", "")),
+        ROOT, DATA, str(body.get("path", "")), category,
         str(body.get("name", "")) or None, auto=False, targets=settings.filing_targets(),
-        into=str(body.get("into", "")) or None,
+        into=str(body.get("into", "")) or None, rule=rule,
     )
     repath(e["src"], e["dst"])
     INDEX_WAKE.set()
@@ -1158,7 +1175,9 @@ def filer_loop():
         time.sleep(60)
         try:
             if FILER_ON and filer is not None:
-                made = filer.auto_pass(ROOT, DATA, settings.filing_targets(), settings.filing_rules(), _inner_names, log)
+                targets = settings.filing_targets()
+                made = filer.auto_pass(ROOT, DATA, targets, settings.filing_rules(), _inner_names, log,
+                                       library=_library_names(targets))
                 for e in made:
                     repath(e["src"], e["dst"])
                 if made:

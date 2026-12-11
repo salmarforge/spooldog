@@ -3,8 +3,10 @@
 
 Where a file goes is decided by the suggesters in SUGGESTERS, tried in order, first answer wins: the install's
 word rules (settings.py, an ordered list of (target, regex)), then the rules learned from the user's own choices
-(DATA/filing.json: "files with these words in the name go here", saved from the offer on the home page). A target is a category, or the inbox folder of a read-only library, where files keep their
-own name. When no rule matches the file stays put and the site offers category buttons. Every move is logged in DATA/filer.json and can be undone.
+(DATA/filing.json: "files with these words in the name go here", saved from the offer on the home page), then the
+library itself (an upload named like files already in a project joins that project). A target is a category, or the
+inbox folder of a read-only library, where files keep their own name. Rules are always sure; a library match is sure
+only when it is clear, and only sure suggestions are filed by themselves. When no rule matches the file stays put and the site offers category buttons. Every move is logged in DATA/filer.json and can be undone.
 """
 import json
 import os
@@ -139,7 +141,7 @@ def learn(data_dir, words, to, project="", targets=None):
     with _lock:
         rules = _load_learned(data_dir)
         old = next((r for r in rules if sorted(r["words"]) == sorted(ws) and r["to"] == to), None)
-        rule = {"id": f"{int(time.time()*1000):x}", "words": ws, "to": to, "project": project,
+        rule = {"id": old["id"] if old else f"{int(time.time()*1000):x}", "words": ws, "to": to, "project": project,
                 "made": time.strftime("%Y-%m-%d"), "filed": old["filed"] if old else 0}
         rules = [r for r in rules if r is not old] + [rule]
         _save_learned(data_dir, rules[-200:])
@@ -163,33 +165,103 @@ def _count(data_dir, rid, delta):
 
 
 # ------------------------------------------------------------------ Suggesters
-# Each takes the upload's facts and answers {"category", "project", "rule", "why"} or None. They are tried in order
-# and the first answer wins, so a user's own word rule beats a learned one. A further suggester (the library,
-# the file itself, an optional AI) is added to this list.
+# Each takes the upload's facts and answers {"category", "project", "rule", "why", "sure"} or None. They are tried
+# in order and the first answer wins, so a user's own word rule beats a learned one, and both beat the library.
 def _by_word_rules(f):
     for text in (f["text"], f["inner"]):
         if text:
             for c, rx in f["rules"]:
                 if rx.search(text):
-                    return {"category": c, "rule": "words", "why": f"Your filing rule for {c}"}
+                    return {"category": c, "rule": "words", "why": f"Your filing rule for {c}", "sure": True}
     return None
 
 
 def _by_learned(f):
     have = _tokens(f["text"])
+    targets = f.get("targets")
     for r in reversed(f["learned"]):           # the newest choice first
+        if targets is not None and r["to"] not in targets:
+            continue                           # its category is gone: an older rule may still apply
         if all(w in have for w in r["words"]):
             place = r["to"] + (f" › {r['project']}" if r.get("project") else "")
             return {"category": r["to"], "project": r.get("project") or "", "rule": r["id"],
-                    "why": "Files with " + ", ".join(r["words"]) + f" in the name go to {place}"}
+                    "why": "Files with " + ", ".join(r["words"]) + f" in the name go to {place}", "sure": True}
     return None
 
 
-SUGGESTERS = [_by_word_rules, _by_learned]
+# ------------------------------------------------------------------ The library's own names
+def _sig(stem):
+    """(significant words, lead word) of a name: the words rules would learn and the first of them. Numbers and
+    part marks drop out, so 'ring_4' and 'Ring 0' both lead with 'ring'."""
+    ws = []
+    for w in re.findall(r"[^\W_]+", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", stem).lower()):
+        if any(ch.isdigit() for ch in w) or len(w) < 3 or w in _STOP:
+            continue
+        if _norm(w) not in ws:
+            ws.append(_norm(w))
+    return frozenset(ws), (ws[0] if ws else "")
 
 
-def suggest(path, inner_names=(), rules=(), learned_rules=()):
-    """-> {"name", "category" or None, "project", "rule", "why", "words", "designer"} for an upload at the top level."""
+def library_index(paths, targets, skip=()):
+    """Build once per pass: {(category, project): {"name": words of the project's name, "files": [(words, lead)]}}
+    from the library's file paths ('Cat/Project/source/x.stl'). Only projects of a category: nothing under `skip`
+    (the read-only libraries' folders) or a read-only library's inbox is ever offered as a place."""
+    cats = {c for c, v in (targets or {}).items() if not v}
+    skip = tuple(x.strip("/") + "/" for x in skip if x) + tuple(
+        os.path.dirname(v.strip("/")) + "/" for v in (targets or {}).values() if v)
+    idx = {}
+    for rel in paths:
+        parts = rel.split("/")
+        if len(parts) < 3 or parts[0] not in cats or _split(parts[-1])[1] not in UPLOAD_EXT or rel.startswith(skip):
+            continue
+        key = (parts[0], parts[1])
+        p = idx.get(key)
+        if p is None:
+            p = idx[key] = {"name": _sig(parts[1])[0], "files": []}
+        ws, lead = _sig(_split(parts[-1])[0])
+        if ws:
+            p["files"].append((ws, lead))
+    return idx
+
+
+def _close(a, b):
+    """Two word sets name the same thing: one holds the other and covers at least half of it."""
+    small, big = (a, b) if len(a) <= len(b) else (b, a)
+    return small <= big and 2 * len(small) >= len(big)
+
+
+def _by_library(f):
+    idx = f.get("library")
+    ws, lead = _sig(f["name"] or "")
+    if not idx or not ws:
+        return None
+    scores = []
+    for (cat, proj), p in idx.items():
+        n = sum(1 for fw, fl in p["files"] if _close(ws, fw) or (lead and fl == lead))
+        named = bool(p["name"]) and p["name"] <= ws and 2 * len(p["name"]) >= len(ws)
+        if n or named:
+            scores.append((n + (2 if named else 0), n, named, cat, proj))
+    if not scores:
+        return None
+    scores.sort(key=lambda x: (-x[0], -x[1], x[3].lower(), x[4].lower()))
+    score, n, named, cat, proj = scores[0]
+    runner = scores[1][0] if len(scores) > 1 else 0
+    sure = (n >= 2 or named) and 2 * runner < score
+    place = f"{cat} › {proj}"
+    files = f"{n} file{'s' if n != 1 else ''} with this name {'are' if n != 1 else 'is'}"
+    if named:
+        why = f"Named like the project {place}" + (f", where {files}" if n else "")
+    else:
+        why = f"{files} in {place}"
+    return {"category": cat, "project": proj, "rule": "library", "why": why, "sure": sure}
+
+
+SUGGESTERS = [_by_word_rules, _by_learned, _by_library]
+
+
+def suggest(path, inner_names=(), rules=(), learned_rules=(), targets=None, library=None):
+    """-> {"name", "category" or None, "project", "rule", "why", "sure", "words", "designer"} for an upload at the top
+    level. `targets`: the places that exist (learned rules for a gone place are skipped); `library`: library_index()."""
     base = os.path.basename(path)
     title, designer = title_3mf(path) if base.lower().endswith(".3mf") else ("", "")
     name = clean_name(title) if latinish(title) else ""
@@ -199,8 +271,8 @@ def suggest(path, inner_names=(), rules=(), learned_rules=()):
     text = " ".join(x for x in (title, base.replace("+", " ").replace("_", " "), name) if x)
     inner = " ".join(os.path.basename(n).replace("_", " ") for n in list(inner_names)[:40])
     facts = {"path": path, "name": name, "title": title, "text": text, "inner": inner,
-             "rules": rules, "learned": list(learned_rules)}
-    out = {"name": name, "category": None, "project": "", "rule": None, "why": "", "designer": designer,
+             "rules": rules, "learned": list(learned_rules), "targets": targets, "library": library}
+    out = {"name": name, "category": None, "project": "", "rule": None, "why": "", "sure": False, "designer": designer,
            "words": rule_words(title if latinish(title) and rule_words(title) else base)}
     for fn in SUGGESTERS:
         hit = fn(facts)
@@ -276,7 +348,10 @@ def file_one(root, data_dir, rel, category, name=None, auto=False, targets=None,
         _mkdirs(dst_dir)
         os.rename(src, dst)
         d = _load(data_dir)
-        entry = {"id": f"{int(time.time()*1000):x}", "t": time.strftime("%Y-%m-%d %H:%M"), "src": rel,
+        ms, used = int(time.time() * 1000), {x.get("id") for x in d["log"]}
+        while f"{ms:x}" in used:          # one pass can file several uploads within a millisecond: Undo needs each apart
+            ms += 1
+        entry = {"id": f"{ms:x}", "t": time.strftime("%Y-%m-%d %H:%M"), "src": rel,
                  "dst": os.path.relpath(dst, root).replace(os.sep, "/"), "project": project,
                  "category": category, "auto": auto,
                  "size": os.path.getsize(dst)}
@@ -330,8 +405,8 @@ def undo(root, data_dir, eid):
         return e
 
 
-def pending(root, data_dir, inner_fn=None, rules=()):
-    """Top-level uploads not filed yet, each with a suggestion."""
+def pending(root, data_dir, inner_fn=None, rules=(), targets=None, library=None):
+    """Top-level uploads not filed yet, each with a suggestion. `library`: library_index() of this pass, or None."""
     d = _load(data_dir)
     ignore = {tuple(x) for x in d.get("ignore", [])}
     taught = learned(data_dir)
@@ -349,29 +424,29 @@ def pending(root, data_dir, inner_fn=None, rules=()):
                 inner = inner_fn(e.path)
             except Exception:
                 inner = ()
-        s = suggest(e.path, inner, rules, taught)
+        s = suggest(e.path, inner, rules, taught, targets, library)
         out.append({"path": e.name, "name": e.name, "size": st.st_size, "v": f"{int(st.st_mtime)}-{st.st_size}",
                     "mtime": st.st_mtime, "suggest": s, "ignored": (e.name, st.st_size) in ignore})
     return out
 
 
-def auto_pass(root, data_dir, targets, rules, inner_fn=None, log=print):
-    """File every settled upload that has a clear category and a usable name. Returns the entries made."""
+def auto_pass(root, data_dir, targets, rules, inner_fn=None, log=print, library=None):
+    """File every settled upload that has a sure suggestion and a usable name. Returns the entries made."""
     if not os.access(root, os.W_OK):
         return []
     made = []
     now = time.time()
-    for p in pending(root, data_dir, inner_fn, rules):
+    for p in pending(root, data_dir, inner_fn, rules, targets, library):
         key = p["path"]
         prev = _seen.get(key)
         _seen[key] = (p["size"], p["mtime"], prev[2] if prev and prev[:2] == (p["size"], p["mtime"]) else now)
         if p["ignored"] or now - p["mtime"] < SETTLE_S or now - _seen[key][2] < 50:
             continue
         s = p["suggest"]
-        if s["category"] not in targets or (not targets[s["category"]] and not s["name"]):
+        if not s.get("sure") or s["category"] not in targets or (not targets[s["category"]] and not s["name"]):
             continue
         try:
-            lr = s["rule"] if s.get("rule") not in (None, "words") else None
+            lr = s["rule"] if s.get("rule") not in (None, "words", "library") else None
             e = file_one(root, data_dir, key, s["category"], s["name"], auto=True, targets=targets,
                          into=s.get("project") or None, rule=lr)
             log(f"filed {e['src']} -> {e['dst']}")
