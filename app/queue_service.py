@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 import catalogs
+import config
 import meshio
 import profiles
 import settings
@@ -1211,7 +1212,8 @@ def _q_send(qid):
     if ext_mm[0] > BED[0] - 2 or ext_mm[1] > BED[1] - 2 or ext_mm[2] > BED[2]:
         raise ValidationError(f"Too big for the printer at this size ({ext_mm[0]:.0f} × {ext_mm[1]:.0f} × {ext_mm[2]:.0f} mm).")
 
-    os.makedirs(os.path.join(ROOT, plan["project_dir"]), exist_ok=True)
+    if not config.SEND_DRY:
+        os.makedirs(os.path.join(ROOT, plan["project_dir"]), exist_ok=True)
     jid = estimate.submit_send(tris, plan["profile"], item.get("title") or stem_of(item["path"]), dict(plan, set=sets))
     with QUEUE_STORE.lock:
         q = QUEUE_STORE.load()
@@ -1246,14 +1248,21 @@ def _send_watch(qid, jid):
             if it is not None and (it.get("sending") or {}).get("job") not in (None, jid):
                 return
             sd = (it or {}).pop("sending", None) if it else None
-            if it is not None and r and r.get("ok") and HEX_RE.match(str((sd or {}).get("hex") or "")):
+            if it is not None and r and r.get("ok") and not r.get("dry") and HEX_RE.match(str((sd or {}).get("hex") or "")):
                 it["sent_hex"] = sd["hex"].upper()      # the colour it went out in: its spool loses the grams
             if it is not None:
                 QUEUE_STORE.save(q)
         if it is None:
             return
         sd = sd or {}
-        if r and r.get("ok"):
+        if r and r.get("ok") and r.get("dry"):
+            h, m = divmod(int(r.get("minutes") or 0), 60)
+            q_change(qid, {
+                "info": f"Trial send: sliced only, nothing went to the printer (this site has PRINTS_SEND=dry) · "
+                        f"head {r.get('head')}, {sd.get('colour', '')}, {sd.get('preset', '').replace(' @U1', '')} · "
+                        f"{sd.get('how', '')} · {r['grams']} g, {h} h {m:02d} m",
+            })
+        elif r and r.get("ok"):
             h, m = divmod(int(r.get("minutes") or 0), 60)
             need = "" if sd.get("loaded", True) else f" (NOT loaded: put it in head {r['head']} first)"
             info = (
