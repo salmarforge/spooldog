@@ -3,6 +3,7 @@
 import { $, parentOf, dirHash, isTyping, cfg, loadSettings, hasPrinter } from './js/utils.js';
 import { openSetup, initSetup } from './js/setup.js';
 import { openWhatsNew, initWhatsNew } from './js/whatsnew.js';
+import { openApprovals, initApprovals, paintApprovalsCount } from './js/approvals.js';
 import {
   state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot,
 } from './js/api.js';
@@ -57,6 +58,7 @@ function parseHash() {
   if (h === 'more') return { more: true };
   if (h === 's') return { setup: true };
   if (h === 'new') return { news: true };
+  if (h === 'a') return { approvals: true };
   return { dir: h.replace(/^\/+/, '').replace(/\/+$/, '') };
 }
 
@@ -73,6 +75,7 @@ function setTab(t) {
     ['cat', 'tabCat'],
     ['setup', 'tabSetup'],
     ['news', 'tabNew'],
+    ['approvals', 'tabAp'],
   ];
   for (const [k, id] of map) {
     const el = $(id);
@@ -81,7 +84,7 @@ function setTab(t) {
     if (active) el.setAttribute('aria-current', 'page');
     else el.removeAttribute('aria-current');
   }
-  const moreOn = ['more', 'printer', 'fil', 'coll', 'cat', 'setup', 'news'].includes(t);
+  const moreOn = ['more', 'printer', 'fil', 'coll', 'cat', 'setup', 'news', 'approvals'].includes(t);
   $('tabMore').classList.toggle('on', moreOn);
   if (moreOn) $('tabMore').setAttribute('aria-current', 'page');
   else $('tabMore').removeAttribute('aria-current');
@@ -98,12 +101,13 @@ async function route() {
   closePhoto();
   const r = parseHash();
   saveCatalogScroll();
-  for (const id of ['fil', 'queue', 'picker', 'coll', 'saveTo', 'printer', 'kcat', 'catp', 'more', 'hist', 'setup', 'whatsnew']) $(id).hidden = true;
-  setTab(r.queue ? 'queue' : r.hist ? 'hist' : r.printer ? 'printer' : r.fil ? 'fil' : r.coll ? 'coll' : r.cat || r.catp !== undefined ? 'cat' : r.setup ? 'setup' : r.news ? 'news' : r.more ? 'more' : 'browse');
+  for (const id of ['fil', 'queue', 'picker', 'coll', 'saveTo', 'printer', 'kcat', 'catp', 'more', 'hist', 'setup', 'whatsnew', 'approvals']) $(id).hidden = true;
+  setTab(r.queue ? 'queue' : r.hist ? 'hist' : r.printer ? 'printer' : r.fil ? 'fil' : r.coll ? 'coll' : r.cat || r.catp !== undefined ? 'cat' : r.setup ? 'setup' : r.news ? 'news' : r.approvals ? 'approvals' : r.more ? 'more' : 'browse');
 
   if (r.more) { closeViewer(); $('more').hidden = false; return; }
   if (r.setup) { closeViewer(); openSetup(); return; }
   if (r.news) { closeViewer(); openWhatsNew(); return; }
+  if (r.approvals) { closeViewer(); openApprovals(); return; }
   if (r.cat) { closeViewer(); openCatalog(r.cat); return; }
   if (r.catp !== undefined) { closeViewer(); openCatalogPage(r.catp); return; }
   if (r.fil) { closeViewer(); openFilaments(); return; }
@@ -168,7 +172,7 @@ async function route() {
     setTab('browse');
   }
   lastDir = r.dir;
-  if (r.dir !== state.current) await showDir(r.dir);
+  if (r.dir !== state.current || state.listStale) { state.listStale = false; await showDir(r.dir); }
   else bumpListToken();
 }
 
@@ -293,9 +297,11 @@ function applySettings() {
   for (const id of ['tabPrinter', 'morePrinter']) $(id).hidden = !hasPrinter();
   $('demoTag').hidden = !cfg.demo;
   $('kTitle').textContent = 'Catalogs';
+  paintApprovalsCount();
 }
 hooks.catalogsCounted = applySettings;
 initWhatsNew(back);
+initApprovals(back);
 initSetup(() => { applySettings(); loadQueue(); });
 
 loadSettings().then(() => {

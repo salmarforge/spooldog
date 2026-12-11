@@ -486,6 +486,22 @@
   <div id="newBody" class="sbody"></div>
 </section>
 
+<section id="approvals" class="sheet" hidden aria-label="Approvals">
+  <header class="fhead">
+    <button id="apclose" class="icon" aria-label="Close approvals">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="ftitle">Approvals</div>
+  </header>
+  <div class="sbody">
+    <div id="aptabs" class="htabs" role="tablist" aria-label="Show changes">
+      <button type="button" role="tab" data-mode="pending">Waiting</button>
+      <button type="button" role="tab" data-mode="history">History</button>
+    </div>
+    <div id="apList" aria-live="polite"></div>
+  </div>
+</section>
+
 <section id="more" class="sheet" hidden aria-label="More pages">
   <header class="fhead">
     <button id="mclose" class="icon" aria-label="Close more menu">
@@ -514,6 +530,11 @@
       <b id="moreCatName">Catalogs</b>
       <small>Multi-part models as one card, with filters</small>
     </a>
+    <a href="#a">
+      <i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l2.5 2.5L16 9"/><path d="M5 4h14v12H9l-4 4z"/></svg><b id="moreApCount" class="ncount" hidden></b></i>
+      <b>Approvals</b>
+      <small>Changes an assistant asked for, waiting for you</small>
+    </a>
     <a href="#s">
       <i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg></i>
       <b>Setup</b>
@@ -541,9 +562,10 @@
   <a id="tabFil" class="wideonly" href="#f"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.5"/></svg></i><span>Filaments</span></a>
   <a id="tabColl" class="wideonly" href="#c"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l2.5 5.2 5.5.8-4 4 1 5.6-5-2.7-5 2.7 1-5.6-4-4 5.5-.8z"/></svg></i><span>Collections</span></a>
   <a id="tabCat" class="wideonly" href="#k" hidden><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/></svg></i><span id="tabCatName">Catalogs</span></a>
+  <a id="tabAp" class="wideonly" href="#a" hidden><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l2.5 2.5L16 9"/><path d="M5 4h14v12H9l-4 4z"/></svg><b id="apCount" class="ncount" hidden></b></i><span>Approvals</span></a>
   <a id="tabSetup" class="wideonly" href="#s"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg></i><span>Setup</span></a>
   <a id="tabNew" class="wideonly" href="#new"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16v4M17 18h4"/></svg><span id="tabNewDot" class="pdot new" hidden></span></i><span>What's new</span></a>
-  <a id="tabMore" class="narrowonly" href="#more"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg><span id="tabMoreDot" class="pdot new" hidden></span></i><span>More</span></a>
+  <a id="tabMore" class="narrowonly" href="#more"><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg><span id="tabMoreDot" class="pdot new" hidden></span><b id="tabMoreAp" class="ncount" hidden></b></i><span>More</span></a>
 </nav>
 
 <input id="photoIn" type="file" accept="image/*" multiple hidden>

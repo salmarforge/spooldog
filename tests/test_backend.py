@@ -1633,7 +1633,7 @@ class BackendTestSuite(unittest.TestCase):
                 z.writestr("part_a.stl", "solid x\nendsolid x\n")
 
         pend = lambda: {p["name"]: p["suggest"] for p in filer.pending(self.root, self.data, lib._inner_names,
-                                                                         settings.filing_rules(), lib.FILING_LIBRARY)}
+                                                                         settings.filing_rules(), about=lib.FILING_ABOUT)}
         made = ["Home & Office/Owl Lamp", "Home & Office/Clockwork Owl", "Figures & Minis/Big Collection/Owls"]
         ups = ["owl_base.3mf", "parts_dump.zip", "odd_cup.3mf", "wall_hook_stand.3mf", "tin_soldier.3mf", "bits.zip"]
         try:
@@ -1679,18 +1679,123 @@ class BackendTestSuite(unittest.TestCase):
                 os.utime(os.path.join(self.root, n), (old, old))
                 filer._seen[n] = (os.path.getsize(os.path.join(self.root, n)), old, old)
             done = filer.auto_pass(self.root, self.data, settings.filing_targets(), settings.filing_rules(),
-                                   lib._inner_names, lambda *a: None, lib.FILING_LIBRARY)
+                                   lib._inner_names, lambda *a: None, about=lib.FILING_ABOUT)
             self.assertEqual([x["dst"] for x in done], ["Home & Office/Owl Lamp/source/Base piece.3mf"])
             self.assertTrue(os.path.isfile(os.path.join(self.root, "parts_dump.zip")))
         finally:
             for n in ups:
                 if os.path.exists(os.path.join(self.root, n)):
                     os.remove(os.path.join(self.root, n))
+                filer._seen.pop(n, None)
             for d in made:
                 shutil.rmtree(os.path.join(self.root, d), ignore_errors=True)
             if os.path.exists(os.path.join(self.data, "filing.json")):
                 os.remove(os.path.join(self.data, "filing.json"))
             lib.build_index()
+
+    def test_library_suggests_a_place_from_files_already_there(self):
+        import filer
+        import settings
+        mk = lambda n: _make_box_stl(os.path.join(self.root, n), 5, 5, 5)
+        projects = ["Figures & Minis/Orbit Station", "Home & Office/Lamp Base", "Home & Office/Odd Things",
+                    "Figures & Minis/Hook Pile"]
+        ups = ["ring_3.stl", "lampbase_shade.stl", "rover_wheel.stl", "hook_c.stl", "Spearmen_2.stl", "ring_4.stl"]
+        for n in ("ring_0", "ring_1", "ring_2"):
+            mk(f"Figures & Minis/Orbit Station/source/{n}.stl")
+        mk("Home & Office/Lamp Base/source/lampbase_top.stl")
+        mk("Home & Office/Lamp Base/source/lampbase_foot.stl")
+        mk("Home & Office/Odd Things/source/rover.stl")
+        mk("Figures & Minis/Hook Pile/source/hook_a.stl")
+        mk("Figures & Minis/Hook Pile/source/hook_b.stl")
+        for n in ups:
+            mk(n)
+        learned_file = os.path.join(self.data, "filing.json")
+        try:
+            self.library.build_index()
+            targets = settings.filing_targets()
+            lib = self.library._library_names(targets)
+            self.assertIs(lib, self.library._library_names(targets))           # built once, not per upload
+            self.assertFalse([k for k in lib if k[1] == "Big Collection"])       # a read-only library is never a place
+            pend = lambda: {p["name"]: p["suggest"] for p in
+                            filer.pending(self.root, self.data, None, settings.filing_rules(), targets, lib)}
+            s = pend()
+            # a new numbered part joins its project, with the count and the place, and is sure
+            self.assertEqual((s["ring_3.stl"]["category"], s["ring_3.stl"]["project"], s["ring_3.stl"]["rule"],
+                              s["ring_3.stl"]["sure"]), ("Figures & Minis", "Orbit Station", "library", True))
+            self.assertEqual(s["ring_3.stl"]["why"], "3 files with this name are in Figures & Minis › Orbit Station")
+            # the same leading word as the files of a project
+            self.assertEqual((s["lampbase_shade.stl"]["project"], s["lampbase_shade.stl"]["sure"]), ("Lamp Base", True))
+            # one file alike is a suggestion only
+            self.assertEqual((s["rover_wheel.stl"]["project"], s["rover_wheel.stl"]["sure"]), ("Odd Things", False))
+            # the install's word rule wins over the library; files like a read-only library's stay with their rule
+            self.assertEqual((s["hook_c.stl"]["category"], s["hook_c.stl"]["rule"], s["hook_c.stl"]["sure"]),
+                             ("Home & Office", "words", True))
+            self.assertNotEqual(s["Spearmen_2.stl"]["project"], "Big Collection")
+            # the uploads API carries project, reason and sure to the Home card
+            _, _, u = self.json_req("GET", "/api/uploads")
+            card = next(p["suggest"] for p in u["pending"] if p["name"] == "ring_3.stl")
+            self.assertEqual((card["project"], card["sure"], card["why"][:7]), ("Orbit Station", True, "3 files"))
+            # a learned rule wins over the library
+            st, _, r = self.json_req("POST", "/api/filing/learned", {"words": ["ring"], "to": "Home & Office", "project": "Ring Box"})
+            rid = r["rules"][0]["id"]
+            self.assertEqual((pend()["ring_3.stl"]["rule"], pend()["ring_3.stl"]["project"]), (rid, "Ring Box"))
+            # saving the same words and place again keeps its id
+            st, _, r = self.json_req("POST", "/api/filing/learned", {"words": ["rings"], "to": "Home & Office", "project": "Ring Box"})
+            self.assertEqual([x["id"] for x in r["rules"]], [rid])
+            # a newer rule whose category is gone is skipped, so the older one still applies
+            with open(learned_file, encoding="utf-8") as f:
+                d = json.load(f)
+            d["rules"].append({"id": "gone1", "words": ["ring"], "to": "Gone Shelf", "project": "", "made": "2026-01-01", "filed": 0})
+            with open(learned_file, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            self.assertEqual(pend()["ring_3.stl"]["rule"], rid)
+            # accepting a learned rule's suggestion by hand counts toward its "filed N"; a rule for another place does not
+            st, _, e = self.json_req("POST", "/api/uploads/file",
+                                     {"path": "ring_3.stl", "category": "Home & Office", "into": "Ring Box", "rule": rid})
+            self.assertEqual((st, e["dst"], e.get("rule")), (200, "Home & Office/Ring Box/source/Ring 3.stl", rid))
+            self.assertEqual(self.json_req("GET", "/api/filing/learned")[2]["rules"][0]["filed"], 1)
+            self.json_req("POST", "/api/uploads/undo", {"id": e["id"]})
+            self.assertEqual(self.json_req("GET", "/api/filing/learned")[2]["rules"][0]["filed"], 0)
+            st, _, e = self.json_req("POST", "/api/uploads/file", {"path": "ring_3.stl", "category": "Figures & Minis", "rule": rid})
+            self.assertIsNone(e.get("rule"))
+            self.json_req("POST", "/api/uploads/undo", {"id": e["id"]})
+            os.remove(learned_file)
+            # a clear match is filed by itself and Undo puts it back; an unclear one waits (ring_3 was undone by hand
+            # above, so it is left alone now)
+            old = time.time() - 600
+            for n in ups:
+                os.utime(os.path.join(self.root, n), (old, old))
+                filer._seen[n] = (os.path.getsize(os.path.join(self.root, n)), old, old)
+            done = filer.auto_pass(self.root, self.data, targets, settings.filing_rules(), log=lambda *a: None, library=lib)
+            dst = {x["src"]: x["dst"] for x in done}
+            self.assertEqual(dst.get("ring_4.stl"), "Figures & Minis/Orbit Station/source/Ring 4.stl")
+            self.assertNotIn("ring_3.stl", dst)
+            self.assertEqual(dst.get("lampbase_shade.stl"), "Home & Office/Lamp Base/source/Lampbase Shade.stl")
+            self.assertNotIn("rover_wheel.stl", dst)
+            self.assertTrue(os.path.isfile(os.path.join(self.root, "rover_wheel.stl")))
+            ring = next(x for x in done if x["src"] == "ring_4.stl")
+            self.assertNotIn("rule", ring)
+            st, _, back = self.json_req("POST", "/api/uploads/undo", {"id": ring["id"]})
+            self.assertEqual((st, back["back"]), (200, "ring_4.stl"))
+            self.assertTrue(os.path.isfile(os.path.join(self.root, "ring_4.stl")))
+            self.assertTrue(os.path.isfile(os.path.join(self.root, "Figures & Minis/Orbit Station/source/ring_0.stl")))
+            for x in done:
+                if x["src"] != "ring_4.stl":
+                    self.json_req("POST", "/api/uploads/undo", {"id": x["id"]})
+            # without the library (as before) nothing changes
+            self.assertIsNone({p["name"]: p["suggest"] for p in filer.pending(self.root, self.data, None, settings.filing_rules())}
+                              ["rover_wheel.stl"]["category"])
+        finally:
+            for n in ups:
+                if os.path.exists(os.path.join(self.root, n)):
+                    os.remove(os.path.join(self.root, n))
+            for p in projects + ["Home & Office/Ring Box"]:
+                shutil.rmtree(os.path.join(self.root, p), ignore_errors=True)
+            if os.path.exists(learned_file):
+                os.remove(learned_file)
+            for n in ups:
+                filer._seen.pop(n, None)
+            self.library.build_index()
 
     def test_settings_categories_filing_and_agents(self):
         import filer
