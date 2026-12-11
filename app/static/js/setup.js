@@ -190,6 +190,7 @@ function filingCard() {
   const s = section('Filing',
     'New uploads are filed by what you chose before, by what is already in your library and by what the file says about itself. '
     + 'An upload it cannot place waits for you on the home page.');
+  if (cfg.filer === false) s.append(el('p', { class: 'snote sfoff', textContent: "This server doesn't file uploads by itself; they wait on Home for you." }));
   s.append(modeChoice());
   const learnedBox = el('div', { class: 'slearned' });
   s.append(learnedBox, tryBox(), wordRules());
@@ -198,16 +199,17 @@ function filingCard() {
 }
 
 const filingMode = () => (cfg.filing_mode === 'ask' ? 'ask' : 'auto');
+let advOpen = false;   // "Advanced: match by pattern" stays open across a re-render (after Save rules)
 
 function modeChoice() {
-  const modes = [['auto', 'File by itself when sure', 'Clear matches are filed at once, with Undo; the rest wait on Home'],
+  const modes = [['auto', 'File by itself when sure', 'Clear matches are filed within about 3 minutes, with Undo; the rest wait on Home'],
     ['ask', 'Always ask me', 'Every upload waits on Home with its suggestion']];
   const radios = modes.map(([v, label, hint]) => {
     const r = el('input', { type: 'radio', name: 'filing-mode', value: v, checked: filingMode() === v });
     r.onchange = () => { if (r.checked) save({ filing_mode: v }, v === 'ask' ? 'Uploads will wait for you' : 'Sure uploads will file themselves'); };
     return el('label', { class: 'scheck' }, r, el('span', {}, label, el('small', { class: 'sdim', textContent: ' · ' + hint })));
   });
-  return el('fieldset', { class: 'sgroup sfmode' }, el('legend', { textContent: 'New uploads' }), el('div', { class: 'smodes' }, ...radios));
+  return el('fieldset', { class: 'sgroup sfmode', disabled: cfg.filer === false }, el('legend', { textContent: 'New uploads' }), el('div', { class: 'smodes' }, ...radios));
 }
 
 // Type or paste a file name: where it would go and why, in one sentence. Nothing is moved.
@@ -237,16 +239,15 @@ function tryBox() {
 function tryAnswer(r) {
   const why = (r.why || '').trim();
   if (!r.category) {
-    return [el('p', {}, el('strong', { textContent: 'Would wait on Home' }), ' for you to choose a place.'),
-      why && el('small', { class: 'sdim', textContent: why })].filter(Boolean);
+    return [el('p', {}, el('strong', { textContent: 'Nothing matches yet' }), ': it would wait on Home for you to choose a place.')];
   }
   const place = r.category + (r.project ? ' › ' + r.project : '');
-  const auto = r.sure && filingMode() === 'auto';
+  const auto = r.sure && filingMode() === 'auto' && cfg.filer !== false;
   const head = auto ? 'Would be filed by itself' : 'Would wait on Home with this suggestion';
   const p = el('p', {}, el('strong', { textContent: head }), ': ', el('em', { textContent: place }));
   const same = [r.category, r.project].filter(Boolean).join('/');
   const small = [why, r.into && r.into !== same && r.into !== place ? `Into ${r.into}` : ''].filter(Boolean).join(' · ');
-  const note = !auto && r.sure ? 'You chose to be asked every time.' : '';
+  const note = !auto && r.sure && cfg.filer !== false ? 'You chose to be asked every time.' : '';
   return [p, small && el('small', { class: 'sdim', textContent: small }), note && el('small', { class: 'sdim', textContent: note })].filter(Boolean);
 }
 
@@ -261,13 +262,14 @@ function wordRules() {
     return () => ({ to: to.value, match: match.value.trim() });
   }, 'Add a rule', () => ({ to: targets[0] || '', match: '' }));
   const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save rules' });
-  b.onclick = async () => { if (await save({ filing: r.read() }, 'Rules saved')) render(); };
+  b.onclick = async () => { advOpen = true; if (await save({ filing: r.read() }, 'Rules saved')) render(); };
   const n = (cfg.filing || []).length;
-  const d = el('details', { class: 'sadv' }, el('summary', {}, 'Advanced: match by pattern',
+  const d = el('details', { class: 'sadv', open: advOpen }, el('summary', {}, 'Advanced: match by pattern',
     n ? el('small', { class: 'sdim', textContent: ` · ${n} rule${n === 1 ? '' : 's'}` }) : null),
   el('p', { class: 'sintro', textContent: 'Rules you write yourself come before everything above. They are tried from the top and the first one whose words appear in the file name wins. '
     + 'Put a | between words to match any of them.' }),
   r.list, el('div', { class: 'sacts' }, r.addBtn, b));
+  d.ontoggle = () => { advOpen = d.open; };
   return d;
 }
 
