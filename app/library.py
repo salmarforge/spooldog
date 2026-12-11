@@ -1095,6 +1095,44 @@ def _inner_names(disk):
         return []
 
 
+_places_memo = [None, None, None, None]      # snapshot, credit overlay, targets, places
+
+
+def _filing_places():
+    """The projects an upload can join, with who made their files: {"Category/Project": {"designers":
+    {lower name: [name, count]}}}. Only categories (a read-only library is never filed into); built from the index
+    and the credits overlay, kept in memory until either changes."""
+    snap, cov, ok = _index, credits.overlay(_index), {c for c, inbox in settings.filing_targets().items() if not inbox}
+    if _places_memo[0] is snap and _places_memo[1] is cov and _places_memo[2] == ok:
+        return _places_memo[3]
+    ro = tuple(x["path"].strip("/") + "/" for x in settings.protected())     # read-only libraries inside a category
+    out = {}
+    for kind, p, *_rest in snap.entries:
+        parts = p.split("/")
+        if len(parts) < 2 or parts[0] not in ok or (kind == "folder") != (len(parts) == 2) or (p + "/").startswith(ro) \
+                or any(r.startswith(p + "/") for r in ro):
+            continue
+        place = out.setdefault(parts[0] + "/" + parts[1], {"designers": {}})
+        c = cov.shown.get(p) if kind in ("model", "archive") else None
+        if c and c.get("creator"):
+            x = place["designers"].setdefault(c["creator"].lower(), [c["creator"], 0])
+            x[1] += 1
+    _places_memo[:] = [snap, cov, ok, out]
+    return out
+
+
+def _pack_note(disk):
+    """The text of a pack's readme (a licence file if it has none), at most credits.NOTE_BYTES of it."""
+    notes = [(full.count("/"), not n.lower().startswith("read"), full) for node in archive_tree(disk).values()
+             for n, size, full in node["files"] if credits.is_note_name(n) and size <= 4 * credits.NOTE_BYTES]
+    if not notes:
+        return ""
+    return read_member(disk, min(notes)[2])[:credits.NOTE_BYTES].decode("utf-8", "replace")
+
+
+FILING_ABOUT = {"places": _filing_places, "note": _pack_note}
+
+
 _names_cache = [None, None, None]      # (index snapshot, (targets, skip), library_index) — rebuilt once per index build
 
 
@@ -1118,7 +1156,7 @@ def uploads():
         "inboxes": [k for k, v in settings.filing_targets().items() if v],
         "short": dict({c["name"]: c["short"] for c in settings.categories()}, **{p["label"]: p["short"] for p in settings.protected()}),
         "pending": filer.pending(ROOT, DATA, _inner_names, settings.filing_rules(), settings.filing_targets(),
-                                 _library_names(settings.filing_targets())),
+                                 _library_names(settings.filing_targets()), FILING_ABOUT),
         "filed": filer.recent_log(DATA),
     }
 
@@ -1177,7 +1215,7 @@ def filer_loop():
             if FILER_ON and filer is not None:
                 targets = settings.filing_targets()
                 made = filer.auto_pass(ROOT, DATA, targets, settings.filing_rules(), _inner_names, log,
-                                       library=_library_names(targets))
+                                       library=_library_names(targets), about=FILING_ABOUT)
                 for e in made:
                     repath(e["src"], e["dst"])
                 if made:

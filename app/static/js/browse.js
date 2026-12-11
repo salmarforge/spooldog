@@ -578,8 +578,9 @@ function uploadRow(p, d, soon) {
     ? `Filing itself in a minute or two → ${dest}`
     : !d.writable
       ? (dest ? `Goes to ${dest} (filing is off for now)` : `${p.path} · ${fmtSize(p.size)}`)
-      : (dest && !p.ignored ? `${p.path} · suggested ${dest}${s.why ? ` (${s.why})` : ''}`
+      : (dest && !p.ignored ? (['file', 'library'].includes(s.rule) && s.why ? s.why : `${p.path} · suggested ${dest}${s.why ? ` (${s.why})` : ''}`)
         : (d.categories.length ? `${p.path} · ${fmtSize(p.size)} · choose where it goes` : `${p.path} · ${fmtSize(p.size)} · sits directly in the library folder`));
+  if (s.why && dest && !p.ignored) a.querySelector('small').classList.add('why');   // the reason, in full
   row.append(a);
 
   if (d.writable) {
