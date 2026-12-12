@@ -1,5 +1,8 @@
 # What's new
 
+## 2026-12-12
+- Folders and search now have a toolbar: how many models there are and their size, Search (press / or Ctrl+F on a computer), Printed (any, printed, never printed, failed), Sort (name A-Z or Z-A, newest added, recently changed, largest), Flat view (every model under a folder as one grid, with the folders back when you turn it off), four layouts (Large, Medium, Compact and List, remembered in this browser) and a Filters menu for format and folder. Long lists load more as you scroll. On a phone the bar stays one row, with printed and layout under Filters. Home looks as before.
+
 ## 2026-12-11
 - New uploads on Home now show the suggested place as the first button, with the reason written under it, so it is in view on a phone too; "Filed for you this week" says why each file went where it did. The timing now says what really happens: a clear upload is filed within about 3 minutes (filing waits until a file has stopped changing). When the server does not file by itself, Setup → Filing says so, and "Try a file name" says the file would wait on Home with its suggestion. The pattern rules stay open after you save them.
 - Filing keeps its reason: each file filed by itself, or filed by hand where it was suggested, now remembers why it went there, so the "Filed for you" list can still say so after it has moved. A word rule's reason now says which word matched, such as "Your filing rule for Toys: the name has ring".
