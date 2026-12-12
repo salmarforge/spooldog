@@ -8,7 +8,10 @@ import {
   state, hooks, RECENT_KEY, sheetOpen, go, qpost, uploadOne, loadQueue,
   loadColl, loadCatalog, forget, saveSpot, allTags, nowPrintingId,
 } from './api.js';
-import { TEXT, hidQ, hasAllTags, tagQuery, tally, toggleTag, chipRow } from './filters.js';
+import {
+  TEXT, hidQ, hasAllTags, tagQuery, tally, toggleTag, chipRow,
+  tb, tbGridOn, tbNarrowed, tbQuery, toolbar, counterText,
+} from './filters.js';
 import {
   CTEXT, creditActive, clearCredit, creditQuery, creditMatch, creditTitle, creditChipsFor, creditCards,
 } from './credits.js';
@@ -121,6 +124,7 @@ export function crumbs(path) {
 let rootEmpty = false;
 
 export async function showDir(path) {
+  if (path && tbGridOn(false)) return showGrid(path);
   if (state.current !== null) state.scrollPos.set(state.current, window.scrollY);
   const main = $('list');
   const t = ++listToken;
@@ -175,6 +179,10 @@ export function renderList(data) {
   const main = $('list');
   main.innerHTML = '';
   const p40 = data.path || '';
+  if (p40 !== '') {
+    const { count } = libToolbar(main, false);
+    fillCount(count, tbQuery({ limit: 1 }), false);
+  }
   if (p40 === '') {
     const top = document.createElement('div');
     top.id = 'homeTop';
@@ -779,6 +787,230 @@ export function refreshUploads() {
   }
 }
 
+// ------------------------------------------------------------------ The library toolbar and its paged listing
+// Folder and search views carry the toolbar (Home does not). With the toolbar at its plain settings they show what
+// they always did; a filter, another sort or flat view switches them to /api/library/grid, a page at a time.
+
+function libToolbar(main, search) {
+  const t = toolbar({
+    search,
+    sources,
+    onChange: () => {
+      if (state.searchMode) { runSearch(); return; }
+      const d = state.current || '';
+      state.scrollPos.delete(d);
+      state.current = null;
+      showDir(d);
+    },
+    onSearch: () => $('searchBtn').click(),
+  });
+  main.append(t.bar);
+  return t;
+}
+
+let libCount = null;          // the whole library's numbers, drawn at once while they are fetched again
+function fillCount(el, url, narrowed) {
+  if (!narrowed && libCount) counterText(el, libCount.models, libCount.bytes, false);
+  fetch(url).then((r) => (r.ok ? r.json() : Promise.reject())).then((d) => {
+    libCount = d.library;
+    if (el.isConnected) counterText(el, narrowed ? d.total : d.library.models, narrowed ? d.bytes : d.library.bytes, narrowed);
+  }).catch(() => { if (el.isConnected && !libCount) el.textContent = ''; });
+}
+
+// The search's Folder filter: the library's top folders and its read-only libraries, loaded once.
+let sources = [];
+let sourcesP = null;
+function loadSources() {
+  if (!sourcesP) {
+    sourcesP = fetch('/api/library/grid?limit=1').then((r) => r.json()).then((d) => {
+      libCount = d.library;
+      const top = (d.folders || []).filter((f) => f.name !== 'Archive').map((f) => [f.path, f.name]);
+      const libs = (cfg.protected || []).filter((l) => !top.some(([p]) => p === l.path)).map((l) => [l.path, l.label]);
+      sources = [...top, ...libs];
+    }).catch(() => { sourcesP = null; });
+  }
+  return sourcesP;
+}
+
+function gridCard(m) {
+  const sub = `${m.format.toUpperCase()} · ${fmtSize(m.size)}`;
+  const c = m.format === 'gcode'
+    ? card({ thumb: m.thumb, name: m.name, sub, badge: 'GCODE', icon: 'model', onclick: () => openGcode({ path: m.path, name: baseName(m.path), size: m.size }), tagged: m.tags, hidden: m.hidden })
+    : card({ href: viewHash(m.path), thumb: m.thumb, name: m.name, sub, icon: 'model', path: m.path, kind: 'model', tagged: m.tags, hidden: m.hidden });
+  c.title = m.path;
+  if (m.printed === 'failed') c.classList.add('pfail');
+  return c;
+}
+
+// A grid of the first page, and the next page fetched as the end comes near (never all at once).
+function pagedModels(main, data, urlAt, title, listPath) {
+  const models = data.items.filter((m) => m.format !== 'gcode');
+  state.lastList = { path: listPath, models };
+  if (!data.items.length) return;
+  const h = document.createElement('h2');
+  h.textContent = `${title} · ${data.total.toLocaleString('en-US')}`;
+  const g = document.createElement('div');
+  g.className = 'grid paged';
+  g.append(...data.items.map(gridCard));
+  main.append(h, g);
+  let next = data.next;
+  if (next == null) return;
+  const sen = document.createElement('div');
+  sen.className = 'lt-next';
+  sen.textContent = 'Loading more…';
+  main.append(sen);
+  let busy = false;
+  const io = new IntersectionObserver(async (ents) => {
+    if (!sen.isConnected) { io.disconnect(); return; }
+    if (busy || next == null || !ents.some((e) => e.isIntersecting)) return;
+    busy = true;
+    try {
+      const r = await fetch(urlAt(next));
+      if (!r.ok) throw new Error(r.status);
+      const d = await r.json();
+      if (!sen.isConnected) return;
+      const frag = document.createDocumentFragment();
+      frag.append(...d.items.map(gridCard));
+      applyBadges(frag);
+      g.append(frag);
+      models.push(...d.items.filter((m) => m.format !== 'gcode'));
+      next = d.next;
+      sen.textContent = 'Loading more…';
+    } catch {
+      sen.textContent = 'Could not load more. Scroll up and down to try again.';
+    } finally {
+      busy = false;
+    }
+    if (next == null) { io.disconnect(); sen.remove(); return; }
+    io.unobserve(sen);          // observing again checks at once whether the end is still near
+    io.observe(sen);
+  }, { rootMargin: '1500px 0px' });
+  io.observe(sen);
+}
+
+function clearFilters() {
+  tb.printed = 'any';
+  tb.formats = [];
+  tb.source = '';
+}
+
+function noMatch(main, redo) {
+  main.append(emptyState({
+    icon: 'search',
+    title: 'Nothing matches these filters',
+    text: 'Take a filter off to see more.',
+    actionLabel: 'Clear filters',
+    onAction: () => { clearFilters(); redo(); },
+  }));
+}
+
+async function showGrid(path) {
+  if (state.current !== null) state.scrollPos.set(state.current, window.scrollY);
+  const main = $('list');
+  const t = ++listToken;
+  const skelT = setTimeout(() => {
+    if (t === listToken) { main.innerHTML = ''; main.append(skeletonGrid(8)); }
+  }, 120);
+  const urlAt = (offset) => tbQuery({ path, offset });
+  let data;
+  let up;
+  try {
+    const get = async () => {
+      const r = await fetch(urlAt(0));
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        const er = new Error(j.error || r.status);
+        er.notFound = r.status === 404;
+        throw er;
+      }
+      return r.json();
+    };
+    data = await get();
+    // A project opens on its source folder, as the plain folder view does; back then goes to the category.
+    const f0 = data.folders[0];
+    if (!tb.flat && !data.items.length && data.folders.length === 1 && /^source$/i.test(f0.name)) {
+      up = parentOf(path);
+      path = f0.path;
+      data = await get();
+      if (t === listToken) history.replaceState(null, '', dirHash(path));
+    }
+  } catch (e) {
+    clearTimeout(skelT);
+    if (t !== listToken) return;
+    main.innerHTML = '';
+    if (e.notFound) {
+      main.append(emptyState({ icon: 'folder', title: 'That folder is not here', text: 'It may have been moved or renamed.', actionLabel: 'Go to Home', onAction: () => go('#/') }));
+    } else {
+      main.append(errorState(`Could not open this folder (${e.message}).`, () => showDir(path)));
+    }
+    state.current = path;
+    crumbs(path);
+    return;
+  }
+  clearTimeout(skelT);
+  if (t !== listToken) return;
+  state.current = path;
+  crumbs(path);
+  main.innerHTML = '';
+  const { count } = libToolbar(main, false);
+  const narrowed = tbNarrowed(false) || tb.flat;
+  counterText(count, narrowed ? data.total : data.library.models, narrowed ? data.bytes : data.library.bytes, narrowed);
+  libCount = data.library;
+  const fs = section('Folders', data.folders.map((f) => card({
+    href: dirHash(f.path),
+    thumb: thumbUrl(f.path, ''),
+    name: f.name,
+    sub: `${f.models.toLocaleString('en-US')} model${f.models === 1 ? '' : 's'}`,
+    icon: 'folder',
+    path: f.path,
+    kind: 'dir',
+  })));
+  if (fs) main.append(fs);
+  pagedModels(main, data, urlAt, tb.flat ? 'Every model in this folder' : 'Models', path);
+  if (up !== undefined) state.lastList.up = up;
+  if (!data.total && !data.folders.length) {
+    if (tbNarrowed(false)) noMatch(main, () => showDir(path));
+    else main.append(emptyState({ icon: 'folder', title: 'No models here', text: 'There are no model files under this folder.' }));
+  }
+  applyBadges(main);
+  window.scrollTo(0, state.scrollPos.get(path) || 0);
+  saveSpot();
+}
+
+// Search through the listing: the words and tags, with the toolbar's filters and sort.
+async function searchGrid(q, sel, t) {
+  const main = $('list');
+  const skelT = setTimeout(() => {
+    if (t === listToken && state.searchMode) { main.innerHTML = ''; main.append(skeletonGrid(8)); }
+  }, 150);
+  const qq = [q, ...creditQuery()].filter(Boolean).join(' ');
+  const urlAt = (offset) => tbQuery({ flat: true, q: qq, tags: sel, search: true, offset });
+  let data;
+  try {
+    const r = await fetch(urlAt(0));
+    if (!r.ok) throw new Error(r.status);
+    data = await r.json();
+  } catch (e) {
+    clearTimeout(skelT);
+    if (t !== listToken || !state.searchMode) return;
+    main.innerHTML = '';
+    main.append(errorState(`Search failed (${e.message}).`, () => runSearch()));
+    return;
+  }
+  clearTimeout(skelT);
+  if (t !== listToken || !state.searchMode) return;
+  const redo = () => runSearch();
+  main.innerHTML = '';
+  const { count } = libToolbar(main, true);
+  counterText(count, data.total, data.bytes, true);
+  const row = chipRow(tally(data.items.map((x) => ({ tagged: x.tags }))), (tg) => { toggleTag(tg); redo(); }, () => { state.tagSel.length = 0; redo(); });
+  if (row) main.append(row);
+  pagedModels(main, data, urlAt, !q && sel.length ? TEXT.tagMatches(sel) : !q && creditActive() ? creditTitle() : 'Matches', null);
+  if (!data.total) noMatch(main, redo);
+  applyBadges(main);
+  window.scrollTo(0, 0);
+}
+
 // ------------------------------------------------------------------ Search
 export async function runSearch() {
   const q = $('q').value.trim();
@@ -796,6 +1028,9 @@ export async function runSearch() {
   state.searchMode = true;
   const t = ++listToken;
   const main = $('list');
+  await loadSources();
+  if (t !== listToken) return;
+  if (tbGridOn(true)) { searchGrid(q, sel, t); return; }
   const skelT = setTimeout(() => {
     if (t === listToken && state.searchMode) {
       main.innerHTML = '';
@@ -821,6 +1056,10 @@ export async function runSearch() {
   const res = (data.results || []).filter((x) => hasAllTags(x.tagged, sel) && creditMatch(x));
   main.innerHTML = '';
   const redo = () => runSearch();
+  if (data.indexed) {
+    const { count } = libToolbar(main, true);
+    fillCount(count, tbQuery({ flat: true, q: [q, ...creditQuery()].filter(Boolean).join(' '), tags: sel, search: true, limit: 1 }), true);
+  }
   const row = data.indexed ? chipRow(tally(res), (t) => { toggleTag(t); redo(); }, () => { state.tagSel.length = 0; redo(); }) : null;
   if (data.indexed) main.append(scopeChip(redo));
   if (row) main.append(row);

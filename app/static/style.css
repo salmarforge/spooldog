@@ -3816,3 +3816,196 @@ dialog.dlg .cfrow input { width: 20px; height: 20px; padding: 0; flex: none; acc
   .cb-acts { margin-left: 0; width: 100%; }
   .cb-acts .mini { flex: 1; }
 }
+
+/* ------------------------------------------------------------------ Library toolbar (folder and search views) */
+#ltools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 6px;
+  min-height: 44px;
+  position: relative;
+}
+.lt-count {
+  flex: 1 1 auto;
+  min-width: 7.5em;
+  font-size: 13px;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.lt-count b { color: var(--text); font-weight: 650; }
+.lt-btn, .lt-sel {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  min-width: 40px;
+  padding: 0 11px;
+  border-radius: var(--r-sm);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.lt-btn[hidden] { display: none; }
+.lt-sel {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a0a7b4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 14px;
+}
+.lt-sel option { background: var(--surface-2); color: var(--text); }
+.lt-btn:hover, .lt-sel:hover { border-color: var(--acc-border); color: var(--text); }
+.lt-btn:focus-visible, .lt-sel:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.lt-btn.on { background: var(--acc-soft); border-color: var(--acc); color: var(--acc); }
+.lt-search { min-width: 150px; justify-content: flex-start; color: var(--dim); }
+.lt-kbd {
+  margin-left: auto;
+  font: inherit;
+  font-size: 11px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  color: var(--dim);
+}
+.lt-inline { display: flex; align-items: center; gap: 8px; flex: none; }
+.lt-seg { display: inline-flex; }
+.lt-seg .lt-btn { border-radius: 0; padding: 0 9px; margin-left: -1px; }
+.lt-seg .lt-btn:first-child { border-radius: var(--r-sm) 0 0 var(--r-sm); margin-left: 0; }
+.lt-seg .lt-btn:last-child { border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+.lt-seg .lt-btn.on { position: relative; z-index: 1; }
+.lt-fwrap { position: relative; flex: none; }
+.lt-dot {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 700;
+  min-width: 18px;
+  height: 18px;
+  line-height: 18px;
+  border-radius: var(--r-pill);
+  background: var(--acc);
+  color: var(--acc-ink);
+  text-align: center;
+  padding: 0 4px;
+}
+.lt-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  width: min(340px, calc(100vw - 28px));
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  padding: 6px 14px 14px;
+  background: var(--glass-panel);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+.lt-menu[hidden] { display: none; }
+.lt-menu h3 {
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--dim);
+  margin: 12px 0 8px;
+}
+.lt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.lt-clr { margin-top: 14px; }
+.lt-phonebox { display: none; }
+.lt-next { text-align: center; color: var(--dim); font-size: 13px; padding: 22px 0 30px; }
+/* A long paged grid: cards out of view skip their layout and paint, so a long flat view scrolls smoothly. */
+.grid.paged > .card { content-visibility: auto; contain-intrinsic-size: auto 210px; }
+.card.pfail .img { box-shadow: inset 0 0 0 2px rgba(240, 110, 100, 0.65); }
+
+@media (max-width: 1200px) {
+  .lt-search { min-width: 40px; }
+  .lt-search .lt-kbd { display: none; }
+  .lt-btn .lt-lbl { display: none; }
+  .lt-btn { padding: 0 9px; }
+}
+/* Phone: one row. Printed and layout fold into the Filters menu. */
+@media (max-width: 640px) {
+  #ltools { gap: 6px; }
+  .lt-inline { display: none; }
+  .lt-phonebox { display: block; }
+  .lt-count { font-size: 12.5px; min-width: 0; }
+  .lt-w { display: none; }
+  .lt-sel { max-width: 132px; padding-left: 9px; padding-right: 24px; background-position: right 6px center; }
+  .lt-menu { position: fixed; left: 14px; right: 14px; top: auto; width: auto; margin-top: 6px; }
+}
+@media (hover: none) { .lt-kbd { display: none; } }
+
+/* Layouts: Large, Medium (the default grid), Compact and List; Home's category tiles keep their own. */
+#list.lay-l .grid:not(.cats) { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+#list.lay-c .grid:not(.cats) { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+#list.lay-c .grid:not(.cats) .card .name { font-size: 12px; padding: 6px 8px 7px; -webkit-line-clamp: 1; }
+#list.lay-c .grid:not(.cats) .card .sub,
+#list.lay-c .grid:not(.cats) .card .ctags,
+#list.lay-c .grid:not(.cats) .card .stag { display: none; }
+#list.lay-c .grid:not(.cats) .card .qb { font-size: 9.5px; padding: 1px 5px; }
+@media (min-width: 900px) {
+  #list.lay-l .grid:not(.cats) { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+  #list.lay-c .grid:not(.cats) { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
+}
+@media (max-width: 640px) {
+  #list.lay-l .grid:not(.cats) { grid-template-columns: 1fr; }
+  #list.lay-c .grid:not(.cats) { grid-template-columns: repeat(3, 1fr); }
+}
+#list.lay-list .grid:not(.cats) { display: flex; flex-direction: column; gap: 6px; }
+#list.lay-list .grid:not(.cats) > .card {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  align-items: center;
+  align-content: center;
+  padding: 6px 10px 6px 6px;
+  min-height: 64px;
+  contain-intrinsic-size: auto 64px;
+}
+#list.lay-list .grid:not(.cats) > .card:hover { transform: none; }
+#list.lay-list .grid:not(.cats) .card .img {
+  grid-row: 1 / span 2;
+  width: 52px;
+  height: 52px;
+  aspect-ratio: 1;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  position: static;
+  display: grid;
+}
+#list.lay-list .grid:not(.cats) .card .img > img,
+#list.lay-list .grid:not(.cats) .card .img > .ph { grid-area: 1 / 1; position: static; }
+#list.lay-list .grid:not(.cats) .card .img .ph svg { width: 20px; height: 20px; }
+#list.lay-list .grid:not(.cats) .card .name { grid-column: 2; padding: 0; -webkit-line-clamp: 1; }
+#list.lay-list .grid:not(.cats) .card .sub { grid-column: 2; padding: 2px 0 0; }
+#list.lay-list .grid:not(.cats) .card .ctags { grid-column: 3; grid-row: 1; padding: 0; margin: 0; justify-content: flex-end; }
+#list.lay-list .grid:not(.cats) .card .badge,
+#list.lay-list .grid:not(.cats) .card .stag,
+#list.lay-list .grid:not(.cats) .card .hbadge { display: none; }
+#list.lay-list .grid:not(.cats) .card .qb { left: auto; right: 10px; bottom: 9px; box-shadow: none; }
+#list.lay-list .grid:not(.cats) .card.pfail .img { box-shadow: none; }
+#list.lay-list .grid:not(.cats) .card.pfail:not(:has(.qb))::after {
+  content: 'Failed';
+  position: absolute;
+  right: 10px;
+  bottom: 9px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #f08a80;
+}
