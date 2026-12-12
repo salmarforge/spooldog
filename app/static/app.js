@@ -261,7 +261,8 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (e.key === '/' && $('viewer').hidden && !sheetOpen()) {
+  const findKey = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f';
+  if ((e.key === '/' || findKey) && $('viewer').hidden && !sheetOpen()) {
     e.preventDefault();
     if ($('searchBar').hidden) $('searchBtn').click();
     else $('q').focus();
