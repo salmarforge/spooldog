@@ -455,6 +455,92 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual(hdrs.get("Content-Type"), "image/webp")
         self.assertTrue(raw[:4] == b"RIFF")
 
+    def test_big_models_are_turned_away_and_the_site_goes_on(self):
+        """A preview of a big model runs in a helper held to a memory limit: past it the viewer and the thumbnail
+        answer 413, the site keeps answering and the file is remembered. Estimates take from one memory pool and
+        refuse a model bigger than all of it."""
+        import numpy as np
+        import config
+        import estimate
+        import media
+        import membudget
+
+        def stl(rel, n):
+            full = os.path.join(self.root, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            self.addCleanup(shutil.rmtree, os.path.dirname(full), True)
+            rec = np.zeros(n, dtype=[("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")])
+            rec["v"] = np.random.default_rng(n).random((n, 3, 3), dtype=np.float32) * 50
+            with open(full, "wb") as f:
+                f.write(b"\0" * 80 + np.uint32(n).tobytes())
+                f.write(rec.tobytes())
+            return urllib.parse.quote(rel)
+
+        # a model past the in-process size still opens through the helper under the normal limit
+        mid = stl("Home & Office/Mid Part/mid.stl", 450_000)
+        st, _h, raw = self.req("GET", f"/mesh?path={mid}")
+        self.assertEqual((st, raw[:4]), (200, b"PMSH"))
+        n_hdr = json.loads(raw[12:12 + struct.unpack("<I", raw[8:12])[0]])["n"]
+        self.assertEqual(n_hdr, 450_000)
+
+        big_rel = "Home & Office/Huge Part/huge.stl"
+        big = stl(big_rel, 2_000_000)         # 100 MB
+        old = media.MESH_MEM_MB
+        media.MESH_MEM_MB = 200
+        self.addCleanup(setattr, media, "MESH_MEM_MB", old)
+
+        def forget():
+            media._refused = {}
+            if os.path.exists(media._refused_file()):
+                os.remove(media._refused_file())
+        self.addCleanup(forget)
+
+        st, _h, out = self.json_req("GET", f"/thumb?path={big}")
+        self.assertEqual((st, out["code"]), (413, "model_too_large"))
+        forget()
+        st, _h, out = self.json_req("GET", f"/mesh?path={big}")
+        self.assertEqual((st, out["code"], out["error"]), (413, "model_too_large", "This model is too big to preview here."))
+        st, _h, health = self.json_req("GET", "/api/health")
+        self.assertEqual(st, 200)
+        self.assertTrue(health["ok"])
+        self.assertGreater(health["rss_mb"], 0)
+        # remembered: turned away at once, also on the next start, and the warm pass skips it
+        t0 = time.time()
+        st, _h, out = self.json_req("GET", f"/thumb?path={big}")
+        self.assertEqual(st, 413)
+        self.assertLess(time.time() - t0, 1.0)
+        with open(media._refused_file(), encoding="utf-8") as f:
+            self.assertEqual([r["path"] for r in json.load(f).values()], [big_rel])
+        self.assertTrue(media.is_refused(big_rel))
+
+        # estimates: a model whose read needs more than the whole pool is refused before it is read
+        orca = os.path.join(self.tmp, "orca-budget")
+        for d in ("req", "done", "out"):
+            os.makedirs(os.path.join(orca, d), exist_ok=True)
+        open(os.path.join(orca, "alive"), "w").close()
+        old_dir, old_pool = estimate.ESTIMATE_DIR, membudget.HEAVY
+        estimate.ESTIMATE_DIR = orca
+        membudget.HEAVY = membudget.Budget(200)
+        self.addCleanup(setattr, estimate, "ESTIMATE_DIR", old_dir)
+        self.addCleanup(setattr, membudget, "HEAVY", old_pool)
+        st, _h, out = self.json_req("POST", "/api/estimate", {"path": big_rel})
+        self.assertEqual((st, out["code"]), (413, "model_too_large"))
+        self.assertIn("slice it in OrcaSlicer", out["error"])
+        self.assertEqual(os.listdir(os.path.join(orca, "req")), [])
+        st, _h, out = self.json_req("POST", "/api/estimate", {"path": "Home & Office/Test Bracket/bracket.stl"})
+        self.assertEqual((st, out["state"]), (200, "pending"))
+        self.assertEqual(membudget.HEAVY.used, 0)
+
+        # a full pool: wait, then turn away with a plain message; room again once the first is done
+        pool = membudget.Budget(10)
+        with pool.take(8 * membudget.MB):
+            with self.assertRaises(config.Busy) as cm:
+                with pool.take(4 * membudget.MB, wait=0.2):
+                    pass
+            self.assertIn("busy with another big model", str(cm.exception))
+        with pool.take(4 * membudget.MB):
+            self.assertEqual(pool.used, 4 * membudget.MB)
+
     def test_thumb_of_3mf_without_preview_is_quiet(self):
         folder = os.path.join(self.root, "Home & Office/Test Bracket")
         made = []

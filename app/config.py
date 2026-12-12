@@ -26,6 +26,38 @@ def log(*args):
     logger.info(" ".join(str(a) for a in args))
 
 
+def mem_mb():
+    """(resident MB, peak resident MB) of this process, from /proc/self/status; (0, 0) where there is none."""
+    rss = hwm = 0
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    rss = int(line.split()[1]) // 1024
+                elif line.startswith("VmHWM:"):
+                    hwm = int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return rss, hwm
+
+
+try:
+    import ctypes
+    _malloc_trim = ctypes.CDLL("libc.so.6").malloc_trim
+except (OSError, AttributeError):
+    _malloc_trim = None
+
+
+def release_memory():
+    """Hand the heap a big job freed back to the system. glibc keeps it otherwise, and the site then sits hundreds of
+    MB higher after rendering a few models (measured: 207 MB held after ten thumbnails, 57 MB after this)."""
+    if _malloc_trim is not None:
+        try:
+            _malloc_trim(0)
+        except Exception:
+            pass
+
+
 # Paths & limits
 CACHE = os.environ.get("PRINTS_CACHE", "/cache")
 # Demo mode: a made-up library built in the cache; the real PRINTS_ROOT and PRINTS_DATA are never read or written.
@@ -39,6 +71,10 @@ MAX_MODEL_BYTES = int(os.environ.get("PRINTS_MAX_MODEL_MB", "400")) * 1024 * 102
 MAX_PHOTO_BYTES = 25 * 1024 * 1024
 MAX_JSON_BYTES = 65536
 MESH_CACHE_MB = int(os.environ.get("PRINTS_MESH_CACHE_MB", "4000"))
+# Memory: a preview (viewer mesh, thumbnail, AR) of a big model runs in a helper process held to this much address
+# space; estimates and Send read in the site's own process and share one pool of this size between them.
+MESH_MEM_MB = int(os.environ.get("PRINTS_MESH_MEM_MB", "1200"))
+HEAVY_MB = int(os.environ.get("PRINTS_HEAVY_MB", "1400"))
 # The demo keeps its list in a hidden folder so it does not show up as a loose file under Other files.
 FILAMENT_FILE = os.environ.get("PRINTS_FILAMENTS", ".spooldog/Filaments.md" if DEMO else "Filaments.md")
 PRINTER_URL = os.environ.get("PRINTS_PRINTER_URL", "").strip().rstrip("/")      # e.g. http://printer.lan:7125; empty = no printer
@@ -220,6 +256,17 @@ class ValidationError(AppError):
 class PayloadTooLarge(AppError):
     status = 413
     code = "payload_too_large"
+
+
+class ModelTooBig(AppError):
+    """A model that needs more memory than the site may give it; the site keeps running."""
+    status = 413
+    code = "model_too_large"
+
+
+class Busy(AppError):
+    status = 503
+    code = "busy"
 
 
 class ForbiddenError(AppError):

@@ -32,7 +32,7 @@ from config import (
     DATA, DEMO, FILAMENT_FILE, FILAMENTS_LINK, IMAGE_EXT, MAX_FACES, MAX_JSON_BYTES,
     MAX_MODEL_BYTES, MAX_PHOTO_BYTES, PHOTO_DIR, PORT, PRINTER_URL, ROOT, SITE_NAME, STATIC,
     AppError, ForbiddenError, NotFound, PayloadTooLarge, RateLimitError, ValidationError,
-    ext_of, libarchive, log,
+    ext_of, libarchive, log, mem_mb,
 )
 from library import (
     INDEX_WAKE, delete_file, gcode_facts, grid, path_exists, recent, filer_loop, get_index, indexer, library_counts, list_dir, read_bytes,
@@ -612,6 +612,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/firstrun":
                 return self.send_json(firstrun())
             # With no printer address nothing below asks the network: the page learns there is no printer.
+            if u.path == "/api/health":         # is the site up, and how much memory it holds
+                rss, peak = mem_mb()
+                return self.send_json({"ok": True, "rss_mb": rss, "peak_mb": peak})
             if u.path == "/api/printer":
                 if not PRINTER_URL:
                     return self.send_json(dict(page_versions(), state="offline", configured=False))

@@ -24,7 +24,7 @@ from config import (
     ValidationError, estimate, ext_of, log, stem_of,
 )
 from library import INDEX_WAKE, gcode_facts, read_bytes, resolve, version_of
-from media import heavy_view
+import membudget
 from printer import is_on_printer, printer_loaded, printer_status
 from store import COLL_STORE, FILAMENT_STORE, QUEUE_STORE
 
@@ -920,24 +920,26 @@ def estimate_start(path, scale, profile, tune=None, retry=False):
     orca_prof = raw_profile if legacy_untuned else resolved["orca_profile"]
     prof_label = raw_profile if legacy_untuned else resolved["id"]
     key = f"{path}|{version_of(path)}"
-    with heavy_view:
+    # the whole mesh is read here (what is sliced must be the file itself), so it takes its share of one memory pool
+    with membudget.HEAVY.take(membudget.guess_peak(path), f"estimate {path}"), membudget.watch("estimate", path) as w:
         data = read_bytes(path)
         tris, slots, _pal = meshio.read_mesh(data, ext_of(path))
+        w["faces"] = len(tris)
         multi = slots is not None and len(np.unique(slots)) > 1 and b"Metadata/project_settings.config" in data
-        del data
+        del data, slots, _pal
         if multi and abs(sc - 100) < 0.01 and os.path.isfile(os.path.join(ROOT, path)):
-            return estimate_get(
-                estimate.submit_project(
-                    key,
-                    path,
-                    os.path.basename(path),
-                    tris=tris,
-                    profile=orca_prof,
-                    overrides=overrides,
-                    profile_name=prof_label,
-                    retry=bool(retry),
-                )
+            jid = estimate.submit_project(
+                key,
+                path,
+                os.path.basename(path),
+                tris=tris,
+                profile=orca_prof,
+                overrides=overrides,
+                profile_name=prof_label,
+                retry=bool(retry),
             )
+            del tris
+            return estimate_get(jid)
         jid = estimate.submit(
             key,
             tris,
@@ -949,6 +951,7 @@ def estimate_start(path, scale, profile, tune=None, retry=False):
             profile_name=prof_label,
             retry=bool(retry),
         )
+        del tris
     return estimate_get(jid)
 
 
@@ -1193,24 +1196,37 @@ def _q_send(qid):
         return item
     plan = send_plan(item)
     scale = float(item.get("scale") or 100)
+    # the whole mesh is read here and sent as it is, so it takes its share of one memory pool until it is handed on;
+    # a part that is not a figure is also turned onto its best side, which holds several times the mesh again
+    turn = not plan["figure"] and plan["profile"] != "minis02"
+    with membudget.HEAVY.take(membudget.guess_peak(item["path"], turn), f"send {item['path']}"), \
+            membudget.watch("send", item["path"]) as w:
+        return _send_mesh(qid, item, plan, scale, w)
+
+
+def _send_mesh(qid, item, plan, scale, w):
     designer_support = None
     arranged = False        # a saved slicer project: someone already laid it out and chose its supports
-    with heavy_view:
-        data = read_bytes(item["path"])
-        ext = ext_of(item["path"])
-        tris, slots, _pal = meshio.read_mesh(data, ext)
-        if not plan["figure"] and ext == ".3mf":
-            try:
-                with zipfile.ZipFile(io.BytesIO(data)) as z:
-                    designer_support = json.loads(z.read("Metadata/project_settings.config")).get("enable_support")
-                    arranged = True
-            except Exception:
-                designer_support = None
-        del data
+    data = read_bytes(item["path"])
+    ext = ext_of(item["path"])
+    tris, slots, _pal = meshio.read_mesh(data, ext)
+    w["faces"] = len(tris)
+    if not plan["figure"] and ext == ".3mf":
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                designer_support = json.loads(z.read("Metadata/project_settings.config")).get("enable_support")
+                arranged = True
+        except Exception:
+            designer_support = None
+    del data
 
     if slots is not None and len(np.unique(slots)) > 1:
         raise ValidationError("This file is painted in several colours, which Send to printer can't do." + _ask_hint())
-    tris = np.asarray(tris, dtype=np.float32) * np.float32(scale / 100.0)
+    del slots, _pal
+    tris = np.asarray(tris, dtype=np.float32)
+    if not tris.flags.writeable:
+        tris = tris.copy()
+    tris *= np.float32(scale / 100.0)      # in place: the same numbers as a scaled copy, without a second mesh
     how = "as modelled (figure)"
     sets = ["curr_bed_type=High Temp Plate"]
     if plan["cool"]:
@@ -1232,6 +1248,7 @@ def _q_send(qid):
     if not config.SEND_DRY:
         os.makedirs(os.path.join(ROOT, plan["project_dir"]), exist_ok=True)
     jid = estimate.submit_send(tris, plan["profile"], item.get("title") or stem_of(item["path"]), dict(plan, set=sets))
+    del tris
     with QUEUE_STORE.lock:
         q = QUEUE_STORE.load()
         it = next(x for x in q["items"] if x["id"] == qid)

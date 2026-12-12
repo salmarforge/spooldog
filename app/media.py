@@ -3,6 +3,8 @@ import hashlib
 import io
 import json
 import os
+import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -10,11 +12,12 @@ import traceback
 from PIL import Image
 
 import gcode
+import membudget
 import meshio
 from config import (
-    AR_FACES, AR_KEY_RE, AR_SCENE_FACES, CACHE, GCODE_EXT, HEX_RE, IMAGE_EXT,
-    MAX_FACES, MESH_CACHE_MB, MESH_VERSION, MODEL_EXT, NotFound,
-    ValidationError, arscene, ext_of, log,
+    AR_FACES, AR_KEY_RE, AR_SCENE_FACES, CACHE, GCODE_EXT, HERE, HEX_RE, IMAGE_EXT,
+    MAX_FACES, MESH_CACHE_MB, MESH_MEM_MB, MESH_VERSION, MODEL_EXT, AppError, ModelTooBig, NotFound,
+    ValidationError, arscene, ext_of, log, release_memory,
 )
 from library import gcode_head_tail, list_dir, read_bytes, resolve, version_of
 
@@ -28,6 +31,137 @@ _PRUNE_INTERVAL_S = 60.0
 
 AR_JOBS = {}  # key -> {"state": "building"|"ready"|"error", "t0", "t1", "error"}
 ar_lock = threading.Lock()
+
+MB = 1024 * 1024
+CHILD_FROM = 64 * MB        # a preview whose read may hold more than this runs in a helper process (meshjob.py)
+CHILD_TIMEOUT_S = 900
+CHILD_LOG_MB = 300
+REFUSED_MSG = "This model is too big to preview here."
+
+
+# ------------------------------------------------------------------ Previews in a helper process
+_refused_lock = threading.Lock()
+_refused = None     # key -> {"path", "mb", "why", "t"}: models turned away, so they are not tried again
+
+
+def _refused_file():
+    return os.path.join(CACHE, "refused.json")
+
+
+def _refused_key(rel):
+    return hashlib.sha1(f"{rel}|{version_of(rel)}|{MESH_MEM_MB}".encode()).hexdigest()
+
+
+def _refused_map():
+    global _refused
+    if _refused is None:
+        try:
+            with open(_refused_file(), encoding="utf-8") as f:
+                _refused = json.load(f)
+            if not isinstance(_refused, dict):
+                _refused = {}
+        except (OSError, ValueError):
+            _refused = {}
+    return _refused
+
+
+def is_refused(rel):
+    """True when this version of the file was too big to preview under the current limit."""
+    with _refused_lock:
+        if not _refused_map():
+            return False
+    try:
+        key = _refused_key(rel)
+    except Exception:
+        return False
+    with _refused_lock:
+        return key in _refused_map()
+
+
+def _refuse(rel, why, remember=True):
+    try:
+        mb = membudget.file_size(rel) / MB
+    except Exception:
+        mb = 0
+    log(f"preview refused: {rel} ({mb:.0f} MB): {why}")
+    if remember:
+        try:
+            key = _refused_key(rel)
+            with _refused_lock:
+                m = _refused_map()
+                m[key] = {"path": rel, "mb": round(mb, 1), "why": why[:200], "t": int(time.time())}
+                tmp = f"{_refused_file()}.{os.getpid()}.{threading.get_ident()}.tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(m, f)
+                os.replace(tmp, _refused_file())
+        except Exception as e:
+            log("could not remember the refused model:", repr(e)[:120])
+    raise ModelTooBig(REFUSED_MSG)
+
+
+def _needs_child(*rels):
+    """A read of these files may hold more than CHILD_FROM: preview them in a helper process."""
+    try:
+        return sum(membudget.guess_peak(r) for r in rels) > CHILD_FROM
+    except AppError:
+        raise
+    except Exception:
+        return False
+
+
+def run_child(job, rel, remember=True, **kw):
+    """Run one preview job in meshjob.py, held to PRINTS_MESH_MEM_MB of address space. A helper that runs out of
+    memory or is ended by the kernel turns the model away (413) and the site carries on."""
+    req = dict(kw, job=job, rel=rel, mem_mb=MESH_MEM_MB)
+    env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1",
+               PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    try:
+        r = subprocess.run([sys.executable, "-s", os.path.join(HERE, "meshjob.py")], input=json.dumps(req).encode(),
+                           stdout=subprocess.PIPE, env=env, cwd=HERE, timeout=CHILD_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        log(f"preview helper took over {CHILD_TIMEOUT_S} s: {job} {rel}")
+        raise meshio.MeshError("Building this preview took too long.")
+    try:
+        res = json.loads(r.stdout.decode("utf-8", "replace") or "null")
+    except ValueError:
+        res = None
+    if not isinstance(res, dict):
+        if r.returncode < 0:       # ended by a signal: the kernel, or the memory limit inside native code
+            _refuse(rel, f"{job}: the helper was ended (signal {-r.returncode})", remember)
+        raise RuntimeError(f"preview helper failed (exit {r.returncode})")
+    if res.get("refused"):
+        _refuse(rel, f"{job}: {res['refused']} (limit {MESH_MEM_MB} MB)", remember)
+    if res.get("peak_mb", 0) > CHILD_LOG_MB:
+        log(f"memory: {job} {rel} took {res['peak_mb']} MB in the preview helper ({res.get('faces')} faces)")
+    if res.get("ok"):
+        return res
+    msg = res.get("error") or "Could not read this model."
+    if res.get("kind") == "too_large":
+        raise meshio.MeshTooLarge(msg)
+    if res.get("kind") == "mesh":
+        raise meshio.MeshError(msg)
+    if res.get("kind") == "app":
+        raise AppError(msg, status=res.get("status"), code=res.get("code"))
+    raise RuntimeError(msg)
+
+
+def child_job(req):
+    """The helper's side of run_child: build the preview and write it to the cache."""
+    job, rel = req["job"], req["rel"]
+    if job == "mesh":
+        tris, slots, palette, total = load_simplified(rel, int(req["mf"]))
+        _cache_put(req["out"], meshio.encode(tris, slots, palette, total))
+        return {"faces": total}
+    if job == "thumb":
+        _render_thumb(rel, int(req["size"]), req["out"])
+        return {}
+    if job == "usdz":
+        _cache_put(req["out"], _usdz_bytes(rel, float(req["scale"]), _usdz_colours(req["c"])))
+        return {}
+    if job == "ar":
+        _ar_files(req["spec"], req["key"])
+        return {}
+    raise ValueError("unknown preview job " + str(job))
 
 
 # ------------------------------------------------------------------ Mesh / AR cache helpers
@@ -145,7 +279,10 @@ def make_thumb(rel, size=320):
         target = cover_for(rel)
         if not target:
             return None
-        sub = make_thumb(target, size)
+        try:
+            sub = make_thumb(target, size)
+        except ModelTooBig:
+            sub = None
         if not sub:
             return None
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -163,49 +300,63 @@ def make_thumb(rel, size=320):
         return path
 
     x = ext_of(target)
+    if x not in GCODE_EXT and is_refused(target):
+        raise ModelTooBig(REFUSED_MSG)
     with heavy:
         if os.path.exists(path):
             return path
-        im = None
-        if x in GCODE_EXT:      # the largest picture the slicer put in its header; none means no thumbnail
-            pic = gcode.best_picture(gcode_head_tail(target)[0])
-            if pic is None:
-                return None
-            im = Image.open(io.BytesIO(pic[3])).convert("RGBA")
-            im.thumbnail((size, size), Image.LANCZOS)
-            data = b""
-        else:
-            data = read_bytes(target)
-        if x in IMAGE_EXT:
-            im = Image.open(io.BytesIO(data))
-            im.draft("RGB", (size * 2, size * 2))
-            im = im.convert("RGBA")
-            im.thumbnail((size, size), Image.LANCZOS)
-        elif x in MODEL_EXT:
-            if x == ".3mf":
-                png = meshio.thumbnail_from_3mf(data)
-                if png:
-                    im = Image.open(io.BytesIO(png)).convert("RGBA")
-                    im.thumbnail((size, size), Image.LANCZOS)
-            if im is None:
-                tris, slots, palette = meshio.read_mesh(data, x)
-                del data
-                tris, slots = meshio.simplify(tris, slots, 2_000_000)
-                im = meshio.render(tris, meshio.slot_colors(slots, palette), size)
-        if im is None:
-            return None
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+        if x not in GCODE_EXT and _needs_child(target):
+            run_child("thumb", target, size=size, out=path)
+            return path if os.path.exists(path) else None
         try:
-            im.save(tmp, "WEBP", quality=82, method=4)
-            os.replace(tmp, path)
+            return _render_thumb(target, size, path)
         finally:
-            if os.path.exists(tmp):
-                try:
-                    os.remove(tmp)
-                except OSError:
-                    pass
-        return path
+            release_memory()
+
+
+def _render_thumb(target, size, path):
+    """Draw one file's thumbnail into path (a picture, a G-code header picture or a rendered model)."""
+    x = ext_of(target)
+    im = None
+    if x in GCODE_EXT:      # the largest picture the slicer put in its header; none means no thumbnail
+        pic = gcode.best_picture(gcode_head_tail(target)[0])
+        if pic is None:
+            return None
+        im = Image.open(io.BytesIO(pic[3])).convert("RGBA")
+        im.thumbnail((size, size), Image.LANCZOS)
+        data = b""
+    else:
+        data = read_bytes(target)
+    if x in IMAGE_EXT:
+        im = Image.open(io.BytesIO(data))
+        im.draft("RGB", (size * 2, size * 2))
+        im = im.convert("RGBA")
+        im.thumbnail((size, size), Image.LANCZOS)
+    elif x in MODEL_EXT:
+        if x == ".3mf":
+            png = meshio.thumbnail_from_3mf(data)
+            if png:
+                im = Image.open(io.BytesIO(png)).convert("RGBA")
+                im.thumbnail((size, size), Image.LANCZOS)
+        if im is None:
+            tris, slots, palette = meshio.read_mesh(data, x)
+            del data
+            tris, slots = meshio.simplify(tris, slots, 2_000_000)
+            im = meshio.render(tris, meshio.slot_colors(slots, palette), size)
+    if im is None:
+        return None
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        im.save(tmp, "WEBP", quality=82, method=4)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    return path
 
 
 def warmer():
@@ -229,6 +380,8 @@ def warmer():
                     stack.append(f["path"])
                 for item in lst["folders"] + lst["archives"] + lst["models"]:
                     try:
+                        if is_refused(item["path"]):
+                            continue
                         key = thumb_key(item["path"], 320)
                         if not os.path.exists(os.path.join(CACHE, "thumbs", key[:2], key + ".webp")):
                             make_thumb(item["path"])
@@ -263,13 +416,25 @@ def make_mesh(rel, max_faces=MAX_FACES):
     hit = _cache_get(path)
     if hit:
         return hit
+    if is_refused(rel):
+        raise ModelTooBig(REFUSED_MSG)
     with heavy_view:
         hit = _cache_get(path)
         if hit:
             return hit
+        if _needs_child(rel):
+            run_child("mesh", rel, mf=mf, out=path)
+            hit = _cache_get(path)
+            if hit is None:
+                raise RuntimeError("the preview helper wrote no mesh")
+            return hit
         t = time.time()
-        tris, slots, palette, total = load_simplified(rel, mf)
-        out = meshio.encode(tris, slots, palette, total)
+        try:
+            tris, slots, palette, total = load_simplified(rel, mf)
+            out = meshio.encode(tris, slots, palette, total)
+            del tris, slots
+        finally:
+            release_memory()
         took = time.time() - t
     if took > 0.8:
         _cache_put(path, out)
@@ -285,12 +450,25 @@ def _parse_cspec(cspec):
     return colours
 
 
-def make_usdz(rel, scale, cspec):
+def _usdz_colours(cspec):
     colours = {}
     for part in (cspec or "").split(";"):
         bits = part.split(":")
         if len(bits) >= 2 and bits[0].isdigit() and HEX_RE.match(bits[1]):
             colours[int(bits[0])] = (bits[1], bits[2] if len(bits) > 2 else "plain")
+    return colours
+
+
+def _usdz_bytes(rel, sc, colours):
+    tris, slots, palette, _total = load_simplified(rel, AR_FACES)
+    if slots is not None:
+        for i, h in enumerate(palette):
+            colours.setdefault(i + 1, (h, "plain"))
+    return meshio.usdz(tris, slots, colours, sc)
+
+
+def make_usdz(rel, scale, cspec):
+    colours = _usdz_colours(cspec)
     try:
         sc = float(scale or 100)
     except (TypeError, ValueError):
@@ -301,12 +479,19 @@ def make_usdz(rel, scale, cspec):
     hit = _cache_get(path)
     if hit:
         return hit
+    if is_refused(rel):
+        raise ModelTooBig(REFUSED_MSG)
     with heavy_view:
-        tris, slots, palette, _total = load_simplified(rel, AR_FACES)
-        if slots is not None:
-            for i, h in enumerate(palette):
-                colours.setdefault(i + 1, (h, "plain"))
-        out = meshio.usdz(tris, slots, colours, sc)
+        if _needs_child(rel):
+            run_child("usdz", rel, scale=sc, c=cspec or "", out=path)
+            hit = _cache_get(path)
+            if hit is None:
+                raise RuntimeError("the preview helper wrote no AR file")
+            return hit
+        try:
+            out = _usdz_bytes(rel, sc, colours)
+        finally:
+            release_memory()
     _cache_put(path, out)
     return out
 
@@ -355,43 +540,56 @@ def _ar_spec(raw):
 def _ar_build(spec, key):
     try:
         with ar_sem:
-            parts = []
-            for it in spec["items"]:
-                data = read_bytes(it["path"])
-                tris, slots, palette = meshio.read_mesh(data, ext_of(it["path"]))
-                del data
-                colours = _parse_cspec(it["c"])
-                default = colours.pop(0, None) or ("#B0B6BE", "plain")
-                if slots is not None:
-                    for i, h in enumerate(palette):
-                        colours.setdefault(i + 1, (h, "plain"))
-                parts.append({
-                    "tris": tris, "slots": slots, "colours": colours,
-                    "default": default, "scale": it["scale"], "x": it["x"],
-                })
-            glb_out = None
-            if arscene is not None:
-                out, glb_out = arscene.build_both(parts, ref=spec["ref"], max_faces=AR_SCENE_FACES)
+            paths = [it["path"] for it in spec["items"]]
+            if _needs_child(*paths):
+                run_child("ar", " + ".join(paths), remember=False, spec=spec, key=key)
             else:
-                p = parts[0]
-                tris, slots = meshio.simplify(p["tris"], p["slots"], AR_FACES)
-                cols = dict(p["colours"]) if slots is not None else {0: p["default"]}
-                out = meshio.usdz(
-                    tris, slots,
-                    {k: (("#B04FC8" if h == "rainbow" else h), f) for k, (h, f) in cols.items()},
-                    p["scale"],
-                )
-        if glb_out is not None:
-            _cache_put(ar_path(key, "glb"), glb_out)
-        _cache_put(ar_path(key, "usdz"), out)
+                try:
+                    _ar_files(spec, key)
+                finally:
+                    release_memory()
         with ar_lock:
             if key in AR_JOBS:
                 AR_JOBS[key].update(state="ready", t1=time.time())
     except Exception as e:
-        traceback.print_exc()
+        if not isinstance(e, AppError):
+            traceback.print_exc()
         with ar_lock:
             if key in AR_JOBS:
                 AR_JOBS[key].update(state="error", error=str(e)[:200])
+
+
+def _ar_files(spec, key):
+    """Build the AR scene of spec and write its usdz (and glb) to the cache."""
+    parts = []
+    for it in spec["items"]:
+        data = read_bytes(it["path"])
+        tris, slots, palette = meshio.read_mesh(data, ext_of(it["path"]))
+        del data
+        colours = _parse_cspec(it["c"])
+        default = colours.pop(0, None) or ("#B0B6BE", "plain")
+        if slots is not None:
+            for i, h in enumerate(palette):
+                colours.setdefault(i + 1, (h, "plain"))
+        parts.append({
+            "tris": tris, "slots": slots, "colours": colours,
+            "default": default, "scale": it["scale"], "x": it["x"],
+        })
+    glb_out = None
+    if arscene is not None:
+        out, glb_out = arscene.build_both(parts, ref=spec["ref"], max_faces=AR_SCENE_FACES)
+    else:
+        p = parts[0]
+        tris, slots = meshio.simplify(p["tris"], p["slots"], AR_FACES)
+        cols = dict(p["colours"]) if slots is not None else {0: p["default"]}
+        out = meshio.usdz(
+            tris, slots,
+            {k: (("#B04FC8" if h == "rainbow" else h), f) for k, (h, f) in cols.items()},
+            p["scale"],
+        )
+    if glb_out is not None:
+        _cache_put(ar_path(key, "glb"), glb_out)
+    _cache_put(ar_path(key, "usdz"), out)
 
 
 def ar_prepare(raw):

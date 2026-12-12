@@ -25,7 +25,7 @@ from config import (
     ARCH_EXT, DATA, FILAMENT_FILE, FILER_ON, GCODE_EXT, IMAGE_EXT, MAX_MODEL_BYTES,
     MAX_PHOTO_BYTES, MODEL_EXT, ROOT, TRASH, TRASH_DAYS, ForbiddenError,
     NotFound, PayloadTooLarge, ValidationError, catalog, ext_of, filer,
-    is_junk, libarchive, log, stem_of,
+    is_junk, libarchive, log, mem_mb, stem_of,
 )
 from store import COLL_STORE, QUEUE_STORE
 
@@ -517,7 +517,8 @@ def build_index():
         catalog_json=catalog_json,
         stats=stats,
     )
-    log(f"index: {len(entries)} entries")
+    rss, peak = mem_mb()
+    log(f"index: {len(entries)} entries, memory {rss} MB (peak {peak} MB)")
     _sweep_tags(entries)
     try:        # what the files themselves say about creator and licence (cached per file version)
         credits.scan(entries, notes, archive_tree, read_member)

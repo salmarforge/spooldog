@@ -59,10 +59,8 @@ def _read_stl(data: bytes):
                                 count=n, offset=84)
             return np.ascontiguousarray(rec["v"])
     if data[:512].lstrip().lower().startswith(b"solid"):
-        nums = re.findall(rb"vertex\s+(\S+)\s+(\S+)\s+(\S+)", data, flags=re.I)
-        if nums:
-            _check_faces(len(nums) // 3)
-            v = np.array(nums, dtype=np.float32)
+        v = _stl_text_vertices(data)
+        if v is not None:
             v = v[: len(v) // 3 * 3]
             return v.reshape(-1, 3, 3)
     # binary with a wrong count in the header: trust the size
@@ -75,12 +73,46 @@ def _read_stl(data: bytes):
     return np.ascontiguousarray(rec["v"])
 
 
+_STL_VERTEX = re.compile(rb"vertex\s+(\S+)\s+(\S+)\s+(\S+)", re.I)
+_TEXT_CHUNK = 8 * 1024 * 1024
+
+
+def _stl_text_vertices(data: bytes):
+    """Vertices of a text STL as float32 (n, 3), or None when it has none. Read a few MB of lines at a time, so
+    the Python objects the regex makes stay a small part of the file instead of many times its size."""
+    parts = []
+    count = 0
+    pos = 0
+    n = len(data)
+    while pos < n:
+        end = n if pos + _TEXT_CHUNK >= n else data.find(b"\n", pos + _TEXT_CHUNK)
+        end = n if end < 0 else end + 1
+        nums = _STL_VERTEX.findall(data, pos, end)
+        pos = end
+        if nums:
+            count += len(nums)
+            _check_faces(count // 3)
+            parts.append(np.array(nums, dtype=np.float32))
+        del nums
+    if not parts:
+        return None
+    return parts[0] if len(parts) == 1 else np.concatenate(parts)
+
+
+def _lines(data: bytes):
+    """The lines of a text file one at a time (no list of every line). Files with only CR line ends are rare and
+    small; those are split the old way."""
+    if b"\n" not in data[:1 << 16] and b"\r" in data[:1 << 16]:
+        return iter(data.splitlines())
+    return io.BytesIO(data)
+
+
 def _read_obj(data: bytes):
     verts = array.array("f")
     faces = array.array("i")
     nverts = 0
     nfaces = 0
-    for line in data.splitlines():
+    for line in _lines(data):
         if line.startswith(b"v "):
             p = line.split()
             verts.append(float(p[1]))

@@ -52,19 +52,25 @@ def job_id(key: str, scale_pct: float, profile: str, overrides: dict | None = No
     return hashlib.sha1(f"{key}|{float(scale_pct):.3f}|{profile}".encode()).hexdigest()
 
 
-def _write_atomic(path: str, data: bytes):
+def _write_atomic(path: str, data):
+    """data: bytes, or a list of buffers written one after the other (no joined copy in memory)."""
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "wb") as f:
-        f.write(data)
+        for part in (data if isinstance(data, list) else [data]):
+            f.write(part)
     os.chmod(tmp, 0o666)
     os.replace(tmp, path)
 
 
-def _stl_bytes(tris) -> bytes:
+def _stl_parts(tris, scale=None) -> list:
+    """A binary STL of tris as buffers for _write_atomic. scale multiplies in the record itself (the same float32
+    numbers as scaling a copy first), so writing holds the mesh once more as records and nothing else."""
     t = np.asarray(tris, dtype=np.float32).reshape(-1, 3, 3)
     rec = np.zeros(len(t), dtype=[("n", "<f4", (3,)), ("v", "<f4", (3, 3)), ("a", "<u2")])
     rec["v"] = t
-    return b"prints estimate".ljust(80, b"\0") + np.uint32(len(t)).tobytes() + rec.tobytes()
+    if scale is not None:
+        rec["v"] *= np.float32(scale)
+    return [b"prints estimate".ljust(80, b"\0") + np.uint32(len(t)).tobytes(), rec.view(np.uint8)]
 
 
 def _clear_error(jid: str):
@@ -95,8 +101,7 @@ def submit(
         _clear_error(jid)
     if any(os.path.exists(p) for p in (_p("done", jid + ".json"), _p("out", jid + ".json"), _p("req", jid + ".json"))):
         return jid
-    t = np.asarray(tris, dtype=np.float32) * np.float32(float(scale_pct) / 100.0)
-    _write_atomic(_p("req", jid + ".stl"), _stl_bytes(t))
+    _write_atomic(_p("req", jid + ".stl"), _stl_parts(tris, float(scale_pct) / 100.0))
     req = {"id": jid, "profile": profile, "name": str(name)[:200]}
     if overrides:
         req["overrides"] = {str(k): str(v) for k, v in overrides.items()}
@@ -126,7 +131,7 @@ def submit_project(
         return jid
     fallback_prof = profile if profile in PROFILES else "standard"
     if tris is not None:
-        _write_atomic(_p("req", jid + ".stl"), _stl_bytes(tris))
+        _write_atomic(_p("req", jid + ".stl"), _stl_parts(tris))
     req = {"id": jid, "kind": "project", "profile": fallback_prof, "path": relpath, "name": str(name)[:200]}
     if overrides:
         req["overrides"] = {str(k): str(v) for k, v in overrides.items()}
@@ -145,7 +150,7 @@ def submit_send(tris, profile: str, name: str, opts: dict) -> str:
     if profile not in PROFILES:
         raise ValueError(f"unknown profile {profile!r}")
     jid = "send-" + secrets.token_hex(8)
-    _write_atomic(_p("req", jid + ".stl"), _stl_bytes(tris))
+    _write_atomic(_p("req", jid + ".stl"), _stl_parts(tris))
     req = {"id": jid, "kind": "send", "profile": profile, "name": str(name)[:200]}
     req.update({k: opts[k] for k in ("head", "preset", "colour", "set", "gcode", "project_dir", "project_name") if k in opts})
     import config
