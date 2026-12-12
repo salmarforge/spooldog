@@ -20,6 +20,14 @@
     background: var(--surface-1);
     border-left: 1px solid var(--border-subtle);
   }
+  /* The grid is narrower by the panel's width: the library toolbar goes compact (icons only), keeps the counter
+     whole and wraps to a second row rather than running under the panel. */
+  body.dp-on #ltools { flex-wrap: wrap; row-gap: 6px; }
+  body.dp-on .lt-count { min-width: max-content; }
+  body.dp-on .lt-search { min-width: 40px; }
+  body.dp-on .lt-search .lt-kbd, body.dp-on .lt-btn .lt-lbl { display: none; }
+  body.dp-on .lt-btn { padding: 0 9px; }
+  body.dp-on .lt-fwrap { margin-left: auto; }
 }
 .dp-head { display: flex; align-items: flex-start; gap: 8px; }
 .dp-name {

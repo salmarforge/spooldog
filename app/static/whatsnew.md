@@ -1,6 +1,7 @@
 # What's new
 
 ## 2026-12-12
+- With the details panel open on a computer, the library toolbar no longer runs under it: the buttons show as icons, the counter reads in full, and the bar takes a second row when the grid is narrow, so Layouts and Filters can be clicked without closing the panel.
 - On a wide screen (a computer), one click on a model in a folder or search now shows its details beside the grid: picture, size in mm, format, tags, creator and licence, catalog, what is queued and printed, and the card menu's actions; a double-click opens the viewer, and Enter, the arrow keys and Esc work there too. Phones and tablets open the viewer with a tap as before. Help in the menu shows the guide inside the site and, on a computer, the keyboard shortcuts; press ? in the library for its keys.
 - Folders and search now have a toolbar: how many models there are and their size, Search (press / or Ctrl+F on a computer), Printed (any, printed, never printed, failed), Sort (name A-Z or Z-A, newest added, recently changed, largest), Flat view (every model under a folder as one grid, with the folders back when you turn it off), four layouts (Large, Medium, Compact and List, remembered in this browser) and a Filters menu for format and folder. Long lists load more as you scroll. On a phone the bar stays one row, with printed and layout under Filters. Home looks as before.
 
