@@ -1,6 +1,7 @@
 # What's new
 
 ## 2026-12-12
+- An estimate you already have opens at once, even for a big model: opening the same queue item again no longer reads the whole file again or makes other heavy work wait.
 - A very large model can no longer make the site restart. Its preview is built on the side and, if it is too big, turned away with a plain message ("too big to preview here"); an estimate or Send of a model too big for the site's memory says so and points to OrcaSlicer, and when another big model is being read it asks you to try again in a minute.
 - With the details panel open on a computer, the library toolbar no longer runs under it: the buttons show as icons, the counter reads in full, and the bar takes a second row when the grid is narrow, so Layouts and Filters can be clicked without closing the panel.
 - On a wide screen (a computer), one click on a model in a folder or search now shows its details beside the grid: picture, size in mm, format, tags, creator and licence, catalog, what is queued and printed, and the card menu's actions; a double-click opens the viewer, and Enter, the arrow keys and Esc work there too. Phones and tablets open the viewer with a tap as before. Help in the menu shows the guide inside the site and, on a computer, the keyboard shortcuts; press ? in the library for its keys.
