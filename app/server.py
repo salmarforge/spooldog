@@ -699,9 +699,25 @@ class Handler(BaseHTTPRequestHandler):
                 if inner in (None, "") and os.path.isfile(disk):
                     return self.send_file(disk, ctype, extra)
                 return self.send_bytes(read_bytes(rel), ctype, "private, max-age=3600", extra=extra)
+            if u.path.startswith("/docs/"):     # Help: the guide's pages and pictures, read inside the site
+                return self.docs(u.path[len("/docs/"):])
             return self.static(u.path)
 
         return self.guarded(go)
+
+    def docs(self, rel):
+        """A page (.md) or picture of the guide in docs/ (beside app/ in a checkout, or app/docs in an image)."""
+        p = posixpath.normpath(urllib.parse.unquote(rel)).lstrip("/")
+        app_dir = os.path.dirname(STATIC)
+        for base in (os.path.join(app_dir, "docs"), os.path.join(app_dir, "..", "docs")):
+            base = os.path.realpath(base)
+            full = os.path.realpath(os.path.join(base, p))
+            if full.startswith(base + os.sep) and os.path.isfile(full) and full.lower().endswith((".md", ".png", ".jpg", ".webp")):
+                with open(full, "rb") as f:
+                    body = f.read()
+                ctype = "text/markdown; charset=utf-8" if full.endswith(".md") else mimetypes.guess_type(full)[0]
+                return self.send_bytes(body, ctype, "no-cache")
+        raise NotFound("/docs/" + p)
 
     def static(self, path):
         if path in ("", "/"):
