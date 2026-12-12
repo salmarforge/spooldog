@@ -81,6 +81,18 @@ def _clear_error(jid: str):
         pass
 
 
+def _known(jid: str) -> bool:
+    return any(os.path.exists(p) for p in (_p("done", jid + ".json"), _p("out", jid + ".json"), _p("req", jid + ".json")))
+
+
+def cached(jid: str, retry: bool = False) -> bool:
+    """True when job jid is finished, failed or queued, so submit would reuse it without needing the mesh.
+    retry drops a cached error first, as submit does."""
+    if retry:
+        _clear_error(jid)
+    return _known(jid)
+
+
 def submit(
     key: str,
     tris,
@@ -99,7 +111,7 @@ def submit(
     jid = job_id(key, scale_pct, profile, overrides=overrides, nozzle=nozzle)
     if retry:
         _clear_error(jid)
-    if any(os.path.exists(p) for p in (_p("done", jid + ".json"), _p("out", jid + ".json"), _p("req", jid + ".json"))):
+    if _known(jid):
         return jid
     _write_atomic(_p("req", jid + ".stl"), _stl_parts(tris, float(scale_pct) / 100.0))
     req = {"id": jid, "profile": profile, "name": str(name)[:200]}
@@ -127,7 +139,7 @@ def submit_project(
     jid = job_id(key, 100, "project")
     if retry:
         _clear_error(jid)
-    if any(os.path.exists(p) for p in (_p("done", jid + ".json"), _p("out", jid + ".json"), _p("req", jid + ".json"))):
+    if _known(jid):
         return jid
     fallback_prof = profile if profile in PROFILES else "standard"
     if tris is not None:

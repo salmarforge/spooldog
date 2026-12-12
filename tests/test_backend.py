@@ -3835,6 +3835,53 @@ class SlicerAndProfilesTest(unittest.TestCase):
             preq = json.load(f)
         self.assertEqual((preq["kind"], preq["profile"], preq["overrides"]["wall_loops"]), ("project", "standard", "3"))
 
+    def test_repeated_estimate_does_not_read_the_model_again(self):
+        import numpy as np
+        from unittest import mock
+        tmp = self._app_ready()
+        import estimate
+        import queue_service as qs
+
+        orca = os.path.join(tmp, "orca")
+        for d in ("req", "done", "out"):
+            os.makedirs(os.path.join(orca, d))
+        open(os.path.join(orca, "alive"), "w").close()
+        old_dir = estimate.ESTIMATE_DIR
+        estimate.ESTIMATE_DIR = orca
+        self.addCleanup(setattr, estimate, "ESTIMATE_DIR", old_dir)
+
+        rel = "Parts/estimate-once.stl"
+        disk = os.path.join(qs.ROOT, rel)
+        os.makedirs(os.path.dirname(disk), exist_ok=True)
+        tris = np.array([[[0, 0, 0], [10, 0, 0], [0, 10, 0]], [[0, 0, 0], [0, 10, 0], [0, 0, 10]]], dtype=np.float32)
+        with open(disk, "wb") as f:
+            for part in estimate._stl_parts(tris):
+                f.write(bytes(part))
+        self.addCleanup(os.remove, disk)
+
+        real = qs.meshio.read_mesh
+        with mock.patch.object(qs.meshio, "read_mesh", side_effect=real) as reader:
+            first = qs.estimate_start(rel, 100, "everyday")
+            self.assertEqual((first["state"], reader.call_count), ("pending", 1))
+            again = qs.estimate_start(rel, 100, "everyday")        # queued: answered from the job
+            self.assertEqual((again["id"], again["state"], reader.call_count), (first["id"], "pending", 1))
+            os.remove(os.path.join(orca, "req", first["id"] + ".stl"))
+            os.replace(os.path.join(orca, "req", first["id"] + ".json"), os.path.join(orca, "done", first["id"] + ".json"))
+            with open(os.path.join(orca, "done", first["id"] + ".json"), "w", encoding="utf-8") as f:
+                json.dump({"ok": True, "minutes": 12, "grams": 3.5}, f)
+            done = qs.estimate_start(rel, 100, "everyday")         # finished: the same answer, still one read
+            self.assertEqual((done["id"], done["state"], done["minutes"], reader.call_count), (first["id"], "ready", 12, 1))
+            other = qs.estimate_start(rel, 150, "everyday")        # another scale is another job: read once more
+            self.assertNotEqual(other["id"], first["id"])
+            self.assertEqual(reader.call_count, 2)
+            # a cached failure answers too, and retry drops it and slices again
+            os.remove(os.path.join(orca, "req", other["id"] + ".stl"))
+            os.remove(os.path.join(orca, "req", other["id"] + ".json"))
+            with open(os.path.join(orca, "out", other["id"] + ".json"), "w", encoding="utf-8") as f:
+                json.dump({"ok": False, "error": "slicer failed"}, f)
+            self.assertEqual((qs.estimate_start(rel, 150, "everyday")["state"], reader.call_count), ("error", 2))
+            self.assertEqual((qs.estimate_start(rel, 150, "everyday", retry=True)["state"], reader.call_count), ("pending", 3))
+
     def test_universal_profiles_rich_tuning_and_agent_presets_api(self):
         import numpy as np
         tmp = self._app_ready()

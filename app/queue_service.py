@@ -920,6 +920,14 @@ def estimate_start(path, scale, profile, tune=None, retry=False):
     orca_prof = raw_profile if legacy_untuned else resolved["orca_profile"]
     prof_label = raw_profile if legacy_untuned else resolved["id"]
     key = f"{path}|{version_of(path)}"
+    # A job for this file version, scale and profile that is already done, failed or queued answers without
+    # reading the model again (the same ids submit/submit_project would work out after reading it).
+    as_project = abs(sc - 100) < 0.01 and os.path.isfile(os.path.join(ROOT, path))
+    if as_project and estimate.cached(estimate.job_id(key, 100, "project"), retry=bool(retry)):
+        return estimate_get(estimate.job_id(key, 100, "project"))
+    jid = estimate.job_id(key, sc, orca_prof, overrides=overrides, nozzle=resolved["nozzle"])
+    if estimate.cached(jid, retry=bool(retry)):
+        return estimate_get(jid)
     # the whole mesh is read here (what is sliced must be the file itself), so it takes its share of one memory pool
     with membudget.HEAVY.take(membudget.guess_peak(path), f"estimate {path}"), membudget.watch("estimate", path) as w:
         data = read_bytes(path)
@@ -927,7 +935,7 @@ def estimate_start(path, scale, profile, tune=None, retry=False):
         w["faces"] = len(tris)
         multi = slots is not None and len(np.unique(slots)) > 1 and b"Metadata/project_settings.config" in data
         del data, slots, _pal
-        if multi and abs(sc - 100) < 0.01 and os.path.isfile(os.path.join(ROOT, path)):
+        if multi and as_project:
             jid = estimate.submit_project(
                 key,
                 path,
