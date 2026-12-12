@@ -10,6 +10,7 @@ import threading
 import tarfile
 import time
 import traceback
+import urllib.parse
 import zipfile
 from functools import lru_cache
 
@@ -385,9 +386,9 @@ def categories():
 class IndexSnapshot:
     """Immutable snapshot swapped atomically on rebuild; precomputes lowercase haystacks and versions."""
 
-    __slots__ = ("entries", "recent", "built", "catalog", "catalog_json")
+    __slots__ = ("entries", "recent", "built", "catalog", "catalog_json", "stats")
 
-    def __init__(self, entries=(), recent=(), built=0.0, cat=None, catalog_json=b'{"rows": null}'):
+    def __init__(self, entries=(), recent=(), built=0.0, cat=None, catalog_json=b'{"rows": null}', stats=None):
         # entries: tuple of (kind, path, name, name_lower, haystack_lower, version_str, own_lower)
         # own_lower: a folder's own name and catalog tags (a folder is not a hit on its parents' path alone);
         # None for files
@@ -396,6 +397,7 @@ class IndexSnapshot:
         self.built = built
         self.catalog = cat or {}
         self.catalog_json = catalog_json
+        self.stats = stats or {}       # file path: (size, mtime, ctime); a model in a pack: its own size, the pack's times
 
 
 _index = IndexSnapshot()
@@ -410,6 +412,7 @@ def build_index():
     raw_items = []
     recent = []
     notes = []          # readme and licence files, for credits.scan
+    stats = {}
     for dirpath, dirnames, filenames in os.walk(ROOT):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
         rel_dir = os.path.relpath(dirpath, ROOT).replace(os.sep, "/")
@@ -436,6 +439,7 @@ def build_index():
                 v = f"{int(st.st_mtime)}-{st.st_size}"
             except OSError:
                 continue
+            stats[p] = (st.st_size, int(st.st_mtime), int(st.st_ctime))
             if not rel_dir.startswith("Archive") and x not in GCODE_EXT:
                 recent.append((st.st_mtime, p, "archive" if x in ARCH_EXT else "model", v))
             if x in ARCH_EXT:
@@ -443,11 +447,12 @@ def build_index():
                 try:
                     tree = archive_index(full_f, st.st_mtime)
                     for d, node in tree.items():
-                        for name, _size, _full in node["files"]:
-                            if ext_of(name) in MODEL_EXT:
-                                raw_items.append(("model", f"{p}/{d}/{name}".replace("//", "/"), v))
-                            elif ext_of(name) in GCODE_EXT:
-                                raw_items.append(("gcode", f"{p}/{d}/{name}".replace("//", "/"), v))
+                        for name, size, _full in node["files"]:
+                            k = "model" if ext_of(name) in MODEL_EXT else "gcode" if ext_of(name) in GCODE_EXT else None
+                            if k:
+                                mp = f"{p}/{d}/{name}".replace("//", "/")
+                                raw_items.append((k, mp, v))
+                                stats[mp] = (size, int(st.st_mtime), int(st.st_ctime))
                 except Exception:
                     pass
             else:
@@ -510,6 +515,7 @@ def build_index():
         built=time.time(),
         cat=cat,
         catalog_json=catalog_json,
+        stats=stats,
     )
     log(f"index: {len(entries)} entries")
     _sweep_tags(entries)
@@ -598,6 +604,36 @@ def search(q, limit=200, show_hidden=False):
 
     A file carries its own tags and its folders' (inherited); a folder is a hit through its own tags only, as it
     is through its own name. Hidden items are left out unless show_hidden (then they carry hidden: true)."""
+    snap = _index
+    res = _search_hits(snap, q, show_hidden)
+    res.sort()
+    ov = tags.overlay(snap)
+    cov = credits.overlay(snap)
+    hidden = ov.hidden
+    out = []
+    cat = snap.catalog
+    for *_r, kind, p, name, v in res[:limit]:
+        row = {"kind": kind, "path": p, "name": name, "v": v}
+        e = cat.get(p)
+        if e:
+            row["title"] = e["name"]
+            row["tags"] = " · ".join(x for x in (e["group"], e["subgroup"], e["type"]) if x)
+        t = ov.tags.get(p)
+        if t:
+            row["tagged"] = t
+        if p in hidden:
+            row["hidden"] = True
+        c = cov.shown.get(p)
+        if c:
+            row["credit"] = c
+        if kind == "gcode":
+            row["facts"] = gcode_facts(p, v)
+        out.append(row)
+    return out
+
+
+def _search_hits(snap, q, show_hidden=False):
+    """search()'s matching: unsorted (-score, not a model, len(path), kind, path, name, version) per hit."""
     words, tag_words = [], []
     q, cwant = credits.split_query(q)       # creator:, licence: and sell: words
     for w in (q or "").lower().split():
@@ -608,7 +644,6 @@ def search(q, limit=200, show_hidden=False):
             words.append(w)
     if not words and not tag_words and not cwant:
         return []
-    snap = _index
     ov = tags.overlay(snap)
     cov = credits.overlay(snap)
     chay = cov.hay
@@ -643,27 +678,154 @@ def search(q, limit=200, show_hidden=False):
             continue
         score = sum(w in name_l for w in words) + sum(any(w == t for t in ts) for w in words + tag_words)
         res.append((-score, kind != "model", len(p), kind, p, name, v))
-    res.sort()
-    out = []
-    cat = snap.catalog
-    for *_r, kind, p, name, v in res[:limit]:
-        row = {"kind": kind, "path": p, "name": name, "v": v}
-        e = cat.get(p)
-        if e:
-            row["title"] = e["name"]
-            row["tags"] = " · ".join(x for x in (e["group"], e["subgroup"], e["type"]) if x)
-        t = ov.tags.get(p)
-        if t:
-            row["tagged"] = t
-        if p in hidden:
-            row["hidden"] = True
-        c = cov.shown.get(p)
-        if c:
-            row["credit"] = c
-        if kind == "gcode":
-            row["facts"] = gcode_facts(p, v)
-        out.append(row)
-    return out
+    return res
+
+
+# ------------------------------------------------------------------ The library grid: one listing for the toolbar
+GRID_SORTS = ("name", "name_desc", "added", "modified", "size")
+GRID_PRINTED = ("any", "printed", "never", "failed")
+
+
+def _iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)) if t else None
+
+
+def _grid_name(p, cat):
+    e = cat.get(p)
+    if e and e.get("name"):
+        return e["name"]
+    return re.sub(r"[_\s]+", " ", stem_of(p)).strip() or p.rsplit("/", 1)[-1]
+
+
+def _query_hits(snap, q):
+    """Paths the search would find for q (hidden ones too; the caller filters), and the parts of catalogs and packs
+    found by their name, notes or tags, as the search page shows them."""
+    hits = {p for _s, _m, _l, kind, p, _n, _v in _search_hits(snap, q, True) if kind in ("model", "gcode")}
+    words = [w for w in (q or "").lower().split() if not w.startswith("tag:") and ":" not in w]
+    packs = []
+    try:
+        lv = catalogs.live()
+        for r in catalogs.search(q, True):
+            if r["kind"] == "catalog":
+                c = lv.cats.get(r["path"])
+                if not c:
+                    continue
+                own = c["text"] + " " + " ".join(t.lower() for t in r.get("tagged", ()))
+                for part in c["parts"]:
+                    base = part.rsplit("/", 1)[-1].lower()
+                    if all(w in own or w in base for w in words):
+                        hits.add(part)
+            elif r["kind"] == "archive" and r.get("catalog"):
+                packs.append(r["path"] + "/")
+    except Exception:
+        traceback.print_exc()
+    if packs:
+        packs = tuple(packs)
+        hits.update(e[1] for e in snap.entries if e[0] in ("model", "gcode") and e[1].startswith(packs))
+    return hits
+
+
+def grid(path="", flat=False, sort="name", printed="any", formats=None, source="", tag=None, q="",
+         show_hidden=False, offset=0, limit=120, printed_of=None):
+    """Models of a folder (or of everything under it with flat), filtered, sorted and in pages, from the index.
+
+    printed_of: {path: "printed" | "failed"} from the queue's history. Answers the toolbar's listing contract:
+    total/bytes of the filtered set, library for the whole library (no hidden, no Archive), items, folders, next."""
+    snap = _index
+    path = (path or "").strip("/")
+    if sort not in GRID_SORTS:
+        raise ValidationError("Sort is one of " + ", ".join(GRID_SORTS) + ".")
+    if printed not in GRID_PRINTED:
+        raise ValidationError("Printed is one of " + ", ".join(GRID_PRINTED) + ".")
+    offset, limit = max(0, int(offset)), max(1, min(500, int(limit)))
+    printed_of = printed_of or {}
+    ov = tags.overlay(snap)
+    hidden, stats, cat = ov.hidden, snap.stats, snap.catalog
+    pre = path + "/" if path else ""
+    in_archive = path == "Archive" or path.startswith("Archive/")
+
+    # The path must be a folder or pack of the library
+    if path and not any(e[1] == path and e[0] in ("folder", "archive") for e in snap.entries):
+        if not any(e[1].startswith(pre) for e in snap.entries):
+            disk = os.path.join(ROOT, path)
+            if not os.path.isdir(disk):
+                raise NotFound(path)
+
+    src = (source or "").strip("/")
+    if src:
+        lib = next((x for x in settings.protected() if src in (x["path"], x["label"])), None)
+        src = (lib["path"] if lib else src) + "/"
+    fmts = {"." + f.strip().lower().lstrip(".") for f in (formats or ()) if f.strip()}
+    want_tags = [t.strip().lower() for t in (tag or ()) if t.strip()]
+    hits = _query_hits(snap, q) if (q or "").strip() else None
+
+    lib_n = lib_b = 0
+    picked, folders = [], {}
+    for e in snap.entries:
+        kind, p = e[0], e[1]
+        if kind != "model" and kind != "gcode":
+            continue
+        h = p in hidden
+        size = stats.get(p, (0, 0, 0))[0]
+        if not h and not p.startswith("Archive/"):
+            lib_n += 1
+            lib_b += size
+        if pre and not p.startswith(pre):
+            continue
+        if not in_archive and p.startswith("Archive/"):
+            continue
+        if h and not show_hidden:
+            continue
+        if src and not p.startswith(src):
+            continue
+        if fmts and ext_of(p) not in fmts:
+            continue
+        if want_tags:
+            ts = ov.tags_lower.get(p) or ()
+            if not all(t in ts for t in want_tags):
+                continue
+        if hits is not None and p not in hits:
+            continue
+        pr = printed_of.get(p, "never")
+        if printed != "any" and pr != printed:
+            continue
+        rest = p[len(pre):]
+        if not flat and "/" in rest:
+            sub = rest.split("/", 1)[0]
+            f = folders.get(sub)
+            if f is None:
+                folders[sub] = f = [0]
+            f[0] += 1
+            continue
+        picked.append((p, size, pr, h, e[5]))
+
+    total = len(picked)
+    nbytes = sum(x[1] for x in picked)
+    if sort in ("name", "name_desc"):
+        keyed = [(_grid_name(x[0], cat).lower(), x[0], x) for x in picked]
+        keyed.sort(reverse=sort == "name_desc")
+    else:
+        i = {"size": 0, "modified": 1, "added": 2}[sort]
+        keyed = [(-(stats.get(x[0], (0, 0, 0))[i] if i else x[1]), x[0], x) for x in picked]
+        keyed.sort()
+    page = keyed[offset:offset + limit]
+
+    items = []
+    for *_k, (p, size, pr, h, v) in page:
+        _s, mtime, ctime = stats.get(p, (size, 0, 0))
+        parts = p.split("/")
+        proj = "/".join(parts[:2]) if len(parts) >= 3 and parts[0] != "Archive" else None
+        items.append({
+            "path": p, "name": _grid_name(p, cat), "format": ext_of(p).lstrip("."), "size": size,
+            "added": _iso(ctime), "modified": _iso(mtime), "tags": list(ov.tags.get(p) or ()),
+            "printed": pr, "thumb": f"/thumb?path={urllib.parse.quote(p, safe='')}&v={urllib.parse.quote(v, safe='')}",
+            "project": proj, "hidden": h,
+        })
+    out_folders = [] if flat else [
+        {"path": pre + n, "name": n, "models": c[0]} for n, c in sorted(folders.items(), key=lambda kv: kv[0].lower())]
+    nxt = offset + limit
+    return {"total": total, "bytes": nbytes, "library": {"models": lib_n, "bytes": lib_b},
+            "items": items, "folders": out_folders, "next": nxt if nxt < total else None}
 
 
 def indexer():

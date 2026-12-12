@@ -218,6 +218,116 @@ class BackendTestSuite(unittest.TestCase):
         status, hdrs, raw = self.req(method, path, body, headers)
         return status, hdrs, json.loads(raw.decode("utf-8"))
 
+    def test_library_grid_listing(self):
+        """The toolbar's listing: a folder or flat, each sort, printed from the queue, filters, hidden, pages."""
+        top = "Grid Shelf"
+        root = os.path.join(self.root, top)
+        files = {"Rings/ring_a.stl": (10, 1000), "Rings/ring_b.3mf": (40, 2000), "Rings/deep/ring_c.stl": (30, 3000),
+                 "Bowls/bowl.stl": (20, 4000), "loose_cube.gcode": (50, 5000)}
+        for rel, (w, t) in files.items():
+            full = os.path.join(root, rel)
+            if rel.endswith(".stl"):
+                _make_box_stl(full, w, w, w)
+            else:
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "wb") as f:
+                    f.write(b"x" * (w * 100))
+            os.utime(full, (1_700_000_000 + t, 1_700_000_000 + t))
+        qids = []
+        try:
+            self.library.build_index()
+            g = lambda qs: self.json_req("GET", "/api/library/grid?path=" + urllib.parse.quote(top) + "&" + qs)[2]  # noqa: E731
+            P = lambda r: f"{top}/{r}"  # noqa: E731
+
+            # this folder only: its own model, and its subfolders with their model counts
+            r = g("")
+            self.assertEqual([i["path"] for i in r["items"]], [P("loose_cube.gcode")])
+            self.assertEqual(r["folders"], [{"path": P("Bowls"), "name": "Bowls", "models": 1},
+                                            {"path": P("Rings"), "name": "Rings", "models": 3}])
+            self.assertEqual((r["total"], r["next"]), (1, None))
+            self.assertGreaterEqual(r["library"]["models"], 5 + 4)
+            it = r["items"][0]
+            self.assertEqual((it["format"], it["printed"], it["hidden"], it["project"], it["name"]),
+                             ("gcode", "never", False, None, "loose cube"))
+            self.assertTrue(it["modified"].endswith("Z") and it["thumb"].startswith("/thumb?path="))
+
+            # flat: everything under the folder, no folders
+            r = g("flat=1")
+            self.assertEqual((r["total"], r["folders"]), (5, []))
+            self.assertEqual(r["bytes"], sum(i["size"] for i in r["items"]))
+            ring = next(i for i in r["items"] if i["path"] == P("Rings/deep/ring_c.stl"))
+            self.assertEqual((ring["project"], ring["name"]), (P("Rings"), "ring c"))
+
+            # each sort
+            names = lambda s: [i["name"] for i in g("flat=1&sort=" + s)["items"]]  # noqa: E731
+            self.assertEqual(names("name"), ["bowl", "loose cube", "ring a", "ring b", "ring c"])
+            self.assertEqual(names("name_desc"), ["ring c", "ring b", "ring a", "loose cube", "bowl"])
+            self.assertEqual(names("modified"), ["loose cube", "bowl", "ring c", "ring b", "ring a"])
+            sizes = [i["size"] for i in g("flat=1&sort=size")["items"]]
+            self.assertEqual(sizes, sorted(sizes, reverse=True))
+            added = [i["added"] for i in g("flat=1&sort=added")["items"]]
+            self.assertEqual(added, sorted(added, reverse=True))
+            self.assertEqual(self.req("GET", "/api/library/grid?sort=colour")[0], 400)
+
+            # printed, from the queue's outcomes: printed once is printed; only failed or cancelled is failed
+            for rel, outs in (("Rings/ring_a.stl", ["failed", "printed"]), ("Bowls/bowl.stl", ["cancelled"]),
+                              ("Rings/ring_b.3mf", ["failed"])):
+                qid = self.json_req("POST", "/api/queue", {"path": P(rel)})[2]["id"]
+                qids.append(qid)
+                for o in outs:
+                    self.assertEqual(self.json_req("PATCH", f"/api/queue/{qid}", {"outcome": o})[0], 200)
+            pr = lambda v: sorted(i["name"] for i in g("flat=1&printed=" + v)["items"])  # noqa: E731
+            self.assertEqual(pr("printed"), ["ring a"])
+            self.assertEqual(pr("failed"), ["bowl", "ring b"])
+            self.assertEqual(pr("never"), ["loose cube", "ring c"])
+            self.assertEqual(len(pr("any")), 5)
+
+            # tag and format together (all tags must match)
+            self.json_req("POST", "/api/tags", {"paths": [P("Rings")], "add": ["Toy"]})
+            self.json_req("POST", "/api/tags", {"paths": [P("Rings/ring_a.stl"), P("Bowls/bowl.stl")], "add": ["gift"]})
+            r = g("flat=1&tag=toy,gift&format=stl,gcode")
+            self.assertEqual([i["name"] for i in r["items"]], ["ring a"])
+            self.assertEqual(r["items"][0]["tags"], ["gift", "Toy"])
+            self.assertEqual(sorted(i["name"] for i in g("flat=1&tag=toy&format=3mf")["items"]), ["ring b"])
+            # words, as the search matches them; a source
+            self.assertEqual(sorted(i["name"] for i in g("flat=1&q=ring+deep")["items"]), ["ring c"])
+            self.assertEqual(g("flat=1&source=" + urllib.parse.quote(top))["total"], 5)
+            self.assertEqual(g("flat=1&source=Elsewhere")["total"], 0)
+
+            # hidden: left out by default, marked when asked for
+            lib_before = g("")["library"]["models"]
+            self.json_req("POST", "/api/hidden", {"paths": [P("Bowls")]})
+            r = g("flat=1")
+            self.assertEqual((r["total"], r["library"]["models"]), (4, lib_before - 1))
+            r = g("flat=1&hidden=1")
+            self.assertEqual(r["total"], 5)
+            self.assertEqual([i["name"] for i in r["items"] if i["hidden"]], ["bowl"])
+            self.json_req("POST", "/api/hidden", {"paths": [P("Bowls")], "hide": False})
+
+            # pages: next walks to null and every model comes once
+            seen, off = [], 0
+            while off is not None:
+                r = g(f"flat=1&limit=2&offset={off}")
+                self.assertLessEqual(len(r["items"]), 2)
+                seen += [i["path"] for i in r["items"]]
+                off = r["next"]
+            self.assertEqual((len(seen), len(set(seen))), (5, 5))
+            self.assertEqual(len(g("flat=1&limit=9999")["items"]), 5)     # capped at 500, not refused
+
+            # nothing matches: an empty answer; a path that is not there: 404
+            r = g("flat=1&q=nosuchword")
+            self.assertEqual((r["total"], r["items"], r["next"]), (0, [], None))
+            st, _, r = self.json_req("GET", "/api/library/grid?path=" + urllib.parse.quote(top + "/Nope"))
+            self.assertEqual(st, 404)
+            self.assertIn("error", r)
+        finally:
+            for qid in qids:
+                self.json_req("DELETE", f"/api/queue/{qid}")
+            self.json_req("POST", "/api/tags", {"paths": [P("Rings"), P("Rings/ring_a.stl"), P("Bowls/bowl.stl")],
+                                                "remove": ["Toy", "gift"]})
+            shutil.rmtree(root, ignore_errors=True)
+            self.library.build_index()
+
     def test_project_with_only_source_folder_opens_its_files(self):
         _, _, lst = self.json_req("GET", "/api/list?path=" + urllib.parse.quote("Toys & Games/Chess Set"))
         self.assertEqual(lst["path"], "Toys & Games/Chess Set/source")

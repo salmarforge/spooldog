@@ -760,6 +760,23 @@ def _history_rows(items):
     return rows
 
 
+def printed_by_path():
+    """{path: "printed" | "failed"} for every file the queue has an outcome for: printed once is printed;
+    only failed or cancelled ones are failed. A job's original (source) counts too."""
+    out = {}
+    for it in QUEUE_STORE.load()["items"]:
+        rows = _history_rows([it])
+        if not rows:
+            continue
+        o = "printed" if any(r["outcome"] == "printed" for r in rows) else "failed"
+        for p in {it.get("path"), it.get("source")}:
+            if p and isinstance(p, str):
+                p = p.strip("/")
+                if out.get(p) != "printed":
+                    out[p] = o
+    return out
+
+
 def q_history(frm=None, to=None):
     """Days (newest first) between two days (both included), each with its outcomes and what they add up to."""
     frm, to = _day(frm, "from"), _day(to, "to")

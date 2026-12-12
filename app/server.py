@@ -35,7 +35,7 @@ from config import (
     ext_of, libarchive, log,
 )
 from library import (
-    INDEX_WAKE, delete_file, gcode_facts, path_exists, recent, filer_loop, get_index, indexer, library_counts, list_dir, read_bytes,
+    INDEX_WAKE, delete_file, gcode_facts, grid, path_exists, recent, filer_loop, get_index, indexer, library_counts, list_dir, read_bytes,
     refs_add, refs_bundle, refs_delete, refs_list, rename_project, resolve,
     save_upload, undelete_file, upload_file, upload_undo, uploads, learn_rule, learned_rules, filing_try,
 )
@@ -46,7 +46,7 @@ from printer import (
 )
 from queue_service import (
     c_change, estimate_get, estimate_start, history_csv, history_for, l_add, l_change, l_delete, list_csv, q_add,
-    q_ask, q_change, q_delete, q_history, q_list, q_photo, q_reprint, q_send, resume_sends, spool_prints,
+    q_ask, q_change, q_delete, q_history, q_list, q_photo, q_reprint, q_send, printed_by_path, resume_sends, spool_prints,
     touch_ask_heartbeat,
 )
 import backup
@@ -514,6 +514,15 @@ class Handler(BaseHTTPRequestHandler):
             show_hidden = q("hidden") == "1"
             if u.path == "/api/list":
                 return self.send_json(list_dir(q("path"), show_hidden))
+            if u.path == "/api/library/grid":      # the library toolbar's listing: flat or a folder, sorted, filtered, paged
+                split = lambda k: [x for x in q(k).split(",") if x.strip()]  # noqa: E731
+                try:
+                    off, lim = int(q("offset", "0") or 0), int(q("limit", "120") or 120)
+                except ValueError:
+                    raise ValidationError("Offset and limit are whole numbers.")
+                return self.send_json(grid(
+                    q("path"), q("flat") == "1", q("sort") or "name", q("printed") or "any", split("format"),
+                    q("source"), split("tag"), q("q"), show_hidden, off, lim, printed_by_path()))
             if u.path == "/api/search":
                 snap = get_index()
                 return self.send_json({"results": catalogs.search(q("q"), show_hidden, q("scope")), "indexed": len(snap.entries)})
