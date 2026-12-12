@@ -4,6 +4,8 @@ import { $, parentOf, dirHash, isTyping, cfg, loadSettings, hasPrinter } from '.
 import { openSetup, initSetup } from './js/setup.js';
 import { openWhatsNew, initWhatsNew } from './js/whatsnew.js';
 import { openApprovals, initApprovals, paintApprovalsCount } from './js/approvals.js';
+import { openHelp, initHelp } from './js/help.js';           // Help: the guide and shortcuts
+import { initDetails } from './js/details.js';               // the details panel on wide screens
 import {
   state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot,
 } from './js/api.js';
@@ -58,6 +60,7 @@ function parseHash() {
   if (h === 'more') return { more: true };
   if (h === 's') return { setup: true };
   if (h === 'new') return { news: true };
+  if (h === 'help' || h.startsWith('help/')) return { help: h.slice(5) };     // Help
   if (h === 'a') return { approvals: true };
   return { dir: h.replace(/^\/+/, '').replace(/\/+$/, '') };
 }
@@ -76,6 +79,7 @@ function setTab(t) {
     ['setup', 'tabSetup'],
     ['news', 'tabNew'],
     ['approvals', 'tabAp'],
+    ['help', 'tabHelp'],
   ];
   for (const [k, id] of map) {
     const el = $(id);
@@ -84,7 +88,7 @@ function setTab(t) {
     if (active) el.setAttribute('aria-current', 'page');
     else el.removeAttribute('aria-current');
   }
-  const moreOn = ['more', 'printer', 'fil', 'coll', 'cat', 'setup', 'news', 'approvals'].includes(t);
+  const moreOn = ['more', 'printer', 'fil', 'coll', 'cat', 'setup', 'news', 'approvals', 'help'].includes(t);
   $('tabMore').classList.toggle('on', moreOn);
   if (moreOn) $('tabMore').setAttribute('aria-current', 'page');
   else $('tabMore').removeAttribute('aria-current');
@@ -101,13 +105,14 @@ async function route() {
   closePhoto();
   const r = parseHash();
   saveCatalogScroll();
-  for (const id of ['fil', 'queue', 'picker', 'coll', 'saveTo', 'printer', 'kcat', 'catp', 'more', 'hist', 'setup', 'whatsnew', 'approvals']) $(id).hidden = true;
-  setTab(r.queue ? 'queue' : r.hist ? 'hist' : r.printer ? 'printer' : r.fil ? 'fil' : r.coll ? 'coll' : r.cat || r.catp !== undefined ? 'cat' : r.setup ? 'setup' : r.news ? 'news' : r.approvals ? 'approvals' : r.more ? 'more' : 'browse');
+  for (const id of ['fil', 'queue', 'picker', 'coll', 'saveTo', 'printer', 'kcat', 'catp', 'more', 'hist', 'setup', 'whatsnew', 'approvals', 'help']) $(id).hidden = true;
+  setTab(r.queue ? 'queue' : r.hist ? 'hist' : r.printer ? 'printer' : r.fil ? 'fil' : r.coll ? 'coll' : r.cat || r.catp !== undefined ? 'cat' : r.setup ? 'setup' : r.news ? 'news' : r.approvals ? 'approvals' : r.help !== undefined ? 'help' : r.more ? 'more' : 'browse');
 
   if (r.more) { closeViewer(); $('more').hidden = false; return; }
   if (r.setup) { closeViewer(); openSetup(); return; }
   if (r.news) { closeViewer(); openWhatsNew(); return; }
   if (r.approvals) { closeViewer(); openApprovals(); return; }
+  if (r.help !== undefined) { closeViewer(); openHelp(r.help); return; }      // Help
   if (r.cat) { closeViewer(); openCatalog(r.cat); return; }
   if (r.catp !== undefined) { closeViewer(); openCatalogPage(r.catp); return; }
   if (r.fil) { closeViewer(); openFilaments(); return; }
@@ -290,6 +295,7 @@ initBrowse({
 initTags({ getActiveModel });
 initOutcomeMenu(getActiveModel);
 initCatalogs();
+initDetails();       // after initTags: the card menu's click handler comes first
 
 // This install's setup decides what the page shows (catalog, categories), so it loads before the first page.
 function applySettings() {
@@ -303,6 +309,7 @@ function applySettings() {
 hooks.catalogsCounted = applySettings;
 initWhatsNew(back);
 initApprovals(back);
+initHelp(back);
 initSetup(() => { applySettings(); loadQueue(); });
 
 loadSettings().then(() => {
