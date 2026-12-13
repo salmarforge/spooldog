@@ -2258,6 +2258,15 @@ dialog.dlg .rfield input[type=text] { padding: 9px 11px; }
   align-items: center;
 }
 .krow::-webkit-scrollbar { display: none; }
+/* with a mouse there is no swipe: the catalog rows wrap so every chip shows, the label keeps its column */
+@media (hover: hover) and (pointer: fine) {
+  #kScope, #kFac, #kGrp, #kUnit { flex-wrap: wrap; overflow-x: visible; row-gap: 6px; }
+  #kScope:has(> .klbl), #kFac:has(> .klbl), #kGrp:has(> .klbl), #kUnit:has(> .klbl) { padding-left: 78px; }
+  #kScope > .klbl, #kFac > .klbl, #kGrp > .klbl, #kUnit > .klbl { margin-left: -64px; }
+  #kUnit .kx { flex-wrap: wrap; row-gap: 6px; }
+}
+.kchip.kmore { background: none; border-style: dashed; color: var(--dim); }
+.kchip.kmore:hover { color: var(--text); }
 .klbl {
   flex: none;
   font-size: 11px;
