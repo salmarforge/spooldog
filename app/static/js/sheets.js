@@ -1680,6 +1680,50 @@ export function kSet(patch) {
   $('kcat').scrollTo(0, 0);
 }
 
+// With a mouse the chip rows wrap (style.css). A row that would take more than three lines shows two and a
+// "+N more" chip; "Fewer" folds it again. A row whose chosen chip would be folded away stays open.
+const KMOUSE = matchMedia('(hover: hover) and (pointer: fine)');
+const kOpen = new Set();
+function kFold(box) {
+  if (!box) return;
+  box.querySelector(':scope > .kmore')?.remove();
+  const items = [...box.children].filter((x) => !x.classList.contains('klbl'));
+  for (const x of items) x.hidden = false;
+  if (box.hidden || !KMOUSE.matches || items.length < 8) return;
+  const lineOf = () => {     // line number of each shown item, in order (items on one line differ by a few px)
+    let n = -1, top = -1e9;
+    return (x) => { if (x.offsetTop > top + 8) { n++; top = x.offsetTop; } return n; };
+  };
+  const at = lineOf();
+  const line = items.map(at);
+  if (line[line.length - 1] < 3) return;
+  const chosen = items.findIndex((x) => x.matches('.on') || x.querySelector('.on'));
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'kchip kmore';
+  if (line[chosen] > 1 && !kOpen.has(box.id)) return;
+  if (kOpen.has(box.id)) {
+    more.textContent = 'Fewer';
+    more.onclick = () => { kOpen.delete(box.id); kFold(box); };
+    box.append(more);
+    return;
+  }
+  more.onclick = () => { kOpen.add(box.id); kFold(box); };
+  let shown = line.filter((l) => l <= 1).length;
+  items.forEach((x, i) => { x.hidden = i >= shown; });
+  box.append(more);
+  const fits = () => { const a = lineOf(); let l = 0; for (const x of [...items.slice(0, shown), more]) l = a(x); return l <= 1; };
+  do {
+    more.textContent = `+${items.length - shown} more`;
+    if (fits() || shown <= 1) break;
+    items[--shown].hidden = true;
+  } while (true);
+}
+addEventListener('resize', () => {
+  clearTimeout(kFold.t);
+  kFold.t = setTimeout(() => ['kScope', 'kFac', 'kGrp', 'kUnit'].forEach((id) => kFold($(id))), 150);
+});
+
 function kChips(box, label, counts, cur, key, order) {
   box.innerHTML = '';
   const add = (text, val, n) => {
@@ -1747,6 +1791,7 @@ function renderScopeBar(allByQ, subLib) {
   };
   mk('All catalogs', '');
   for (const it of items) mk(it.label, it.id, it.count);
+  kFold(box);
 }
 
 function renderCatalog() {
@@ -1858,13 +1903,14 @@ function renderCatalog() {
     for (const r of byX) if (r[3]) fc.set(r[3], (fc.get(r[3]) || 0) + 1);
     $('kFac').hidden = !fc.size && !kState.f;
     kChips($('kFac'), L.group, fc, kState.f, 'f', (a, b) => (kLast(a) - kLast(b)) || (fc.get(b) - fc.get(a)));
+    kFold($('kFac'));
 
     const byF = kState.f ? byX.filter((r) => r[3] === kState.f) : byX;
     const gc = new Map();
     for (const r of byF) if (r[4]) gc.set(r[4], (gc.get(r[4]) || 0) + 1);
     $('kGrp').hidden = !kState.f || !gc.size;
     const glabel = (L.subgroup_in || {})[kState.f] || L.subgroup;
-    if (kState.f && gc.size) kChips($('kGrp'), glabel, gc, kState.g, 'g');
+    if (kState.f && gc.size) { kChips($('kGrp'), glabel, gc, kState.g, 'g'); kFold($('kGrp')); }
 
     const byG = kState.g ? byF.filter((r) => r[4] === kState.g) : byF;
     const uc = new Map();
@@ -1895,6 +1941,7 @@ function renderCatalog() {
     }
     $('kUnit').append(ex);
     $('kUnit').hidden = !$('kUnit').querySelector('.kchip');
+    kFold($('kUnit'));
     kList = kState.u ? byG.filter((r) => (r[5] || 'Other') === kState.u) : byG;
   } else {
     $('kFac').hidden = true;
