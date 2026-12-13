@@ -1937,6 +1937,94 @@ class BackendTestSuite(unittest.TestCase):
             if os.path.exists(os.path.join(self.data, "filing.json")):
                 os.remove(os.path.join(self.data, "filing.json"))
 
+    def test_filing_adds_to_a_collection_and_undo_takes_it_out(self):
+        """A word rule or a learned choice may name a collection: a file filed by itself goes into it, Undo takes it
+        out again, a smart or deleted collection quietly drops out, and a by-hand filing can pick one."""
+        import filer
+        cs = self.store.COLL_STORE
+        cols_before = cs.load()
+        rules_before = self.json_req("GET", "/api/settings")[2]["filing"]
+        up = lambda n: _make_box_stl(os.path.join(self.root, n), 5, 5, 5)  # noqa: E731
+        items = lambda cid: next(c for c in cs.load()["collections"] if c["id"] == cid)["items"]  # noqa: E731
+        names = ("wall_bracket.stl", "door_knob.stl", "gate_latch.stl", "chair_glide.stl", "chair_glide_tall.stl")
+        made = set()
+        lib, filer_on = self.library, self.library.FILER_ON
+        try:
+            cs.save({"version": 1, "collections": [
+                {"id": "fav", "name": "Favourites", "items": []},
+                {"id": "shelf1", "name": "Shelf parts", "items": []},
+                {"id": "smart1", "name": "Auto", "items": [], "smart": {"tags": ["x"], "formats": [], "path": "",
+                                                                         "source": "", "printed": "any", "q": ""}}]})
+            st, _, _r = self.json_req("POST", "/api/settings", {"filing": rules_before + [
+                {"to": "Home & Office", "match": "bracket", "collection": "shelf1"},
+                {"to": "Home & Office", "match": "knob", "collection": "smart1"},
+                {"to": "Home & Office", "match": "latch", "collection": "gone99"}]})
+            self.assertEqual(st, 200)
+            self.assertIn({"to": "Home & Office", "match": "bracket", "collection": "shelf1"},
+                          self.json_req("GET", "/api/settings")[2]["filing"])
+            for n in names[:3]:
+                up(n)
+            pend = {p["name"]: p["suggest"] for p in self.json_req("GET", "/api/uploads")[2]["pending"]}
+            self.assertEqual((pend["wall_bracket.stl"]["collection"], pend["wall_bracket.stl"]["collection_name"]),
+                             ("shelf1", "Shelf parts"))
+            self.assertEqual((pend["door_knob.stl"]["collection"], pend["gate_latch.stl"]["collection"]), ("", ""))
+            tried = self.json_req("POST", "/api/filing/try", {"name": "big_bracket.stl"})[2]
+            self.assertEqual((tried["collection"], tried["collection_name"]), ("shelf1", "Shelf parts"))
+            # filed by itself: into the place and into the collection; the smart and the deleted one are skipped
+            old = time.time() - 600
+            for n in names[:3]:
+                os.utime(os.path.join(self.root, n), (old, old))
+                filer._seen[n] = (os.path.getsize(os.path.join(self.root, n)), old, old)
+            lib.FILER_ON = True
+            done = {e["src"]: e for e in lib.filer_pass()}
+            made |= {e["project"] for e in done.values()}
+            self.assertEqual(sorted(done), sorted(names[:3]))
+            br = done["wall_bracket.stl"]
+            self.assertEqual((br["collection"], items("shelf1")), ("shelf1", [br["dst"]]))
+            self.assertNotIn("collection", done["door_knob.stl"])
+            self.assertNotIn("collection", done["gate_latch.stl"])
+            self.assertEqual(items("smart1"), [])
+            filed = {x["id"]: x for x in self.json_req("GET", "/api/uploads")[2]["filed"]}
+            self.assertEqual(filed[br["id"]]["collection_name"], "Shelf parts")
+            # Undo puts the file back and takes it out of the collection
+            st, _, u = self.json_req("POST", "/api/uploads/undo", {"id": br["id"]})
+            self.assertEqual((st, u["back"], items("shelf1")), (200, "wall_bracket.stl", []))
+            # by hand, with "and add to" picked on the filing sheet
+            up("chair_glide.stl")
+            st, _, h = self.json_req("POST", "/api/uploads/file",
+                                     {"path": "chair_glide.stl", "category": "Home & Office", "collection": "shelf1"})
+            made.add(h["project"])
+            self.assertEqual((st, h["collection"], items("shelf1")), (200, "shelf1", [h["dst"]]))
+            # a learned choice remembers the collection, and the next upload like it goes there too
+            st, _, r = self.json_req("POST", "/api/filing/learned", {"words": ["chair", "glide"], "to": "Home & Office",
+                                                                     "project": h["project"].split("/", 1)[1],
+                                                                     "collection": "shelf1"})
+            self.assertEqual((st, r["rules"][-1]["collection"], r["rules"][-1]["collection_name"]),
+                             (200, "shelf1", "Shelf parts"))
+            up("chair_glide_tall.stl")
+            s = {p["name"]: p["suggest"] for p in self.json_req("GET", "/api/uploads")[2]["pending"]}["chair_glide_tall.stl"]
+            self.assertEqual((s["rule"], s["sure"], s["collection"]), (r["rules"][-1]["id"], True, "shelf1"))
+            # the collection deleted: the rule stays, the collection quietly drops out of it
+            self.json_req("POST", "/api/collections/shelf1", {"delete": True})
+            s = {p["name"]: p["suggest"] for p in self.json_req("GET", "/api/uploads")[2]["pending"]}["chair_glide_tall.stl"]
+            self.assertEqual((s["category"], s["collection"]), ("Home & Office", ""))
+            self.assertEqual(self.json_req("GET", "/api/filing/learned")[2]["rules"][-1]["collection"], "")
+            self.assertEqual(self.json_req("POST", "/api/filing/learned", {"words": ["glide"], "to": "Home & Office",
+                                                                           "collection": "smart1"})[2]["rules"][-1].get("collection"), None)
+        finally:
+            lib.FILER_ON = filer_on
+            self.json_req("POST", "/api/settings", {"filing": rules_before})
+            cs.save(cols_before)
+            for n in names:
+                filer._seen.pop(n, None)
+                if os.path.exists(os.path.join(self.root, n)):
+                    os.remove(os.path.join(self.root, n))
+            for p in made:
+                shutil.rmtree(os.path.join(self.root, p), ignore_errors=True)
+            if os.path.exists(os.path.join(self.data, "filing.json")):
+                os.remove(os.path.join(self.data, "filing.json"))
+            self.library.build_index()
+
     def test_filing_suggests_a_place_from_what_the_file_says(self):
         import filer
         import settings
@@ -2208,7 +2296,7 @@ class BackendTestSuite(unittest.TestCase):
         self.assertFalse(settings.is_minis("Home & Office/x/y.stl"))
         self.assertFalse(settings.is_filed("loose.stl"))
         # filing: rules for targets that do not exist are dropped; a library inbox keeps the file's own name
-        self.assertEqual([t for t, _ in settings.filing_rules()], ["Big Collection", "Home & Office"])
+        self.assertEqual([r[0] for r in settings.filing_rules()], ["Big Collection", "Home & Office"])
         for n in ("robot_lord.stl", "wall_hook.stl"):
             _make_box_stl(os.path.join(self.root, n), 5, 5, 5)
         pend = {p["name"]: p["suggest"]["category"] for p in filer.pending(self.root, self.data, None, settings.filing_rules())}

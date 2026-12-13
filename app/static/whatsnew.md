@@ -1,5 +1,8 @@
 # What's new
 
+## 2026-12-13
+- Filing can now put a new upload into a collection too. A filing rule, or a choice the site learned from you, can name a collection: a file filed by itself goes into its folder and into that collection, and one that waits on Home shows the collection with its suggestion. Undo takes the file out of the collection again. Smart collections fill themselves, so they are never a target, and a collection you delete quietly drops out of the rule.
+
 ## 2026-12-12
 - An estimate you already have opens at once, even for a big model: opening the same queue item again no longer reads the whole file again or makes other heavy work wait.
 - A very large model can no longer make the site restart. Its preview is built on the side and, if it is too big, turned away with a plain message ("too big to preview here"); an estimate or Send of a model too big for the site's memory says so and points to OrcaSlicer, and when another big model is being read it asks you to try again in a minute.

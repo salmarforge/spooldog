@@ -1314,9 +1314,49 @@ def _library_names(targets):
     return _names_cache[2]
 
 
+def _filing_collections():
+    """{id: name} of the collections filing may add to: not a smart one (it fills itself)."""
+    return {c["id"]: c.get("name") or "" for c in COLL_STORE.load().get("collections", []) if not c.get("smart")}
+
+
+def _collection_add(cid, path):
+    """Add a filed file to collection `cid`; False (nothing changed) when it is gone or smart."""
+    with COLL_STORE.lock:
+        c = COLL_STORE.load()
+        col = next((x for x in c["collections"] if x["id"] == cid), None)
+        if col is None or col.get("smart"):
+            return False
+        if path not in col["items"]:
+            col["items"].insert(0, path)
+            COLL_STORE.save(c)
+        return True
+
+
+def _collection_remove(cid, path):
+    with COLL_STORE.lock:
+        c = COLL_STORE.load()
+        col = next((x for x in c["collections"] if x["id"] == cid), None)
+        if col is not None and path in col["items"]:
+            col["items"] = [x for x in col["items"] if x != path]
+            COLL_STORE.save(c)
+
+
+def _with_collection(s, colls):
+    """A suggestion or log entry with its collection's name, or without the collection when that is gone or smart."""
+    cid = s.get("collection")
+    if not cid:
+        return s
+    if cid not in colls:
+        return dict(s, collection="")
+    return dict(s, collection_name=colls[cid])
+
+
 def uploads():
     if filer is None:
         return {"writable": False, "auto": False, "pending": [], "filed": [], "categories": []}
+    colls = _filing_collections()
+    pend = filer.pending(ROOT, DATA, _inner_names, settings.filing_rules(), settings.filing_targets(),
+                         _library_names(settings.filing_targets()), FILING_ABOUT)
     return {
         "writable": os.access(ROOT, os.W_OK),
         "auto": bool(FILER_ON) and settings.filing_mode() == "auto",     # the Home card's "filing itself" list
@@ -1324,9 +1364,8 @@ def uploads():
         "categories": list(settings.filing_targets()),
         "inboxes": [k for k, v in settings.filing_targets().items() if v],
         "short": dict({c["name"]: c["short"] for c in settings.categories()}, **{p["label"]: p["short"] for p in settings.protected()}),
-        "pending": filer.pending(ROOT, DATA, _inner_names, settings.filing_rules(), settings.filing_targets(),
-                                 _library_names(settings.filing_targets()), FILING_ABOUT),
-        "filed": filer.recent_log(DATA),
+        "pending": [dict(p, suggest=_with_collection(p["suggest"], colls)) for p in pend],
+        "filed": [_with_collection(e, colls) for e in filer.recent_log(DATA)],
     }
 
 
@@ -1360,12 +1399,16 @@ def upload_file(body):
     rule = next((r["id"] for r in filer.learned(DATA) if r["id"] == rid and r["to"] == category), None)
     path, into = str(body.get("path", "")), str(body.get("into", "")) or None
     why, how = _picked_suggestion(path, category, into)
+    cid = str(body.get("collection") or "")         # "and add to <collection>", picked on the filing sheet
+    cid = cid if cid in _filing_collections() else None
     e = filer.file_one(
         ROOT, DATA, path, category,
         str(body.get("name", "")) or None, auto=False, targets=settings.filing_targets(),
-        into=into, rule=rule, why=why, how=how,
+        into=into, rule=rule, why=why, how=how, collection=cid,
     )
     repath(e["src"], e["dst"])
+    if cid:
+        _collection_add(cid, e["dst"])
     INDEX_WAKE.set()
     return e
 
@@ -1374,6 +1417,8 @@ def upload_undo(body):
     if filer is None or not os.access(ROOT, os.W_OK):
         raise ValidationError(no_write("move"))
     e = filer.undo(ROOT, DATA, str(body.get("id", "")))
+    if e.get("collection"):                 # out of the collection filing put it in, before the paths follow
+        _collection_remove(e["collection"], e["dst"])
     repath(e["dst"], e["back"])
     INDEX_WAKE.set()
     return e
@@ -1383,19 +1428,21 @@ def learned_rules():
     """The rules learned from the user's choices, as Setup shows them."""
     if filer is None:
         return {"rules": []}
-    return {"rules": filer.learned(DATA, settings.filing_targets())}
+    colls = _filing_collections()
+    return {"rules": [_with_collection(r, colls) for r in filer.learned(DATA, settings.filing_targets())]}
 
 
 def learn_rule(body):
-    """{"words", "to", "project"} saves a learned rule; {"remove": id} drops one."""
+    """{"words", "to", "project", "collection"} saves a learned rule; {"remove": id} drops one."""
     if filer is None:
         raise ValidationError("Filing is not available on this install.")
     try:
         if body.get("remove"):
             filer.forget(DATA, str(body["remove"]))
         else:
+            cid = str(body.get("collection") or "")
             filer.learn(DATA, body.get("words") or [], str(body.get("to", "")), str(body.get("project", "")),
-                        targets=settings.filing_targets())
+                        targets=settings.filing_targets(), collection=cid if cid in _filing_collections() else "")
     except ValueError as e:
         raise ValidationError(str(e))
     return learned_rules()
@@ -1414,8 +1461,9 @@ def filing_try(body):
                       {"places": _filing_places}, ondisk=False)
     if not s.get("category"):
         return {"category": None, "why": "Nothing matches yet: it would wait on Home", "words": s["words"]}
-    return {k: s.get(k) for k in ("category", "project", "why", "sure", "rule", "words")} | {
-        "into": filer.would_go(ROOT, name, s, targets)}
+    s = _with_collection(s, _filing_collections())
+    return {k: s.get(k) for k in ("category", "project", "why", "sure", "rule", "words", "collection")} | {
+        "into": filer.would_go(ROOT, name, s, targets), "collection_name": s.get("collection_name") or ""}
 
 
 def filer_pass():
@@ -1424,9 +1472,12 @@ def filer_pass():
         return []
     targets = settings.filing_targets()
     made = filer.auto_pass(ROOT, DATA, targets, settings.filing_rules(), _inner_names, log,
-                           library=_library_names(targets), about=FILING_ABOUT, mode=settings.filing_mode())
+                           library=_library_names(targets), about=FILING_ABOUT, mode=settings.filing_mode(),
+                           collections=_filing_collections())
     for e in made:
         repath(e["src"], e["dst"])
+        if e.get("collection"):
+            _collection_add(e["collection"], e["dst"])
     if made:
         INDEX_WAKE.set()
     return made

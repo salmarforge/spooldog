@@ -124,8 +124,9 @@ def learned(data_dir, targets=None):
     return [r for r in _load_learned(data_dir) if targets is None or r["to"] in targets]
 
 
-def learn(data_dir, words, to, project="", targets=None):
-    """Save "files with these words go to <to> (<project>)". The same words for the same place replace the old rule."""
+def learn(data_dir, words, to, project="", targets=None, collection=""):
+    """Save "files with these words go to <to> (<project>)", and also into `collection` (an id) when one was picked.
+    The same words for the same place replace the old rule."""
     ws = []
     for w in list(words or [])[:8]:
         for t in re.findall(r"[^\W_]+", str(w)):
@@ -143,6 +144,9 @@ def learn(data_dir, words, to, project="", targets=None):
         old = next((r for r in rules if sorted(r["words"]) == sorted(ws) and r["to"] == to), None)
         rule = {"id": old["id"] if old else f"{int(time.time()*1000):x}", "words": ws, "to": to, "project": project,
                 "made": time.strftime("%Y-%m-%d"), "filed": old["filed"] if old else 0}
+        collection = str(collection or "").strip()
+        if re.fullmatch(r"[0-9a-z]{3,16}", collection):
+            rule["collection"] = collection
         rules = [r for r in rules if r is not old] + [rule]
         _save_learned(data_dir, rules[-200:])
         return rule
@@ -170,11 +174,11 @@ def _count(data_dir, rid, delta):
 def _by_word_rules(f):
     for text, where in ((f["text"], "the name has"), (f["inner"], "a file inside has")):
         if text:
-            for c, rx in f["rules"]:
+            for c, rx, *more in f["rules"]:
                 m = rx.search(text)
                 if m:
                     word = m.group(0).strip()[:40]
-                    return {"category": c, "rule": "words", "sure": True,
+                    return {"category": c, "rule": "words", "sure": True, "collection": (more or [""])[0] or "",
                             "why": f"Your filing rule for {c}" + (f": {where} {word}" if word else "")}
     return None
 
@@ -188,6 +192,7 @@ def _by_learned(f):
         if all(w in have for w in r["words"]):
             place = r["to"] + (f" › {r['project']}" if r.get("project") else "")
             return {"category": r["to"], "project": r.get("project") or "", "rule": r["id"],
+                    "collection": r.get("collection") or "",
                     "why": "Files with " + ", ".join(r["words"]) + f" in the name go to {place}", "sure": True}
     return None
 
@@ -380,6 +385,7 @@ def suggest(path, inner_names=(), rules=(), learned_rules=(), targets=None, libr
              "rules": rules, "learned": list(learned_rules), "targets": targets, "library": library, "about": about,
              "ondisk": ondisk}
     out = {"name": name, "category": None, "project": "", "rule": None, "why": "", "sure": False, "designer": designer,
+           "collection": "",
            "words": rule_words(title if latinish(title) and rule_words(title) else base)}
     first = None
     for fn in SUGGESTERS:                     # first answer wins; one that is not sure gives way to a later sure one
@@ -455,11 +461,13 @@ def would_go(root, name, s, targets):
     return os.path.relpath(dst, root).replace(os.sep, "/")
 
 
-def file_one(root, data_dir, rel, category, name=None, auto=False, targets=None, into=None, rule=None, why="", how=None):
+def file_one(root, data_dir, rel, category, name=None, auto=False, targets=None, into=None, rule=None, why="", how=None,
+             collection=None):
     """Move a top-level upload into place. `into`: a project of the category it joins (the file keeps `name`);
     `rule`: the learned rule that filed it (its count goes up, and down again on Undo); `why` and `how`: the
     suggestion's reason and the suggester that gave it ("words", "library", "file" or a learned rule's id), kept
-    with the entry so Home can still say why once the file has moved. Returns the log entry."""
+    with the entry so Home can still say why once the file has moved; `collection`: the collection the caller adds
+    the filed file to, kept so Undo takes it out again. Returns the log entry."""
     targets = targets or {}
     rel = rel.strip("/")
     if "/" in rel or rel.startswith("."):
@@ -484,6 +492,8 @@ def file_one(root, data_dir, rel, category, name=None, auto=False, targets=None,
         if rule:
             entry["rule"] = rule
             _count(data_dir, rule, 1)
+        if collection:
+            entry["collection"] = str(collection)[:16]
         if why:
             entry["why"] = str(why)[:300]
             if how:
@@ -560,9 +570,11 @@ def pending(root, data_dir, inner_fn=None, rules=(), targets=None, library=None,
     return out
 
 
-def auto_pass(root, data_dir, targets, rules, inner_fn=None, log=print, library=None, about=None, mode="auto"):
+def auto_pass(root, data_dir, targets, rules, inner_fn=None, log=print, library=None, about=None, mode="auto",
+              collections=()):
     """File every settled upload that has a sure suggestion and a usable name. Returns the entries made.
-    `mode` "ask" (Setup's "always ask"): nothing is filed by itself, everything waits on Home."""
+    `mode` "ask" (Setup's "always ask"): nothing is filed by itself, everything waits on Home. `collections`: the
+    ids a suggestion's collection may be (not smart, not deleted); the entry names it, the caller adds the file."""
     if mode == "ask" or not os.access(root, os.W_OK):
         return []
     made = []
@@ -579,7 +591,8 @@ def auto_pass(root, data_dir, targets, rules, inner_fn=None, log=print, library=
         try:
             lr = s["rule"] if s.get("rule") not in (None, "words", "library", "file") else None
             e = file_one(root, data_dir, key, s["category"], s["name"], auto=True, targets=targets,
-                         into=s.get("project") or None, rule=lr, why=s.get("why") or "", how=s.get("rule"))
+                         into=s.get("project") or None, rule=lr, why=s.get("why") or "", how=s.get("rule"),
+                         collection=s.get("collection") if s.get("collection") in collections else None)
             log(f"filed {e['src']} -> {e['dst']}")
             made.append(e)
         except Exception as ex:

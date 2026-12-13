@@ -11,8 +11,9 @@ hand and there is no agent.
                                              <path>/<inbox>; a print made from it becomes a project under the
                                              category "projects". "catalog": true gives it a catalog page
                                              (catalog.py; rules in <data>/catalog.json).
-  filing      [{"to", "match"}]              first rule whose regex matches an upload's name decides where it
+  filing      [{"to", "match", "collection"?}]  first rule whose regex matches an upload's name decides where it
                                              goes: a category name or a protected library's label.
+                                             "collection": the id of a collection it also adds the file to.
   filing_mode  "auto" (default): an upload with a sure suggestion is filed by itself; "ask": nothing is, every
                upload waits on Home with its suggestion first.
   agents      [{"id", "name", "hash", "perms", "folders", "mode"}]
@@ -229,12 +230,12 @@ def filing_rules():
             rules = []
             for r in d["filing"]:
                 try:
-                    rules.append((str(r["to"]), re.compile(str(r["match"]), re.I)))
+                    rules.append((str(r["to"]), re.compile(str(r["match"]), re.I), str(r.get("collection") or "")))
                 except (KeyError, re.error):
                     continue
             _cache.update(rules=rules, rules_for=d)
         ok = filing_targets()
-        return [(to, rx) for to, rx in _cache["rules"] if to in ok]
+        return [r for r in _cache["rules"] if r[0] in ok]
 
 
 # ------------------------------------------------------------------ Agents
@@ -398,7 +399,8 @@ def public():
         "folders": _folders(),
         "protected": protected(),
         "catalog": _catalog_public(),
-        "filing": [{"to": str(r.get("to", "")), "match": str(r.get("match", ""))} for r in load()["filing"]],
+        "filing": [{"to": str(r.get("to", "")), "match": str(r.get("match", "")), "collection": str(r.get("collection") or "")}
+                   for r in load()["filing"]],
         "agents": [{"id": a["id"], "name": a.get("name", "Agent"), "perms": a.get("perms") or [], "made": a.get("made", ""),
                     "folders": a.get("folders") or [], "mode": agent_mode(a)} for a in agents()],
         "modes": MODES,
@@ -476,7 +478,11 @@ def update(body):
                     re.compile(rx)
                 except re.error as e:
                     raise ValidationError(f"The words for “{to}” are not a valid pattern: {e}")
-                rules.append({"to": to, "match": rx})
+                rule = {"to": to, "match": rx}
+                coll = str((r or {}).get("collection") or "").strip()
+                if re.fullmatch(r"[0-9a-z]{3,16}", coll):      # also add what it files to this collection
+                    rule["collection"] = coll
+                rules.append(rule)
             d["filing"] = rules
         if "filing_mode" in body:
             if body["filing_mode"] not in FILING_MODES:
