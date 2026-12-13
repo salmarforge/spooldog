@@ -356,6 +356,16 @@ export function toolbar(ctx) {
     clr.onclick = () => { tb.printed = 'any'; tb.formats = []; tb.source = ''; changed(); };
     menu.append(clr);
   }
+  const rule = ctx.rule ? ctx.rule() : null;
+  if (rule && (rule.tags.length || rule.formats.length || rule.path || rule.source || rule.q || rule.printed !== 'any')) {
+    const sv = document.createElement('button');
+    sv.type = 'button';
+    sv.className = 'lt-smart';
+    sv.textContent = 'Save as smart collection…';
+    sv.title = 'A collection that fills itself from these filters';
+    sv.onclick = () => { close(); ctx.onSaveSmart(ctx.rule()); };
+    menu.append(sv);
+  }
 
   const wrap = document.createElement('div');
   wrap.className = 'lt-fwrap';

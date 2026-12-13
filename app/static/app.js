@@ -53,7 +53,7 @@ function parseHash() {
   if (h.startsWith('g/')) return { catp: h.slice(2) };
   if (h === 'f') return { fil: true };
   if (h === 'queue') return { queue: true };
-  if (h === 'c') return { coll: true };
+  if (h === 'c' || h.startsWith('c/')) return { coll: true };
   if (h === 'k' || h.startsWith('k?')) return { cat: new URLSearchParams(h.slice(2)) };
   if (h === 'p') return { printer: true };
   if (h === 'h') return { hist: true };

@@ -8,7 +8,7 @@ import { state, sheetOpen, tagsOf, allTags, changeTags, setHidden, hiddenList, l
 import { toast, toastAction, svgIcon } from './ui.js';
 import { TEXT, setShowHidden } from './filters.js';
 import { showDir, runSearch, canDeleteFolder, deleteFolder } from './browse.js';
-import { openCollections } from './sheets.js';
+import { openCollections, moveColl } from './sheets.js';
 import { downloadFileList } from './backup.js';
 import { CTEXT, openCreditEditor, initCredits } from './credits.js';
 import { addToCatalog, takeOut, canTakeOut, queuePicked, onCatalogPage } from './catalogs.js';
@@ -187,6 +187,7 @@ function openMenu(el, x, y) {
   if (it.path && el.dataset.kind === 'dir') menu.append(menuItem('File list (CSV)', 'down', () => downloadFileList(it.path)));
   if (it.path && canTakeOut(el)) menu.append(menuItem('Take out of this catalog', 'close', () => takeOut([it.path])));
   else if (it.path && /^(model|picture)$/.test(el.dataset.kind || '')) menu.append(menuItem('Add to catalog…', 'layers', () => addToCatalog([it])));
+  if (it.coll && it.coll !== 'fav') menu.append(menuItem('Move into…', 'folder', () => moveColl(it.coll)));
   if (el.dataset.hidden) menu.append(menuItem(TEXT.unhide, 'eye', () => unhide([it])));
   else menu.append(menuItem(it.coll ? 'Hide this collection' : 'Hide', 'hide', () => hide([it])));
   if (it.path && el.dataset.kind === 'dir' && canDeleteFolder(it.path)) {

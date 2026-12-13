@@ -10,7 +10,7 @@ import {
   nowPrintingId, back,
 } from './api.js';
 import {
-  ask, sure, toast, toastAction, card, section, svgIcon, emptyState, errorState,
+  ask, sure, dialog, toast, toastAction, card, section, svgIcon, emptyState, errorState,
   skeletonGrid, skeletonRows, openPhoto, logPhotos, applyBadges, qBadge, badgeState,
 } from './ui.js';
 import { addPhoto, printPhotos } from './queue.js';
@@ -833,8 +833,67 @@ export async function openHistory(keep) {
 }
 
 // ================================================================== Collections
+// A collection can sit inside another (parent), and a smart collection fills itself from a rule (the library
+// toolbar's filters); the server sends its models and a count for each. The page shows one level at a time:
+// #c is the top level, #c/<id> one collection with its own collections above its models, breadcrumbs back up.
+const collList = () => (state.collData && state.collData.collections) || [];
+export const isSmart = (c) => !!(c && c.smart && typeof c.smart === 'object');
+const collById = (id) => collList().find((c) => c.id === id);
+const upOf = (c) => (c && c.parent && c.parent !== c.id && collById(c.parent) ? c.parent : null);
+const kidsOf = (id) => collList().filter((c) => upOf(c) === id);
+const collCount = (c) => (typeof c.count === 'number' ? c.count : (c.items || []).length);
+const collHash = (id) => (id ? '#c/' + enc(id) : '#c');
+const collIcon = (c) => (c.id === 'fav' ? 'star' : isSmart(c) ? 'smart' : 'folder');
+
+// The top level down to c.
+function chainOf(c) {
+  const out = [];
+  const seen = new Set();
+  while (c && !seen.has(c.id)) { seen.add(c.id); out.unshift(c); c = collById(upOf(c)); }
+  return out;
+}
+
+// Every collection in tree order, with its depth (for the pickers).
+function treeList() {
+  const out = [];
+  const seen = new Set();
+  const walk = (id, depth) => {
+    for (const c of kidsOf(id)) {
+      if (seen.has(c.id)) continue;
+      seen.add(c.id);
+      out.push({ c, depth });
+      walk(c.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return out;
+}
+
+function underOf(c) {         // c and everything inside it
+  const out = new Set([c.id]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const x of collList()) if (!out.has(x.id) && out.has(upOf(x))) { out.add(x.id); grew = true; }
+  }
+  return out;
+}
+
+const PRINTED_RULE = { printed: 'printed', never: 'never printed', failed: 'failed' };
+// "tag: dragon · never printed"
+export function ruleText(r) {
+  const out = [];
+  if (r.tags && r.tags.length) out.push((r.tags.length > 1 ? 'tags: ' : 'tag: ') + r.tags.join(', '));
+  if (r.formats && r.formats.length) out.push('format: ' + r.formats.map((f) => f.toUpperCase()).join(', '));
+  if (r.path) out.push('folder: ' + r.path);
+  if (r.source) out.push('in: ' + r.source);
+  if (PRINTED_RULE[r.printed]) out.push(PRINTED_RULE[r.printed]);
+  if (r.q) out.push(`“${r.q}”`);
+  return out.join(' · ');
+}
+export const hasRule = (r) => !!r && !!ruleText(r);
+
 export function inAnyColl(path) {
-  return !!(state.collData && state.collData.collections.some((c) => c.items.includes(path)));
+  return collList().some((c) => !isSmart(c) && c.items.includes(path));
 }
 
 export async function updateStar(activeModelPath) {
@@ -845,6 +904,7 @@ export async function updateStar(activeModelPath) {
   $('tStar').setAttribute('aria-pressed', String(on));
 }
 
+// Add to collection: every collection a model can be added to (smart ones fill themselves and are left out).
 export async function openSaveTo(modelPath, onChanged) {
   if (!modelPath) return;
   await loadColl();
@@ -854,9 +914,11 @@ export async function openSaveTo(modelPath, onChanged) {
 
   const listWrap = document.createElement('div');
   listWrap.className = 'save-list';
-  for (const c of state.collData.collections) {
+  for (const { c, depth } of treeList()) {
+    if (isSmart(c)) continue;
     const r = document.createElement('label');
     r.className = 'crow2';
+    if (depth) r.style.paddingLeft = `${14 + depth * 22}px`;
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.checked = c.items.includes(modelPath);
@@ -908,86 +970,279 @@ export async function openSaveTo(modelPath, onChanged) {
   body.append(f);
 }
 
-export async function openCollections() {
-  if (location.hash !== '#c') return;
-  $('coll').hidden = false;
-  const body = $('collBody');
-  body.innerHTML = '';
-  body.append(skeletonGrid(6));
-  await loadColl();
-  if (location.hash !== '#c') return;
-  body.innerHTML = '';
+// ------------------------------------------------------------------ Asking for a name, a place, a rule
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
 
-  if (state.collData.error) {
-    body.append(errorState('Could not load collections right now.', () => openCollections()));
-    return;
+function checkRow(text, on) {
+  const l = el('label', 'dchk');
+  const cb = el('input');
+  cb.type = 'checkbox';
+  cb.checked = on;
+  l.append(cb, el('span', '', text));
+  return { node: l, cb };
+}
+
+// The rule's fields: tags, printed, format, folder and words (the library toolbar's filters).
+function ruleForm(r) {
+  const box = el('div', 'rform');
+  const field = (label, input) => {
+    const l = el('label', 'rfield');
+    l.append(el('span', '', label), input);
+    box.append(l);
+    return input;
+  };
+  const text = (v, ph) => Object.assign(el('input'), { type: 'text', value: v || '', placeholder: ph, autocomplete: 'off' });
+  const tags = field('Tags', text((r.tags || []).join(', '), 'e.g. dragon, terrain'));
+  const printed = field('Printed', el('select'));
+  for (const [k, t] of [['any', 'Any'], ['printed', 'Printed'], ['never', 'Never printed'], ['failed', 'Failed']]) {
+    printed.append(Object.assign(el('option', '', t), { value: k }));
   }
+  printed.value = r.printed || 'any';
+  const fmts = el('div', 'rfmts');
+  fmts.setAttribute('role', 'group');
+  fmts.setAttribute('aria-label', 'Format');
+  for (const f of ['stl', '3mf', 'obj', 'amf', 'gcode']) {
+    const { node, cb } = checkRow(f.toUpperCase(), (r.formats || []).includes(f));
+    cb.value = f;
+    fmts.append(node);
+  }
+  const fl = el('div', 'rfield');
+  fl.append(el('span', '', 'Format'), fmts);
+  box.append(fl);
+  const path = field('Folder', text(r.path, 'everywhere'));
+  const source = r.source ? field('Library folder', text(r.source, '')) : null;
+  const q = field('Words', text(r.q, 'words in the name'));
+  return {
+    node: box,
+    read: () => ({
+      tags: tags.value.split(',').map((t) => t.trim()).filter(Boolean),
+      formats: [...fmts.querySelectorAll('input:checked')].map((x) => x.value),
+      path: path.value.trim().replace(/^\/+|\/+$/g, ''),
+      source: source ? source.value.trim() : '',
+      printed: printed.value,
+      q: q.value.trim(),
+    }),
+  };
+}
 
-  for (const c of state.collData.collections) {
-    const h = document.createElement('h2');
-    h.className = 'chead';
-    h.dataset.coll = c.id;
-    h.dataset.name = c.name;
-    if (c.hidden) { h.dataset.hidden = '1'; h.classList.add('hid'); }
-    h.tabIndex = 0;
-    const t = document.createElement('span');
-    t.textContent = `${c.name} · ${c.items.length}`;
-    h.append(t);
-    if (c.id !== 'fav') {
-      const ren = document.createElement('button');
-      ren.type = 'button';
-      ren.textContent = 'Rename';
-      ren.className = 'mini';
-      ren.onclick = async () => {
-        const n = await ask({ title: 'Rename collection', value: c.name, ok: 'Rename', mustChange: true });
-        if (n && n.trim()) {
-          try { await qpost('/api/collections/' + c.id, { name: n }); openCollections(); }
-          catch (er) { toast(er.message, 5000); }
-        }
-      };
-      const del = document.createElement('button');
-      del.type = 'button';
-      del.textContent = 'Delete';
-      del.className = 'mini danger-btn';
-      del.onclick = async () => {
-        if (await sure({
-          title: 'Delete this collection?',
-          text: `“${c.name}” is removed. The models stay where they are.`,
-          ok: 'Delete',
-          danger: true,
-        })) {
-          try { await qpost('/api/collections/' + c.id, { delete: true }); openCollections(); }
-          catch (er) { toast(er.message, 5000); }
-        }
-      };
-      h.append(ren, del);
-    }
-    body.append(h);
+async function reloadColl() {
+  const y = $('coll').scrollTop;
+  await openCollections();
+  $('coll').scrollTop = y;
+}
 
-    if (!c.items.length) {
-      body.append(emptyState({
-        icon: 'star',
-        title: `${c.name} is empty`,
-        text: 'Open any model and tap the star button to save it here.',
-      }));
-      continue;
-    }
+async function newColl(here) {
+  const inside = here && !isSmart(here) ? checkRow(`Inside “${here.name}”`, true) : null;
+  const got = await dialog({
+    title: 'New collection',
+    input: true,
+    placeholder: 'e.g. Terrain',
+    ok: 'Create',
+    body: inside && inside.node,
+    read: (name) => ({ name, parent: inside && inside.cb.checked ? here.id : null }),
+  });
+  if (!got) return;
+  try {
+    await qpost('/api/collections', got.parent ? got : { name: got.name });
+    reloadColl();
+  } catch (er) { toast(er.message, 5000); }
+}
 
-    const g = document.createElement('div');
-    g.className = 'grid';
-    for (const p of c.items) {
-      const cd = collectionCard(p) || card({
-        href: viewHash(p),
-        thumb: thumbUrl(p),
-        name: stem(p),
-        sub: parentOf(p).split('/').pop(),
-        icon: 'model',
-        path: p,
-        kind: 'model',
-      });
-      const x = document.createElement('button');
+// Move into…: the top level or any collection that would not put c inside itself.
+export async function moveColl(id) {
+  await loadColl();
+  const c = collById(id);
+  if (!c || c.id === 'fav') return;
+  const skip = underOf(c);
+  const now = upOf(c) || '';
+  const list = el('div', 'mvlist');
+  list.setAttribute('role', 'radiogroup');
+  list.setAttribute('aria-label', 'Move into');
+  const opt = (value, name, depth, icon) => {
+    const l = el('label', 'mvrow');
+    if (depth) l.style.paddingLeft = `${12 + depth * 20}px`;
+    const r = el('input');
+    r.type = 'radio';
+    r.name = 'mvto';
+    r.value = value;
+    r.checked = value === now;
+    l.append(r, svgIcon(icon, 16), el('span', '', name));
+    if (value === now) l.append(el('small', '', 'now'));
+    list.append(l);
+  };
+  opt('', 'Top level', 0, 'up');
+  for (const { c: x, depth } of treeList()) if (!skip.has(x.id)) opt(x.id, x.name, depth + 1, collIcon(x));
+  const to = await dialog({
+    title: `Move “${c.name}” into…`,
+    body: list,
+    ok: 'Move',
+    read: () => { const r = list.querySelector('input:checked'); return { to: r ? r.value : now }; },
+  });
+  if (!to || to.to === now) return;
+  try {
+    await qpost('/api/collections/' + c.id, { parent: to.to || null });
+    const where = to.to ? collById(to.to).name : 'the top level';
+    toast(`Moved “${c.name}” into ${where}`);
+    reloadColl();
+  } catch (er) { toast(er.message, 5000); }
+}
+
+async function editRule(c) {
+  const form = ruleForm(c.smart);
+  const r = await dialog({ title: `Rule for “${c.name}”`, body: form.node, ok: 'Save', read: () => form.read() });
+  if (!r) return;
+  try {
+    await qpost('/api/collections/' + c.id, { smart: r });
+    reloadColl();
+  } catch (er) { toast(er.message, 5000); }
+}
+
+// A first name from the rule: "Dragon, never printed".
+function smartName(r) {
+  const first = (r.tags && r.tags[0]) || r.q || (r.path && baseName(r.path)) || (r.formats && r.formats[0] && r.formats[0].toUpperCase()) || '';
+  const head = first ? first[0].toUpperCase() + first.slice(1) : 'Models';
+  return PRINTED_RULE[r.printed] ? `${head}, ${PRINTED_RULE[r.printed]}` : head;
+}
+
+// Save as smart collection (library toolbar): the filters in use, to check and name.
+export async function saveSmart(rule) {
+  const form = ruleForm(rule);
+  const got = await dialog({
+    title: 'Save as smart collection',
+    text: 'It fills itself from this rule, also with models added later.',
+    input: true,
+    value: smartName(rule),
+    placeholder: 'Name',
+    ok: 'Save',
+    body: form.node,
+    read: (name) => ({ name, smart: form.read() }),
+  });
+  if (!got) return;
+  try {
+    state.collData = await qpost('/api/collections', got);
+    const nc = state.collData.collections[state.collData.collections.length - 1];
+    toastAction(`Saved “${nc.name}”`, 'Open', () => { location.hash = collHash(nc.id); });
+  } catch (er) { toast(er.message, 5000); }
+}
+
+// ------------------------------------------------------------------ The page
+let collSeq = 0;
+let collHere = null;
+// The sheet's back arrow: up one level, then out.
+export const collBack = () => (collHere ? collHash(upOf(collHere)) : null);
+
+function collCrumbs(here) {
+  const nav = $('ccrumbs');
+  nav.innerHTML = '';
+  const chain = here ? chainOf(here) : [];
+  const add = (label, href, last) => {
+    if (nav.childNodes.length) { const s = el('span', 'sep', '›'); s.setAttribute('aria-hidden', 'true'); nav.append(s); }
+    const a = el(last ? 'span' : 'a', last ? 'cur' : '', label);
+    if (last) a.setAttribute('aria-current', 'page');
+    else a.href = href;
+    nav.append(a);
+  };
+  add('Collections', '#c', !chain.length);
+  chain.forEach((c, i) => add(c.name, collHash(c.id), i === chain.length - 1));
+  requestAnimationFrame(() => { nav.scrollLeft = nav.scrollWidth; });
+}
+
+function collRow(c) {
+  const a = el('a', 'crow');
+  a.href = collHash(c.id);
+  a.dataset.coll = c.id;
+  a.dataset.name = c.name;
+  if (c.hidden) { a.dataset.hidden = '1'; a.classList.add('hid'); }
+  const ic = el('span', 'cico' + (isSmart(c) ? ' smart' : c.id === 'fav' ? ' fav' : ''));
+  ic.append(svgIcon(collIcon(c), 18));
+  const txt = el('span', 'ctxt');
+  txt.append(el('span', 'cname', c.name));
+  const kids = kidsOf(c.id).length;
+  const sub = [isSmart(c) ? ruleText(c.smart) : '', kids ? `${kids} collection${kids > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+  if (sub) txt.append(el('small', '', sub));
+  const n = el('span', 'ccount', String(collCount(c)));
+  n.title = `${collCount(c)} model${collCount(c) === 1 ? '' : 's'}`;
+  a.append(ic, txt, n, svgIcon('chevRight', 16));
+  return a;
+}
+
+function mini(text, onClick, cls = '') {
+  const b = el('button', 'mini ' + cls, text);
+  b.type = 'button';
+  b.onclick = onClick;
+  return b;
+}
+
+function collHead(c, body) {
+  const h = el('div', 'chead2');
+  const top = el('h2', 'chead');
+  top.dataset.coll = c.id;
+  top.dataset.name = c.name;
+  if (c.hidden) { top.dataset.hidden = '1'; top.classList.add('hid'); }
+  top.tabIndex = 0;
+  const ic = el('span', 'cico' + (isSmart(c) ? ' smart' : c.id === 'fav' ? ' fav' : ''));
+  ic.append(svgIcon(collIcon(c), 20));
+  top.append(ic, el('span', 'cname', c.name), el('small', 'ccount', `${collCount(c)} model${collCount(c) === 1 ? '' : 's'}`));
+  h.append(top);
+  if (isSmart(c)) {
+    const r = el('p', 'crule');
+    r.append(svgIcon('smart', 14), el('span', '', ruleText(c.smart) || 'No rule'), mini('Edit rule', () => editRule(c)));
+    h.append(r);
+  }
+  const acts = el('div', 'cacts');
+  acts.append(mini('New collection', () => newColl(c), 'sendb'));
+  if (c.id !== 'fav') {
+    acts.append(mini('Rename', async () => {
+      const n = await ask({ title: 'Rename collection', value: c.name, ok: 'Rename', mustChange: true });
+      if (n && n.trim()) {
+        try { await qpost('/api/collections/' + c.id, { name: n }); reloadColl(); }
+        catch (er) { toast(er.message, 5000); }
+      }
+    }));
+    acts.append(mini('Move into…', () => moveColl(c.id)));
+    acts.append(mini('Delete', async () => {
+      const kids = kidsOf(c.id).length;
+      const up = collById(upOf(c));
+      const where = up ? `“${up.name}”` : 'the top level';
+      if (await sure({
+        title: 'Delete this collection?',
+        text: `“${c.name}” is removed. ${kids ? `Its ${kids === 1 ? 'collection moves' : `${kids} collections move`} up to ${where}. ` : ''}The models stay where they are.`,
+        ok: 'Delete',
+        danger: true,
+      })) {
+        try {
+          await qpost('/api/collections/' + c.id, { delete: true });
+          if (location.hash === collHash(c.id)) location.hash = collHash(upOf(c));
+          else reloadColl();
+        } catch (er) { toast(er.message, 5000); }
+      }
+    }, 'danger-btn'));
+  }
+  h.append(acts);
+  body.append(h);
+}
+
+function collModels(c, body) {
+  const g = el('div', 'grid');
+  const smart = isSmart(c);
+  for (const p of c.items) {
+    const cd = collectionCard(p) || card({
+      href: viewHash(p),
+      thumb: thumbUrl(p),
+      name: stem(p),
+      sub: parentOf(p).split('/').pop(),
+      icon: 'model',
+      path: p,
+      kind: 'model',
+    });
+    if (!smart) {
+      const x = el('button', 'cdel');
       x.type = 'button';
-      x.className = 'cdel';
       x.setAttribute('aria-label', 'Remove from this collection');
       x.title = 'Remove from this collection';
       x.append(svgIcon('close', 13));
@@ -996,18 +1251,92 @@ export async function openCollections() {
         e.stopPropagation();
         try { state.collData = await qpost('/api/collections/' + c.id, { remove: p }); }
         catch (er) { toast(er.message); return; }
-        const y = $('coll').scrollTop;
-        await openCollections();
-        $('coll').scrollTop = y;
+        await reloadColl();
         toastAction('Removed from ' + c.name, 'Undo', async () => {
           try { await qpost('/api/collections/' + c.id, { add: p }); } catch (er) { toast(er.message); }
           openCollections();
         });
       };
       cd.append(x);
-      g.append(cd);
     }
-    body.append(g);
+    g.append(cd);
+  }
+  body.append(g);
+  if (smart && collCount(c) > c.items.length) {
+    body.append(el('p', 'cmore', `Showing the first ${c.items.length} of ${collCount(c)}. Make the rule narrower to see the rest here.`));
+  }
+}
+
+export async function openCollections() {
+  const m = /^#c(?:\/(.+))?$/.exec(location.hash);
+  if (!m) return;
+  const id = m[1] ? decodeURIComponent(m[1]) : null;
+  const t = ++collSeq;
+  $('coll').hidden = false;
+  const body = $('collBody');
+  body.innerHTML = '';
+  body.append(skeletonGrid(6));
+  await loadColl();
+  if (t !== collSeq || !/^#c(\/|$)/.test(location.hash)) return;
+  body.innerHTML = '';
+
+  if (state.collData.error) {
+    collHere = null;
+    collCrumbs(null);
+    body.append(errorState('Could not load collections right now.', () => openCollections()));
+    return;
+  }
+
+  const here = id ? collById(id) : null;
+  collHere = here;
+  collCrumbs(here);
+  if (id && !here) {
+    body.append(emptyState({
+      icon: 'star',
+      title: 'This collection is not here',
+      text: 'It was deleted, or it is hidden (the eye at the top shows hidden things).',
+      actionLabel: 'All collections',
+      onAction: () => { location.hash = '#c'; },
+    }));
+    return;
+  }
+
+  if (here) collHead(here, body);
+  else {
+    const acts = el('div', 'cacts top');
+    acts.append(mini('New collection', () => newColl(null), 'sendb'));
+    body.append(acts);
+  }
+
+  const kids = kidsOf(here ? here.id : null);
+  if (kids.length) {
+    const list = el('div', 'clist');
+    list.setAttribute('aria-label', here ? `Collections in ${here.name}` : 'Collections');
+    for (const k of kids) list.append(collRow(k));
+    body.append(list);
+  }
+  if (!here) {
+    if (!collList().some(isSmart)) {
+      body.append(el('p', 'chint', 'Tip: filter the library (tags, printed, format…) and pick “Save as smart collection” in Filters. It keeps itself up to date.'));
+    }
+    return;
+  }
+
+  if (here.items.length) collModels(here, body);
+  else if (isSmart(here)) {
+    body.append(emptyState({
+      icon: 'star',
+      title: 'Nothing matches this rule yet',
+      text: 'Models that match show up here as soon as they are in the library.',
+      actionLabel: 'Edit rule',
+      onAction: () => editRule(here),
+    }));
+  } else if (!kids.length) {
+    body.append(emptyState({
+      icon: 'star',
+      title: `${here.name} is empty`,
+      text: 'Open any model and tap the star button to save it here.',
+    }));
   }
   applyBadges(body);
 }
@@ -1650,7 +1979,7 @@ export function initSheets() {
   $('fclose').onclick = () => back('#/');
   $('filAddBtn').onclick = () => filForm(null);
   $('qclose').onclick = () => back('#/');
-  $('cclose').onclick = () => back('#/');
+  $('cclose').onclick = () => { const up = collBack(); if (up) location.hash = up; else back('#/'); };
   $('stclose').onclick = () => { $('saveTo').hidden = true; };
   $('prclose').onclick = () => back('#/');
   $('hclose').onclick = () => back('#/');

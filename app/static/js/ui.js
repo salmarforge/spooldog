@@ -39,6 +39,7 @@ const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   cart: '<path d="M3 4h2l2.2 10.2a1.5 1.5 0 0 0 1.5 1.2h8.6a1.5 1.5 0 0 0 1.4-1.1L20.5 8H6.2"/><circle cx="9.5" cy="19.5" r="1.3"/><circle cx="16.5" cy="19.5" r="1.3"/>',
   layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5"/>',
+  smart: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12.5 9.5l-2 3.5h3l-2 3.5"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
 };
 
@@ -88,6 +89,7 @@ export function dialog(o) {
       inp.setAttribute('aria-label', o.title);
       f.append(inp);
     }
+    if (o.body) f.append(o.body);       // more fields; o.read() gives the answer instead of the text
     const row = document.createElement('div');
     row.className = 'dbtns';
     const no = document.createElement('button');
@@ -118,7 +120,7 @@ export function dialog(o) {
       };
     }
     no.onclick = () => { out = o.input ? null : false; d.close(); };
-    f.onsubmit = (e) => { e.preventDefault(); out = o.input ? inp.value.trim() : true; d.close(); };
+    f.onsubmit = (e) => { e.preventDefault(); out = o.read ? o.read(inp ? inp.value.trim() : '') : o.input ? inp.value.trim() : true; d.close(); };
     let downOn = null;
     d.onpointerdown = (e) => { downOn = e.target; };
     d.onclick = (e) => { if (e.target === d && downOn === d) d.close(); };

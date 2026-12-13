@@ -22,6 +22,7 @@ import {
 import { showWelcome } from './welcome.js';
 import { gcodeLine, openGcode } from './gcodesheet.js';
 import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './catalogs.js';
+import { saveSmart } from './sheets.js';
 
 let listToken = 0;
 let searchTimer = null;
@@ -803,6 +804,16 @@ function libToolbar(main, search) {
       showDir(d);
     },
     onSearch: () => $('searchBtn').click(),
+    // Save as smart collection: the filters in use (in a search also its words, tags and folder).
+    rule: () => ({
+      tags: search ? [...state.tagSel] : [],
+      formats: [...tb.formats],
+      path: search ? '' : state.current || '',
+      source: search ? tb.source : '',
+      printed: tb.printed,
+      q: search ? $('q').value.trim() : '',
+    }),
+    onSaveSmart: saveSmart,
   });
   main.append(t.bar);
   return t;

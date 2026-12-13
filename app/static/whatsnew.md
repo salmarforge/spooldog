@@ -1,6 +1,7 @@
 # What's new
 
 ## 2026-12-13
+- Collections can now hold collections: open one to see its own collections above its models, go back up with the path at the top (Collections › Terrain › Ruins), make a new one inside the one you are in, and rearrange them with Move into… (on the collection's page, or long-press or right-click it). Each shows how many models it has. In a folder or search, Filters → Save as smart collection keeps the filters in use (tags, format, folder, printed, words) as a collection that fills itself, also with models added later; it shows its rule in one line with Edit rule, and it is left out of Add to collection.
 - Filing can now put a new upload into a collection too. A filing rule, or a choice the site learned from you, can name a collection: a file filed by itself goes into its folder and into that collection, and one that waits on Home shows the collection with its suggestion. Undo takes the file out of the collection again. Smart collections fill themselves, so they are never a target, and a collection you delete quietly drops out of the rule.
 
 ## 2026-12-12
