@@ -1350,6 +1350,103 @@ class BackendTestSuite(unittest.TestCase):
         # Deleted item's photo was removed from disk
         self.assertFalse(os.path.exists(os.path.join(self.data, "photos", photo_name)))
 
+    def test_nested_and_smart_collections(self):
+        """Collections inside collections, moves that would loop refused, delete lifts the children, smart ones fill
+        from the index, hiding a parent hides its children, and an old flat file answers as before."""
+        cs, hs = self.store.COLL_STORE, self.library.tags.HIDDEN_STORE
+        cols_before, hid_before = cs.load(), hs.load()
+        top = "Nest Shelf"
+        _make_box_stl(os.path.join(self.root, top, "Rack", "source", "rack.stl"), 10, 10, 10)
+        tags_store = self.library.tags.TAG_STORE
+        tags_before = tags_store.load()
+        post = lambda path, body: self.json_req("POST", path, body)  # noqa: E731
+        by_id = lambda c: {x["id"]: x for x in c["collections"]}  # noqa: E731
+        try:
+            # an old flat file answers as it did, with a count beside each
+            flat = {"version": 1, "collections": [{"id": "fav", "name": "Favourites", "items": ["a/b.stl"]},
+                                                  {"id": "abc123", "name": "Old", "items": []}]}
+            cs.save(json.loads(json.dumps(flat)))
+            hs.save(dict(hid_before, collections=[]))
+            st, _, c = self.json_req("GET", "/api/collections")
+            self.assertEqual(st, 200)
+            want = json.loads(json.dumps(flat))
+            for x, n in zip(want["collections"], (1, 0)):
+                x["count"] = n
+            self.assertEqual(c, want)
+
+            # a three-level tree
+            _, _, c = post("/api/collections", {"name": "Shop"})
+            a = c["collections"][-1]["id"]
+            _, _, c = post("/api/collections", {"name": "Jigs", "parent": a})
+            b = c["collections"][-1]["id"]
+            st, _, c = post("/api/collections", {"name": "Drill jigs", "parent": b})
+            cc = c["collections"][-1]["id"]
+            self.assertEqual(st, 200)
+            self.assertEqual([by_id(c)[i].get("parent") for i in (a, b, cc)], [None, a, b])
+            self.assertEqual(post("/api/collections", {"name": "X", "parent": "zzz999"})[0], 404)
+
+            # a move into itself or its own children is refused; a move to the top is fine
+            for target in (a, b, cc):
+                st, _, e = post(f"/api/collections/{a}", {"parent": target})
+                self.assertEqual(st, 400, (target, e))
+            self.assertIn("inside itself", e["error"])
+            self.assertEqual(post("/api/collections/fav", {"parent": a})[0], 400)
+            st, _, c = post(f"/api/collections/{cc}", {"parent": None})
+            self.assertNotIn("parent", by_id(c)[cc])
+            st, _, c = post(f"/api/collections/{cc}", {"parent": b})
+            self.assertEqual(by_id(c)[cc]["parent"], b)
+
+            # a hidden parent hides its child and grandchild; with hidden=1 they come back marked
+            post("/api/hidden", {"collections": [a]})
+            _, _, c = self.json_req("GET", "/api/collections")
+            self.assertFalse({a, b, cc} & set(by_id(c)))
+            _, _, c = self.json_req("GET", "/api/collections?hidden=1")
+            self.assertEqual([by_id(c)[i].get("hidden") for i in (a, b, cc)], [True, True, True])
+            self.assertNotIn("hidden", by_id(c)["fav"])
+            post("/api/hidden", {"collections": [a], "hide": False})
+
+            # deleting the middle one lifts its child to its own parent
+            st, _, c = post(f"/api/collections/{b}", {"delete": True})
+            self.assertEqual(st, 200)
+            self.assertNotIn(b, by_id(c))
+            self.assertEqual(by_id(c)[cc]["parent"], a)
+            st, _, c = post(f"/api/collections/{a}", {"delete": True})
+            self.assertNotIn("parent", by_id(c)[cc])
+
+            # a smart collection by tag: filled from the index, grows when a new file is indexed and tagged
+            self.assertEqual(post("/api/collections", {"name": "Empty", "smart": {"tags": [], "printed": "any"}})[0], 400)
+            self.assertEqual(post("/api/collections", {"name": "Bad", "smart": {"printed": "sometimes"}})[0], 400)
+            self.assertEqual(post("/api/collections/fav", {"smart": {"tags": ["x"]}})[0], 400)
+            self.library.build_index()
+            post("/api/tags", {"paths": [f"{top}/Rack/source/rack.stl"], "add": ["nestsmart"]})
+            st, _, c = post("/api/collections", {"name": "Tagged", "parent": cc, "smart": {"tags": ["nestsmart"]}})
+            self.assertEqual(st, 200, c)
+            sm = c["collections"][-1]
+            sid = sm["id"]
+            self.assertEqual((sm["items"], sm["count"], sm["parent"], sm["smart"]["printed"]),
+                             ([f"{top}/Rack/source/rack.stl"], 1, cc, "any"))
+            self.assertEqual(cs.load()["collections"][-1]["items"], [])       # not stored
+            st, _, e = post(f"/api/collections/{sid}", {"add": "Home & Office/Test Bracket/bracket.stl"})
+            self.assertEqual((st, e["error"]), (400, "A smart collection fills itself from its rule."))
+            _make_box_stl(os.path.join(self.root, top, "Rack", "source", "rack2.stl"), 12, 12, 12)
+            self.library.build_index()
+            post("/api/tags", {"paths": [f"{top}/Rack/source/rack2.stl"], "add": ["nestsmart"]})
+            _, _, c = self.json_req("GET", "/api/collections")
+            self.assertEqual((by_id(c)[sid]["count"], sorted(by_id(c)[sid]["items"])),
+                             (2, [f"{top}/Rack/source/rack.stl", f"{top}/Rack/source/rack2.stl"]))
+            self.assertEqual(by_id(c)[cc]["count"], 0)
+            # the rule can change, and a folder rule follows a moved folder
+            st, _, c = post(f"/api/collections/{sid}", {"smart": {"path": f"{top}/Rack", "formats": ["STL"]}})
+            self.assertEqual((by_id(c)[sid]["count"], by_id(c)[sid]["smart"]["formats"]), (2, ["stl"]))
+            self.library.repath(f"{top}/Rack", f"{top}/Racks")
+            self.assertEqual(cs.load()["collections"][-1]["smart"]["path"], f"{top}/Racks")
+        finally:
+            cs.save(cols_before)
+            hs.save(hid_before)
+            tags_store.save(tags_before)
+            shutil.rmtree(os.path.join(self.root, top), ignore_errors=True)
+            self.library.build_index()
+
     def test_collections_and_filaments_crud(self):
         path = "Home & Office/Test Bracket/bracket.stl"
         st, _, c = self.json_req("POST", "/api/collections", {"name": "Bench"})
@@ -2622,7 +2719,9 @@ class BackupRestoreExportTest(unittest.TestCase):
         s, d = self.store, self.data
         self.tags.TAG_STORE.save({"version": 1, "paths": {"Gadgets/Phone Stand": ["desk", "=sum"], "Garden": ["outdoor"]}, "orphaned": []})
         self.tags.HIDDEN_STORE.save({"version": 1, "paths": ["Garden/Plant Label/label.stl"], "collections": [], "orphaned": []})
-        s.COLL_STORE.save({"version": 1, "collections": [{"id": "fav", "name": "Favourites", "items": [{"path": "Gadgets/Phone Stand/stand.stl"}]}]})
+        s.COLL_STORE.save({"version": 1, "collections": [{"id": "fav", "name": "Favourites", "items": [{"path": "Gadgets/Phone Stand/stand.stl"}]},
+                                                     {"id": "d35k", "name": "Desk", "items": [], "parent": "fav"},
+                                                     {"id": "d35k2", "name": "Drawers", "items": [], "parent": "d35k"}]})
         s.QUEUE_STORE.save({"version": 2, "lists": [{"id": "main", "name": "Queue", "due": None}], "items": [
             {"id": "aaaaaaaa", "list": "main", "path": "Gadgets/Phone Stand/stand.stl", "title": "Stand", "status": "printed", "copies": 3,
              "copies_done": 3, "log": [{"t": "2026-01-02 10:00", "photo": "aaaaaaaa-abcdef.jpg", "note": ""}]},
@@ -2706,7 +2805,7 @@ class BackupRestoreExportTest(unittest.TestCase):
         rows = {r["id"]: (r["now"], r["backup"]) for r in pv["areas"]}
         self.assertEqual(rows["tags"], (2, 2))
         self.assertEqual(rows["hidden"], (2, 1))
-        self.assertEqual(rows["collections"], (2, 1))
+        self.assertEqual(rows["collections"], (4, 3))
         self.assertEqual(rows["categories"], (1, 2))
         self.assertEqual(rows["filing"], (0, 1))
         self.assertEqual(rows["catalog-rules"], (None, 1))
@@ -2727,7 +2826,8 @@ class BackupRestoreExportTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.data, "notes.json")))
         self.assertEqual(self.tags.TAG_STORE.load()["paths"]["Gadgets/Phone Stand"], ["desk", "=sum"])
         self.assertEqual([i["id"] for i in self.jreq("GET", "/api/queue")[1]["items"]], ["aaaaaaaa", "bbbbbbbb"])
-        self.assertEqual([c["name"] for c in self.jreq("GET", "/api/collections")[1]["collections"]], ["Favourites"])
+        self.assertEqual([(c["name"], c.get("parent")) for c in self.jreq("GET", "/api/collections")[1]["collections"]],
+                         [("Favourites", None), ("Desk", "fav"), ("Drawers", "d35k")])
         self.assertEqual(self.jreq("GET", "/api/hidden")[1]["paths"], ["Garden/Plant Label/label.stl"])
         cfg = self.jreq("GET", "/api/settings")[1]
         self.assertEqual([c["name"] for c in cfg["categories"]], ["Gadgets", "Garden"])

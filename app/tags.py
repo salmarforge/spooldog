@@ -331,13 +331,25 @@ def orphaned():
 
 
 def mark_collections(data, show_hidden=False):
-    """GET /api/collections: hidden collections left out, or kept with hidden: true."""
+    """GET /api/collections: hidden collections, and the ones inside them, left out or kept with hidden: true."""
     hid = set(HIDDEN_STORE.load().get("collections", []))
     if not hid:
         return data
+    cols = data.get("collections", [])
+    up = {c.get("id"): c.get("parent") for c in cols}
+
+    def hidden(cid):
+        seen = set()
+        while cid is not None and cid not in seen:
+            if cid in hid:
+                return True
+            seen.add(cid)
+            cid = up.get(cid)
+        return False
+
     keep = []
-    for c in data.get("collections", []):
-        if c.get("id") in hid:
+    for c in cols:
+        if hidden(c.get("id")):
             if not show_hidden:
                 continue
             c = dict(c, hidden=True)

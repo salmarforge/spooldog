@@ -308,6 +308,8 @@ def propose_collection_add(agent, collection="", path="", reason=""):
     col = next((c for c in cols if c["id"] == want), None) or next((c for c in cols if c["name"].lower() == want.lower()), None)
     if col is None:
         raise ToolError(f"There is no collection “{want}”. The collections are: {', '.join(c['name'] for c in cols)}.")
+    if col.get("smart"):
+        raise ToolError(f"{col['name']} is a smart collection: it fills itself from its rule.")
     p = str(path or "").strip().strip("/")
     if catalogs.is_id(p):
         if not (catalogs.exists(p) and _catalog_visible(agent, p)):

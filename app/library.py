@@ -1200,9 +1200,14 @@ def repath(old, new):
             QUEUE_STORE.save(q)
     with COLL_STORE.lock:
         c = COLL_STORE.load()
-        if any(fix(p) != p for col in c["collections"] for p in col["items"]):
+        rules = [col["smart"] for col in c["collections"] if isinstance(col.get("smart"), dict)]
+        if any(fix(p) != p for col in c["collections"] for p in col["items"]) or \
+                any(fix(r.get("path") or "") != (r.get("path") or "") for r in rules):
             for col in c["collections"]:
                 col["items"] = [fix(p) for p in col["items"]]
+            for r in rules:             # a smart collection's folder follows too
+                if r.get("path"):
+                    r["path"] = fix(r["path"])
             COLL_STORE.save(c)
 
 

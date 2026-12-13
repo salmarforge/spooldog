@@ -45,7 +45,7 @@ from printer import (
     printer_watch,
 )
 from queue_service import (
-    c_change, estimate_get, estimate_start, history_csv, history_for, l_add, l_change, l_delete, list_csv, q_add,
+    c_change, c_view, estimate_get, estimate_start, history_csv, history_for, l_add, l_change, l_delete, list_csv, q_add,
     q_ask, q_change, q_delete, q_history, q_list, q_photo, q_reprint, q_send, printed_by_path, resume_sends, spool_prints,
     touch_ask_heartbeat,
 )
@@ -608,7 +608,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/history":
                 return self.send_json({"items": history_for(q("path"))})
             if u.path == "/api/collections":
-                return self.send_json(tags.mark_collections(COLL_STORE.load(), show_hidden))
+                return self.send_json(tags.mark_collections(c_view(COLL_STORE.load(), show_hidden), show_hidden))
             if u.path == "/api/firstrun":
                 return self.send_json(firstrun())
             # With no printer address nothing below asks the network: the page learns there is no printer.
