@@ -1,5 +1,6 @@
 *
 !app/
+!docs/
 !requirements.txt
 app/lib/
 **/__pycache__/

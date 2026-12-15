@@ -11,6 +11,8 @@ COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.txt
 
 COPY app/ /app/
+# the guide, so Help can show its pages inside the site
+COPY docs/ /docs/
 
 # /data: queue, collections, print photos, settings (keep). /cache: thumbnails and meshes (safe to delete).
 # Both are open to any user so the container can run as whoever owns your files (--user).
