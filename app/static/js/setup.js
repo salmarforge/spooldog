@@ -456,6 +456,47 @@ function agentsCard() {
   return s;
 }
 
+// Spoolman, the free spool tracker: when an address is set, the Filaments page and the queue's stock lines read
+// spools from it. Empty address = off.
+function spoolmanCard() {
+  const s = section('Spoolman',
+    'Spoolman is the free spool tracker. Give its address to see your spools from there; leave it empty to use your filament list.');
+  const url = el('input', { type: 'text', value: cfg.spoolmanUrl || '', placeholder: 'http://spoolman.local:7912', autocomplete: 'off', spellcheck: false, autocapitalize: 'off', inputMode: 'url' });
+  const tracks = el('input', { type: 'checkbox', checked: !!cfg.spoolmanTracksPrints });
+  const said = el('p', { class: 'sline smsg', role: 'status' });
+  const test = el('button', { type: 'button', class: 'mini', textContent: 'Test' });
+  test.onclick = async () => {
+    const u = url.value.trim();
+    if (!u) { toast('Type Spoolman’s address first.'); url.focus(); return; }
+    test.disabled = true;
+    said.className = 'sline smsg';
+    said.textContent = 'Asking Spoolman…';
+    try {
+      const r = await fetch('/api/spoolman/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: u }) });
+      const j = await r.json().catch(() => ({}));
+      said.className = 'sline smsg ' + (j.ok ? 'ok' : 'warn');
+      said.textContent = j.message || (j.ok ? 'Spoolman answered' : `No answer (${r.status})`);
+    } catch {
+      said.className = 'sline smsg warn';
+      said.textContent = 'Could not reach this site to test.';
+    }
+    test.disabled = false;
+  };
+  const saveB = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save' });
+  saveB.onclick = async () => {
+    const u = url.value.trim();
+    if (await save({ spoolmanUrl: u, spoolmanTracksPrints: tracks.checked }, u ? 'Spoolman saved' : 'Spoolman off: using your filament list')) {
+      state.filaments = null;
+      render();
+    }
+  };
+  s.append(field('Spoolman address', url, 'Empty = off.'),
+    el('label', { class: 'scheck' }, tracks, el('span', {}, 'My printer already tells Spoolman what it used',
+      el('small', { class: 'sdim', textContent: ' · then this site takes nothing off a spool when a print is done' }))),
+    el('div', { class: 'sacts' }, test, saveB), said);
+  return s;
+}
+
 function presetsCard() {
   const cat = profileCatalog();
   const s = section('Print presets (OrcaSlicer)',
@@ -519,7 +560,7 @@ function render() {
   const body = $('setupBody');
   const y = $('setup').scrollTop;
   body.innerHTML = '';
-  body.append(topCard(), presetsCard(), categoriesCard(), librariesCard(), filingCard(), priorityCard({ el, section, save, render }), agentsCard(), integrationsCard());
+  body.append(topCard(), presetsCard(), categoriesCard(), librariesCard(), filingCard(), spoolmanCard(), priorityCard({ el, section, save, render }), agentsCard(), integrationsCard());
   body.append(backupCard({ el, section, changed: () => { onChange(); render(); } }), fileListCard({ el, section }));
   body.append(el('p', { class: 'snote' }, `Spooldog ${cfg.version || ''}`));
   $('setup').scrollTop = y;

@@ -67,6 +67,31 @@ export async function openFilaments() {
 
   const list = data.filaments || [];
   const pr = data.printer || {};
+  // Where the spools come from: Spoolman (read-only here) or this site's own list. When Spoolman did not answer,
+  // the list still shows, under one amber line saying so.
+  const fromSm = data.source === 'spoolman';
+  $('filAddBtn').hidden = fromSm;
+  if (fromSm) {
+    const src = document.createElement('p');
+    src.className = 'fsource';
+    src.append(document.createTextNode('From Spoolman'));
+    if (/^https?:\/\//.test(cfg.spoolmanUrl || '')) {
+      const a = document.createElement('a');
+      a.href = cfg.spoolmanUrl;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.textContent = cfg.spoolmanUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
+      src.append(document.createTextNode(' · '), a);
+    }
+    body.append(src);
+  }
+  if (data.spoolman && data.spoolman.ok === false) {
+    const w = document.createElement('p');
+    w.className = 'fwarn';
+    w.setAttribute('role', 'status');
+    w.textContent = data.spoolman.message || 'Spoolman didn’t answer; showing your filament list';
+    body.append(w);
+  }
   // Which head each listed spool is loaded on, by the same matching as the "In the printer now" cards.
   // Nothing when no printer is set up or it did not answer.
   const onHeads = new Map();
@@ -116,7 +141,7 @@ export async function openFilaments() {
         : (f.matched ? `${f.brand} · ${f.material} ${f.finish}` : [h.vendor, h.type, h.sub].filter(Boolean).join(' '));
       txt.append(b, sm);
       c.append(sw, txt);
-      if (h.present && !f.matched) {
+      if (h.present && !f.matched && !fromSm) {
         const add = document.createElement('button');
         add.type = 'button';
         add.className = 'mini';
@@ -131,7 +156,9 @@ export async function openFilaments() {
     body.append(emptyState({ icon: 'model', title: 'Printer not reachable', text: 'Could not check which spools are loaded right now.' }));
   }
 
-  if (!list.length) {
+  if (!list.length && fromSm) {
+    body.append(emptyState({ icon: 'model', title: 'No spools in Spoolman yet', text: 'Add your spools in Spoolman; archived spools are left out here.' }));
+  } else if (!list.length) {
     body.append(emptyState({
       icon: 'model',
       title: 'No spools listed yet',
@@ -184,6 +211,17 @@ export async function openFilaments() {
         // Two real buttons instead of one row-button, so keyboards and screen readers reach both; a tap
         // anywhere else on the row still opens the spool.
         const right = document.createElement('em');
+        if (f.readonly) {
+          // A Spoolman spool: changed in Spoolman, not here.
+          const ro = document.createElement('small');
+          ro.className = 'fro';
+          ro.textContent = 'change it in Spoolman';
+          right.append(ro);
+          r.className = 'frow' + (!usable(f) ? ' dim' : '') + ' ro';
+          r.append(sw, t, right);
+          grp.append(r);
+          continue;
+        }
         const copy = document.createElement('button');
         copy.type = 'button';
         copy.className = 'fcopy';
@@ -208,7 +246,8 @@ export async function openFilaments() {
 
   const p = document.createElement('p');
   p.className = 'fnote';
-  p.append('Your spool list is kept with your print library. ');
+  if (fromSm) p.append('Your spools come from Spoolman; add, change or archive them there. ');
+  else p.append('Your spool list is kept with your print library. ');
   if (data.link && /^https?:\/\//.test(data.link)) {
     const a = document.createElement('a');
     a.target = '_blank';
@@ -217,7 +256,7 @@ export async function openFilaments() {
     a.textContent = 'Open the list';
     p.append(a, '. ');
   }
-  if (list.length) p.append('Tap a spool to change it or mark it used up.');
+  if (list.length && !fromSm) p.append('Tap a spool to change it or mark it used up.');
   body.append(p);
 }
 
