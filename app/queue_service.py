@@ -299,9 +299,11 @@ def _use_spool(item, entry):
     if spoolman.url():      # Spoolman keeps the spools: the grams go there (or the printer told it already)
         if spoolman.tracks_prints():
             return
-        rows, _msg = spoolman.spools()
+        rows, msg = spoolman.spools()
         sp = _spool_for(rows or [], hx)
-        if sp and spoolman.use(sp["spoolman_id"], round(g)):
+        if not sp:      # use() logs its own failures; this is the one case that would pass silently
+            log(f"spool not updated: {int(round(g))} g dropped, " + ("Spoolman didn't answer" if rows is None else f"no Spoolman spool near {hx}"))
+        elif spoolman.use(sp["spoolman_id"], round(g)):
             entry["spool"] = {"colour": sp.get("colour", ""), "hex": sp["hex"], "g": int(round(g)),
                               "took": int(round(g)), "spoolman_id": sp["spoolman_id"]}
         return
