@@ -465,6 +465,20 @@ function listHeader(lst, count, only) {
   }
   h.append(top);
   if (t) h.append(totalLine(t, 'qlt'));
+  // Filament for what is left on the list against the spools: a green "Enough" or one amber line per shortage.
+  // Nothing when no spool has its grams left known.
+  const st = lst.stock;
+  if (st && Array.isArray(st.lines) && st.lines.length && !(t && t.copies && t.copies_done >= t.copies)) {
+    const w = document.createElement('div');
+    w.className = 'qstock ' + (st.ok ? 'ok' : 'short');
+    w.title = 'Filament for the prints left on this list, against your spools';
+    for (const line of st.ok ? ['Enough filament'] : st.lines) {
+      const s = document.createElement('span');
+      s.textContent = line;
+      w.append(s);
+    }
+    h.append(w);
+  }
   if (t && t.late) {
     const w = document.createElement('div');
     w.className = 'qlate';
