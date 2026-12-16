@@ -6,6 +6,7 @@ import { ask, sure, toast } from './ui.js';
 import { priorityCard } from './planner.js';
 import { backupCard, fileListCard } from './backup.js';
 import { openOrcaModal } from './orca-modal.js';
+import { collSelect } from './sheets.js';
 
 let onChange = () => {};
 
@@ -246,7 +247,8 @@ function tryAnswer(r) {
   const head = auto ? 'Would be filed by itself' : 'Would wait on Home with this suggestion';
   const p = el('p', {}, el('strong', { textContent: head }), ': ', el('em', { textContent: place }));
   const same = [r.category, r.project].filter(Boolean).join('/');
-  const small = [why, r.into && r.into !== same && r.into !== place ? `Into ${r.into}` : ''].filter(Boolean).join(' · ');
+  const small = [why, r.into && r.into !== same && r.into !== place ? `Into ${r.into}` : '',
+    r.collection_name ? `Also added to ${r.collection_name}` : ''].filter(Boolean).join(' · ');
   const note = !auto && r.sure && cfg.filer !== false ? 'You chose to be asked every time.' : '';
   return [p, small && el('small', { class: 'sdim', textContent: small }), note && el('small', { class: 'sdim', textContent: note })].filter(Boolean);
 }
@@ -257,9 +259,14 @@ function wordRules() {
   const r = rows(cfg.filing, (row, f) => {
     const to = select(f.to, [...new Set([...targets, f.to].filter(Boolean))].map((t) => [t, t]));
     const match = el('textarea', { rows: 2, value: f.match || '', placeholder: 'ornament|wreath|christmas' });
-    row.append(field('Goes to', to), field('When the name has', match));
+    const coll = collSelect(f.collection || '', { label: 'Also add to a collection' });
+    coll.className = '';          // Setup's own select look, not the home page's
+    const collField = field('Also add to', coll);
+    collField.hidden = true;
+    coll.onready = (n) => { collField.hidden = !n; };
+    row.append(field('Goes to', to), field('When the name has', match), collField);
     row.classList.add('wide');
-    return () => ({ to: to.value, match: match.value.trim() });
+    return () => ({ to: to.value, match: match.value.trim(), collection: coll.picked() });
   }, 'Add a rule', () => ({ to: targets[0] || '', match: '' }));
   const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save rules' });
   b.onclick = async () => { advOpen = true; if (await save({ filing: r.read() }, 'Rules saved')) render(); };
@@ -287,12 +294,26 @@ async function learnedList(box) {
     r.words.forEach((w, i) => line.append(...(i ? [', '] : []), el('em', { textContent: w })));
     line.append(` in the name go to ${r.to}${r.project ? ' › ' + r.project : ''}`);
     const n = r.filed || 0;
+    // Its collection, changed on the spot: the same words for the same place replace the rule, its count kept.
+    const coll = collSelect(r.collection || '', {
+      label: 'Also add to a collection',
+      onChange: async (v) => {
+        try {
+          await qpost('/api/filing/learned', { words: r.words, to: r.to, project: r.project || '', collection: v });
+          r.collection = v;
+          state.uploadsData = null;
+          toast(v ? `Also added to ${coll.pickedName()} from now on` : 'No collection from now on');
+        } catch (e) { coll.value = r.collection || ''; toast(e.message, 6000); }
+      },
+    });
+    const collLine = el('label', { class: 'upcollrow', hidden: true }, el('span', { textContent: 'Also add to' }), coll);
+    coll.onready = (k) => { collLine.hidden = !k; };
     const rm = el('button', { type: 'button', class: 'mini', textContent: 'Remove' });
     rm.onclick = async () => {
       try { await qpost('/api/filing/learned', { remove: r.id }); state.uploadsData = null; toast('Rule removed'); learnedList(box); }
       catch (e) { toast(e.message, 6000); }
     };
-    box.append(el('div', { class: 'srow slearn' }, el('div', {}, line, el('small', { textContent: n ? `Filed ${n} file${n === 1 ? '' : 's'} so far` : 'Has not filed anything yet' })), rm));
+    box.append(el('div', { class: 'srow slearn' }, el('div', {}, line, el('small', { textContent: n ? `Filed ${n} file${n === 1 ? '' : 's'} so far` : 'Has not filed anything yet' }), collLine), rm));
   }
 }
 

@@ -22,7 +22,7 @@ import {
 import { showWelcome } from './welcome.js';
 import { gcodeLine, openGcode } from './gcodesheet.js';
 import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './catalogs.js';
-import { saveSmart } from './sheets.js';
+import { saveSmart, collSelect } from './sheets.js';
 
 let listToken = 0;
 let searchTimer = null;
@@ -509,6 +509,18 @@ export function refreshHomeQueue() {
 // "Always put files like this here?": offered once after someone picks a place for a waiting upload.
 // Yes saves a learned rule from the words left as chips; No (or Yes) closes it.
 let filingOffer = null;
+// The collection picked on a waiting upload's row, by path: the list redraws when uploads change, keep the choice.
+const collPick = new Map();
+
+// "Also add to [collection]" under a row; hidden while there are no collections to pick.
+function collLine(sel) {
+  const line = document.createElement('label');
+  line.className = 'upcollrow';
+  line.hidden = true;
+  line.append(Object.assign(document.createElement('span'), { textContent: 'Also add to' }), sel);
+  sel.onready = (n) => { line.hidden = !n; };
+  return line;
+}
 
 function offerCard() {
   const o = filingOffer;
@@ -546,6 +558,7 @@ function offerCard() {
   }
   place.value = o.place || '';
   place.onchange = () => { o.place = place.value; };     // the list redraws when uploads change: keep the choice
+  const coll = collSelect(o.collection || '', { onChange: (v) => { o.collection = v; } });
   const acts = document.createElement('div');
   acts.className = 'krow upchips';
   yes.type = 'button';
@@ -553,9 +566,11 @@ function offerCard() {
   yes.textContent = 'Yes';
   yes.onclick = async () => {
     try {
-      await qpost('/api/filing/learned', { words: o.words, to: o.to, project: place.value ? o.project : '' });
+      const collection = coll.picked();
+      const cname = coll.pickedName();
+      await qpost('/api/filing/learned', { words: o.words, to: o.to, project: place.value ? o.project : '', collection });
       close();
-      toast(`Next time files with ${o.words.join(', ')} in the name go there by themselves. Setup › Filing lists it.`, 6000);
+      toast(`Next time files with ${o.words.join(', ')} in the name go there${cname ? ` and into ${cname}` : ''} by themselves. Setup › Filing lists it.`, 6000);
     } catch (err) { toast(err.message, 4000); }
   };
   const no = document.createElement('button');
@@ -565,7 +580,7 @@ function offerCard() {
   no.onclick = close;
   acts.append(place, yes, no);
   drawWords();
-  box.append(q, sub, words, acts);
+  box.append(q, sub, words, acts, collLine(coll));
   return box;
 }
 
@@ -597,6 +612,10 @@ function uploadRow(p, d, soon) {
   if (d.writable) {
     const chips = document.createElement('div');
     chips.className = 'krow upchips';
+    // "Also add to" a collection, with the suggested one already picked; sent with the place in one go.
+    const sugColl = s.collection && !p.ignored ? s.collection : '';
+    const coll = collSelect(collPick.has(p.path) ? collPick.get(p.path) : sugColl,
+      { onChange: (v) => collPick.set(p.path, v) });
     const ren = document.createElement('button');
     ren.type = 'button';
     ren.className = 'mini';
@@ -619,12 +638,16 @@ function uploadRow(p, d, soon) {
         try {
           const into = c === s.category && s.project && !renamed ? s.project : '';
           const rule = c === s.category && s.rule && s.rule !== 'words' && s.rule !== 'library' ? s.rule : '';
-          const e = await qpost('/api/uploads/file', { path: p.path, category: c, name, into, rule });
+          const collection = coll.picked();
+          const cname = coll.pickedName();
+          const e = await qpost('/api/uploads/file', { path: p.path, category: c, name, into, rule, collection });
+          collPick.delete(p.path);
           filingOffer = c !== s.category && (s.words || []).length ? {
             words: [...s.words], to: c, short: (d.short || {})[c] || c,
             project: (d.inboxes || []).includes(c) ? '' : e.project.split('/').slice(1).join('/'),
+            collection: e.collection || '',
           } : null;
-          toastAction(`Filed in ${e.category}.`, 'Undo', async () => {
+          toastAction(`Filed in ${e.category}${e.collection && cname ? ` and added to ${cname}` : ''}.`, 'Undo', async () => {
             try { await qpost('/api/uploads/undo', { id: e.id }); refreshUploads(); }
             catch (err) { toast(err.message, 4000); }
           });
@@ -634,7 +657,7 @@ function uploadRow(p, d, soon) {
       chips.append(b);
     }
     chips.append(ren);
-    row.append(chips);
+    row.append(chips, collLine(coll));
   }
   if (whyLine) row.append(whyLine);
   return row;
@@ -687,7 +710,7 @@ function uploadRows(which) {
       im.src = thumbUrl(e.dst, e.t);
       im.onerror = () => im.remove();
       a.querySelector('b').textContent = (d.inboxes || []).includes(e.category) ? baseName(e.dst) : e.project.split('/').pop();
-      a.querySelector('small').textContent = `${e.category} · was ${e.src}`;
+      a.querySelector('small').textContent = `${e.category}${e.collection_name ? ` · in ${e.collection_name}` : ''} · was ${e.src}`;
       if ((e.why || '').trim()) {
         const w = document.createElement('small');
         w.className = 'why';
