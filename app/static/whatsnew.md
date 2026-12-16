@@ -1,5 +1,8 @@
 # What's new
 
+## 2026-12-16
+- Filing into a collection from the page: a new upload waiting on Home has an "Also add to" list under its places, with the suggested collection already picked, so one tap files it into a folder and a collection together (Undo takes it out of both). "Always put files like this here?" keeps that collection, a filed entry on Home says which collection it went into, and in Setup › Filing each learned choice and each word rule has its own "Also add to" list. "Try a file name" says which collection it would go into too.
+
 ## 2026-12-13
 - Catalogs on a computer: the rows of groups and types now wrap onto more lines, so every chip can be seen and clicked without making the window bigger. A very long row shows two lines and a "+N more" chip; "Fewer" folds it again. On a phone the rows still swipe sideways as before.
 - Collections can now hold collections: open one to see its own collections above its models, go back up with the path at the top (Collections › Terrain › Ruins), make a new one inside the one you are in, and rearrange them with Move into… (on the collection's page, or long-press or right-click it). Each shows how many models it has. In a folder or search, Filters → Save as smart collection keeps the filters in use (tags, format, folder, printed, words) as a collection that fills itself, also with models added later; it shows its rule in one line with Edit rule, and it is left out of Add to collection.

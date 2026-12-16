@@ -892,6 +892,58 @@ export function ruleText(r) {
 }
 export const hasRule = (r) => !!r && !!ruleText(r);
 
+// "Also add to a collection" pickers (filing sheet, Setup's rules): every collection a file can be added to, in
+// tree order, hidden ones too (a rule that names one must not lose it on Save). Smart ones fill themselves and
+// are left out. Read again after half a minute, so a collection made meanwhile shows up.
+let pickList = null;
+let pickAt = 0;
+function pickColls() {
+  if (!pickList || Date.now() - pickAt > 30000) {
+    pickAt = Date.now();
+    pickList = fetch('/api/collections?hidden=1').then((r) => (r.ok ? r.json() : { collections: [] })).then((d) => {
+      const all = d.collections || [];
+      const ids = new Set(all.map((c) => c.id));
+      const up = (c) => (c.parent && c.parent !== c.id && ids.has(c.parent) ? c.parent : null);
+      const out = [];
+      const seen = new Set();
+      const walk = (id, depth) => {
+        for (const c of all) {
+          if (up(c) !== id || seen.has(c.id)) continue;
+          seen.add(c.id);
+          if (!isSmart(c)) out.push({ id: c.id, name: c.name || 'Untitled', depth });
+          walk(c.id, depth + 1);
+        }
+      };
+      walk(null, 0);
+      return out;
+    }).catch(() => { pickList = null; return []; });
+  }
+  return pickList;
+}
+
+// A <select> of those collections with "No collection" first. It fills in a moment and stays hidden when there
+// are none; until then .picked() answers `value`. A collection that is gone (deleted, or smart now) shows as none.
+export function collSelect(value, { label = 'Also add to a collection', onChange } = {}) {
+  const s = document.createElement('select');
+  s.className = 'upplace upcoll';
+  s.setAttribute('aria-label', label);
+  s.title = label;
+  s.append(new Option('No collection', ''));
+  s.hidden = true;
+  let ready = false;
+  pickColls().then((list) => {
+    for (const c of list) s.append(new Option(' '.repeat(c.depth) + c.name, c.id));
+    s.value = list.some((c) => c.id === value) ? value : '';
+    s.hidden = !list.length;
+    ready = true;
+    if (s.onready) s.onready(list.length);
+  });
+  s.picked = () => (ready ? s.value : value || '');
+  s.pickedName = () => (ready && s.value ? s.selectedOptions[0].textContent.trim() : '');
+  if (onChange) s.onchange = () => onChange(s.value);
+  return s;
+}
+
 export function inAnyColl(path) {
   return collList().some((c) => !isSmart(c) && c.items.includes(path));
 }
