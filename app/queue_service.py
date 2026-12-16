@@ -18,6 +18,7 @@ import config
 import meshio
 import profiles
 import settings
+import spoolman
 from config import (
     EST_ID_RE, HEX_RE, MAX_PHOTO_BYTES,
     BED, MODEL_EXT, PHOTO_DIR, PRINTER_URL, ROOT, SLICER_DOC_URL, STATUSES, NotFound, PayloadTooLarge,
@@ -280,7 +281,7 @@ def _job_hex(item):
 def _spool_for(rows, hx):
     """The usable spool with a known amount nearest that colour (the same closeness as _spool_row); of two as
     near, the one with less left."""
-    near = [r for r in rows if r.get("left_g") is not None and not r.get("out")
+    near = [r for r in rows if r.get("left_g") is not None and not r.get("out") and not r.get("nocolour")
             and r.get("hex") not in (None, "rainbow") and _hexdist(r["hex"], hx) < 40]
     return min(near, key=lambda r: (round(_hexdist(r["hex"], hx), 3), r["left_g"]), default=None)
 
@@ -294,6 +295,17 @@ def _use_spool(item, entry):
     except (TypeError, ValueError):
         g = 0
     if not hx or g <= 0:
+        return
+    if spoolman.url():      # Spoolman keeps the spools: the grams go there (or the printer told it already)
+        if spoolman.tracks_prints():
+            return
+        rows, msg = spoolman.spools()
+        sp = _spool_for(rows or [], hx)
+        if not sp:      # use() logs its own failures; this is the one case that would pass silently
+            log(f"spool not updated: {int(round(g))} g dropped, " + ("Spoolman didn't answer" if rows is None else f"no Spoolman spool near {hx}"))
+        elif spoolman.use(sp["spoolman_id"], round(g)):
+            entry["spool"] = {"colour": sp.get("colour", ""), "hex": sp["hex"], "g": int(round(g)),
+                              "took": int(round(g)), "spoolman_id": sp["spoolman_id"]}
         return
     try:
         got = FILAMENT_STORE.take(lambda rows: _spool_for(rows, hx), g)
@@ -318,6 +330,10 @@ def _recorded_row(rows, sp):
 def _give_back(entry):
     """A print changed from printed to failed or cancelled: what it took goes back on the same spool."""
     sp = entry.pop("spool")
+    if sp.get("spoolman_id") is not None:      # taken off in Spoolman: given back there
+        if not spoolman.use(sp["spoolman_id"], -int(sp.get("took") or 0)):
+            entry["spool"] = sp     # not given back: kept, so the next change can try again
+        return
     pick = lambda rows: _recorded_row(rows, sp)  # noqa: E731
     try:
         FILAMENT_STORE.take(pick, -int(sp.get("took") or 0))
@@ -325,9 +341,67 @@ def _give_back(entry):
         log(f"spool not updated: {e}")
 
 
-def _spool_warnings(items):
+def spool_rows():
+    """(rows, source, spoolman status or None): the spools from Spoolman when it is set and answers, else the
+    filament list. The status is {"ok", "message"} whenever an address is set."""
+    if spoolman.url():
+        rows, msg = spoolman.spools()
+        if rows is not None:
+            return rows, "spoolman", {"ok": True, "message": f"From Spoolman: {len(rows)} spool{'' if len(rows) == 1 else 's'}"}
+        return FILAMENT_STORE.parse()[0], "list", {"ok": False, "message": msg}
+    return FILAMENT_STORE.parse()[0], "list", None
+
+
+def _known_spools():
+    return [r for r in spool_rows()[0] if r.get("left_g") is not None]
+
+
+def _need(it):
+    """Grams an unprinted job still needs: its estimate times the copies left."""
+    if it.get("status") == "printed" or it.get("wont_print"):
+        return 0
+    try:
+        return float((it.get("estimate") or {}).get("grams") or 0) * max(
+            0, int(it.get("copies", 1)) - int(it.get("copies_done", 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _what(sp):
+    name = re.sub(r"\s*\(.*?\)", "", sp.get("colour", "")).strip().lower()
+    return f"{name} {sp.get('material') or ''}".strip()
+
+
+def list_stock(items, rows):
+    """A list's filament stock: {"ok", "lines"} from the grams per colour its unprinted jobs need against the
+    spools of the nearest colour (all usable spools of that colour together); None when no spool has a known
+    amount left."""
+    if not rows:
+        return None
+    need, short, nospool = {}, [], []
+    for it in items:
+        hx, g = _job_hex(it), _need(it)
+        if not hx or g <= 0:
+            continue
+        sp = _spool_for(rows, hx)
+        if sp is None:
+            if hx not in nospool:
+                nospool.append(hx)
+            continue
+        key = sp["hex"].upper()
+        need.setdefault(key, [0, sp])[0] += g
+    for key, (g, sp) in need.items():
+        have = sum(r["left_g"] for r in rows if r.get("hex", "").upper() == key and r.get("left_g") is not None
+                   and not r.get("out") and not r.get("nocolour"))
+        if g > have:
+            short.append(f"Short by about {max(1, round(g - have))} g of {_what(sp)}")
+    lines = short + [f"No spool near this colour: {hx}" for hx in nospool]
+    return {"ok": not lines, "lines": lines or ["Enough"]}
+
+
+def _spool_warnings(items, rows=None):
     """Items whose estimate needs more than their spool has left get spool_warn, a plain sentence."""
-    rows = [r for r in FILAMENT_STORE.parse()[0] if r.get("left_g") is not None]
+    rows = _known_spools() if rows is None else rows
     if not rows:
         return items
     out = []
@@ -358,10 +432,14 @@ def q_list():
         except Exception:
             v = it.get("v")
         items.append(dict(it, v=v) if v != it.get("v") else it)
-    items = _spool_warnings(items)
+    known = _known_spools()
+    items = _spool_warnings(items, known)
     agents = ask_agents()
+    totals = queue_totals(q)
+    for lst in totals["lists"]:
+        lst["stock"] = list_stock([it for it in q["items"] if it.get("list") == lst["id"]], known)
     return dict(q, items=items, agents=agents, claude=any(a["alive"] for a in agents), priorities=settings.priorities(),
-                **queue_totals(q))
+                **totals)
 
 
 # ---------- Lists: named parts of the queue, each with an optional due date

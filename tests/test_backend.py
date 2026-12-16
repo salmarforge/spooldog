@@ -114,6 +114,69 @@ def _gcode_bambu():
     return (head + "M73 P0 R70\n" + body + "; EXECUTABLE_BLOCK_END\n").encode()
 
 
+class _FakeSpoolman:
+    """A tiny stand-in for a Spoolman server on 127.0.0.1 (no network): GET /api/v1/spool, PUT .../use,
+    GET /api/v1/health. Keeps every use it was sent."""
+
+    def __init__(self, spools):
+        from http.server import BaseHTTPRequestHandler
+        self.spools, self.used = spools, []
+        fake = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code, obj):
+                b = json.dumps(obj).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def do_GET(self):
+                if self.path == "/api/v1/spool":
+                    return self._send(200, fake.spools)
+                if self.path == "/api/v1/health":
+                    return self._send(200, {"status": "healthy"})
+                self._send(404, {"message": "not found"})
+
+            def do_PUT(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}")
+                parts = self.path.strip("/").split("/")
+                sp = next((x for x in fake.spools if parts[:3] == ["api", "v1", "spool"] and len(parts) == 5
+                           and parts[4] == "use" and str(x["id"]) == parts[3]), None)
+                if sp is None:
+                    return self._send(404, {"message": "no such spool"})
+                fake.used.append((sp["id"], body["use_weight"]))
+                sp["remaining_weight"] -= body["use_weight"]
+                self._send(200, sp)
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def _sm_spool(sid, name, hexv, left, material="PLA", archived=False):
+    return {"id": sid, "remaining_weight": left, "archived": archived,
+            "filament": {"name": name, "material": material, "color_hex": hexv, "vendor": {"name": "Maker One"}}}
+
+
+def _closed_port_url():
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return f"http://127.0.0.1:{port}"
+
+
 class BackendTestSuite(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1569,6 +1632,105 @@ class BackendTestSuite(unittest.TestCase):
         x = self.json_req("PATCH", f"/api/queue/{plain['id']}", {"outcome": "printed"})[2]
         self.assertNotIn("spool", x["log"][-1])
         self.assertEqual(open(fpath, encoding="utf-8").read(), before)
+
+    def _spoolman_on(self, url, tracks=False):
+        import spoolman
+        spoolman.forget()
+        st, _, out = self.json_req("POST", "/api/settings", {"spoolmanUrl": url, "spoolmanTracksPrints": tracks})
+        self.assertEqual(st, 200, out)
+        self.addCleanup(lambda: (self.json_req("POST", "/api/settings", {"spoolmanUrl": "", "spoolmanTracksPrints": False}),
+                                 spoolman.forget()))
+        return out
+
+    def test_spoolman_off_by_default(self):
+        out = self.json_req("GET", "/api/filaments")[2]
+        self.assertEqual(out["source"], "list")
+        self.assertNotIn("spoolman", out)
+        cfg = self.json_req("GET", "/api/settings")[2]
+        self.assertEqual((cfg["spoolmanUrl"], cfg["spoolmanTracksPrints"]), ("", False))
+        self.assertEqual(self.json_req("POST", "/api/settings", {"spoolmanUrl": "spoolman.local"})[0], 400)
+
+    def test_spoolman_test_button(self):
+        fake = _FakeSpoolman([_sm_spool(1, "Black", "1f2124", 800), _sm_spool(2, "Old", "ffffff", 5, archived=True)])
+        self.addCleanup(fake.close)
+        st, _, out = self.json_req("POST", "/api/spoolman/test", {"url": fake.url + "/"})
+        self.assertEqual((st, out), (200, {"ok": True, "spools": 1, "message": "Spoolman answered: 1 spool"}))
+        st, _, out = self.json_req("POST", "/api/spoolman/test", {"url": _closed_port_url()})
+        self.assertEqual((st, out["ok"]), (200, False))
+        self.assertIn("could not reach", out["message"])
+        for bad in ("", "ftp://x", None):
+            st, _, out = self.json_req("POST", "/api/spoolman/test", {"url": bad})
+            self.assertEqual((st, out["ok"]), (200, False))
+
+    def test_spoolman_filaments_and_fallback(self):
+        fake = _FakeSpoolman([_sm_spool(7, "Night Black", "1F2124", 850.4), _sm_spool(8, "Grey", "8e9093", 60),
+                              _sm_spool(9, "Gone", "ff0000", 500, archived=True)])
+        self.addCleanup(fake.close)
+        self._spoolman_on(fake.url)
+        out = self.json_req("GET", "/api/filaments")[2]
+        self.assertEqual((out["source"], out["spoolman"]["ok"]), ("spoolman", True))
+        rows = {r["colour"]: r for r in out["filaments"]}
+        self.assertEqual(sorted(rows), ["Grey", "Night Black"])     # archived left out
+        b = rows["Night Black"]
+        self.assertEqual((b["hex"], b["material"], b["brand"], b["left_g"], b["low"], b["out"], b["spoolman_id"], b["readonly"]),
+                         ("#1F2124", "PLA", "Maker One", 850, False, False, 7, True))
+        self.assertTrue(rows["Grey"]["low"])
+        # Spoolman stops answering: the filament list, with a plain line saying so
+        fake.close()
+        import spoolman
+        spoolman.forget()
+        out = self.json_req("GET", "/api/filaments")[2]
+        self.assertEqual(out["source"], "list")
+        self.assertEqual(out["spoolman"], {"ok": False, "message": "Spoolman didn't answer; showing your filament list"})
+        self.assertEqual(sorted(r["colour"] for r in out["filaments"])[:2], ["Black", "Grey"])
+        self.assertNotIn("readonly", out["filaments"][0])
+
+    def test_spoolman_list_stock_and_printed_grams(self):
+        fake = _FakeSpoolman([_sm_spool(1, "Black", "1f2124", 100), _sm_spool(2, "Black", "1f2124", 50),
+                              _sm_spool(3, "Grey", "8e9093", 1000)])
+        self.addCleanup(fake.close)
+        self._spoolman_on(fake.url)
+        lst = self.json_req("POST", "/api/queue/lists", {"name": "Stock check"})[2]
+        self.addCleanup(lambda: self.json_req("DELETE", f"/api/queue/lists/{lst['id']}"))
+        path = "Home & Office/Test Bracket/bracket.stl"
+        add = lambda hx, g, n=1: self.json_req("POST", "/api/queue", {  # noqa: E731
+            "path": path, "list": lst["id"], "copies": n, "colours": [{"hex": hx}], "estimate": {"minutes": 10, "grams": g}})[2]
+        stock = lambda: next(x for x in self.json_req("GET", "/api/queue")[2]["lists"] if x["id"] == lst["id"])["stock"]  # noqa: E731
+        self.assertEqual(stock(), {"ok": True, "lines": ["Enough"]})            # nothing on it yet
+        grey = add("#8E9093", 300, 2)
+        self.addCleanup(lambda: self.json_req("DELETE", f"/api/queue/{grey['id']}"))
+        self.assertEqual(stock(), {"ok": True, "lines": ["Enough"]})
+        black = add("#202225", 95, 2)           # 190 g of black against 100 + 50 on two black spools
+        blue = add("#3A7BD5", 20)
+        self.addCleanup(lambda: [self.json_req("DELETE", f"/api/queue/{i['id']}") for i in (black, blue)])
+        self.assertEqual(stock(), {"ok": False, "lines": ["Short by about 40 g of black PLA", "No spool near this colour: #3A7BD5"]})
+
+        # printed: the grams go to Spoolman (the black spool with less left), once per job
+        for _ in range(2):
+            x = self.json_req("PATCH", f"/api/queue/{black['id']}", {"outcome": "printed", "job": "s1", "grams": 30})[2]
+        self.assertEqual(fake.used, [(2, 30.0)])
+        self.assertEqual(x["log"][-1]["spool"]["spoolman_id"], 2)
+        fil = {r["spoolman_id"]: r for r in self.json_req("GET", "/api/filaments")[2]["filaments"]}
+        self.assertEqual(fil[2]["left_g"], 20)
+        # changed to failed: given back the same way
+        self.json_req("PATCH", f"/api/queue/{black['id']}", {"outcome": "failed", "relabel": True})
+        self.assertEqual(fake.used, [(2, 30.0), (2, -30.0)])
+        it = next(i for i in self.json_req("GET", "/api/queue")[2]["items"] if i["id"] == black["id"])
+        self.assertNotIn("spool", it["log"][-1])
+        # the filament list was not touched
+        self.assertNotIn("Left (g)", open(os.path.join(self.root, "Filaments.md"), encoding="utf-8").read())
+
+        # the printer tells Spoolman itself: the site takes nothing off
+        self._spoolman_on(fake.url, tracks=True)
+        self.json_req("PATCH", f"/api/queue/{grey['id']}", {"outcome": "printed", "job": "s2"})
+        self.assertEqual(len(fake.used), 2)
+
+        # no spool with a known amount: nothing to compare
+        for sp in fake.spools:
+            sp["remaining_weight"] = None
+        import spoolman
+        spoolman.forget()
+        self.assertIsNone(stock())
 
     def test_spool_prints_kept_after_its_colour_is_fixed(self):
         fpath = os.path.join(self.root, "Filaments.md")

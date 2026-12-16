@@ -23,6 +23,9 @@ hand and there is no agent.
   firstrunDismissed  true once the welcome for a first-time visitor has been closed.
   catalogAll  true: with no read-only library that has a catalog, the whole library gets one (set by the
               catalog starter, suggest_catalog()).
+  spoolmanUrl  the address of a Spoolman (spool tracker) to read the spools from; "" = off. Until it is saved
+               once, PRINTS_SPOOLMAN_URL presets it (spoolman.py).
+  spoolmanTracksPrints  true: the printer tells Spoolman what it used, so the site takes nothing off.
 """
 import hashlib
 import hmac
@@ -73,6 +76,10 @@ def load():
             for k in ("firstrunDismissed", "catalogAll"):
                 if d.get(k) is True:
                     out[k] = True
+            if isinstance(d.get("spoolmanUrl"), str):
+                out["spoolmanUrl"] = d["spoolmanUrl"]
+            if d.get("spoolmanTracksPrints") is True:
+                out["spoolmanTracksPrints"] = True
             if d.get("filing_mode") in FILING_MODES:
                 out["filing_mode"] = d["filing_mode"]
             if isinstance(d.get("priorityNames"), dict):
@@ -97,6 +104,14 @@ def _save(d):
         json.dump(d, f, indent=1, ensure_ascii=False)
     os.replace(tmp, FILE)
     _cache["mtime"] = None
+
+
+def spoolman():
+    """{"url", "tracks"}: the Spoolman address ("" = off; the env var until one is saved) and whether the
+    printer reports its own usage to it."""
+    d = load()
+    u = d["spoolmanUrl"] if "spoolmanUrl" in d else os.environ.get("PRINTS_SPOOLMAN_URL", "")
+    return {"url": str(u or "").strip().rstrip("/"), "tracks": bool(d.get("spoolmanTracksPrints"))}
 
 
 # ------------------------------------------------------------------ Categories
@@ -417,6 +432,8 @@ def public():
         "filer": _filer_on(),
         "filing_mode": filing_mode(),
         "priorities": priorities(),
+        "spoolmanUrl": spoolman()["url"],
+        "spoolmanTracksPrints": spoolman()["tracks"],
     }
 
 
@@ -498,6 +515,16 @@ def update(body):
                     else:
                         names.pop(k, None)      # empty: back to the default name
             d["priorityNames"] = names
+        if "spoolmanUrl" in body:
+            u = str(body["spoolmanUrl"] or "").strip().rstrip("/")[:300]
+            if u and not re.match(r"^https?://[^\s/]+", u, re.I):
+                raise ValidationError("Spoolman's address starts with http:// or https://, like http://spoolman.local:7912")
+            d["spoolmanUrl"] = u
+        if "spoolmanTracksPrints" in body:
+            if body["spoolmanTracksPrints"] is True:
+                d["spoolmanTracksPrints"] = True
+            else:
+                d.pop("spoolmanTracksPrints", None)
         if body.get("firstrunDismissed") is True:
             d["firstrunDismissed"] = True
         if "catalogAll" in body:
