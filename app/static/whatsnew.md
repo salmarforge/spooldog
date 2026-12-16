@@ -1,6 +1,7 @@
 # What's new
 
 ## 2026-12-16
+- With Spoolman set up, a printed job takes its grams off the nearest-coloured spool in Spoolman instead of your filament list, and gives them back if you change the outcome to failed or cancelled. When your printer already tells Spoolman what it used, the site takes nothing off. The address can also be preset with PRINTS_SPOOLMAN_URL.
 - Filing into a collection from the page: a new upload waiting on Home has an "Also add to" list under its places, with the suggested collection already picked, so one tap files it into a folder and a collection together (Undo takes it out of both). "Always put files like this here?" keeps that collection, a filed entry on Home says which collection it went into, and in Setup › Filing each learned choice and each word rule has its own "Also add to" list. "Try a file name" says which collection it would go into too.
 
 ## 2026-12-13

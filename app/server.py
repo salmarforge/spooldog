@@ -47,6 +47,7 @@ from printer import (
 from queue_service import (
     c_change, c_view, estimate_get, estimate_start, history_csv, history_for, l_add, l_change, l_delete, list_csv, q_add,
     q_ask, q_change, q_delete, q_history, q_list, q_photo, q_reprint, q_send, printed_by_path, resume_sends, spool_prints,
+    spool_rows,
     touch_ask_heartbeat,
 )
 import backup
@@ -57,6 +58,7 @@ import meshio
 import profiles
 import proposals
 import settings
+import spoolman
 import tags
 from store import COLL_STORE, FILAMENT_STORE
 
@@ -280,6 +282,18 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 return
 
+    @staticmethod
+    def _filaments(rows, v):
+        """The Filaments page's data: the spools from Spoolman when it is set and answers, else the list."""
+        out = {"filaments": rows, "file": FILAMENT_FILE, "link": FILAMENTS_LINK, "v": v, "printer": printer_loaded(),
+               "source": "list"}
+        sm_rows, source, status = spool_rows()
+        if source == "spoolman":
+            out.update(filaments=sm_rows, source="spoolman")
+        if status is not None:
+            out["spoolman"] = status
+        return out
+
     def agent(self):
         """The agent this request comes from (it carries a token), or None for a person using the site."""
         tok = self.headers.get("X-Agent-Token") or ""
@@ -294,7 +308,7 @@ class Handler(BaseHTTPRequestHandler):
         ag = self.agent()
         if ag is None or method == "GET":
             return ag
-        if path in ("/api/settings", "/api/catalog/suggest", "/api/filing/try"):
+        if path in ("/api/settings", "/api/catalog/suggest", "/api/filing/try", "/api/spoolman/test"):
             raise ForbiddenError("Setup is changed by a person on the site, not by an agent.", code="agent_not_allowed")
         if path.startswith("/api/proposals"):
             raise ForbiddenError("Approvals are for a person on the site, not for an agent.", code="agent_not_allowed")
@@ -399,8 +413,9 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 )
             if u.path == "/api/filaments":
-                rows, v = FILAMENT_STORE.edit(self.body_json())
-                return self.send_json({"filaments": rows, "file": FILAMENT_FILE, "link": FILAMENTS_LINK, "v": v, "printer": printer_loaded()})
+                return self.send_json(self._filaments(*FILAMENT_STORE.edit(self.body_json())))
+            if u.path == "/api/spoolman/test":      # Setup's Test button; always a plain answer, never an error
+                return self.send_json(spoolman.test(self.body_json().get("url")))
             if u.path == "/api/ar":
                 _heavy_limiter.check(ip)
                 return self.send_json(ar_prepare(self.body_json()))
@@ -559,8 +574,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/filaments/prints":     # the prints one spool made, newest first
                 return self.send_json({"prints": spool_prints(q("line"), q("hex"))})
             if u.path == "/api/filaments":
-                rows, v = FILAMENT_STORE.parse()
-                return self.send_json({"filaments": rows, "file": FILAMENT_FILE, "link": FILAMENTS_LINK, "v": v, "printer": printer_loaded()})
+                return self.send_json(self._filaments(*FILAMENT_STORE.parse()))
             if u.path == "/api/queue":
                 out = q_list()
                 ag = self.agent()
