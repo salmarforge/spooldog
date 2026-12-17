@@ -1,7 +1,7 @@
 // Directory browsing, breadcrumbs, Home rows, search, uploads & drag-and-drop.
 
 import {
-  $, enc, ROOT_NAME, cfg, inLib, catLib, inCatLib, ARCH_RE, UP_RE, parentOf, baseName, stem,
+  $, enc, ROOT_NAME, cfg, inLib, catLib, inCatLib, ARCH_RE, UP_RE, parentOf, projName, baseName, stem,
   dirHash, viewHash, thumbUrl, fmtSize, fmtEst, qDescribe, printedAt,
 } from './utils.js';
 import {
@@ -742,7 +742,6 @@ const isHiddenPath = (p) => {
   return parts.some((_, i) => h.has(parts.slice(0, i + 1).join('/')));
 };
 
-const projName = (p) => parentOf(p).replace(/\/source$/i, '').split('/').pop() || ROOT_NAME;
 
 function renderHomeRows(main, rootFiles = []) {
   const box = document.createElement('div');

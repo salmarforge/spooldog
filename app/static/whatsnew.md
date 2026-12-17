@@ -1,5 +1,8 @@
 # What's new
 
+## 2026-12-17
+- Collections, small fixes: the Collections page has its own eye at the top right to show hidden collections, without going back to Home. A collection that holds others now says what is inside them too ("0 · 3 inside"), so it no longer looks empty. Cards on a collection page show the project's name under the file instead of "source". A smart collection's page no longer offers New collection (nothing can go inside one), and the "Saved … Open" note goes away once you open the new smart collection.
+
 ## 2026-12-16
 - Spoolman, the free spool tracker: Setup has a Spoolman section where you type its address, press Test to check it answers, and tick "My printer already tells Spoolman what it used" if your printer does that itself. With an address set, the Filaments page shows your spools from Spoolman (change them there), and says so in an amber line when Spoolman doesn't answer while it shows your own list. Each queue list now says whether your spools have enough filament for what is left on it, or what you are short of.
 - With Spoolman set up, a printed job takes its grams off the nearest-coloured spool in Spoolman instead of your filament list, and gives them back if you change the outcome to failed or cancelled. When your printer already tells Spoolman what it used, the site takes nothing off. The address can also be preset with PRINTS_SPOOLMAN_URL.
