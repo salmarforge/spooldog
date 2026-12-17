@@ -1,7 +1,7 @@
 // Secondary workspace sheets: Filaments, Printed History, Collections, Printer + Live Camera, Catalog, Setup.
 
 import {
-  $, enc, cfg, inCatLib, parentOf, baseName, stem, dirHash, viewHash, srcHash, thumbUrl,
+  $, enc, cfg, inCatLib, parentOf, projName, baseName, stem, dirHash, viewHash, srcHash, thumbUrl,
   fmtSize, fmtMin, fmtEst, hexDist, swatchBg, usable, qDescribe, isTyping,
   busyPrinter, stripText, printedAt, hasPrinter,
 } from './utils.js';
@@ -917,6 +917,14 @@ function underOf(c) {         // c and everything inside it
   return out;
 }
 
+// What the collections inside c hold, all levels down (a model in two of them counts twice).
+function insideCount(c) {
+  let n = 0;
+  for (const id of underOf(c)) if (id !== c.id) n += collCount(collById(id));
+  return n;
+}
+const modelsText = (n) => `${n} model${n === 1 ? '' : 's'}`;
+
 const PRINTED_RULE = { printed: 'printed', never: 'never printed', failed: 'failed' };
 // "tag: dragon · never printed"
 export function ruleText(r) {
@@ -1218,6 +1226,16 @@ export async function saveSmart(rule) {
     state.collData = await qpost('/api/collections', got);
     const nc = state.collData.collections[state.collData.collections.length - 1];
     toastAction(`Saved “${nc.name}”`, 'Open', () => { location.hash = collHash(nc.id); });
+    // Once it is open the toast has done its job; it would only sit over the name.
+    const t = $('toast');
+    const said = t.textContent;
+    const off = () => {
+      if (t.hidden || t.textContent !== said) { window.removeEventListener('hashchange', off); return; }
+      if (location.hash !== collHash(nc.id)) return;
+      t.hidden = true;
+      window.removeEventListener('hashchange', off);
+    };
+    window.addEventListener('hashchange', off);
   } catch (er) { toast(er.message, 5000); }
 }
 
@@ -1256,8 +1274,9 @@ function collRow(c) {
   const kids = kidsOf(c.id).length;
   const sub = [isSmart(c) ? ruleText(c.smart) : '', kids ? `${kids} collection${kids > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
   if (sub) txt.append(el('small', '', sub));
-  const n = el('span', 'ccount', String(collCount(c)));
-  n.title = `${collCount(c)} model${collCount(c) === 1 ? '' : 's'}`;
+  const inside = insideCount(c);
+  const n = el('span', 'ccount', inside ? `${collCount(c)} · ${inside} inside` : String(collCount(c)));
+  n.title = modelsText(collCount(c)) + (inside ? `, ${inside} more in the collections inside` : '');
   a.append(ic, txt, n, svgIcon('chevRight', 16));
   return a;
 }
@@ -1278,7 +1297,8 @@ function collHead(c, body) {
   top.tabIndex = 0;
   const ic = el('span', 'cico' + (isSmart(c) ? ' smart' : c.id === 'fav' ? ' fav' : ''));
   ic.append(svgIcon(collIcon(c), 20));
-  top.append(ic, el('span', 'cname', c.name), el('small', 'ccount', `${collCount(c)} model${collCount(c) === 1 ? '' : 's'}`));
+  const inside = insideCount(c);
+  top.append(ic, el('span', 'cname', c.name), el('small', 'ccount', modelsText(collCount(c)) + (inside ? ` · ${inside} inside` : '')));
   h.append(top);
   if (isSmart(c)) {
     const r = el('p', 'crule');
@@ -1286,7 +1306,7 @@ function collHead(c, body) {
     h.append(r);
   }
   const acts = el('div', 'cacts');
-  acts.append(mini('New collection', () => newColl(c), 'sendb'));
+  if (!isSmart(c)) acts.append(mini('New collection', () => newColl(c), 'sendb'));   // nothing goes inside a smart one
   if (c.id !== 'fav') {
     acts.append(mini('Rename', async () => {
       const n = await ask({ title: 'Rename collection', value: c.name, ok: 'Rename', mustChange: true });
@@ -1326,7 +1346,7 @@ function collModels(c, body) {
       href: viewHash(p),
       thumb: thumbUrl(p),
       name: stem(p),
-      sub: parentOf(p).split('/').pop(),
+      sub: projName(p),
       icon: 'model',
       path: p,
       kind: 'model',
@@ -1358,12 +1378,24 @@ function collModels(c, body) {
   }
 }
 
+// The eye in the sheet's header is the top bar's eye (that one is covered here): same setting, same toast.
+function collEye() {
+  const b = $('ceye');
+  const on = !!state.showHidden;
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  b.title = on ? 'Hide hidden collections again' : 'Show hidden collections';
+  b.setAttribute('aria-label', b.title);
+  b.onclick = () => $('eyeBtn').click();
+}
+
 export async function openCollections() {
   const m = /^#c(?:\/(.+))?$/.exec(location.hash);
   if (!m) return;
   const id = m[1] ? decodeURIComponent(m[1]) : null;
   const t = ++collSeq;
   $('coll').hidden = false;
+  collEye();
   const body = $('collBody');
   body.innerHTML = '';
   body.append(skeletonGrid(6));
@@ -1385,7 +1417,7 @@ export async function openCollections() {
     body.append(emptyState({
       icon: 'star',
       title: 'This collection is not here',
-      text: 'It was deleted, or it is hidden (the eye at the top shows hidden things).',
+      text: 'It was deleted, or it is hidden (the eye at the top right shows hidden ones).',
       actionLabel: 'All collections',
       onAction: () => { location.hash = '#c'; },
     }));

@@ -84,6 +84,8 @@ export const RAINBOW_BG = 'conic-gradient(#e33, #e93, #ee3, #3c5, #39e, #73e, #e
 export const DEFAULT_COLOUR = { colour: 'Preview grey', hex: '#B9BFC7', finish: 'plain' };
 
 export const parentOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+// The project a file belongs to: its folder, or the one above a `source` folder.
+export const projName = (p) => parentOf(p).replace(/\/source$/i, '').split('/').pop() || ROOT_NAME;
 export const baseName = (p) => p.split('/').pop();
 export const stem = (p) => baseName(p).replace(/\.[^.]+$/, '');
 export const thumbUrl = (p, v) => `/thumb?path=${enc(p)}&v=${enc(v || '')}`;

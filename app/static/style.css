@@ -3607,7 +3607,8 @@ dialog.gsheet h3 { overflow-wrap: anywhere; }
 }
 .card.hid { border-style: dashed; }
 .chead.hid { opacity: 0.55; }
-#eyeBtn.on { color: var(--acc); background: var(--acc-soft); }
+#eyeBtn.on, #ceye.on { color: var(--acc); background: var(--acc-soft); }
+#ceye { flex: none; }
 #selbar .mini[hidden] { display: none; }
 
 #vtags {
