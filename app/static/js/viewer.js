@@ -17,7 +17,7 @@ import {
 import {
   ask, sure, toast, toastAction, card, section, svgIcon, emptyState, openPhoto, logPhotos,
 } from './ui.js';
-import { PREP_HELP, askHelp, askName, sendBox, askBox, logView, printPhotos } from './queue.js';
+import { PREP_HELP, askHelp, askName, sendBox, askBox, logView, printPhotos, stockLine } from './queue.js';
 import { headName, groupBy, openSaveTo, updateStar } from './sheets.js';
 import { openOrcaModal, aiPresetTipText } from './orca-modal.js';
 import { ORCA_FIELDS } from './orca-schema.js';
@@ -1873,6 +1873,14 @@ function buildQueuePane() {
   sum.append(t, d, cs);
 
   const qi = pendingQueueItem && pendingQueueItem.path === md.path ? pendingQueueItem : null;
+  // Filament for the list it is on (or goes to: the first list), as the Queue page shows it. Nothing without spools.
+  const lists = (state.queueData && state.queueData.lists) || [];
+  const lst = (qi && lists.find((l) => l.id === qi.list)) || lists[0];
+  const sl = stockLine(lst);
+  if (sl) {
+    if (lists.length > 1) sl.prepend(Object.assign(document.createElement('small'), { textContent: lst.name + ':' }));
+    sum.append(sl);
+  }
   $('qadd').textContent = qi ? 'Save changes to the queue item' : 'Add to print queue';
   const w = $('qstatusWrap');
   w.innerHTML = '';
