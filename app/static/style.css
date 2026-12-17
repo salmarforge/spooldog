@@ -909,6 +909,13 @@ main#list > h2:first-child,
 .files a .pk-fi { display: flex; flex: none; color: var(--dim); }
 .files a .pk-fi + span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .files a.pk-play .pk-fi { color: var(--acc); }
+@media (max-width: 600px) {
+  /* A long file name takes the row's width; what it is and its size go under it */
+  .files a { display: grid; grid-template-columns: auto 1fr; column-gap: 12px; row-gap: 2px; justify-content: stretch; }
+  .files a > span, .files a > small { grid-column: -2; }
+  .files a .pk-fi { grid-row: span 2; align-self: center; }
+  .files a:not(:has(.pk-fi)) { grid-template-columns: 1fr; }
+}
 
 /* Inside a pack: its readme on top, and a sheet for text files */
 .pk-readme {

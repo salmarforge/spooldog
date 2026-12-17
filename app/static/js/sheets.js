@@ -1024,6 +1024,8 @@ export async function openSaveTo(modelPath, onChanged) {
     cb.onchange = async () => {
       try {
         state.collData = await qpost('/api/collections/' + c.id, cb.checked ? { add: modelPath } : { remove: modelPath });
+        const now = (state.collData.collections || []).find((x) => x.id === c.id);
+        n.textContent = now ? now.items.length : Math.max(0, Number(n.textContent) + (cb.checked ? 1 : -1));
         onChanged();
       } catch (e) {
         cb.checked = !cb.checked;
