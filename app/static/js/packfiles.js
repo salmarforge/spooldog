@@ -157,7 +157,9 @@ function openVideo(f) {
   form.append(h, v, btns);
   d.append(form);
   document.body.append(d);
-  d.onclick = (e) => { if (e.target === d) d.close(); };
+  let downOn = null;
+  d.onpointerdown = (e) => { downOn = e.target; };
+  d.onclick = (e) => { if (e.target === d && downOn === d) d.close(); };
   d.onclose = () => { v.pause(); v.removeAttribute('src'); d.remove(); };
   d.showModal();
   v.play().catch(() => {});
