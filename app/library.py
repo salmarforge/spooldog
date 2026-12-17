@@ -22,7 +22,7 @@ import gcode
 import settings
 import tags
 from config import (
-    ARCH_EXT, DATA, FILAMENT_FILE, FILER_ON, GCODE_EXT, IMAGE_EXT, MAX_MODEL_BYTES,
+    ARCH_EXT, CACHE, DATA, FILAMENT_FILE, FILER_ON, GCODE_EXT, IMAGE_EXT, MAX_MODEL_BYTES,
     MAX_PHOTO_BYTES, MODEL_EXT, ROOT, TRASH, TRASH_DAYS, ForbiddenError,
     NotFound, PayloadTooLarge, ValidationError, catalog, ext_of, filer,
     is_junk, libarchive, log, mem_mb, stem_of,
@@ -175,6 +175,92 @@ def read_bytes(rel):
     raise NotFound(rel)
 
 
+VIDEO_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime"}
+
+
+def file_kind(name):
+    """How the site can open a file that is not a model, G-code or picture: pdf | text | video | other."""
+    x = ext_of(name)
+    if x == ".pdf":
+        return "pdf"
+    if x in (".md", ".txt") or (x == "" and credits.is_note_name(name)):
+        return "text"
+    if x in VIDEO_TYPES:
+        return "video"
+    return "other"
+
+
+def _pack_member(disk, inner, rel):
+    """(full name, size) of a file inside a pack."""
+    d, _, base = inner.rpartition("/")
+    for name, size, full in archive_tree(disk).get(d, {}).get("files", []):
+        if name == base:
+            return full, size
+    raise NotFound(rel)
+
+
+def read_head(rel, limit):
+    """(the first `limit` bytes of a file in the library or a pack, whether it has more), reading no more than that."""
+    disk, inner = resolve(rel)
+    if inner is None:
+        if os.path.isdir(disk):
+            raise NotFound(rel)
+        with open(disk, "rb") as f:
+            buf = f.read(limit + 1)
+    else:
+        full, _size = _pack_member(disk, inner, rel)
+        buf, it = bytearray(), iter_member(disk, full)
+        try:
+            for c in it:
+                buf += c
+                if len(buf) > limit:
+                    break
+        finally:
+            it.close()
+        buf = bytes(buf)
+    return buf[:limit], len(buf) > limit
+
+
+_unpack_lock = threading.Lock()
+UNPACK_KEEP = 3         # unpacked videos kept in the cache (oldest go first)
+
+
+def unpacked(rel):
+    """A file inside a pack as a file of its own in the cache (unpacked once per pack version), so it can be
+    sent in byte ranges, as players ask, without reading the pack again for each one."""
+    import hashlib
+    disk, inner = resolve(rel)
+    if not inner:
+        raise NotFound(rel)
+    full, size = _pack_member(disk, inner, rel)
+    if size > MAX_MODEL_BYTES:
+        raise PayloadTooLarge("That file is too big to open here.")
+    d = os.path.join(CACHE, "unpacked")
+    key = hashlib.sha1(f"{rel}|{version_of(rel)}".encode()).hexdigest()
+    out = os.path.join(d, key + ext_of(inner))
+    with _unpack_lock:
+        if os.path.isfile(out):
+            os.utime(out)
+            return out
+        os.makedirs(d, exist_ok=True)
+        tmp = f"{out}.{os.getpid()}.tmp"
+        try:
+            with open(tmp, "wb") as f:
+                for c in iter_member(disk, full):
+                    f.write(c)
+            os.replace(tmp, out)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        old = sorted((os.path.join(d, n) for n in os.listdir(d) if not n.endswith(".tmp")), key=os.path.getmtime)
+        for p in old[:-UNPACK_KEEP]:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+    return out
+
+
 def iter_member(disk, full):
     """A file inside a pack as a stream of chunks (never all of it in memory)."""
     if ext_of(disk) == ".zip":
@@ -323,6 +409,7 @@ def list_dir(rel, show_hidden=False):
             elif x in IMAGE_EXT:
                 out["pictures"].append(item)
             else:
+                item["kind"] = file_kind(e.name)
                 out["files"].append(item)
         _mark(out, show_hidden)
         # A project (Category/Project) whose only child is one folder (usually "source") opens straight
@@ -374,8 +461,29 @@ def list_dir(rel, show_hidden=False):
         elif x in IMAGE_EXT:
             out["pictures"].append(item)
         else:
+            item["kind"] = file_kind(name)      # a pack in the pack is "other": it stays a download
             out["files"].append(item)
+    if inner == _pack_top(tree):
+        readme = _pick_readme([n for n, _s, _f in node["files"]])
+        if readme:
+            out["readme"] = f"{rel}/{readme}"
     return _mark(out, show_hidden)
+
+
+def _pack_top(tree):
+    """The level a pack opens at: its root, past folders that hold nothing but one folder."""
+    inner = ""
+    while True:
+        node = tree.get(inner)
+        if node is None or len(node["dirs"]) != 1 or node["files"]:
+            return inner
+        inner = f"{inner}/{next(iter(node['dirs']))}".strip("/")
+
+
+def _pick_readme(names):
+    """The readme among a pack's top files: README*/readme* first, else a .md; only ones the site shows as text."""
+    texts = sorted((n for n in names if file_kind(n) == "text"), key=str.lower)
+    return next((n for n in texts if n.lower().startswith("readme")), None) or next((n for n in texts if ext_of(n) == ".md"), None)
 
 
 def categories():

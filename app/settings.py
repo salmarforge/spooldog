@@ -73,7 +73,7 @@ def load():
             for k in out:
                 if isinstance(d.get(k), list):
                     out[k] = [x for x in d[k] if isinstance(x, dict)]
-            for k in ("firstrunDismissed", "catalogAll"):
+            for k in ("firstrunDismissed", "catalogAll", "pack_videos"):
                 if d.get(k) is True:
                     out[k] = True
             if isinstance(d.get("spoolmanUrl"), str):
@@ -96,6 +96,11 @@ def priorities():
     """The queue's priorities in order, with the names the site shows (renamable in Setup)."""
     names = load().get("priorityNames") or {}
     return [{"id": p, "name": names.get(p) or _PRIORITY_NAMES[p]} for p in PRIORITIES]
+
+
+def pack_videos():
+    """Whether videos inside packs play on the site (Setup; off by default: they can be large)."""
+    return bool(load().get("pack_videos"))
 
 
 def _save(d):
@@ -434,6 +439,7 @@ def public():
         "priorities": priorities(),
         "spoolmanUrl": spoolman()["url"],
         "spoolmanTracksPrints": spoolman()["tracks"],
+        "pack_videos": pack_videos(),
     }
 
 
@@ -527,6 +533,11 @@ def update(body):
                 d.pop("spoolmanTracksPrints", None)
         if body.get("firstrunDismissed") is True:
             d["firstrunDismissed"] = True
+        if "pack_videos" in body:
+            if body["pack_videos"] is True:
+                d["pack_videos"] = True
+            else:
+                d.pop("pack_videos", None)
         if "catalogAll" in body:
             if body["catalogAll"] is True:
                 d["catalogAll"] = True
