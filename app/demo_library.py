@@ -15,7 +15,7 @@ import zipfile
 import zlib
 
 # Raise when what build() writes changes: a demo install rebuilds its library on the next start.
-DEMO_VERSION = 6
+DEMO_VERSION = 7
 
 # The model the welcome opens in the viewer: several colours, so it shows off colours from your spools.
 SHOWCASE = "Toys & Games/Rainbow Stacker/source/stacker.3mf"
@@ -305,6 +305,39 @@ def png_bytes(w, h, pixel):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
 
 
+def pdf_bytes(title, lines):
+    """A one-page PDF with a title and a few lines of text; plain Python."""
+    def esc(s):
+        return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    text = f"BT /F1 22 Tf 60 770 Td ({esc(title)}) Tj ET\n" + "".join(
+        f"BT /F1 12 Tf 60 {730 - 20 * i} Td ({esc(s)}) Tj ET\n" for i, s in enumerate(lines))
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            f"<< /Length {len(text)} >>\nstream\n{text}endstream",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offs = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += f"{i} 0 obj\n{o}\nendobj\n".encode("latin-1")
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + b"".join(f"{o:010d} 00000 n \n".encode() for o in offs)
+    return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+
+
+def cookie_photo(points, dough):
+    """A made-up photo for a pack: a cookie with `points` points (0: round) on a plate, on a wooden table."""
+    def px(x, y):
+        dx, dy = x - 80, y - 60
+        r = math.hypot(dx, dy)
+        edge = 30 + (8 * math.cos(points * math.atan2(dy, dx)) if points else 0)
+        if r < edge:
+            return dough
+        if r < 52:
+            return (238, 238, 232)
+        return (150 + (x * 7 % 23), 104 + (y % 9), 64)
+    return png_bytes(160, 120, px)
+
+
 def photo(kind):
     """A made-up 'reference photo': a pot on a table in front of a wall, seen from the front or from above."""
     def px(x, y):
@@ -394,7 +427,23 @@ def build(folder):
                     members = [("cutter_star.stl", star_prism([36, 18], 14, 5)), ("cutter_round.stl", ring(34, 33, 14)),
                                ("cutter_gear.stl", star_prism([38, 38, 33, 33], 14, 8)), ("cutter_flower.stl", star_prism([36, 26], 14, 7)),
                                ("cutter_heart_base.stl", box(70, 70, 3))]
-                put(base + proj + ".zip", _zip([(n, stl_bytes(m)) for n, m in members]))
+                extra = []
+                if proj == "Cookie Cutters":    # a pack with a readme, a guide, a text file and pictures beside its models
+                    extra = [
+                        ("README.md", b"# Cookie Cutters\n\nFive cutters for soft dough. Print them in PLA with 2 walls and **no** infill: "
+                         b"the thin edge cuts cleanly.\n\n## Printing\n\n- Layer height 0.2 mm, no supports.\n- The heart base is a flat "
+                         b"plate to press the dough on.\n- Wash by hand in warm water; a dishwasher bends them.\n\n## In this pack\n\n"
+                         b"- Four cutters: star, round, gear and flower\n- A heart base plate\n"
+                         b"- `Baking guide.pdf`: dough, thickness and baking times\n- Three photos of baked cookies\n"),
+                        ("Baking guide.pdf", pdf_bytes("Baking guide", [
+                            "1. Roll the dough 5 mm thick on a floured table.", "2. Press the cutter straight down, then lift it.",
+                            "3. Bake at 180 C for 9 to 11 minutes.", "4. Let the cookies cool on the tray for 5 minutes."])),
+                        ("star_cookies.png", cookie_photo(5, (214, 160, 92))),
+                        ("gear_cookies.png", cookie_photo(8, (196, 132, 70))),
+                        ("round_cookies.png", cookie_photo(0, (226, 178, 110))),
+                        ("care.txt", b"Wash by hand in warm water.\nKeep them away from the oven: PLA softens at 60 C.\n"),
+                    ]
+                put(base + proj + ".zip", _zip([(n, stl_bytes(m)) for n, m in members] + extra))
                 put(base + "source/readme.txt", b"The files in this project are in the pack zip next to this folder.\n")
                 stats["models"] += 1
                 continue

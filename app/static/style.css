@@ -906,6 +906,36 @@ main#list > h2:first-child,
 .files a:last-child { border-bottom: 0; }
 .files a:hover { background: var(--surface-3); }
 .files a small { color: var(--dim); flex: none; font-variant-numeric: tabular-nums; }
+.files a .pk-fi { display: flex; flex: none; color: var(--dim); }
+.files a .pk-fi + span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.files a.pk-play .pk-fi { color: var(--acc); }
+
+/* Inside a pack: its readme on top, and a sheet for text files */
+.pk-readme {
+  margin: 0 0 18px;
+  padding: 12px 14px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+}
+.pk-rhead { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 13px; }
+.pk-rhead b { font-weight: 600; overflow-wrap: anywhere; }
+.pk-rbody { position: relative; }
+.pk-rbody.folded { max-height: 10em; overflow: hidden; }
+.pk-rbody.folded::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3em;
+  background: linear-gradient(to bottom, transparent, var(--surface-2)); pointer-events: none;
+}
+.pk-doc.help-doc { max-width: 76ch; padding: 0; font-size: 14.5px; line-height: 1.55; }
+.pk-doc.help-doc h2 { font-size: 18px; margin: 10px 0 6px; }
+.pk-doc.help-doc h3 { font-size: 15.5px; margin: 14px 0 6px; }
+.pk-doc.help-doc p { margin: 6px 0; color: var(--text); font-size: 14.5px; line-height: 1.55; }
+.pk-plain { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+.pk-more { margin-top: 8px; }
+dialog.dlg.pk-sheet { width: min(720px, calc(100vw - 24px)); }
+dialog.dlg.pk-sheet h3 { overflow-wrap: anywhere; }
+.pk-sbody { max-height: min(64vh, 640px); overflow: auto; overscroll-behavior: contain; }
+dialog.dlg.pk-video video { width: 100%; max-height: 64vh; border-radius: var(--r-sm); background: #000; }
 
 /* Catalog banner */
 .kbanner {

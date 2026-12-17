@@ -181,7 +181,15 @@ function librariesCard() {
   }, 'Add a library', () => ({ path: '', label: '', short: '', inbox: '', projects: '', catalog: false }));
   const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save libraries' });
   b.onclick = async () => { if (await save({ protected: r.read() }, 'Libraries saved')) render(); };
-  s.append(r.list, el('div', { class: 'sacts' }, r.addBtn, b));
+  // Videos inside packs can be large, so they play on the site only when asked for.
+  const vids = el('input', { type: 'checkbox', checked: !!cfg.pack_videos });
+  vids.onchange = async () => {
+    const on = vids.checked;
+    await save({ pack_videos: on }, on ? 'Videos inside packs now play on the site' : 'Videos inside packs are off');
+    vids.checked = !!cfg.pack_videos;
+  };
+  s.append(r.list, el('div', { class: 'sacts' }, r.addBtn, b),
+    el('label', { class: 'scheck' }, vids, 'Show videos inside packs (large)'));
   return s;
 }
 

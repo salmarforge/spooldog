@@ -23,6 +23,7 @@ import { showWelcome } from './welcome.js';
 import { gcodeLine, openGcode } from './gcodesheet.js';
 import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './catalogs.js';
 import { saveSmart, collSelect } from './sheets.js';
+import { readmeBox, fileRows } from './packfiles.js';
 
 let listToken = 0;
 let searchTimer = null;
@@ -241,6 +242,8 @@ export function renderList(data) {
 
   const cat = catalogParts(data);       // folders, packs and files that show as one catalog card each
   if (cat.banner) main.append(cat.banner);
+  const readme = readmeBox(data);       // inside a pack: its readme on top, folded
+  if (readme) main.append(readme);
 
   const parts = [
     section('Catalogs', cat.cards),
@@ -295,7 +298,7 @@ export function renderList(data) {
       thumb: thumbUrl(p.path, p.v),
       name: p.name,
       icon: 'image',
-      onclick: () => openPhoto(p.path),
+      onclick: () => openPhoto(p.path, data.pictures.map((x) => ({ p: x.path, note: x.name }))),
       path: p.path,
       kind: 'picture',
       tagged: p.tagged,
@@ -308,19 +311,7 @@ export function renderList(data) {
   applyBadges(main);
   creditCards(main, [...folders, ...data.models, ...data.archives]);
 
-  if (p40 !== '' && data.files.length) {
-    const nodes = data.files.map((f) => {
-      const a = document.createElement('a');
-      a.href = '/raw?path=' + enc(f.path);
-      const sp = document.createElement('span');
-      sp.textContent = f.name;
-      const sm = document.createElement('small');
-      sm.textContent = fmtSize(f.size);
-      a.append(sp, sm);
-      return a;
-    });
-    main.append(section('Other files', nodes, 'files'));
-  }
+  if (p40 !== '' && data.files.length) main.append(section('Other files', fileRows(data.files), 'files'));
 
   rootEmpty = p40 === '' && !parts.length && !data.files.length;
   if (rootEmpty) {
