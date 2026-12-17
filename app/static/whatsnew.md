@@ -1,6 +1,7 @@
 # What's new
 
 ## 2026-12-17
+- Guides, readmes and text files inside a pack open in the site instead of downloading (long text is cut at 1 MB). Videos inside a pack can play too once you turn them on in Setup; they are off at first because they can be large.
 - Collections, small fixes: the Collections page has its own eye at the top right to show hidden collections, without going back to Home. A collection that holds others now says what is inside them too ("0 · 3 inside"), so it no longer looks empty. Cards on a collection page show the project's name under the file instead of "source". A smart collection's page no longer offers New collection (nothing can go inside one), and the "Saved … Open" note goes away once you open the new smart collection.
 
 ## 2026-12-16

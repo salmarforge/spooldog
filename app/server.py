@@ -35,9 +35,9 @@ from config import (
     ext_of, libarchive, log, mem_mb,
 )
 from library import (
-    INDEX_WAKE, delete_file, gcode_facts, grid, path_exists, recent, filer_loop, get_index, indexer, library_counts, list_dir, read_bytes,
+    INDEX_WAKE, VIDEO_TYPES, delete_file, file_kind, gcode_facts, grid, path_exists, recent, filer_loop, get_index, indexer, library_counts, list_dir, read_bytes,
     refs_add, refs_bundle, refs_delete, refs_list, rename_project, resolve,
-    save_upload, undelete_file, upload_file, upload_undo, uploads, learn_rule, learned_rules, filing_try,
+    read_head, save_upload, undelete_file, unpacked, upload_file, upload_undo, uploads, learn_rule, learned_rules, filing_try,
 )
 from media import ar_path, ar_prepare, ar_status, make_mesh, make_thumb, make_usdz, warmer
 from printer import (
@@ -63,6 +63,8 @@ import tags
 from store import COLL_STORE, FILAMENT_STORE
 
 # Compiled route regexes
+TEXT_MAX = 1024 * 1024                     # a readme or text file read in the site
+TEXT_CUT = b"\n(cut: the file is larger)\n"
 _RE_Q_PHOTO = re.compile(r"^/api/queue/([0-9a-f]{8})/photo$")
 _RE_Q_SEND = re.compile(r"^/api/queue/([0-9a-f]{8})/send$")
 _RE_Q_ASK = re.compile(r"^/api/queue/([0-9a-f]{8})/ask$")
@@ -198,6 +200,36 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+
+    def send_ranged(self, path, ctype, extra):
+        """A file with byte ranges (a video: phones' players ask for parts of it)."""
+        size = os.path.getsize(path)
+        start, end, status = 0, size - 1, 200
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start = int(m.group(1))
+                end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+            else:
+                start = max(0, size - int(m.group(2)))
+            if start >= size or start > end:
+                return self.send_bytes(b"", ctype, status=416, extra={"Content-Range": f"bytes */{size}"})
+            status = 206
+            extra = dict(extra, **{"Content-Range": f"bytes {start}-{end}/{size}"})
+        n = max(0, end - start + 1)
+        self.send_response(status)
+        self._write_common_headers(ctype, n, "private, max-age=3600", dict(extra, **{"Accept-Ranges": "bytes"}))
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        with open(path, "rb") as f:
+            f.seek(start)
+            while n > 0:
+                chunk = f.read(min(n, 1 << 20))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                n -= len(chunk)
 
     def send_file(self, path, ctype, extra):
         size = os.path.getsize(path)
@@ -710,9 +742,26 @@ class Handler(BaseHTTPRequestHandler):
                 rel = q("path")
                 name = rel.rsplit("/", 1)[-1]
                 ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
-                disp = "inline" if ext_of(name) in IMAGE_EXT else "attachment"
-                extra = {"Content-Disposition": f"{disp}; filename*=UTF-8''{urllib.parse.quote(name)}"}
+                kind = file_kind(name)
+                disp = "inline" if ext_of(name) in IMAGE_EXT or kind in ("pdf", "text") else "attachment"
                 disk, inner = resolve(rel)
+                in_pack = inner not in (None, "")
+                if kind == "video" and settings.pack_videos():
+                    disp, ctype = "inline", VIDEO_TYPES[ext_of(name)]
+                elif kind == "video" and in_pack:
+                    return self.send_json({"error": "Videos in packs are off; turn them on in Setup."}, 404)
+                extra = {"Content-Disposition": f"{disp}; filename*=UTF-8''{urllib.parse.quote(name)}"}
+                if kind == "pdf":
+                    ctype = "application/pdf"
+                if kind == "text":       # read in the site: at most TEXT_MAX, cut at a line with a note
+                    body, more = read_head(rel, TEXT_MAX)
+                    if more:
+                        body = body[:TEXT_MAX - len(TEXT_CUT)]
+                        body = body[:body.rfind(b"\n") + 1] or body
+                        body += TEXT_CUT
+                    return self.send_bytes(body, "text/plain; charset=utf-8", "private, max-age=3600", extra=extra)
+                if disp == "inline" and kind == "video":
+                    return self.send_ranged(unpacked(rel) if in_pack else disk, ctype, extra)
                 if inner in (None, "") and os.path.isfile(disk):
                     return self.send_file(disk, ctype, extra)
                 return self.send_bytes(read_bytes(rel), ctype, "private, max-age=3600", extra=extra)
