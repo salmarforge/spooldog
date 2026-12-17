@@ -50,7 +50,12 @@ function rendered(text, path) {
     return art;
   }
   const dir = path.slice(0, path.lastIndexOf('/'));
-  const fixed = text.replace(/(\]\()([^)\s]+)/g, (m, open, to) => {
+  // A picture from the internet would be fetched just by opening the pack: it shows as a link instead.
+  const offsite = text.replace(/!\[([^\]]*)\]\(((?:https?:)?\/\/[^)\s]+)(?:\s+"[^"]*")?\)/gi, (m, alt, to) => {
+    const name = alt.trim() || (/^(?:https?:)?\/\/([^/?#]+)/i.exec(to) || ['', 'the web'])[1];
+    return `[Picture: ${name.replace(/[[\]]/g, '')}](${to.startsWith('//') ? 'https:' + to : to})`;
+  });
+  const fixed = offsite.replace(/(\]\()([^)\s]+)/g, (m, open, to) => {
     if (/^(https?:|mailto:|#)/i.test(to)) return m;
     const parts = [];
     for (const s of `${dir}/${to.replace(/^\.\//, '')}`.split('/')) {
@@ -59,6 +64,13 @@ function rendered(text, path) {
     return open + location.origin + raw(parts.join('/')).replace(/\(/g, '%28').replace(/\)/g, '%29');
   });
   art.append(renderMarkdown(fixed));
+  for (const im of art.querySelectorAll('img')) {        // only the site's own pictures show
+    if (new URL(im.getAttribute('src') || '', location.href).origin === location.origin) continue;
+    const a = document.createElement('a');
+    a.href = im.getAttribute('src');
+    a.textContent = `Picture: ${im.alt || 'from the web'}`;
+    im.replaceWith(a);
+  }
   for (const a of art.querySelectorAll('a[href^="http"]')) { a.target = '_blank'; a.rel = 'noopener'; }
   return art;
 }
