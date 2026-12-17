@@ -1,6 +1,7 @@
 # What's new
 
 ## 2026-12-17
+- **Inside a pack:** the guide, the readme and the pictures open right there. A pack's readme shows on top of it (folded, with Show all), a PDF guide opens in your browser in a new tab, a text file opens in a sheet, and pictures open full size and swipe to the next one (left and right keys on a computer). Hold or right-click a model, inside a pack or anywhere, to add it to a collection or to the queue without opening it. Videos inside packs can be turned on in Setup, under Read-only libraries.
 - Collections, small fixes: the Collections page has its own eye at the top right to show hidden collections, without going back to Home. A collection that holds others now says what is inside them too ("0 · 3 inside"), so it no longer looks empty. Cards on a collection page show the project's name under the file instead of "source". A smart collection's page no longer offers New collection (nothing can go inside one), and the "Saved … Open" note goes away once you open the new smart collection.
 
 ## 2026-12-16

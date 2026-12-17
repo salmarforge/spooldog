@@ -4,11 +4,11 @@
 
 import { $, dirHash, baseName } from './utils.js';
 import { itemsFor, pickOutcome } from './planner.js';
-import { state, sheetOpen, tagsOf, allTags, changeTags, setHidden, hiddenList, loadColl } from './api.js';
+import { state, sheetOpen, tagsOf, allTags, changeTags, setHidden, hiddenList, loadColl, qpost, loadQueue, go } from './api.js';
 import { toast, toastAction, svgIcon } from './ui.js';
 import { TEXT, setShowHidden } from './filters.js';
 import { showDir, runSearch, canDeleteFolder, deleteFolder } from './browse.js';
-import { openCollections, moveColl } from './sheets.js';
+import { openCollections, moveColl, openSaveTo } from './sheets.js';
 import { downloadFileList } from './backup.js';
 import { CTEXT, openCreditEditor, initCredits } from './credits.js';
 import { addToCatalog, takeOut, canTakeOut, queuePicked, onCatalogPage } from './catalogs.js';
@@ -186,7 +186,12 @@ function openMenu(el, x, y) {
   }
   if (it.path && el.dataset.kind === 'dir') menu.append(menuItem('File list (CSV)', 'down', () => downloadFileList(it.path)));
   if (it.path && canTakeOut(el)) menu.append(menuItem('Take out of this catalog', 'close', () => takeOut([it.path])));
-  else if (it.path && /^(model|picture)$/.test(el.dataset.kind || '')) menu.append(menuItem('Add to catalog…', 'layers', () => addToCatalog([it])));
+  else if (it.path && /^(model|picture)$/.test(el.dataset.kind || '') && !IN_PACK.test(it.path)) menu.append(menuItem('Add to catalog…', 'layers', () => addToCatalog([it])));
+  if (it.path && el.dataset.kind === 'model') {     // as the viewer's star and Queue, without opening the model
+    menu.append(menuItem('Add to a collection…', 'star', () => openSaveTo(it.path, () => {})));
+    const open = openQueueItem(it.path);
+    menu.append(open ? menuItem('Open in the queue', 'queue', () => go('#q/' + open.id)) : menuItem('Add to the queue', 'queue', () => queueOne(it)));
+  }
   if (it.coll && it.coll !== 'fav') menu.append(menuItem('Move into…', 'folder', () => moveColl(it.coll)));
   if (el.dataset.hidden) menu.append(menuItem(TEXT.unhide, 'eye', () => unhide([it])));
   else menu.append(menuItem(it.coll ? 'Hide this collection' : 'Hide', 'hide', () => hide([it])));
@@ -206,6 +211,17 @@ function openMenu(el, x, y) {
   menu.style.left = Math.max(8, Math.min(x, vw - mw - 8)) + 'px';
   menu.style.top = Math.max(8, Math.min(y, vh - mh - 8)) + 'px';
   menu.querySelector('[role=menuitem]').focus({ preventScroll: true });
+}
+
+const IN_PACK = /\.(zip|7z|rar|tar|tgz|tar\.gz)\//i;      // a file inside a pack: the pack is its catalog
+const openQueueItem = (path) => ((state.queueData && state.queueData.items) || []).find((i) => i.path === path && i.status !== 'printed');
+
+async function queueOne(it) {
+  try {
+    const q = await qpost('/api/queue', { path: it.path });
+    await loadQueue();
+    toastAction(`Added to the print queue: ${it.name}`, 'Open', () => go('#q/' + q.id));
+  } catch (e) { toast('Could not add: ' + e.message, 5000); }
 }
 
 // ------------------------------------------------------------------ Multi-select
