@@ -742,6 +742,80 @@ class BackendTestSuite(unittest.TestCase):
             z.writestr("Metadata/plate_no_light_1.png", b"no")
         self.assertEqual(meshio.thumbnail_from_3mf(b2.getvalue()), b"two")
 
+    def test_pack_guides_readmes_and_videos_open_in_the_site(self):
+        folder = os.path.join(self.root, "Home & Office/Lamp Kit")
+        os.makedirs(folder)
+        big = b"".join(b"line %07d of a long build log\n" % i for i in range(40_000))      # about 1.3 MB
+        video = bytes(range(256)) * 40
+        try:
+            with zipfile.ZipFile(os.path.join(folder, "lamp.zip"), "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("lamp/README.md", "# Lamp\nPrint the shade in white.\n")
+                z.writestr("lamp/assembly.pdf", b"%PDF-1.4\n%demo\n")
+                z.writestr("lamp/build-log.txt", big)
+                z.writestr("lamp/LICENSE", "Free to print.\n")
+                z.writestr("lamp/turntable.mp4", video)
+                z.writestr("lamp/extras.zip", b"PK\x05\x06" + b"\0" * 18)
+                z.writestr("lamp/notes.html", "<p>hi</p>")
+                z.write(os.path.join(self.root, "Home & Office/Test Bracket/bracket.stl"), "lamp/shade.stl")
+                z.writestr("lamp/parts/notes.md", "inner")
+            with open(os.path.join(folder, "manual.pdf"), "wb") as f:
+                f.write(b"%PDF-1.4\n")
+            pack = "Home & Office/Lamp Kit/lamp.zip"
+            raw = lambda p, **h: self.req("GET", "/raw?path=" + urllib.parse.quote(p), headers=h)
+
+            # Listing: a kind on every file, the readme at the pack's top level
+            st, _, lst = self.json_req("GET", "/api/list?path=" + urllib.parse.quote(pack))
+            self.assertEqual(st, 200)
+            self.assertEqual({f["name"]: f["kind"] for f in lst["files"]},
+                             {"README.md": "text", "assembly.pdf": "pdf", "build-log.txt": "text", "LICENSE": "text",
+                              "turntable.mp4": "video", "extras.zip": "other", "notes.html": "other"})
+            self.assertEqual(lst["readme"], pack + "/lamp/README.md")
+            st, _, sub = self.json_req("GET", "/api/list?path=" + urllib.parse.quote(pack + "/lamp/parts"))
+            self.assertEqual(({f["name"]: f["kind"] for f in sub["files"]}, "readme" in sub), ({"notes.md": "text"}, False))
+            st, _, out = self.json_req("GET", "/api/list?path=" + urllib.parse.quote("Home & Office/Lamp Kit"))
+            self.assertEqual(([(f["name"], f["kind"]) for f in out["files"]], "readme" in out), ([("manual.pdf", "pdf")], False))
+            self.assertEqual([a["kind"] for a in out["archives"]], ["ZIP"])
+
+            # A guide opens: inside a pack and as a plain file
+            for p in (pack + "/lamp/assembly.pdf", "Home & Office/Lamp Kit/manual.pdf"):
+                st, h, body = raw(p)
+                self.assertEqual((st, h["Content-Type"], h["Content-Disposition"].split(";")[0], body[:5]),
+                                 (200, "application/pdf", "inline", b"%PDF-"), p)
+
+            # Readmes and text read as text; a long one is cut at 1 MB with a last line saying so
+            st, h, body = raw(pack + "/lamp/README.md")
+            self.assertEqual((st, h["Content-Type"], h["Content-Disposition"].split(";")[0], body),
+                             (200, "text/plain; charset=utf-8", "inline", b"# Lamp\nPrint the shade in white.\n"))
+            self.assertEqual(raw(pack + "/lamp/LICENSE")[2], b"Free to print.\n")
+            st, h, body = raw(pack + "/lamp/build-log.txt")
+            self.assertEqual((st, h["Content-Type"]), (200, "text/plain; charset=utf-8"))
+            self.assertLessEqual(len(body), 1024 * 1024)
+            self.assertTrue(body.endswith(b"\n(cut: the file is larger)\n"))
+            self.assertTrue(big.startswith(body[:-len(b"\n(cut: the file is larger)\n")]))
+
+            # A video is refused while the switch is off, then plays (in parts, as players ask)
+            mp4 = pack + "/lamp/turntable.mp4"
+            st, _, body = raw(mp4)
+            self.assertEqual((st, json.loads(body)), (404, {"error": "Videos in packs are off; turn them on in Setup."}))
+            self.assertFalse(self.json_req("GET", "/api/settings")[2]["pack_videos"])
+            st, _, pub = self.json_req("POST", "/api/settings", {"pack_videos": True})
+            self.assertEqual((st, pub["pack_videos"]), (200, True))
+            st, h, body = raw(mp4)
+            self.assertEqual((st, h["Content-Type"], h["Content-Disposition"].split(";")[0], h["Accept-Ranges"], body),
+                             (200, "video/mp4", "inline", "bytes", video))
+            st, h, body = raw(mp4, Range="bytes=100-199")
+            self.assertEqual((st, h["Content-Range"], body), (206, f"bytes 100-199/{len(video)}", video[100:200]))
+            st, h, body = raw(mp4, Range="bytes=-10")
+            self.assertEqual((st, body), (206, video[-10:]))
+            self.assertEqual(raw(mp4, Range=f"bytes={len(video)}-")[0], 416)
+            self.assertEqual(len(os.listdir(os.path.join(self.cache, "unpacked"))), 1)     # unpacked once
+            # A pack in the pack stays a download
+            self.assertEqual(raw(pack + "/lamp/extras.zip")[1]["Content-Disposition"].split(";")[0], "attachment")
+        finally:
+            self.json_req("POST", "/api/settings", {"pack_videos": False})
+            shutil.rmtree(folder)
+            self.library.build_index()
+
     def test_tgz_pack_lists_and_thumbs_like_a_zip(self):
         import tarfile
         folder = os.path.join(self.root, "Home & Office/Tar Pack")

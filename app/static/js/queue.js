@@ -437,6 +437,23 @@ function overallLine(t, lists) {
   return w;
 }
 
+// Filament for what is left on a list against the spools: a green "Enough" or one amber line per shortage.
+// Null when no spool has its grams left known, or when everything on the list is done. The viewer shows it too.
+export function stockLine(lst) {
+  const st = lst && lst.stock;
+  const t = lst && lst.totals;
+  if (!st || !Array.isArray(st.lines) || !st.lines.length || (t && t.copies && t.copies_done >= t.copies)) return null;
+  const w = document.createElement('div');
+  w.className = 'qstock ' + (st.ok ? 'ok' : 'short');
+  w.title = 'Filament for the prints left on this list, against your spools';
+  for (const line of st.ok ? ['Enough filament'] : st.lines) {
+    const s = document.createElement('span');
+    s.textContent = line;
+    w.append(s);
+  }
+  return w;
+}
+
 function listHeader(lst, count, only) {
   const t = lst.totals;
   const h = document.createElement('div');
@@ -465,20 +482,8 @@ function listHeader(lst, count, only) {
   }
   h.append(top);
   if (t) h.append(totalLine(t, 'qlt'));
-  // Filament for what is left on the list against the spools: a green "Enough" or one amber line per shortage.
-  // Nothing when no spool has its grams left known.
-  const st = lst.stock;
-  if (st && Array.isArray(st.lines) && st.lines.length && !(t && t.copies && t.copies_done >= t.copies)) {
-    const w = document.createElement('div');
-    w.className = 'qstock ' + (st.ok ? 'ok' : 'short');
-    w.title = 'Filament for the prints left on this list, against your spools';
-    for (const line of st.ok ? ['Enough filament'] : st.lines) {
-      const s = document.createElement('span');
-      s.textContent = line;
-      w.append(s);
-    }
-    h.append(w);
-  }
+  const sl = stockLine(lst);
+  if (sl) h.append(sl);
   if (t && t.late) {
     const w = document.createElement('div');
     w.className = 'qlate';

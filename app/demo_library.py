@@ -492,15 +492,15 @@ def build(folder):
     stats["models"] += 3
 
     put(".spooldog/Filaments.md", (
-        "# Filaments\n\n| Colour | Hex | Material | Finish | Brand | Spool | Status | Notes |\n|---|---|---|---|---|---|---|---|\n"
-        "| Black | #1f2124 | PLA | plain | Acme | 1 kg | have | Daily |\n"
-        "| Chalk white | #ecebe4 | PLA | plain | Acme | 1 kg | have | |\n"
-        "| Forest | #2f6b3a | PETG | plain | Acme | 1 kg | have | Planters |\n"
-        "| Signal red | #c0392b | PLA | silk | Brightline | 1 kg | low | |\n"
-        "| Sunny | #e8a33d | PLA | plain | Brightline | 1 kg | have | |\n"
-        "| Harbour blue | #2c5fa8 | PETG | plain | Brightline | 1 kg | have | |\n"
-        "| Slate | #6b7280 | PLA | matte | Acme | 0.5 kg | have | Minis |\n"
-        "| Copper | #b36b3c | PLA | silk | Brightline | 1 kg | want | |\n").encode())
+        "# Filaments\n\n| Colour | Hex | Material | Finish | Brand | Spool | Status | Notes | Left (g) |\n|---|---|---|---|---|---|---|---|---|\n"
+        "| Black | #1f2124 | PLA | plain | Acme | 1 kg | have | Daily | 640 |\n"
+        "| Chalk white | #ecebe4 | PLA | plain | Acme | 1 kg | have | | 820 |\n"
+        "| Forest | #2f6b3a | PETG | plain | Acme | 1 kg | have | Planters | 150 |\n"
+        "| Signal red | #c0392b | PLA | silk | Brightline | 1 kg | low | | 90 |\n"
+        "| Sunny | #e8a33d | PLA | plain | Brightline | 1 kg | have | | 410 |\n"
+        "| Harbour blue | #2c5fa8 | PETG | plain | Brightline | 1 kg | have | | 1000 |\n"
+        "| Slate | #6b7280 | PLA | matte | Acme | 0.5 kg | have | Minis | 300 |\n"
+        "| Copper | #b36b3c | PLA | silk | Brightline | 1 kg | want | | |\n").encode())
 
     with open(os.path.join(data, "settings.json"), "w") as f:
         json.dump({
@@ -551,6 +551,7 @@ def build(folder):
         item(6, "Workshop/Drill Bit Holder/source/drill_holder.stl", "Drill Bit Holder", "2026-12-04 17:45", [("2026-12-04 18:05", "sliced"), ("2026-12-05 00:40", "printed")], None, [(1, "#E8A33D", "Sunny", "PLA")]),
         item(7, "Garden/Bird Feeder/source/feeder_roof.stl", "Bird Feeder roof", "2026-12-08 12:00", [], "Waiting for a free evening.", [(1, "#2F6B3A", "Forest", "PETG")], 1, "queued"),
     ]
+    items[-1]["estimate"] = {"grams": 62, "minutes": 185}     # the spool list has 150 g of it: enough for 2, not for 3
     with open(os.path.join(data, "queue.json"), "w") as f:
         json.dump({"version": 1, "items": items}, f, indent=1)
     with open(os.path.join(data, "collections.json"), "w") as f:
