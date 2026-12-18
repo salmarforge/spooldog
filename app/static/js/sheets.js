@@ -18,6 +18,7 @@ import { renderDays } from './planner.js';
 import { suggestCatalog, libraryHasFolders } from './setup.js';
 import { colorPicker } from './colorpick.js';
 import { spoolPrints } from './spoolprints.js';
+import { wireHeadCard } from './headspool.js';
 import { MAKERS, SPOOL_SIZES, splitBrand, makerColours } from './filament-data.js';
 import { rowCard, collectionCard, isCatId, TEXT as CAT } from './catalogs.js';
 
@@ -41,6 +42,8 @@ export function headName(h, list) {
         ...pick(m.spool),
         matched: true,
         sure: m.sure !== false,
+        chosen: !!m.chosen,
+        asked: !!m.asked,
         why: m.why || '',
         alts: (m.alts || []).map((a) => pick(a.spool || a)),
       };
@@ -82,15 +85,18 @@ export function groupBy(list) {
   return g;
 }
 
-export async function openFilaments() {
+export async function openFilaments(cached) {
   if (location.hash !== '#f') return;
   $('fil').hidden = false;
   $('filAddBtn').hidden = false;
   const body = $('filBody');
-  body.innerHTML = '';
-  body.append(skeletonRows(4));
-  const data = await loadFilaments(true);
-  if (location.hash !== '#f') return;
+  let data = cached;
+  if (!data) {
+    body.innerHTML = '';
+    body.append(skeletonRows(4));
+    data = await loadFilaments(true);
+    if (location.hash !== '#f') return;
+  }
   body.innerHTML = '';
   if (data.error) {
     body.append(errorState('Could not load the filament list right now.', () => openFilaments()));
@@ -192,12 +198,13 @@ export async function openFilaments() {
         c.title = [q.textContent, f.why].filter(Boolean).join(' · ');
       }
       c.append(sw, txt);
+      if (h.present) wireHeadCard(c, h, f, () => openFilaments(data));
       if (h.present && !f.matched && !fromSm) {
         const add = document.createElement('button');
         add.type = 'button';
         add.className = 'mini';
         add.textContent = '+ Add to my spools';
-        add.onclick = () => filForm(null, headPreset(h));
+        add.onclick = (e) => { e.stopPropagation(); filForm(null, headPreset(h)); };
         c.append(add);
       }
       grid.append(c);
