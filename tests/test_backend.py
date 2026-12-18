@@ -2890,6 +2890,109 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual(queue_service._book_spool([dict(rows[0], left_g=None), rows[1]], sent, "#FFFFFF")["colour"], "Snow")
 
 
+    def test_head_spool_choice_is_kept_until_the_head_changes(self):
+        """Which spool is on a head, as the person says: stored, answered as chosen, kept across a restart,
+        dropped (and asked about) when the head reports another preset, cleared back to the guess."""
+        import headspool
+        import store
+        server = self.server
+        for method, path in (("GET", "/api/printer/heads/1/spools"), ("PUT", "/api/printer/heads/1/spool"),
+                             ("DELETE", "/api/printer/heads/1/spool")):
+            st, _, out = self.json_req(method, path, {"spool": {}} if method == "PUT" else None)
+            self.assertEqual((st, out), (404, {"error": "No printer is set up.", "code": "no_printer"}), path)
+        rows = [
+            {"colour": "Night", "hex": "#1F2124", "material": "PLA", "finish": "high speed", "brand": "Acme", "status": "have", "line": 3, "left_g": 500},
+            {"colour": "Night", "hex": "#1F2124", "material": "PLA", "finish": "high speed", "brand": "Acme", "status": "unopened", "line": 4, "left_g": 1000},
+            {"colour": "Shadow", "hex": "#2A2A2A", "material": "PLA", "finish": "plain", "brand": "Bolt", "status": "have", "line": 5, "left_g": 800},
+            {"colour": "Ash", "hex": "#8E9093", "material": "PLA", "finish": "plain", "brand": "Bolt", "status": "have", "line": 6, "left_g": 300},
+            {"colour": "Leaf", "hex": "#2E8B57", "material": "PETG", "finish": "plain", "brand": "Acme", "status": "have", "line": 7, "left_g": 900},
+        ]
+        heads = {"state": "standby", "heads": [
+            {"head": 1, "type": "PLA", "sub": "SnapSpeed", "vendor": "Generic", "hex": "#1F2124", "present": True},
+            {"head": 2, "type": "PLA", "sub": "", "vendor": "", "hex": "", "present": False}]}
+        old = (server.PRINTER_URL, server.printer_loaded, server.spool_rows)
+        server.PRINTER_URL = "http://printer.test"
+        server.printer_loaded = lambda: heads
+        server.spool_rows = lambda: (rows, "spoolman", None)     # the Filaments page takes these rows too
+        self.addCleanup(lambda: (setattr(server, "PRINTER_URL", old[0]), setattr(server, "printer_loaded", old[1]),
+                                 setattr(server, "spool_rows", old[2])))
+        self.addCleanup(lambda: os.path.exists(headspool.STORE.path) and os.remove(headspool.STORE.path))
+        # the pick list: ranked first (same order as the guess), then the rest by name; q narrows it
+        st, _, out = self.json_req("GET", "/api/printer/heads/1/spools")
+        self.assertEqual(st, 200)
+        self.assertEqual([(s["colour"], s.get("line")) for s in out["spools"]],
+                         [("Night", 3), ("Night", 4), ("Shadow", 5), ("Ash", 6), ("Leaf", 7)])
+        self.assertEqual(out["spools"][0]["why"], "high speed PLA, open spool, nearest colour")
+        st, _, out = self.json_req("GET", "/api/printer/heads/1/spools?q=bolt%20plain")
+        self.assertEqual([s["colour"] for s in out["spools"]], ["Shadow", "Ash"])
+        self.assertEqual(self.json_req("GET", "/api/printer/heads/1/spools?q=petg")[2]["spools"][0]["colour"], "Leaf")
+        self.assertEqual(self.json_req("GET", "/api/printer/heads/2/spools")[0], 404)     # nothing loaded there
+        # choose: answered as chosen, and the Filaments page says so
+        st, _, out = self.json_req("PUT", "/api/printer/heads/1/spool", {"spool": {"line": 5, "colour": "Shadow", "brand": "Bolt", "material": "PLA"}})
+        self.assertEqual(st, 200, out)
+        m = out["match"]
+        self.assertEqual((out["head"], m["spool"]["colour"], m["chosen"], m["sure"], m["why"]), (1, "Shadow", True, True, "chosen by you"))
+        h1 = self.json_req("GET", "/api/filaments")[2]["printer"]["heads"][0]
+        self.assertEqual((h1["match"]["spool"]["colour"], h1["match"]["chosen"], h1["match"]["asked"]), ("Shadow", True, False))
+        self.assertTrue(self.json_req("GET", "/api/printer/heads/1/spools")[2]["spools"][2]["chosen"])
+        bad = self.json_req("PUT", "/api/printer/heads/1/spool", {"spool": {"line": 9, "colour": "Gone", "brand": "", "material": "PLA"}})
+        self.assertEqual((bad[0], bad[2]["code"]), (400, "no_spool"))
+        # a restart: the file is read again from disk
+        with open(headspool.STORE.path, encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertEqual(saved["1"]["spool"], {"line": 5, "colour": "Shadow", "brand": "Bolt", "material": "PLA"})
+        self.assertEqual(saved["1"]["report"], {"type": "PLA", "sub": "SnapSpeed", "vendor": "Generic", "hex": "#1F2124"})
+        headspool.STORE = store.JsonStore(headspool.STORE.path, dict)
+        self.assertTrue(self.json_req("GET", "/api/filaments")[2]["printer"]["heads"][0]["match"]["chosen"])
+        # the grams of a print sent now come off the chosen spool
+        rep = {"type": "PLA", "sub": "SnapSpeed", "vendor": "Generic", "hex": "#1F2124"}
+        ident = headspool.sent_spool(rep, 1, rows)
+        self.assertEqual(ident["line"], 5)
+        self.assertIsNone(headspool.sent_spool(dict(rep, hex="#000000"), 1, rows))
+        # the head reports another finish, colour, vendor or material: the choice is dropped and the card asks
+        for change in ({"sub": "Matte"}, {"hex": "#202020"}, {"vendor": "Acme"}, {"type": "PETG", "hex": "#2E8B57"}):
+            self.json_req("PUT", "/api/printer/heads/1/spool", {"spool": {"line": 5, "colour": "Shadow", "brand": "Bolt", "material": "PLA"}})
+            heads["heads"][0] = dict(heads["heads"][0], **change)
+            m = self.json_req("GET", "/api/filaments")[2]["printer"]["heads"][0]["match"]
+            self.assertEqual((m["chosen"], m["asked"]), (False, True), change)
+            with open(headspool.STORE.path, encoding="utf-8") as f:
+                self.assertIsNone(json.load(f)["1"]["spool"], change)
+            heads["heads"][0] = {"head": 1, "type": "PLA", "sub": "SnapSpeed", "vendor": "Generic", "hex": "#1F2124", "present": True}
+        # clear: back to the guess, nothing asked
+        st, _, out = self.json_req("DELETE", "/api/printer/heads/1/spool")
+        self.assertEqual((st, out["match"]["spool"]["line"], out["match"]["chosen"], out["match"]["asked"]), (200, 3, False, False))
+        with open(headspool.STORE.path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {})
+        # the printer not answering: no choice is lost, a choice can't be made
+        self.json_req("PUT", "/api/printer/heads/1/spool", {"spool": {"line": 6, "colour": "Ash", "brand": "Bolt", "material": "PLA"}})
+        server.printer_loaded = lambda: {"error": "printer not reachable"}
+        self.assertEqual(self.json_req("GET", "/api/filaments")[0], 200)
+        self.assertEqual(self.json_req("PUT", "/api/printer/heads/1/spool", {"spool": {"line": 6}})[2]["code"], "printer_unreachable")
+        self.assertEqual(len(self.json_req("GET", "/api/printer/heads/1/spools")[2]["spools"]), 5)
+        with open(headspool.STORE.path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["1"]["spool"]["colour"], "Ash")
+
+    def test_printed_job_books_its_grams_off_the_chosen_spool_and_its_material(self):
+        import queue_service
+        rows = [dict(r) for r in SpoolMatchTest.ROWS]
+        sent = {"sent_hex": "#FFFFFF", "sent_head": {"type": "PLA", "sub": "Matte", "vendor": "Generic", "hex": "#FFFFFF"},
+                "sent_spool": {"line": 3, "colour": "Snow", "brand": "Acme", "material": "PLA"}}
+        self.assertEqual(queue_service._book_spool(rows, sent, "#FFFFFF")["colour"], "Snow")       # chosen beats the guess
+        gone = dict(sent, sent_spool={"line": 9, "colour": "Gone", "brand": "Acme", "material": "PLA"})
+        self.assertEqual(queue_service._book_spool(rows, gone, "#FFFFFF")["colour"], "Chalk")      # then the guess
+        sm = [dict(r, spoolman_id=10 + i) for i, r in enumerate(rows)]
+        self.assertEqual(queue_service._book_spool(sm, dict(sent, sent_spool={"spoolman_id": 12}), "#FFFFFF")["colour"], "Coal")
+        # not sent from the site: a PETG job skips a PLA spool of the same colour; no material named, as before
+        rows = [{"colour": "Snow", "hex": "#F0F0F0", "material": "PLA", "status": "have", "line": 2, "left_g": 900},
+                {"colour": "Frost", "hex": "#F2F2F2", "material": "PETG", "status": "have", "line": 3, "left_g": 900}]
+        petg = {"colours": [{"slot": 1, "hex": "#F0F0F0", "material": "PETG"}]}
+        self.assertEqual(queue_service._book_spool(rows, petg, "#F0F0F0")["colour"], "Frost")
+        self.assertEqual(queue_service._book_spool(rows, {"colours": [{"slot": 1, "hex": "#F0F0F0", "material": ""}]}, "#F0F0F0")["colour"], "Snow")
+        self.assertIsNone(queue_service._book_spool(rows[:1], petg, "#F0F0F0"))
+        self.assertEqual(queue_service.list_stock([dict(petg, estimate={"grams": 950}, copies=1)], rows)["lines"],
+                         ["Short by about 50 g of frost PETG"])
+
+
 class DemoModeTest(unittest.TestCase):
     """SPOOLDOG_DEMO=1 builds a made-up library in the cache and never touches PRINTS_ROOT / PRINTS_DATA."""
 
@@ -5108,6 +5211,38 @@ class SpoolMatchTest(unittest.TestCase):
             r.pop("line")
         m = spoolmatch.match_head(self.head(), sm)
         self.assertEqual((m["spool"]["spoolman_id"], "line" in m["spool"]), (0, False))
+
+
+    def test_a_chosen_spool_answers_until_the_head_reports_another(self):
+        import spoolmatch
+        head = self.head()
+        snow = {"line": 3, "colour": "Snow", "brand": "Acme", "material": "PLA"}
+        entry = {"spool": snow, "report": spoolmatch.head_report(head), "at": "2026-01-01T00:00:00"}
+        m = spoolmatch.match_head(head, self.ROWS, entry)
+        self.assertEqual((m["spool"]["colour"], m["sure"], m["chosen"], m["asked"], m["why"]), ("Snow", True, True, False, "chosen by you"))
+        self.assertEqual([a["colour"] for a in m["alts"]], ["Chalk"])
+        # lines moved after an edit: found by colour, brand and material
+        moved = [dict(r, line=r["line"] + 1) for r in self.ROWS]
+        self.assertEqual(spoolmatch.match_head(head, moved, entry)["spool"]["line"], 4)
+        # another report, a used-up spool, or a question left open: the guess, asking
+        for h, rows, e in ((self.head(sub="Silk"), self.ROWS, entry),
+                           (head, [dict(r, out=r["colour"] == "Snow") for r in self.ROWS], entry),
+                           (head, self.ROWS, dict(entry, spool=None))):
+            m = spoolmatch.match_head(h, rows, e)
+            self.assertEqual((m["chosen"], m["asked"]), (False, True))
+        m = spoolmatch.match_head(head, self.ROWS)
+        self.assertEqual((m["spool"]["colour"], m["chosen"], m["asked"]), ("Chalk", False, False))
+        self.assertEqual(spoolmatch.identity(dict(self.ROWS[0], spoolman_id=7)), {"spoolman_id": 7})
+
+    def test_pick_list_ranked_first_then_by_name(self):
+        import spoolmatch
+        out = spoolmatch.candidates(self.head(), self.ROWS)
+        self.assertEqual([s["colour"] for s in out], ["Chalk", "Snow", "Coal", "Frost", "Ink"])
+        self.assertEqual(out[0]["why"], "matte PLA, open spool, nearest colour")
+        self.assertEqual(out[1]["why"], "plain PLA, sealed spool, close in colour")
+        self.assertEqual(out[3]["why"], "plain PETG")
+        self.assertEqual([s["colour"] for s in spoolmatch.candidates(self.head(), self.ROWS, "matte")], ["Chalk", "Coal"])
+        self.assertEqual([s["colour"] for s in spoolmatch.candidates(None, self.ROWS, "zoomfil speed")], ["Ink"])
 
 
 if __name__ == "__main__":

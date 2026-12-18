@@ -3,7 +3,8 @@
 The printer reports only the preset chosen on it (material, sub-type, the preset's vendor, a colour), never the
 spool's real brand. match_head ranks the usable spools against that report: material must match, then the
 finish the sub-type names, then open spools before sealed ones, then the brand (only when the vendor is real
-evidence, not a printer maker's preset name), then the nearest colour. Pure functions, no I/O.
+evidence, not a printer maker's preset name), then the nearest colour. A spool the person chose for a head
+comes before all that while the head reports what it did when they chose. Pure functions, no I/O.
 """
 import re
 
@@ -105,9 +106,8 @@ def rank(head, rows):
     return out
 
 
-def match_head(head, rows):
-    """The spool on one printer head: None when no spool of that material is within colour distance 60, else
-    {"spool", "sure", "why", "alts"} (see the module's notes)."""
+def _auto(head, rows):
+    """The ranked guess for one head: None when no spool of that material is close enough in colour."""
     ranked = rank(head, rows)
     if not ranked:
         return None
@@ -129,25 +129,103 @@ def match_head(head, rows):
         else:
             why.append(f"{a} and {b} ({mat}) are close in colour")
     if not why:
-        why.append(f"{f} {mat}" if f and want else mat)
-        why.append("open spool" if is_open(best) else "sealed spool, no open one fits")
-        if key[2] == 0 and strong_vendor(head):
-            why.append(str(best.get("brand") or strong_vendor(head)))
-        why.append("nearest colour")
-    return {"spool": _spool(best), "sure": sure, "why": ", ".join(why), "alts": [_spool(r) for _k, _d, r in ranked[1:3]]}
+        why.append(_why(head, key, best, True))
+    return {"spool": _spool(best), "sure": sure, "chosen": False, "asked": False, "why": ", ".join(why),
+            "alts": [_spool(r) for _k, _d, r in ranked[1:3]]}
 
 
-def match_heads(loaded, rows):
-    """printers.loaded() with match added to each present head (None when nothing fits). Not changed in place."""
+def _why(head, key, row, first):
+    """'matte PLA, open spool, Acme, nearest colour': why a ranked spool fits the head."""
+    mat = str(row.get("material") or "").strip()
+    f = spool_finish(row)
+    why = [f"{f} {mat}" if f and head_finish(head) else mat,
+           "open spool" if is_open(row) else ("sealed spool, no open one fits" if first else "sealed spool")]
+    if key[2] == 0 and strong_vendor(head):
+        why.append(str(row.get("brand") or strong_vendor(head)))
+    why.append("nearest colour" if first else "close in colour")
+    return ", ".join(why)
+
+
+def identity(row):
+    """What a choice keeps of a spool: its Spoolman id, else its line in the list with colour, brand, material."""
+    if row.get("spoolman_id") is not None:
+        return {"spoolman_id": row["spoolman_id"]}
+    return {"line": row.get("line"), **{k: str(row.get(k) or "") for k in ("colour", "brand", "material")}}
+
+
+def find_spool(ident, rows):
+    """The row a stored identity means, or None. A list row is found by its line when colour, brand and material
+    still agree, else (lines moved after an edit) by the first row with that colour, brand and material."""
+    if not isinstance(ident, dict):
+        return None
+    if ident.get("spoolman_id") is not None:
+        return next((r for r in rows if r.get("spoolman_id") is not None
+                     and str(r["spoolman_id"]) == str(ident["spoolman_id"])), None)
+    norm = lambda r: tuple(str(r.get(k) or "").strip().lower() for k in ("colour", "brand", "material"))  # noqa: E731
+    want = norm(ident)
+    if not want[0]:
+        return None
+    same = [r for r in rows if r.get("spoolman_id") is None and norm(r) == want]
+    return next((r for r in same if r.get("line") == ident.get("line")), None) or (same[0] if same else None)
+
+
+def match_head(head, rows, chosen=None):
+    """The spool on one printer head. chosen is the head's stored choice ({"spool", "report", "at"}, spool None
+    while the site is asking). A choice made for the head's current report, whose spool is still in the list and
+    usable, answers {"spool", "sure": True, "chosen": True, "why": "chosen by you", "alts"}. Otherwise the ranked
+    guess (None when nothing fits) with "chosen": False, and "asked": True when a choice was there but no longer
+    holds (the head reports another spool, or the chosen spool is gone or used up)."""
+    if isinstance(chosen, dict):
+        row = find_spool(chosen.get("spool"), rows) if chosen.get("report") == head_report(head) else None
+        if row is not None and usable(row):
+            return {"spool": _spool(row), "sure": True, "chosen": True, "asked": False, "why": "chosen by you",
+                    "alts": [_spool(r) for _k, _d, r in rank(head, rows) if r is not row][:2]}
+        auto = _auto(head, rows)
+        return dict(auto, asked=True) if auto else None
+    return _auto(head, rows)
+
+
+def match_heads(loaded, rows, chosen=None):
+    """printers.loaded() with match added to each present head (None when nothing fits). chosen: the stored
+    choices by head number (as a string, the way the file keeps them). Not changed in place."""
     if not isinstance(loaded, dict) or not isinstance(loaded.get("heads"), list):
         return loaded
+    chosen = chosen if isinstance(chosen, dict) else {}
     heads = []
     for h in loaded["heads"]:
         h = dict(h)
         if h.get("present"):
-            h["match"] = match_head(h, rows or [])
+            h["match"] = match_head(h, rows or [], chosen.get(str(h.get("head"))))
         heads.append(h)
     return dict(loaded, heads=heads)
+
+
+def candidates(head, rows, q="", chosen=None):
+    """The pick list for one head: the ranked spools first (best first, each with why), then every other usable
+    spool by name. q keeps the spools whose colour, brand, material and finish hold every word of it. head may be
+    None (the printer isn't answering): then all usable spools by name."""
+    words = str(q or "").lower().split()
+
+    def hit(r):
+        text = " ".join(str(r.get(k) or "") for k in ("colour", "brand", "material")) + " " + spool_finish(r)
+        text = text.lower()
+        return all(w in text for w in words)
+
+    pick = find_spool((chosen or {}).get("spool"), rows) if isinstance(chosen, dict) else None
+    out, seen = [], set()
+    ranked = rank(head, rows) if head else []
+    for i, (key, _d, r) in enumerate(ranked):
+        seen.add(id(r))
+        if hit(r):
+            out.append(dict(_spool(r), why=_why(head, key, r, i == 0), chosen=r is pick))
+    rest = sorted((r for r in rows if usable(r) and id(r) not in seen and hit(r)),
+                  key=lambda r: (str(r.get("colour") or "").lower(), str(r.get("brand") or "").lower(),
+                                 str(r.get("material") or "").lower()))
+    for r in rest:
+        f = spool_finish(r)
+        out.append(dict(_spool(r), why=" ".join(x for x in (f, str(r.get("material") or "").strip()) if x),
+                        chosen=r is pick))
+    return out
 
 
 def head_report(head):

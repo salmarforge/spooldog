@@ -19,6 +19,7 @@ import meshio
 import profiles
 import settings
 import spoolman
+import headspool
 import spoolmatch
 from config import (
     EST_ID_RE, HEX_RE, MAX_PHOTO_BYTES,
@@ -323,24 +324,37 @@ def _job_hex(item):
     return cols.pop() if len(cols) == 1 and "RAINBOW" not in cols else None
 
 
-def _spool_for(rows, hx):
+def _job_material(item):
+    """The one material a job's colours name ('PETG'), else None (none named, or several)."""
+    mats = {str(c.get("material") or "").strip().upper() for c in item.get("colours") or [] if isinstance(c, dict)}
+    mats.discard("")
+    return mats.pop() if len(mats) == 1 else None
+
+
+def _spool_for(rows, hx, mat=None):
     """The usable spool with a known amount nearest that colour (the same closeness as _spool_row), an open one
-    before a sealed one; of two as near, the one with less left."""
+    before a sealed one; of two as near, the one with less left. mat (the job's material, when it names one)
+    keeps only spools of that material."""
     near = [r for r in rows if r.get("left_g") is not None and not r.get("out") and not r.get("nocolour")
-            and r.get("hex") not in (None, "rainbow") and _hexdist(r["hex"], hx) < 40]
+            and r.get("hex") not in (None, "rainbow") and _hexdist(r["hex"], hx) < 40
+            and (not mat or str(r.get("material") or "").strip().upper() == mat)]
     return min(near, key=lambda r: (not spoolmatch.is_open(r), round(_hexdist(r["hex"], hx), 3), r["left_g"]),
                default=None)
 
 
 def _book_spool(rows, item, hx):
-    """The spool a printed job's grams come off: when it went out through Send, the spool matched to the head's
-    report then (finish, open, brand, colour; the same pick the Filaments page shows), else the nearest colour."""
+    """The spool a printed job's grams come off: when it went out through Send, the spool the person said was on
+    that head, else the spool matched to the head's report then (finish, open, brand, colour; the same pick the
+    Filaments page shows), else the nearest colour of the job's material."""
+    sp = spoolmatch.find_spool(item.get("sent_spool"), rows) if item.get("sent_spool") else None
+    if sp is not None and sp.get("left_g") is not None:
+        return sp
     head = item.get("sent_head")
     if isinstance(head, dict) and head.get("type") and head.get("hex"):
         m = spoolmatch.rank(head, [r for r in rows if r.get("left_g") is not None])
         if m:
             return m[0][2]
-    return _spool_for(rows, hx)
+    return _spool_for(rows, hx, _job_material(item))
 
 
 def _use_spool(item, entry):
@@ -437,19 +451,20 @@ def list_stock(items, rows):
         return None
     need, short, nospool = {}, [], []
     for it in items:
-        hx, g = _job_hex(it), _need(it)
+        hx, g, mat = _job_hex(it), _need(it), _job_material(it)
         if not hx or g <= 0:
             continue
-        sp = _spool_for(rows, hx)
+        sp = _spool_for(rows, hx, mat)
         if sp is None:
             if hx not in nospool:
                 nospool.append(hx)
             continue
-        key = sp["hex"].upper()
+        key = (sp["hex"].upper(), mat)
         need.setdefault(key, [0, sp])[0] += g
-    for key, (g, sp) in need.items():
+    for (key, mat), (g, sp) in need.items():
         have = sum(r["left_g"] for r in rows if r.get("hex", "").upper() == key and r.get("left_g") is not None
-                   and not r.get("out") and not r.get("nocolour"))
+                   and not r.get("out") and not r.get("nocolour")
+                   and (not mat or str(r.get("material") or "").strip().upper() == mat))
         if g > have:
             short.append(f"Short by about {max(1, round(g - have))} g of {_what(sp)}")
     lines = short + [f"No spool near this colour: {hx}" for hx in nospool]
@@ -464,7 +479,7 @@ def _spool_warnings(items, rows=None):
     out = []
     for it in items:
         hx = _job_hex(it)
-        sp = _spool_for(rows, hx) if hx and it.get("status") != "printed" and not it.get("wont_print") else None
+        sp = _spool_for(rows, hx, _job_material(it)) if hx and it.get("status") != "printed" and not it.get("wont_print") else None
         try:
             need = float((it.get("estimate") or {}).get("grams") or 0) * max(
                 0, int(it.get("copies", 1)) - int(it.get("copies_done", 0)))
@@ -1499,6 +1514,7 @@ def _send_mesh(qid, item, plan, scale, w):
     del tris
     rep = next((h for h in (printer_loaded().get("heads") or []) if h.get("head") == plan["head"]), None)
     rep = spoolmatch.head_report(rep) if plan["loaded"] and rep and rep.get("present") else None
+    chosen = headspool.sent_spool(rep, plan["head"], spool_rows()[0]) if rep else None
     with QUEUE_STORE.lock:
         q = QUEUE_STORE.load()
         it = next(x for x in q["items"] if x["id"] == qid)
@@ -1509,6 +1525,8 @@ def _send_mesh(qid, item, plan, scale, w):
         }
         if rep:
             it["sending"]["report"] = rep       # what the head said it holds: its spool takes the grams
+        if chosen:
+            it["sending"]["spool"] = chosen     # the spool the person said is on that head: it takes them first
         QUEUE_STORE.save(q)
         item = it
     threading.Thread(target=_send_watch, args=(qid, jid), daemon=True).start()
@@ -1540,6 +1558,10 @@ def _send_watch(qid, jid):
                     it["sent_head"] = sd["report"]      # and the head it went to: the spool is matched on it
                 else:
                     it.pop("sent_head", None)
+                if sd.get("spool"):
+                    it["sent_spool"] = sd["spool"]      # the spool chosen for that head, before any matching
+                else:
+                    it.pop("sent_spool", None)
             if it is not None:
                 QUEUE_STORE.save(q)
         if it is None:

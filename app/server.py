@@ -52,6 +52,7 @@ from queue_service import (
 )
 import backup
 import credits
+import headspool
 import catalogs
 import mcp
 import meshio
@@ -75,6 +76,8 @@ _RE_Q_LIST = re.compile(r"^/api/queue/lists/([0-9a-z]{4,8})$")
 _RE_Q_LIST_CSV = re.compile(r"^/api/queue/lists/([0-9a-z]{4,8})\.csv$")
 _RE_COLL_ID = re.compile(r"^/api/collections/([0-9a-z]{3,8})$")
 _RE_PRESET_ID = re.compile(r"^/api/presets/([a-z0-9_-]{1,24})$")
+_RE_HEAD_SPOOLS = re.compile(r"^/api/printer/heads/([1-9][0-9]?)/spools$")
+_RE_HEAD_SPOOL = re.compile(r"^/api/printer/heads/([1-9][0-9]?)/spool$")
 _RE_PROPOSAL = re.compile(r"^/api/proposals/([0-9a-f]{8})/(approve|deny)$")
 _RE_AR_FILE = re.compile(r"^/ar/([0-9a-f]{20})\.(usdz|glb)$")
 _RE_PHOTO_FILE = re.compile(r"^/photo/([0-9a-f]{8}-[0-9a-f]{6})\.jpg$")
@@ -323,7 +326,8 @@ class Handler(BaseHTTPRequestHandler):
         sm_rows, source, status = spool_rows()
         if source == "spoolman":
             out.update(filaments=sm_rows, source="spoolman")
-        out["printer"] = spoolmatch.match_heads(out["printer"], out["filaments"])   # each present head's spool
+        chosen = headspool.current(out["printer"]) if PRINTER_URL else {}     # the spools said to be on the heads
+        out["printer"] = spoolmatch.match_heads(out["printer"], out["filaments"], chosen)   # each present head's spool
         if status is not None:
             out["spoolman"] = status
         return out
@@ -526,6 +530,29 @@ class Handler(BaseHTTPRequestHandler):
 
         return self.guarded(go)
 
+    def do_PUT(self):
+        """Which spool is on a printer head, as the person says (remembered by the site; the printer is not told)."""
+        u = urllib.parse.urlsplit(self.path)
+        ip = self._client_ip()
+
+        def go():
+            _write_limiter.check(ip)
+            self.allow("PUT", u.path)
+            m = _RE_HEAD_SPOOL.match(u.path)
+            if not m:
+                raise NotFound(u.path)
+            spool = self.body_json().get("spool")
+            return self.send_json(headspool.choose(self._printer_heads(), int(m.group(1)), spool, spool_rows()[0]))
+
+        return self.guarded(go)
+
+    @staticmethod
+    def _printer_heads():
+        """What the printer says it holds, for the head spool routes; 404 no_printer when none is set up."""
+        if not PRINTER_URL:
+            raise NotFound("No printer is set up.", code="no_printer")
+        return printer_loaded()
+
     def do_DELETE(self):
         u = urllib.parse.urlsplit(self.path)
         ip = self._client_ip()
@@ -533,6 +560,9 @@ class Handler(BaseHTTPRequestHandler):
         def go():
             _write_limiter.check(ip)
             self.allow("DELETE", u.path)
+            m = _RE_HEAD_SPOOL.match(u.path)
+            if m:
+                return self.send_json(headspool.clear(self._printer_heads(), int(m.group(1)), spool_rows()[0]))
             if u.path == "/api/refs":
                 qs = urllib.parse.parse_qs(u.query)
                 return self.send_json(refs_delete(qs.get("path", [""])[0], qs.get("file", [""])[0]))
@@ -671,6 +701,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not PRINTER_URL:
                     return self.send_json({"configured": False, "jobs": []})
                 return self.send_json(dict(printer_history(), configured=True))
+            m = _RE_HEAD_SPOOLS.match(u.path)
+            if m:
+                return self.send_json(headspool.pick_list(self._printer_heads(), int(m.group(1)), spool_rows()[0], q("q")))
             if u.path == "/api/printer/cam":
                 if not PRINTER_URL:
                     return self.send_json({"error": "No printer is set up.", "code": "no_printer"}, 404)
