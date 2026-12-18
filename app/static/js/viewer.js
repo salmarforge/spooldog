@@ -21,6 +21,7 @@ import { PREP_HELP, askHelp, askName, sendBox, askBox, logView, printPhotos, sto
 import { headName, groupBy, openSaveTo, updateStar } from './sheets.js';
 import { openOrcaModal, aiPresetTipText } from './orca-modal.js';
 import { ORCA_FIELDS } from './orca-schema.js';
+import { openConvertSheet } from './convert.js';
 
 const canvas = $('c');
 let renderer, scene, camera, controls, plate, bedBox, refObj = null, running = false;
@@ -1786,6 +1787,7 @@ function showEstimate(md) {
   const hidePick = !!(e && e.profile === 'project');
   $('estProfile').hidden = hidePick;
   $('estTuneBtn').hidden = hidePick;
+  $('convertBtn').hidden = !(md && /\.3mf$/i.test(md.path) && !isPack(md) && (md.painted || hidePick));
   if (hidePick) {
     $('estTune').hidden = true;
     $('estTuneBtn').setAttribute('aria-expanded', 'false');
@@ -2213,6 +2215,7 @@ export function initViewer() {
     if (models[active] === md) showEstimate(md);
   };
   $('estBtn').onclick = () => runEstimate();
+  $('convertBtn').onclick = () => { const md = models[active]; if (md) openConvertSheet(md.path); };
 
   $('scale').addEventListener('input', () => setScale(+$('scale').value, false));
   $('scale').addEventListener('change', () => setScale(+$('scale').value, true));
