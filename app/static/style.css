@@ -4157,3 +4157,47 @@ dialog.dlg .cfrow input { width: 20px; height: 20px; padding: 0; flex: none; acc
   font-weight: 700;
   color: #f08a80;
 }
+
+/* ---------- Head spool picker sheet & card states */
+.head-card.tap { cursor: pointer; transition: background 0.14s var(--ease), border-color 0.14s var(--ease); }
+.head-card.tap:hover { background: var(--surface-3); border-color: var(--border); }
+.head-card.tap:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.head-card small.head-status { color: var(--dim); }
+.head-card small.head-chosen { color: var(--ok); font-weight: 600; }
+.head-card small.head-ask { color: #e3a54a; white-space: normal; font-weight: 600; }
+dialog.dlg.hsp-dlg { width: min(460px, calc(100vw - 24px)); max-height: 85vh; }
+dialog.dlg.hsp-dlg form { max-height: 85vh; }
+.hsp-sub { display: flex; align-items: center; gap: 8px; margin: -4px 0 0; }
+.hsp-err { color: #e0786c; font-size: 13px; }
+.hsp-err[hidden] { display: none; }
+.hsp-list {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  max-height: min(50vh, 380px);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+}
+.hsp-row {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+}
+.hsp-row:last-child { border-bottom: 0; }
+.hsp-row.is-chosen { background: var(--acc-soft); }
+.hsp-row:disabled { opacity: 0.55; cursor: wait; }
+.hsp-row .fname { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.hsp-brand { font-size: 12.5px; color: var(--dim); font-weight: 500; }
+.hsp-row small { white-space: normal; }
+.hsp-empty { padding: 18px 14px; text-align: center; color: var(--dim); font-size: 13.5px; }
+.hsp-clear-btn { margin-right: auto; }
+@media (max-width: 560px) {
+  dialog.dlg.hsp-dlg { width: calc(100vw - 16px); }
+  .hsp-clear-btn { margin-right: 0; }
+}
