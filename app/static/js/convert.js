@@ -41,6 +41,19 @@ function choicesForMaterial(choices, material) {
   return [];
 }
 
+function splitProfileWarning(reason, profileOk) {
+  const text = String(reason || '').trim();
+  if (profileOk !== false) return { base: text, warning: '' };
+  if (!text) return { base: '', warning: '' };
+  const body = text.replace(/[.!?]+$/, '');
+  const m = body.match(/^([\s\S]*[.!?])\s+([^\s][\s\S]*)$/);
+  if (m) {
+    const trailing = text.slice(body.length);
+    return { base: m[1].trim(), warning: (m[2].trim() + trailing).trim() };
+  }
+  return { base: '', warning: text };
+}
+
 export function openConvertSheet(path) {
   const d = el('dialog', 'dlg cvt-dlg');
   d.setAttribute('aria-label', 'Convert for my printer');
@@ -109,14 +122,22 @@ export function openConvertSheet(path) {
       const origHex = (orig && orig.hex) || m.hex || '#b0b6be';
       const material = m.material || (orig && orig.material) || 'PLA';
       const spool = m.spool ? { ...m.spool } : null;
+      const used = orig && typeof orig.used === 'boolean'
+        ? orig.used
+        : (typeof m.used === 'boolean' ? m.used : true);
+      const profile_ok = m.profile_ok !== false;
+      const split = splitProfileWarning(m.reason || '', profile_ok);
       return {
         slot,
         target_slot: Number(m.target_slot || slot),
         origHex,
         material,
         spool,
+        used,
+        profile_ok,
         hex: (spool && spool.hex) || m.hex || origHex,
-        reason: m.reason || '',
+        reason: split.base,
+        warning: split.warning,
       };
     });
 
@@ -169,11 +190,13 @@ export function openConvertSheet(path) {
     const resultBox = el('div', 'cvt-result');
     resultBox.hidden = true;
 
-    // Colour rows
+    // Colour rows: used colours first, unused slots folded read-only below
+    const usedRows = rows.filter((r) => r.used);
+    const unusedRows = rows.filter((r) => !r.used);
     const list = el('div', 'cvt-rows');
     const rowSelects = [];
-    for (const row of rows) {
-      const item = el('div', 'cvt-row');
+    for (const row of usedRows) {
+      const item = el('div', row.warning ? 'cvt-row is-warn' : 'cvt-row');
 
       const pair = el('div', 'cvt-pair');
 
@@ -193,11 +216,18 @@ export function openConvertSheet(path) {
       const chosenTxt = el('div', 'cvt-chosen-txt');
       const chosenName = el('b', null, row.spool ? row.spool.name : 'Original colour');
       const chosenReason = el('small', 'cvt-reason', row.reason);
+      chosenReason.hidden = !row.reason;
       chosenTxt.append(chosenName, chosenReason);
       chosenSide.append(chosenSw, chosenTxt);
 
       pair.append(origSide, arrow, chosenSide);
       item.append(pair);
+
+      if (row.warning) {
+        const warn = el('p', 'cvt-warn', row.warning);
+        warn.setAttribute('role', 'note');
+        item.append(warn);
+      }
 
       // Spool picker: same-material spools from choices + "Keep the original colour"
       const pick = el('select', 'cvt-pick');
@@ -236,15 +266,32 @@ export function openConvertSheet(path) {
         chosenSw.style.background = swatchBg(row.hex);
         chosenName.textContent = row.spool ? row.spool.name : 'Original colour';
         chosenReason.textContent = row.reason;
+        chosenReason.hidden = !row.reason;
       };
       rowSelects.push(pick);
       item.append(pick);
       list.append(item);
     }
-    if (rows.length) {
+    if (usedRows.length) {
       body.append(list);
-    } else {
+    } else if (!unusedRows.length) {
       body.append(el('p', 'cvt-empty', 'No filament colours listed in this project.'));
+    }
+
+    if (unusedRows.length) {
+      const det = el('details', 'cvt-unused');
+      det.append(el('summary', null, `Not used by any object (${unusedRows.length})`));
+      const ul = el('div', 'cvt-unused-list');
+      for (const row of unusedRows) {
+        const uRow = el('div', 'cvt-unused-row');
+        const sw = el('i', 'cvt-sw');
+        sw.style.background = swatchBg(row.origHex);
+        uRow.append(sw, el('b', null, `Colour ${row.slot}`), el('small', null, row.material));
+        ul.append(uRow);
+      }
+      det.append(ul);
+      det.ontoggle = () => { if (det.open) det.scrollIntoView({ block: 'nearest' }); };
+      body.append(det);
     }
 
     body.append(errBox, runBox, resultBox);
