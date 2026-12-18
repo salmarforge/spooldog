@@ -573,14 +573,32 @@ function disposeTree(o) {
   });
 }
 
+function applyQueueItem(md, qi) {
+  md.scale = qi.scale || 100;
+  md.colours.clear();
+  const slots = new Set(md.groups.map((g) => g.slot));
+  const cols = (qi.colours || []).filter((c) => c && c.hex);
+  for (const c of cols) {
+    const slot = Number(c.slot) || 0;
+    if (slots.has(slot)) md.colours.set(slot, c);
+  }
+  // An unpainted single-part file has slot 0; a single-colour queue item may carry slot 1.
+  if (!md.colours.size && !md.painted && md.groups.length === 1 && cols.length === 1) {
+    md.colours.set(md.groups[0].slot, cols[0]);
+  }
+  $('qnote').value = qi.note || '';
+  $('qcopies').value = qi.copies || 1;
+}
+
 // ------------------------------------------------------------------ Open / close viewer
 export async function openViewer(path, opts = {}) {
   initGL();
   $('viewer').hidden = false;
   resize();
   if (!running) { running = true; loop(); }
-  pendingQueueItem = opts.queueItem || null;
   if (models[0] && models[0].path === path && !opts.queueItem) return;
+  pendingQueueItem = opts.queueItem || null;
+  const qLoad = !pendingQueueItem && !state.queueData ? loadQueue() : null;
   const token = ++loadToken;
   setCut(false);
   setXray(false);
@@ -628,12 +646,14 @@ export async function openViewer(path, opts = {}) {
     }
     return;
   }
+  if (qLoad) await qLoad;
   if (!md || token !== loadToken) return;
+  if (!pendingQueueItem) {
+    pendingQueueItem = ((state.queueData && state.queueData.items) || [])
+      .find((i) => i.path === path && i.status !== 'printed') || null;
+  }
   if (pendingQueueItem) {
-    md.scale = pendingQueueItem.scale || 100;
-    for (const c of pendingQueueItem.colours || []) md.colours.set(c.slot, c);
-    $('qnote').value = pendingQueueItem.note || '';
-    $('qcopies').value = pendingQueueItem.copies || 1;
+    applyQueueItem(md, pendingQueueItem);
   } else {
     $('qnote').value = '';
     $('qcopies').value = 1;
@@ -929,7 +949,7 @@ function chip(opt, label, onpick) {
   return b;
 }
 
-const sameOpt = (a, b) => a && b && a.hex === b.hex && (a.brand || '') === (b.brand || '') && (a.finish || '') === (b.finish || '') && !!a.file === !!b.file;
+const sameOpt = (a, b) => a && b && (a.hex || '').toLowerCase() === (b.hex || '').toLowerCase() && (a.brand || '') === (b.brand || '') && (a.finish || '') === (b.finish || '') && !!a.file === !!b.file;
 
 async function buildColourPane() {
   const bt = ++colourBuild;
@@ -2030,8 +2050,9 @@ export function initViewer() {
     const already = state.queueData && state.queueData.items.some((i) => i.path === md.path && i.status !== 'printed');
     if (!queued && already) {
       pendingQueueItem = state.queueData.items.find((i) => i.path === md.path && i.status !== 'printed');
-      $('qnote').value = pendingQueueItem.note || '';
-      $('qcopies').value = pendingQueueItem.copies || 1;
+      applyQueueItem(md, pendingQueueItem);
+      applyColours(md);
+      layout(false);
     }
     if (queued || already) { openPanel('queue'); return; }
     if (tQueueBusy) return;
