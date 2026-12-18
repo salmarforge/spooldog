@@ -208,6 +208,28 @@ export const changeTags = (paths, add = [], remove = []) => qpost('/api/tags', {
 export const hiddenList = () => qget('/api/hidden');
 export const setHidden = (hide, paths = [], collections = []) => qpost('/api/hidden', { paths, collections, hide });
 
+// 3MF project converter: inspect a saved project and write a converted copy for a target printer.
+async function convertPost(url, body) {
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  let j = {};
+  try { j = await r.json(); } catch { /* non-JSON error */ }
+  if (!r.ok) {
+    const err = new Error(j.message || j.error || `Request failed (${r.status})`);
+    err.status = r.status;
+    err.code = j.error || '';
+    throw err;
+  }
+  return j;
+}
+export const convertInspect = (path, target) =>
+  convertPost('/api/convert/inspect', target ? { path, target } : { path });
+export const convertProject = (path, target, mapping) =>
+  convertPost('/api/convert', { path, target, mapping });
+
 export function remember(path) {
   try {
     const r = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]').filter((p) => p !== path);

@@ -1,0 +1,382 @@
+// "Convert for my printer" sheet: inspects a saved Orca-family 3MF project,
+// lets the user pick the target printer and spool per colour, and saves a
+// converted copy beside the original.
+
+import { baseName, swatchBg, viewHash } from './utils.js';
+import { convertInspect, convertProject, go } from './api.js';
+
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+
+function projectSummary(project) {
+  const slicer = (project && project.slicer) || '';
+  const printer = (project && project.printer) || '';
+  const plates = Array.isArray(project && project.plates) ? project.plates.length : 0;
+  const plateWord = `${plates} ${plates === 1 ? 'plate' : 'plates'}`;
+  if (slicer && printer) return `Made in ${slicer} for ${printer}, ${plateWord}`;
+  if (slicer) return `Made in ${slicer}, ${plateWord}`;
+  if (printer) return `Made for ${printer}, ${plateWord}`;
+  return plateWord;
+}
+
+function targetLabel(t) {
+  if (!t) return 'Default printer';
+  const p = String(t.printer || t.id || '').trim();
+  const nz = t.nozzle != null && t.nozzle !== '' ? `${t.nozzle} mm` : '';
+  if (nz && p && !p.includes(String(t.nozzle))) return `${p} (${nz})`;
+  return p || nz || 'Default printer';
+}
+
+function choicesForMaterial(choices, material) {
+  if (!choices || typeof choices !== 'object') return [];
+  if (Array.isArray(choices[material])) return choices[material];
+  const up = String(material || '').trim().toUpperCase();
+  for (const [k, v] of Object.entries(choices)) {
+    if (k.trim().toUpperCase() === up && Array.isArray(v)) return v;
+  }
+  return [];
+}
+
+export function openConvertSheet(path) {
+  const d = el('dialog', 'dlg cvt-dlg');
+  d.setAttribute('aria-label', 'Convert for my printer');
+
+  const form = el('form');
+  form.method = 'dialog';
+
+  const head = el('div', 'cvt-head');
+  head.append(el('h3', null, 'Convert for my printer'));
+  const xBtn = el('button', 'icon small cvt-x');
+  xBtn.type = 'button';
+  xBtn.setAttribute('aria-label', 'Close');
+  xBtn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>';
+  xBtn.onclick = () => d.close();
+  head.append(xBtn);
+  form.append(head);
+
+  const body = el('div', 'cvt-body');
+  form.append(body);
+
+  const foot = el('div', 'dbtns cvt-foot');
+  form.append(foot);
+
+  d.append(form);
+  document.body.append(d);
+
+  let reqId = 0;
+  let busy = false;
+  let currentData = null;
+  let currentTarget = '';
+  let rows = [];
+
+  const renderFoot = (primaryBtn) => {
+    foot.innerHTML = '';
+    const closeBtn = el('button', null, 'Close');
+    closeBtn.type = 'button';
+    closeBtn.onclick = () => d.close();
+    foot.append(closeBtn);
+    if (primaryBtn) foot.append(primaryBtn);
+  };
+
+  const renderLoading = (msg = 'Reading project…') => {
+    body.innerHTML = '';
+    const st = el('p', 'cvt-status', msg);
+    st.setAttribute('role', 'status');
+    body.append(st);
+    renderFoot(null);
+  };
+
+  const renderFatalError = (msg) => {
+    body.innerHTML = '';
+    const err = el('p', 'cvt-err', msg || 'Could not inspect this project.');
+    err.setAttribute('role', 'alert');
+    body.append(err);
+    renderFoot(null);
+  };
+
+  const renderInspect = (data) => {
+    currentData = data;
+    currentTarget = data.target || '';
+    const project = data.project || {};
+    const origBySlot = new Map((project.colours || []).map((c) => [Number(c.slot), c]));
+    rows = (data.mapping || []).map((m) => {
+      const slot = Number(m.slot);
+      const orig = origBySlot.get(slot);
+      const origHex = (orig && orig.hex) || m.hex || '#b0b6be';
+      const material = m.material || (orig && orig.material) || 'PLA';
+      const spool = m.spool ? { ...m.spool } : null;
+      return {
+        slot,
+        target_slot: Number(m.target_slot || slot),
+        origHex,
+        material,
+        spool,
+        hex: (spool && spool.hex) || m.hex || origHex,
+        reason: m.reason || '',
+      };
+    });
+
+    body.innerHTML = '';
+
+    // Top line: "Made in <slicer> for <printer>, <n> plates"
+    body.append(el('p', 'cvt-top', projectSummary(project)));
+
+    // Target printer (picker when there are several targets)
+    const targets = Array.isArray(data.targets) ? data.targets : [];
+    const targetWrap = el('div', 'cvt-target');
+    let targetSelect = null;
+    if (targets.length > 1) {
+      const lbl = el('label', 'cvt-target-lbl');
+      lbl.append(el('span', null, 'Target printer'));
+      targetSelect = el('select', 'cvt-select');
+      targetSelect.setAttribute('aria-label', 'Target printer');
+      for (const t of targets) {
+        const opt = document.createElement('option');
+        opt.value = t.id;
+        opt.textContent = targetLabel(t);
+        if (t.id === currentTarget) opt.selected = true;
+        targetSelect.append(opt);
+      }
+      targetSelect.onchange = () => {
+        if (busy) return;
+        loadInspect(targetSelect.value);
+      };
+      lbl.append(targetSelect);
+      targetWrap.append(lbl);
+    } else if (targets.length === 1) {
+      targetWrap.append(el('span', 'cvt-target-k', 'Target printer'));
+      targetWrap.append(el('b', 'cvt-target-v', targetLabel(targets[0])));
+    } else if (currentTarget) {
+      targetWrap.append(el('span', 'cvt-target-k', 'Target printer'));
+      targetWrap.append(el('b', 'cvt-target-v', currentTarget));
+    }
+    if (targetWrap.childNodes.length) body.append(targetWrap);
+
+    // Inline error and status areas
+    const errBox = el('p', 'cvt-err');
+    errBox.setAttribute('role', 'alert');
+    errBox.hidden = true;
+
+    const runBox = el('p', 'cvt-status');
+    runBox.setAttribute('role', 'status');
+    runBox.setAttribute('aria-live', 'polite');
+    runBox.hidden = true;
+
+    const resultBox = el('div', 'cvt-result');
+    resultBox.hidden = true;
+
+    // Colour rows
+    const list = el('div', 'cvt-rows');
+    const rowSelects = [];
+    for (const row of rows) {
+      const item = el('div', 'cvt-row');
+
+      const pair = el('div', 'cvt-pair');
+
+      const origSide = el('div', 'cvt-orig');
+      const origSw = el('i', 'cvt-sw');
+      origSw.style.background = swatchBg(row.origHex);
+      const origMeta = el('div', 'cvt-meta');
+      origMeta.append(el('b', null, `Colour ${row.slot}`), el('small', null, row.material));
+      origSide.append(origSw, origMeta);
+
+      const arrow = el('span', 'cvt-arrow', '→');
+      arrow.setAttribute('aria-hidden', 'true');
+
+      const chosenSide = el('div', 'cvt-chosen');
+      const chosenSw = el('i', 'cvt-sw');
+      chosenSw.style.background = swatchBg(row.hex);
+      const chosenTxt = el('div', 'cvt-chosen-txt');
+      const chosenName = el('b', null, row.spool ? row.spool.name : 'Original colour');
+      const chosenReason = el('small', 'cvt-reason', row.reason);
+      chosenTxt.append(chosenName, chosenReason);
+      chosenSide.append(chosenSw, chosenTxt);
+
+      pair.append(origSide, arrow, chosenSide);
+      item.append(pair);
+
+      // Spool picker: same-material spools from choices + "Keep the original colour"
+      const pick = el('select', 'cvt-pick');
+      pick.setAttribute('aria-label', `Spool for colour ${row.slot} (${row.material})`);
+
+      const opts = [...choicesForMaterial(data.choices, row.material)];
+      if (row.spool && !opts.some((s) => String(s.id) === String(row.spool.id))) {
+        opts.unshift(row.spool);
+      }
+      for (const sp of opts) {
+        const opt = document.createElement('option');
+        opt.value = String(sp.id);
+        opt.textContent = sp.open === false ? `${sp.name} (sealed)` : sp.name;
+        pick.append(opt);
+      }
+      const keepOpt = document.createElement('option');
+      keepOpt.value = '';
+      keepOpt.textContent = 'Keep the original colour';
+      pick.append(keepOpt);
+
+      pick.value = row.spool ? String(row.spool.id) : '';
+      pick.onchange = () => {
+        errBox.hidden = true;
+        if (!pick.value) {
+          row.spool = null;
+          row.hex = row.origHex;
+          row.reason = 'keeping original colour';
+        } else {
+          const sp = opts.find((s) => String(s.id) === pick.value);
+          if (sp) {
+            row.spool = sp;
+            row.hex = sp.hex || row.origHex;
+            row.reason = 'chosen by you';
+          }
+        }
+        chosenSw.style.background = swatchBg(row.hex);
+        chosenName.textContent = row.spool ? row.spool.name : 'Original colour';
+        chosenReason.textContent = row.reason;
+      };
+      rowSelects.push(pick);
+      item.append(pick);
+      list.append(item);
+    }
+    if (rows.length) {
+      body.append(list);
+    } else {
+      body.append(el('p', 'cvt-empty', 'No filament colours listed in this project.'));
+    }
+
+    body.append(errBox, runBox, resultBox);
+
+    if (data.writable === false) {
+      body.append(el('p', 'cvt-ro', 'This folder is read-only, so the copy cannot be saved beside the original.'));
+      renderFoot(null);
+      return;
+    }
+
+    const convertBtn = el('button', 'go', 'Convert');
+    convertBtn.type = 'button';
+    const setDisabled = (on) => {
+      busy = on;
+      convertBtn.disabled = on;
+      if (targetSelect) targetSelect.disabled = on;
+      for (const s of rowSelects) s.disabled = on;
+    };
+
+    convertBtn.onclick = async () => {
+      if (busy) return;
+      errBox.hidden = true;
+      resultBox.hidden = true;
+      runBox.textContent = 'Converting project…';
+      runBox.hidden = false;
+      convertBtn.textContent = 'Converting…';
+      setDisabled(true);
+
+      const payloadMapping = rows.map((r) => ({
+        slot: r.slot,
+        target_slot: r.target_slot,
+        spool_id: r.spool ? r.spool.id : null,
+        hex: r.hex,
+        material: r.material,
+      }));
+
+      try {
+        const res = await convertProject(path, currentTarget, payloadMapping);
+        if (!d.open) return;
+        runBox.hidden = true;
+        showResult(res, resultBox);
+        const openBtn = el('button', 'go', 'Open the copy');
+        openBtn.type = 'button';
+        openBtn.onclick = () => {
+          d.close();
+          go(viewHash(res.path));
+        };
+        renderFoot(openBtn);
+        setDisabled(false);
+        // Keep pickers disabled after conversion so the saved summary stays clear
+        if (targetSelect) targetSelect.disabled = true;
+        for (const s of rowSelects) s.disabled = true;
+        openBtn.focus();
+      } catch (err) {
+        if (!d.open) return;
+        runBox.hidden = true;
+        setDisabled(false);
+        convertBtn.textContent = 'Convert';
+        if (err.status === 409 || err.code === 'read_only') {
+          body.append(el('p', 'cvt-ro', err.message || 'This folder is read-only, so the copy cannot be saved beside the original.'));
+          renderFoot(null);
+        } else {
+          errBox.textContent = err.message || 'Could not convert this project.';
+          errBox.hidden = false;
+        }
+      }
+    };
+
+    renderFoot(convertBtn);
+  };
+
+  const showResult = (res, box) => {
+    box.innerHTML = '';
+    const fileName = baseName(res.path || '');
+    box.append(el('b', 'cvt-saved', `Saved as ${fileName}`));
+
+    const report = (res && res.report) || {};
+    const kept = report.kept && typeof report.kept === 'object' ? Object.keys(report.kept).length : 0;
+    const keptLine = kept === 1 ? '1 setting kept' : `${kept} settings kept`;
+    box.append(el('p', 'cvt-kept', keptLine));
+
+    const skipped = Array.isArray(report.skipped) ? report.skipped : [];
+    const det = el('details', 'cvt-skipped');
+    det.append(el('summary', null, `Left out (${skipped.length})`));
+    if (skipped.length) {
+      const ul = el('ul', 'cvt-skip-list');
+      for (const item of skipped) {
+        const li = el('li');
+        if (item && item.key) {
+          li.append(el('code', 'cvt-skip-key', String(item.key)), document.createTextNode(' — '));
+        }
+        li.append(document.createTextNode((item && item.why) ? String(item.why) : ''));
+        ul.append(li);
+      }
+      det.append(ul);
+    } else {
+      det.append(el('p', 'cvt-skip-none', 'Nothing was left out.'));
+    }
+    det.ontoggle = () => { if (det.open) det.scrollIntoView({ block: 'nearest' }); };
+    box.append(det);
+    box.hidden = false;
+    box.scrollIntoView({ block: 'nearest' });
+  };
+
+  const loadInspect = async (target) => {
+    const myReq = ++reqId;
+    if (!currentData) {
+      renderLoading('Reading project…');
+    } else {
+      // Updating for a newly picked target printer
+      busy = true;
+      for (const ctrl of body.querySelectorAll('select')) ctrl.disabled = true;
+      for (const btn of foot.querySelectorAll('button.go')) btn.disabled = true;
+    }
+    try {
+      const data = await convertInspect(path, target);
+      if (myReq !== reqId || !d.open) return;
+      busy = false;
+      renderInspect(data);
+    } catch (err) {
+      if (myReq !== reqId || !d.open) return;
+      busy = false;
+      renderFatalError(err.message || 'Could not inspect this project.');
+    }
+  };
+
+  let downOn = null;
+  d.onpointerdown = (e) => { downOn = e.target; };
+  d.onclick = (e) => { if (e.target === d && downOn === d && !busy) d.close(); };
+  d.oncancel = (e) => { if (busy) e.preventDefault(); };
+  d.onclose = () => { reqId++; d.remove(); };
+
+  d.showModal();
+  loadInspect();
+}
