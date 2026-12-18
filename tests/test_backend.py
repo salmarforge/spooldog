@@ -5245,5 +5245,292 @@ class SpoolMatchTest(unittest.TestCase):
         self.assertEqual([s["colour"] for s in spoolmatch.candidates(None, self.ROWS, "zoomfil speed")], ["Ink"])
 
 
+class Convert3mfTest(unittest.TestCase):
+    """3MF converter: inspect Orca-family projects, propose spool mappings, and write converted copies."""
+
+    def _make_sample_project(self, folder, name="planter_set.3mf"):
+        """Build a synthetic two-plate, three-colour painted 3MF with G-code and a plate preview."""
+        path = os.path.join(folder, name)
+        content_types = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+            '<Default Extension="png" ContentType="image/png"/>'
+            '<Default Extension="config" ContentType="text/xml"/>'
+            '</Types>'
+        )
+        rels = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Target="/3D/3dmodel.model" Id="rel0" '
+            'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+            '</Relationships>'
+        )
+        # Object 1: base pot (extruder 1) with two triangles painted in slot 3 ("0C") and a split ("841")
+        # Object 2: rim ring (extruder 2) on plate 1
+        # Object 3: drip tray (extruder 3) on plate 2
+        model_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<model unit="millimeter" xml:lang="en-US" '
+            'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+            '  <metadata name="Application">BambuStudio-01.09.03.50</metadata>\n'
+            '  <resources>\n'
+            '    <object id="1" type="model"><mesh><vertices>'
+            '<vertex x="0" y="0" z="0"/><vertex x="20" y="0" z="0"/>'
+            '<vertex x="0" y="20" z="0"/><vertex x="0" y="0" z="20"/>'
+            '</vertices><triangles>'
+            '<triangle v1="0" v2="1" v3="2"/>'
+            '<triangle v1="0" v2="1" v3="3" paint_color="0C"/>'
+            '<triangle v1="1" v2="2" v3="3" paint_color="841"/>'
+            '<triangle v1="2" v2="0" v3="3" paint_color="0C"/>'
+            '</triangles></mesh></object>\n'
+            '    <object id="2" type="model"><mesh><vertices>'
+            '<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>'
+            '<vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="5"/>'
+            '</vertices><triangles>'
+            '<triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="1" v3="3"/>'
+            '<triangle v1="1" v2="2" v3="3"/><triangle v1="2" v2="0" v3="3"/>'
+            '</triangles></mesh></object>\n'
+            '    <object id="3" type="model"><mesh><vertices>'
+            '<vertex x="0" y="0" z="0"/><vertex x="25" y="0" z="0"/>'
+            '<vertex x="0" y="25" z="0"/><vertex x="0" y="0" z="4"/>'
+            '</vertices><triangles>'
+            '<triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="1" v3="3"/>'
+            '<triangle v1="1" v2="2" v3="3"/><triangle v1="2" v2="0" v3="3"/>'
+            '</triangles></mesh></object>\n'
+            '  </resources>\n'
+            '  <build>\n'
+            '    <item objectid="1" transform="1 0 0 0 1 0 0 0 1 50 50 0"/>\n'
+            '    <item objectid="2" transform="1 0 0 0 1 0 0 0 1 110 50 0"/>\n'
+            '    <item objectid="3" transform="1 0 0 0 1 0 0 0 1 80 80 0"/>\n'
+            '  </build>\n'
+            '</model>\n'
+        )
+        model_settings = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<config>\n'
+            '  <object id="1">\n'
+            '    <metadata key="name" value="Planter Body"/>\n'
+            '    <metadata key="extruder" value="1"/>\n'
+            '  </object>\n'
+            '  <object id="2">\n'
+            '    <metadata key="name" value="Top Rim"/>\n'
+            '    <metadata key="extruder" value="2"/>\n'
+            '  </object>\n'
+            '  <object id="3">\n'
+            '    <metadata key="name" value="Drip Tray"/>\n'
+            '    <metadata key="extruder" value="3"/>\n'
+            '  </object>\n'
+            '  <plate>\n'
+            '    <metadata key="plater_id" value="1"/>\n'
+            '    <model_instance><metadata key="object_id" value="1"/><metadata key="instance_id" value="0"/></model_instance>\n'
+            '    <model_instance><metadata key="object_id" value="2"/><metadata key="instance_id" value="0"/></model_instance>\n'
+            '  </plate>\n'
+            '  <plate>\n'
+            '    <metadata key="plater_id" value="2"/>\n'
+            '    <model_instance><metadata key="object_id" value="3"/><metadata key="instance_id" value="0"/></model_instance>\n'
+            '  </plate>\n'
+            '</config>\n'
+        )
+        project_settings = {
+            "from": "project",
+            "printer_settings_id": "CoreBox X1 0.4 nozzle",
+            "printer_model": "CoreBox X1",
+            "print_settings_id": "0.20mm Standard @CoreBox X1",
+            "nozzle_diameter": ["0.4"],
+            "filament_settings_id": ["Source PLA Red", "Source PLA White", "Source PETG Slate"],
+            "filament_colour": ["#CC2222", "#F2F2EE", "#334455"],
+            "filament_multi_colors": ["#CC2222", "#F2F2EE", "#334455"],
+            "filament_type": ["PLA", "PLA", "PETG"],
+            "sparse_infill_density": "25%",
+            "wall_loops": "4",
+            "enable_support": "1",
+            "outer_wall_speed": "180",
+            "layer_height": "0.16",
+            "xy_hole_compensation": "0.1",
+            "machine_start_gcode": "G28 ; home",
+            "different_settings_to_system": [
+                "sparse_infill_density;wall_loops;enable_support;outer_wall_speed;layer_height;xy_hole_compensation",
+                "", "", "",
+                "machine_start_gcode",
+            ],
+        }
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("[Content_Types].xml", content_types)
+            z.writestr("_rels/.rels", rels)
+            z.writestr("3D/3dmodel.model", model_xml)
+            z.writestr("Metadata/model_settings.config", model_settings)
+            z.writestr("Metadata/project_settings.config", json.dumps(project_settings, indent=1))
+            z.writestr("Metadata/plate_1.gcode", "; stale gcode\nG1 X10 Y10\n")
+            z.writestr("Metadata/plate_1.png", b"\x89PNG\r\n\x1a\nfake")
+            z.writestr("Metadata/slice_info.config", "<config><plate/></config>")
+            z.writestr("Thumbnails/thumbnail.png", b"\x89PNG\r\n\x1a\nfake2")
+        return path
+
+    def test_read_project_and_propose_mapping(self):
+        import convert3mf
+        with tempfile.TemporaryDirectory() as td:
+            src = self._make_sample_project(td)
+            with open(src, "rb") as f:
+                orig = f.read()
+            proj = convert3mf.read_project(src)
+            with open(src, "rb") as f:
+                self.assertEqual(f.read(), orig)
+            self.assertEqual(proj["slicer"], "Bambu Studio")
+            self.assertEqual(proj["printer"], "CoreBox X1 0.4 nozzle")
+            self.assertEqual(proj["nozzle"], 0.4)
+            self.assertEqual(proj["plates"], [
+                {"n": 1, "objects": ["Planter Body", "Top Rim"]},
+                {"n": 2, "objects": ["Drip Tray"]},
+            ])
+            self.assertEqual(len(proj["colours"]), 3)
+            self.assertEqual(proj["colours"][0], {"slot": 1, "hex": "#CC2222", "material": "PLA", "objects": ["Planter Body"]})
+            self.assertEqual(proj["colours"][1], {"slot": 2, "hex": "#F2F2EE", "material": "PLA", "objects": ["Planter Body", "Top Rim"]})
+            self.assertEqual(proj["colours"][2], {"slot": 3, "hex": "#334455", "material": "PETG", "objects": ["Planter Body", "Drip Tray"]})
+            self.assertEqual(proj["settings"]["sparse_infill_density"], "25%")
+            self.assertEqual(proj["settings"]["outer_wall_speed"], "180")
+
+            rows = [
+                {"colour": "Crimson", "hex": "#C82020", "material": "PLA", "finish": "plain", "brand": "Acme", "status": "unopened", "line": 1},
+                {"colour": "Brick", "hex": "#B83030", "material": "PLA", "finish": "matte", "brand": "Acme", "status": "have", "line": 2},
+                {"colour": "Chalk", "hex": "#F0F0EC", "material": "PLA", "finish": "plain", "brand": "Acme", "status": "have", "line": 3},
+                {"colour": "Empty Red", "hex": "#CC2222", "material": "PLA", "finish": "plain", "brand": "Acme", "status": "empty", "out": True, "line": 4},
+            ]
+            target = {
+                "printer": "MultiHead M1 (0.4 nozzle)",
+                "nozzle": 0.4,
+                "printer_profile": "MultiHead M1 (0.4 nozzle)",
+                "filament_profile": "Target PLA @M1",
+                "filament_profiles": {"PETG": "Target PETG @M1"},
+            }
+            mapping = convert3mf.propose_mapping(proj, rows, target)
+            # Slot 1: open Brick beats sealed Crimson (even though Crimson is closer in colour)
+            self.assertEqual(mapping[0]["spool"]["colour"], "Brick")
+            self.assertIn("open spool", mapping[0]["reason"])
+            # Slot 2: open Chalk PLA
+            self.assertEqual(mapping[1]["spool"]["colour"], "Chalk")
+            self.assertEqual(mapping[1]["filament_profile"], "Target PLA @M1")
+            # Slot 3: no PETG on hand -> keeps original colour with target PETG profile
+            self.assertIsNone(mapping[2]["spool"])
+            self.assertEqual(mapping[2]["hex"], "#334455")
+            self.assertEqual(mapping[2]["filament_profile"], "Target PETG @M1")
+            self.assertIn("no PETG spool on hand", mapping[2]["reason"])
+
+            # Caller can override any slot
+            overridden = convert3mf.propose_mapping(proj, rows, target, overrides={1: {"hex": "#AA1111", "reason": "custom red"}})
+            self.assertEqual(overridden[0]["hex"], "#AA1111")
+            self.assertEqual(overridden[0]["reason"], "custom red")
+
+    def test_convert_two_plate_three_colour_different_and_same_printer(self):
+        import convert3mf
+        import meshio
+        with tempfile.TemporaryDirectory() as td:
+            src = self._make_sample_project(td)
+            with open(src, "rb") as f:
+                orig_bytes = f.read()
+            proj = convert3mf.read_project(src)
+
+            # 1) Convert to a DIFFERENT printer: speed/layer/hole settings dropped, compatible ones kept
+            other_target = {
+                "printer": "MultiHead M1 (0.4 nozzle)",
+                "nozzle": 0.4,
+                "printer_profile": "MultiHead M1 (0.4 nozzle)",
+                "filament_profile": "Target PLA @M1",
+                "filament_profiles": {"PETG": "Target PETG @M1"},
+                "process_profile": "0.20mm Standard @M1",
+            }
+            mapping = convert3mf.propose_mapping(proj, [
+                {"colour": "Brick", "hex": "#B83030", "material": "PLA", "finish": "plain", "brand": "Acme", "status": "have", "line": 1},
+                {"colour": "Chalk", "hex": "#F0F0EC", "material": "PLA", "finish": "plain", "brand": "Acme", "status": "have", "line": 2},
+                {"colour": "Slate", "hex": "#2E3F50", "material": "PETG", "finish": "plain", "brand": "Acme", "status": "have", "line": 3},
+            ], other_target)
+
+            rep = convert3mf.convert(src, other_target, mapping)
+            out_path = rep["out_path"]
+            self.assertTrue(os.path.isfile(out_path))
+            self.assertNotEqual(os.path.abspath(out_path), os.path.abspath(src))
+            self.assertIn("(for MultiHead M1)", os.path.basename(out_path))
+            # Original file bytes are untouched
+            with open(src, "rb") as f:
+                self.assertEqual(f.read(), orig_bytes)
+            # Valid zip, G-code and previews dropped
+            self.assertTrue(zipfile.is_zipfile(out_path))
+            with zipfile.ZipFile(out_path, "r") as z:
+                names = z.namelist()
+                self.assertNotIn("Metadata/plate_1.gcode", names)
+                self.assertNotIn("Metadata/plate_1.png", names)
+                self.assertNotIn("Metadata/slice_info.config", names)
+                self.assertNotIn("Thumbnails/thumbnail.png", names)
+                cfg = json.loads(z.read("Metadata/project_settings.config"))
+                model_text = z.read("3D/3dmodel.model").decode("utf-8")
+            self.assertIn('paint_color="0C"', model_text)
+            self.assertIn('paint_color="841"', model_text)
+            self.assertIn('transform="1 0 0 0 1 0 0 0 1 50 50 0"', model_text)
+            self.assertEqual(cfg["printer_settings_id"], "MultiHead M1 (0.4 nozzle)")
+            self.assertEqual(cfg["filament_settings_id"], ["Target PLA @M1", "Target PLA @M1", "Target PETG @M1"])
+            self.assertEqual(cfg["filament_colour"], ["#B83030", "#F0F0EC", "#2E3F50"])
+            self.assertEqual(cfg["filament_multi_colors"], ["#B83030", "#F0F0EC", "#2E3F50"])
+            # Compatible changed settings kept; speed/layer/hole compensation dropped with plain reasons
+            self.assertEqual(cfg["sparse_infill_density"], "25%")
+            self.assertEqual(cfg["wall_loops"], "4")
+            self.assertEqual(cfg["enable_support"], "1")
+            self.assertNotIn("outer_wall_speed", cfg)
+            self.assertNotIn("layer_height", cfg)
+            self.assertNotIn("xy_hole_compensation", cfg)
+            skipped_by_key = {s["key"]: s["reason"] for s in rep["skipped"]}
+            self.assertIn("outer_wall_speed", skipped_by_key)
+            self.assertIn("different printer", skipped_by_key["outer_wall_speed"])
+            self.assertIn("layer_height", skipped_by_key)
+            self.assertIn("xy_hole_compensation", skipped_by_key)
+            self.assertIn("machine_start_gcode", skipped_by_key)
+
+            # Converted file reads back cleanly with both plates and all 3 colours intact
+            conv_proj = convert3mf.read_project(out_path)
+            self.assertEqual(len(conv_proj["plates"]), 2)
+            self.assertEqual(conv_proj["plates"][0]["objects"], ["Planter Body", "Top Rim"])
+            self.assertEqual(conv_proj["plates"][1]["objects"], ["Drip Tray"])
+            self.assertEqual([c["hex"] for c in conv_proj["colours"]], ["#B83030", "#F0F0EC", "#2E3F50"])
+            with open(out_path, "rb") as f:
+                _tris, slots, palette = meshio.read_mesh(f.read(), ".3mf")
+            self.assertEqual(palette, ["#B83030", "#F0F0EC", "#2E3F50"])
+            self.assertEqual(set(slots.tolist()), {1, 2, 3})
+
+            # Never overwrites an existing output path
+            rep2 = convert3mf.convert(src, other_target, mapping)
+            self.assertNotEqual(rep2["out_path"], out_path)
+            self.assertTrue(rep2["out_path"].endswith(" (2).3mf"))
+
+            # 2) Convert for the SAME printer and nozzle: speed/layer/hole settings are KEPT
+            same_target = {
+                "printer": "CoreBox X1 (0.4 nozzle)",
+                "nozzle": 0.4,
+                "printer_profile": "CoreBox X1 0.4 nozzle",
+                "filament_profile": "My PLA @CoreBox X1",
+            }
+            rep_same = convert3mf.convert(src, same_target, mapping, out_path=os.path.join(td, "same.3mf"))
+            self.assertTrue(rep_same["same_machine"])
+            self.assertEqual(rep_same["kept"]["outer_wall_speed"], "180")
+            self.assertEqual(rep_same["kept"]["layer_height"], "0.16")
+            self.assertEqual(rep_same["kept"]["xy_hole_compensation"], "0.1")
+            with zipfile.ZipFile(rep_same["out_path"], "r") as z:
+                cfg_same = json.loads(z.read("Metadata/project_settings.config"))
+            self.assertEqual(cfg_same["outer_wall_speed"], "180")
+            self.assertNotIn("outer_wall_speed", {s["key"] for s in rep_same["skipped"]})
+
+            # 3) Remapping slots rewrites both extruder metadata and painted triangles
+            swapped = [
+                dict(mapping[0], target_slot=1),
+                dict(mapping[1], target_slot=3),
+                dict(mapping[2], target_slot=2),
+            ]
+            rep_swap = convert3mf.convert(src, other_target, swapped, out_path=os.path.join(td, "swapped.3mf"))
+            swap_proj = convert3mf.read_project(rep_swap["out_path"])
+            self.assertEqual([c["hex"] for c in swap_proj["colours"]], ["#B83030", "#2E3F50", "#F0F0EC"])
+            self.assertIn("Drip Tray", swap_proj["colours"][1]["objects"])
+            self.assertIn("Planter Body", swap_proj["colours"][1]["objects"])
+            self.assertIn("Top Rim", swap_proj["colours"][2]["objects"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
