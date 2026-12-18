@@ -6,9 +6,11 @@ xml.etree.ElementTree, json) plus Spooldog's own `profiles` and `spoolmatch` mod
 Never modifies the original 3MF file and never overwrites an existing file.
 """
 import copy
+import errno
 import json
 import os
 import re
+import shutil
 import tempfile
 import zipfile
 import xml.etree.ElementTree as ET
@@ -55,6 +57,24 @@ _FILAMENT_THERMAL_KEYS = frozenset({
     "filament_flow_ratio",
     "nozzle_temperature",
     "hot_plate_temp",
+})
+
+# Metadata keys on <object>/<part> in Metadata/model_settings.config that are structural, not print settings.
+_MODEL_SETTINGS_STRUCTURAL = frozenset({
+    "name",
+    "extruder",
+    "source_file",
+    "source_object_id",
+    "source_volume_id",
+    "source_offset_x",
+    "source_offset_y",
+    "source_offset_z",
+    "matrix",
+    "mesh_stat",
+    "face_count",
+    "locked",
+    "printable",
+    "assemble_item",
 })
 
 _HEX_RE = re.compile(r"^#?([0-9A-Fa-f]{6})")
@@ -292,7 +312,7 @@ def _skip_reason(key: str, same_machine: bool, diff_nozzle: bool) -> str:
     return "not a portable print setting carried across slicers"
 
 
-def read_project(path: str) -> dict:
+def read_project(path: str, require_orca: bool = False) -> dict:
     """Inspect an Orca-family 3MF project without modifying the file.
 
     Returns:
@@ -318,11 +338,16 @@ def read_project(path: str) -> dict:
         root_model = next((n for n in model_files if n.lower() == "3d/3dmodel.model"), model_files[0])
 
         cfg = {}
-        if "Metadata/project_settings.config" in names:
+        has_project_cfg = "Metadata/project_settings.config" in names
+        if has_project_cfg:
             try:
                 cfg = json.loads(_read_zip_bounded(zf, "Metadata/project_settings.config", MAX_META_BYTES))
             except Exception as e:
                 raise ConvertError(f"Could not read project_settings.config: {e}") from e
+            if not isinstance(cfg, dict):
+                raise ConvertError("project_settings.config is not a valid Orca project config.")
+        if require_orca and (not has_project_cfg or not cfg):
+            raise ConvertError("This file is not an Orca-family slicer project.")
 
         # Scan .model files for Application metadata, build items, components and painted triangles.
         app_str = ""
@@ -371,9 +396,10 @@ def read_project(path: str) -> dict:
                 slots |= collect_paint(cf, cid, depth + 1)
             return slots
 
-        # Read Metadata/model_settings.config for object names, extruders and plates.
+        # Read Metadata/model_settings.config for object names, extruders, per-object settings and plates.
         obj_names = {}        # oid -> display name
         obj_extruders = {}    # oid -> set[int]
+        obj_settings = []     # list[(obj_name, key, value)]
         plates = []
         if "Metadata/model_settings.config" in names:
             try:
@@ -386,6 +412,7 @@ def read_project(path: str) -> dict:
                     continue
                 name = ""
                 exts = set()
+                pending_settings = []
                 for md in ob.findall("metadata"):
                     k, v = md.get("key"), md.get("value")
                     if k == "name" and v:
@@ -397,17 +424,25 @@ def read_project(path: str) -> dict:
                                 exts.add(e)
                         except ValueError:
                             pass
+                    elif k and k not in _MODEL_SETTINGS_STRUCTURAL and v is not None:
+                        pending_settings.append((k, v))
                 for part in ob.findall("part"):
                     for md in part.findall("metadata"):
-                        if md.get("key") == "extruder" and md.get("value"):
+                        k, v = md.get("key"), md.get("value")
+                        if k == "extruder" and v:
                             try:
-                                e = int(md.get("value"))
+                                e = int(v)
                                 if e > 0:
                                     exts.add(e)
                             except ValueError:
                                 pass
-                obj_names[oid] = name or f"Object {oid}"
+                        elif k and k not in _MODEL_SETTINGS_STRUCTURAL and v is not None:
+                            pending_settings.append((k, v))
+                oname = name or f"Object {oid}"
+                obj_names[oid] = oname
                 obj_extruders[oid] = exts
+                for k, v in pending_settings:
+                    obj_settings.append((oname, k, v))
             for idx, pl in enumerate(ms.findall("plate"), 1):
                 pnum = idx
                 for md in pl.findall("metadata"):
@@ -465,14 +500,18 @@ def read_project(path: str) -> dict:
                 "objects": slot_objects.get(s, []),
             })
 
+        slicer = _detect_slicer(app_str, cfg)
+        if require_orca and slicer == "PrusaSlicer":
+            raise ConvertError("PrusaSlicer projects are not supported yet; only Orca-family projects can be converted.")
         printer = str(cfg.get("printer_settings_id") or cfg.get("printer_model") or "").strip()
         return {
-            "slicer": _detect_slicer(app_str, cfg),
+            "slicer": slicer,
             "printer": printer,
             "nozzle": _parse_nozzle(cfg, printer),
             "plates": plates,
             "colours": colours,
             "settings": _extract_changed_settings(cfg),
+            "object_settings": obj_settings,
         }
 
 
@@ -593,19 +632,39 @@ def default_out_path(path: str, target: dict) -> str:
     return os.path.join(folder, f"{stem} (for {safe_printer}){ext}")
 
 
-def _unique_out_path(candidate: str, forbid: str) -> str:
-    """Return a path that does not exist and is not `forbid` (never overwrites)."""
+def _link_unique(tmp_path: str, candidate: str, forbid: str) -> str:
+    """Atomically place tmp_path at candidate (or `stem (2).ext`, ...) without ever overwriting."""
     cand = os.path.abspath(candidate)
     forbid_abs = os.path.abspath(forbid)
-    if cand != forbid_abs and not os.path.exists(cand):
-        return cand
     stem, ext = os.path.splitext(cand)
-    i = 2
+    i = 1
     while True:
-        alt = f"{stem} ({i}){ext}"
-        if alt != forbid_abs and not os.path.exists(alt):
-            return alt
+        target = cand if i == 1 else f"{stem} ({i}){ext}"
         i += 1
+        if target == forbid_abs:
+            continue
+        try:
+            os.link(tmp_path, target)
+            return target
+        except FileExistsError:
+            continue
+        except OSError as e:
+            if e.errno in (errno.EPERM, errno.EXDEV, errno.EOPNOTSUPP, errno.ENOTSUP, errno.ENOSYS):
+                try:
+                    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+                except FileExistsError:
+                    continue
+                try:
+                    with os.fdopen(fd, "wb") as dst, open(tmp_path, "rb") as src:
+                        shutil.copyfileobj(src, dst)
+                    return target
+                except Exception:
+                    try:
+                        os.unlink(target)
+                    except OSError:
+                        pass
+                    raise
+            raise
 
 
 def _should_drop_entry(name: str) -> bool:
@@ -624,18 +683,38 @@ def _should_drop_entry(name: str) -> bool:
     return False
 
 
-def _rewrite_model_settings(raw: bytes, slot_map: dict[int, int]) -> bytes:
-    """Remap `<metadata key="extruder" value="..."/>` in Metadata/model_settings.config."""
+def _rewrite_model_settings(raw: bytes, slot_map: dict[int, int],
+                            same_machine: bool = True, diff_nozzle: bool = False) -> tuple[bytes, list[dict]]:
+    """Remap `<metadata key="extruder" value="..."/>` and drop printer-tuned per-object/part settings
+    when converting to a different printer or nozzle."""
     root = ET.fromstring(raw)
-    for md in root.iter("metadata"):
-        if md.get("key") == "extruder" and md.get("value"):
-            try:
-                old = int(md.get("value"))
-                if old in slot_map:
-                    md.set("value", str(slot_map[old]))
-            except ValueError:
-                pass
-    return b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8")
+    obj_skipped = []
+    for ob in root.findall("object"):
+        oname = f"Object {ob.get('id') or '?'}"
+        for md in ob.findall("metadata"):
+            if md.get("key") == "name" and md.get("value"):
+                oname = md.get("value").strip()
+                break
+        containers = [ob] + list(ob.findall("part"))
+        for el in containers:
+            for md in list(el.findall("metadata")):
+                k, v = md.get("key"), md.get("value")
+                if k == "extruder" and v:
+                    try:
+                        old = int(v)
+                        if old in slot_map:
+                            md.set("value", str(slot_map[old]))
+                    except ValueError:
+                        pass
+                elif k and k not in _MODEL_SETTINGS_STRUCTURAL and not same_machine:
+                    if _is_printer_tuned(k) or "gcode" in k:
+                        el.remove(md)
+                        obj_skipped.append({
+                            "key": f"{oname}: {k}",
+                            "value": v,
+                            "reason": _skip_reason(k, same_machine, diff_nozzle),
+                        })
+    return b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8"), obj_skipped
 
 
 def _rewrite_model_paint(raw: bytes, slot_map: dict[int, int]) -> bytes:
@@ -770,10 +849,9 @@ def convert(path: str, target: dict, mapping=None, out_path: str = None, base_co
 
     new_cfg["different_settings_to_system"] = [";".join(sorted(kept.keys()))] + [""] * (n_out + 1)
 
-    # Pick a non-overwriting output path and write atomically.
+    # Pick a non-overwriting output path and write atomically (os.link / O_EXCL).
     raw_out = out_path if out_path else default_out_path(path, target)
-    final_out = _unique_out_path(raw_out, forbid=path)
-    out_dir = os.path.dirname(final_out) or "."
+    out_dir = os.path.dirname(os.path.abspath(raw_out)) or "."
     os.makedirs(out_dir, exist_ok=True)
 
     dropped_files = []
@@ -789,20 +867,26 @@ def convert(path: str, target: dict, mapping=None, out_path: str = None, base_co
                         dropped_files.append(name)
                     continue
                 data = zin.read(name)
-                if remap_needed:
-                    if name.lower() == "metadata/model_settings.config":
-                        data = _rewrite_model_settings(data, slot_map)
-                    elif name.lower().endswith(".model"):
-                        data = _rewrite_model_paint(data, slot_map)
+                if name.lower() == "metadata/model_settings.config":
+                    if remap_needed or not same_machine:
+                        data, obj_skipped = _rewrite_model_settings(
+                            data, slot_map, same_machine=same_machine, diff_nozzle=same_printer and not same_nozzle
+                        )
+                        skipped.extend(obj_skipped)
+                elif remap_needed and name.lower().endswith(".model"):
+                    data = _rewrite_model_paint(data, slot_map)
                 zout.writestr(name, data)
             zout.writestr("Metadata/project_settings.config", json.dumps(new_cfg, indent=1))
-        os.replace(tmp_path, final_out)
-    except Exception:
         try:
-            os.remove(tmp_path)
+            os.chmod(tmp_path, 0o666)
         except OSError:
             pass
-        raise
+        final_out = _link_unique(tmp_path, raw_out, forbid=path)
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
 
     return {
         "source": os.path.abspath(path),
@@ -818,4 +902,422 @@ def convert(path: str, target: dict, mapping=None, out_path: str = None, base_co
         "kept": kept,
         "skipped": skipped,
         "dropped_files": dropped_files,
+    }
+
+
+# ------------------------------------------------------------------ HTTP API helpers
+
+def _spool_id(row: dict) -> str:
+    if row.get("spoolman_id") is not None:
+        return f"sm:{row['spoolman_id']}"
+    if row.get("line") is not None:
+        return f"line:{row['line']}"
+    return f"spool:{str(row.get('colour') or '').strip()}:{str(row.get('material') or '').strip()}"
+
+
+def _spool_name(row: dict) -> str:
+    colour = str(row.get("colour") or "").strip()
+    brand = str(row.get("brand") or "").strip()
+    if brand and colour and brand.lower() not in colour.lower():
+        return f"{brand} {colour}"
+    return colour or brand or "Spool"
+
+
+def _api_spool(row: dict | None) -> dict | None:
+    if not isinstance(row, dict):
+        return None
+    return {
+        "id": _spool_id(row),
+        "name": _spool_name(row),
+        "hex": _norm_hex(row.get("hex")),
+        "material": str(row.get("material") or "").strip(),
+        "open": bool(spoolmatch.is_open(row)),
+    }
+
+
+def _target_from_profile_json(stem: str, cfg: dict) -> dict:
+    printer = str(cfg.get("printer_settings_id") or cfg.get("printer_model") or stem).strip()
+    nozzle = _parse_nozzle(cfg, printer) or 0.4
+    fil_ids = cfg.get("filament_settings_id")
+    if isinstance(fil_ids, str):
+        fil_ids = [fil_ids]
+    elif not isinstance(fil_ids, list):
+        fil_ids = []
+    fil_types = cfg.get("filament_type")
+    if isinstance(fil_types, str):
+        fil_types = [fil_types]
+    elif not isinstance(fil_types, list):
+        fil_types = []
+    fil_profile = next((str(x).strip() for x in fil_ids if str(x or "").strip()), "")
+    fil_by_mat = {}
+    for ft, fid in zip(fil_types, fil_ids):
+        mat = str(ft or "").strip()
+        fstr = str(fid or "").strip()
+        if mat and fstr and mat.upper() not in {k.upper() for k in fil_by_mat}:
+            fil_by_mat[mat] = fstr
+    return {
+        "id": stem,
+        "printer": printer,
+        "nozzle": nozzle,
+        "printer_profile": str(cfg.get("printer_settings_id") or printer).strip(),
+        "process_profile": str(cfg.get("print_settings_id") or "").strip(),
+        "filament_profile": fil_profile,
+        "filament_profiles": fil_by_mat,
+        "base_config": cfg,
+        "default": False,
+    }
+
+
+def _discover_targets() -> tuple[list[dict], dict[str, dict]]:
+    """Return (targets_list, all_by_id) from estimate's profiles/*.json or Setup's fallback printer."""
+    import config
+    import settings
+
+    default_nozzle = profiles.resolve("everyday")["nozzle"]
+    prof_dir = config.estimate._p("profiles") if getattr(config, "estimate", None) is not None else ""
+    raw_targets = []
+    all_by_id = {}
+
+    if prof_dir and os.path.isdir(prof_dir):
+        try:
+            entries = sorted(os.listdir(prof_dir))
+        except OSError:
+            entries = []
+        for fname in entries:
+            if fname.startswith(".") or not fname.lower().endswith(".json"):
+                continue
+            fpath = os.path.join(prof_dir, fname)
+            if not os.path.isfile(fpath):
+                continue
+            try:
+                with open(fpath, encoding="utf-8") as f:
+                    cfg = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(cfg, dict):
+                continue
+            stem = os.path.splitext(fname)[0]
+            t = _target_from_profile_json(stem, cfg)
+            raw_targets.append(t)
+            all_by_id[stem] = t
+
+    if not raw_targets:
+        printer_name = (config.PRINTER_NAME or settings._printer_label() or "My Printer").strip()
+        fallback = {
+            "id": "setup",
+            "printer": printer_name,
+            "nozzle": default_nozzle,
+            "printer_profile": printer_name,
+            "process_profile": "",
+            "filament_profile": "",
+            "filament_profiles": {},
+            "base_config": None,
+            "default": True,
+        }
+        return [fallback], {"setup": fallback}
+
+    # Deduplicate profiles that describe the same printer and nozzle, preferring "standard" / "everyday".
+    def _rank(t):
+        low = t["id"].lower()
+        return (0 if low == "standard" else (1 if low == "everyday" else 2), low)
+
+    by_machine = {}
+    for t in sorted(raw_targets, key=_rank):
+        mkey = (_norm_printer(t["printer"]), round(float(t["nozzle"]), 2))
+        if mkey not in by_machine:
+            by_machine[mkey] = t
+    targets = list(by_machine.values())
+
+    # Pick default target: prefer "standard", else first matching Setup's default nozzle, else first.
+    default_t = next((t for t in targets if t["id"].lower() == "standard"), None)
+    if default_t is None:
+        default_t = next((t for t in targets if abs(float(t["nozzle"]) - float(default_nozzle)) < 1e-3), None)
+    if default_t is None:
+        default_t = targets[0]
+    default_t["default"] = True
+    return targets, all_by_id
+
+
+def _check_writable(rel: str, disk_path: str) -> tuple[bool, str]:
+    import library
+    import settings
+
+    lib = settings.protected_for(rel)
+    if lib is not None:
+        return False, f"Files in the {lib['label']} library cannot be changed from here."
+    folder = os.path.dirname(os.path.abspath(disk_path))
+    if not os.access(folder, os.W_OK):
+        return False, "This folder is read-only, so a converted copy cannot be saved here."
+    try:
+        if os.statvfs(folder).f_flag & os.ST_RDONLY:
+            return False, "This folder is mounted read-only, so a converted copy cannot be saved here."
+    except OSError:
+        pass
+    return True, ""
+
+
+def _resolve_3mf(path_arg) -> tuple[str | None, str | None, tuple[int, dict] | None]:
+    import config
+    import library
+
+    rel = str(path_arg or "").strip().strip("/")
+    if not rel:
+        return None, None, (400, {"error": "No 3MF file path was given."})
+    try:
+        disk, inner = library.resolve(rel)
+    except config.NotFound:
+        return None, None, (400, {"error": "That 3MF file could not be found."})
+    if inner is not None:
+        return None, None, (400, {"error": "Only standalone .3mf project files can be converted."})
+    if not os.path.isfile(disk) or not disk.lower().endswith(".3mf"):
+        return None, None, (400, {"error": "Only .3mf project files can be converted."})
+    return rel, disk, None
+
+
+def _parse_slot_int(val):
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, int):
+        return val
+    if isinstance(val, str) and val.strip().isdigit():
+        return int(val.strip())
+    return None
+
+
+def _build_choices(project: dict, usable_rows: list[dict]) -> dict[str, list[dict]]:
+    choices = {}
+    key_by_upper = {}
+    for c in (project.get("colours") or []):
+        mat = str(c.get("material") or "PLA").strip() or "PLA"
+        if mat.upper() not in key_by_upper:
+            key_by_upper[mat.upper()] = mat
+            choices[mat] = []
+    for r in usable_rows:
+        mat = str(r.get("material") or "").strip()
+        if not mat:
+            continue
+        key = key_by_upper.get(mat.upper(), mat)
+        key_by_upper.setdefault(mat.upper(), key)
+        choices.setdefault(key, []).append({
+            "id": _spool_id(r),
+            "name": _spool_name(r),
+            "hex": _norm_hex(r.get("hex")),
+            "open": bool(spoolmatch.is_open(r)),
+        })
+    for key in choices:
+        choices[key].sort(key=lambda s: (0 if s["open"] else 1, s["name"].lower()))
+    return choices
+
+
+def api_inspect(body: dict) -> tuple[int, dict]:
+    """Handle POST /api/convert/inspect."""
+    import queue_service
+
+    rel, disk, err = _resolve_3mf(body.get("path"))
+    if err is not None:
+        return err
+    try:
+        proj = read_project(disk, require_orca=True)
+    except ConvertError as e:
+        return 400, {"error": str(e)}
+
+    targets, all_by_id = _discover_targets()
+    req_target = str(body.get("target") or "").strip()
+    if req_target:
+        selected = all_by_id.get(req_target)
+        if selected is None:
+            return 400, {"error": f"Unknown target printer profile: {req_target}."}
+    else:
+        selected = next((t for t in targets if t["default"]), targets[0])
+
+    all_rows = queue_service.spool_rows()[0]
+    usable_rows = [r for r in all_rows if spoolmatch.usable(r)]
+    proposed = propose_mapping(proj, usable_rows, selected)
+    api_mapping = [
+        {
+            "slot": m["slot"],
+            "target_slot": m["target_slot"],
+            "hex": m["hex"],
+            "material": m["material"],
+            "filament_profile": m["filament_profile"],
+            "spool": _api_spool(m.get("spool")),
+            "reason": m["reason"],
+        }
+        for m in proposed
+    ]
+    writable, _ro_msg = _check_writable(rel, disk)
+    return 200, {
+        "project": {
+            "slicer": proj["slicer"],
+            "printer": proj["printer"],
+            "nozzle": proj["nozzle"],
+            "plates": proj["plates"],
+            "colours": proj["colours"],
+            "settings_changed": len(proj["settings"]) + len(proj.get("object_settings") or ()),
+        },
+        "targets": [
+            {"id": t["id"], "printer": t["printer"], "nozzle": t["nozzle"], "default": bool(t["default"])}
+            for t in targets
+        ],
+        "target": selected["id"],
+        "mapping": api_mapping,
+        "choices": _build_choices(proj, usable_rows),
+        "writable": writable,
+    }
+
+
+def api_convert(body: dict) -> tuple[int, dict]:
+    """Handle POST /api/convert."""
+    import config
+    import library
+    import queue_service
+
+    rel, disk, err = _resolve_3mf(body.get("path"))
+    if err is not None:
+        return err
+
+    writable, ro_msg = _check_writable(rel, disk)
+    if not writable:
+        return 409, {"error": "read_only", "message": ro_msg}
+
+    try:
+        proj = read_project(disk, require_orca=True)
+    except ConvertError as e:
+        return 400, {"error": str(e)}
+
+    targets, all_by_id = _discover_targets()
+    req_target = str(body.get("target") or "").strip()
+    if req_target:
+        selected = all_by_id.get(req_target)
+        if selected is None:
+            return 400, {"error": f"Unknown target printer profile: {req_target}."}
+    else:
+        selected = next((t for t in targets if t["default"]), targets[0])
+
+    all_rows = queue_service.spool_rows()[0]
+    usable_rows = [r for r in all_rows if spoolmatch.usable(r)]
+    spools_by_id = {_spool_id(r): r for r in usable_rows}
+
+    src_colours = proj.get("colours") or []
+    src_by_slot = {int(c["slot"]): c for c in src_colours}
+    n_slots = max(len(src_colours), 1)
+
+    req_mapping = body.get("mapping")
+    if req_mapping is None:
+        norm_mapping = propose_mapping(proj, usable_rows, selected)
+        api_mapping = [
+            {
+                "slot": m["slot"],
+                "target_slot": m["target_slot"],
+                "hex": m["hex"],
+                "material": m["material"],
+                "filament_profile": m["filament_profile"],
+                "spool": _api_spool(m.get("spool")),
+                "reason": m["reason"],
+            }
+            for m in norm_mapping
+        ]
+    else:
+        if not isinstance(req_mapping, list) or (src_colours and not req_mapping):
+            return 400, {"error": "Mapping must be a list of colour slot entries."}
+        seen_slots = set()
+        norm_by_slot = {}
+        for item in req_mapping:
+            if not isinstance(item, dict):
+                return 400, {"error": "Each mapping entry must be an object."}
+            slot = _parse_slot_int(item.get("slot"))
+            if slot is None or slot not in src_by_slot:
+                return 400, {"error": f"Unknown colour slot: {item.get('slot')}."}
+            if slot in seen_slots:
+                return 400, {"error": f"Colour slot {slot} is listed more than once."}
+            seen_slots.add(slot)
+
+            tgt_slot = _parse_slot_int(item.get("target_slot")) if "target_slot" in item else slot
+            if tgt_slot is None or not (1 <= tgt_slot <= n_slots):
+                return 400, {"error": f"Target slot {item.get('target_slot')} must be between 1 and {n_slots}."}
+
+            src_c = src_by_slot[slot]
+            src_mat = str(src_c.get("material") or "PLA").strip() or "PLA"
+            req_mat = str(item.get("material") or "").strip()
+            if req_mat and req_mat.upper() != src_mat.upper():
+                return 400, {"error": f"Slot {slot} requires {src_mat}, not {req_mat}."}
+
+            spool_id = item.get("spool_id")
+            spool_row = None
+            if spool_id not in (None, ""):
+                spool_row = spools_by_id.get(str(spool_id))
+                if spool_row is None:
+                    return 400, {"error": "Selected spool is not available."}
+                sp_mat = str(spool_row.get("material") or "").strip()
+                if sp_mat.upper() != src_mat.upper():
+                    return 400, {"error": f"Selected spool is {sp_mat}, not {src_mat}."}
+
+            req_hex = item.get("hex")
+            if req_hex not in (None, ""):
+                hx = _norm_hex(req_hex)
+                if not hx:
+                    return 400, {"error": f"Invalid colour hex for slot {slot}."}
+            else:
+                hx = (_norm_hex(spool_row.get("hex")) if spool_row else "") or _norm_hex(src_c.get("hex")) or "#B0B6BE"
+
+            norm_by_slot[slot] = {
+                "slot": slot,
+                "target_slot": tgt_slot,
+                "hex": hx,
+                "material": src_mat,
+                "filament_profile": _target_filament_profile(selected, src_mat),
+                "spool": _api_spool(spool_row),
+                "reason": "chosen spool" if spool_row else "kept colour",
+            }
+        # Fill any unmentioned source slots with their original colour/material.
+        norm_mapping = []
+        for c in src_colours:
+            s = int(c["slot"])
+            if s in norm_by_slot:
+                norm_mapping.append(norm_by_slot[s])
+            else:
+                mat = str(c.get("material") or "PLA").strip() or "PLA"
+                norm_mapping.append({
+                    "slot": s,
+                    "target_slot": s,
+                    "hex": _norm_hex(c.get("hex")) or "#B0B6BE",
+                    "material": mat,
+                    "filament_profile": _target_filament_profile(selected, mat),
+                    "spool": None,
+                    "reason": "kept colour",
+                })
+        api_mapping = norm_mapping
+
+    try:
+        rep = convert(disk, selected, norm_mapping, base_config=selected.get("base_config"))
+    except PermissionError:
+        return 409, {"error": "read_only", "message": "This folder is read-only, so a converted copy cannot be saved here."}
+    except OSError as e:
+        if e.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
+            return 409, {"error": "read_only", "message": "This folder is read-only, so a converted copy cannot be saved here."}
+        return 400, {"error": f"Could not write converted 3MF: {e}"}
+    except ConvertError as e:
+        return 400, {"error": str(e)}
+
+    library.INDEX_WAKE.set()
+    rel_out = os.path.relpath(rep["out_path"], config.ROOT).replace(os.sep, "/")
+    skipped_out = [{"key": s["key"], "why": s["reason"]} for s in rep["skipped"]]
+    if selected.get("base_config") is None:
+        skipped_out.append({
+            "key": "base_profile",
+            "why": "Slicing helper is not set up; the copy may only estimate in one colour until the slicing helper is set up.",
+        })
+    return 200, {
+        "ok": True,
+        "path": rel_out,
+        "report": {
+            "target_printer": rep["target_printer"],
+            "target_nozzle": rep["target_nozzle"],
+            "same_machine": rep["same_machine"],
+            "plates": rep["plates"],
+            "mapping": api_mapping,
+            "kept": rep["kept"],
+            "skipped": skipped_out,
+            "dropped_files": rep["dropped_files"],
+        },
     }

@@ -5248,7 +5248,7 @@ class SpoolMatchTest(unittest.TestCase):
 class Convert3mfTest(unittest.TestCase):
     """3MF converter: inspect Orca-family projects, propose spool mappings, and write converted copies."""
 
-    def _make_sample_project(self, folder, name="planter_set.3mf"):
+    def _make_sample_project(self, folder, name="planter_set.3mf", obj1_extra=""):
         """Build a synthetic two-plate, three-colour painted 3MF with G-code and a plate preview."""
         path = os.path.join(folder, name)
         content_types = (
@@ -5313,6 +5313,7 @@ class Convert3mfTest(unittest.TestCase):
             '  <object id="1">\n'
             '    <metadata key="name" value="Planter Body"/>\n'
             '    <metadata key="extruder" value="1"/>\n'
+            + obj1_extra +
             '  </object>\n'
             '  <object id="2">\n'
             '    <metadata key="name" value="Top Rim"/>\n'
@@ -5530,6 +5531,249 @@ class Convert3mfTest(unittest.TestCase):
             self.assertIn("Drip Tray", swap_proj["colours"][1]["objects"])
             self.assertIn("Planter Body", swap_proj["colours"][1]["objects"])
             self.assertIn("Top Rim", swap_proj["colours"][2]["objects"])
+
+    def test_convert_routes_inspect_and_convert(self):
+        app_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app"))
+        if app_dir not in sys.path:
+            sys.path.insert(0, app_dir)
+        os.environ.setdefault("PRINTS_ROOT", tempfile.mkdtemp(prefix="spooldog-conv-r-"))
+        os.environ.setdefault("PRINTS_DATA", tempfile.mkdtemp(prefix="spooldog-conv-d-"))
+        os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-conv-c-"))
+
+        import config
+        import estimate
+        import library
+        import server
+        import settings
+
+        for d in (config.ROOT, config.DATA, config.CACHE):
+            os.makedirs(d, exist_ok=True)
+
+        # Put a two-plate, three-colour painted project with a per-object speed in a writable folder
+        # and a copy in a protected (read-only) library folder.
+        conv_dir = os.path.join(config.ROOT, "Home & Office", "ConvTest")
+        ro_dir = os.path.join(config.ROOT, "Figures & Minis", "Big Collection", "ConvRO")
+        os.makedirs(conv_dir, exist_ok=True)
+        os.makedirs(ro_dir, exist_ok=True)
+        self.addCleanup(shutil.rmtree, conv_dir, True)
+        self.addCleanup(shutil.rmtree, ro_dir, True)
+
+        per_obj_xml = (
+            '    <metadata key="outer_wall_speed" value="65"/>\n'
+            '    <metadata key="sparse_infill_density" value="40%"/>\n'
+        )
+        src_disk = self._make_sample_project(conv_dir, name="planter.3mf", obj1_extra=per_obj_xml)
+        with open(src_disk, "rb") as f:
+            orig_bytes = f.read()
+        ro_disk = self._make_sample_project(ro_dir, name="ro_planter.3mf")
+
+        # Also a plain (non-Orca) .3mf without project_settings.config
+        plain_disk = os.path.join(conv_dir, "plain.3mf")
+        with zipfile.ZipFile(plain_disk, "w") as z:
+            z.writestr("3D/3dmodel.model", '<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model"><mesh><vertices/><triangles/></mesh></object></resources><build><item objectid="1"/></build></model>')
+
+        # Ensure Big Collection is protected and write a known filament list
+        old_settings_path = os.path.join(config.DATA, "settings.json")
+        old_settings_raw = open(old_settings_path, "rb").read() if os.path.exists(old_settings_path) else None
+        with open(old_settings_path, "w", encoding="utf-8") as f:
+            json.dump({
+                "categories": [{"name": "Home & Office"}, {"name": "Figures & Minis"}],
+                "protected": [{"path": "Figures & Minis/Big Collection", "label": "Big Collection"}],
+                "filing": [],
+            }, f)
+
+        def _restore_settings():
+            if old_settings_raw is not None:
+                with open(old_settings_path, "wb") as f:
+                    f.write(old_settings_raw)
+        self.addCleanup(_restore_settings)
+
+        fil_path = os.path.join(config.ROOT, config.FILAMENT_FILE)
+        old_fil_raw = open(fil_path, "rb").read() if os.path.exists(fil_path) else None
+        os.makedirs(os.path.dirname(fil_path), exist_ok=True)
+        with open(fil_path, "w", encoding="utf-8") as f:
+            f.write(
+                "# Filaments\n\n"
+                "| Colour | Hex | Material | Finish | Brand | Spool | Status | Notes |\n"
+                "|---|---|---|---|---|---|---|---|\n"
+                "| Brick | #B83030 | PLA | matte | Acme | 1 kg | have | Open |\n"
+                "| Chalk | #F0F0EC | PLA | plain | Acme | 1 kg | have | Open |\n"
+                "| Slate | #2E3F50 | PETG | plain | Acme | 1 kg | have | Open |\n"
+                "| Empty Red | #CC2222 | PLA | plain | Acme | 1 kg | empty | Gone |\n"
+            )
+
+        def _restore_fil():
+            if old_fil_raw is not None:
+                with open(fil_path, "wb") as f:
+                    f.write(old_fil_raw)
+        self.addCleanup(_restore_fil)
+
+        # Create a fake estimate profiles/ folder with 0.4mm (default) and 0.2mm base profiles
+        est_dir = tempfile.mkdtemp(prefix="spooldog-conv-est-")
+        self.addCleanup(shutil.rmtree, est_dir, True)
+        prof_dir = os.path.join(est_dir, "profiles")
+        os.makedirs(prof_dir, exist_ok=True)
+        base_04 = {
+            "from": "project",
+            "printer_settings_id": "MultiHead M1 (0.4 nozzle)",
+            "printer_model": "MultiHead M1",
+            "print_settings_id": "0.20mm Standard @MultiHead M1",
+            "nozzle_diameter": ["0.4", "0.4", "0.4", "0.4"],
+            "printable_area": ["0x0", "270x0", "270x270", "0x270"],
+            "machine_start_gcode": "G28 ; M1 home",
+            "filament_settings_id": ["Target PLA @M1 0.4", "Target PLA @M1 0.4", "Target PETG @M1 0.4", "Target PLA @M1 0.4"],
+            "filament_type": ["PLA", "PLA", "PETG", "PLA"],
+            "filament_colour": ["#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF"],
+        }
+        base_02 = {
+            "from": "project",
+            "printer_settings_id": "MultiHead M1 (0.2 nozzle)",
+            "printer_model": "MultiHead M1",
+            "print_settings_id": "0.08mm Fine @MultiHead M1",
+            "nozzle_diameter": ["0.2", "0.2", "0.2", "0.2"],
+            "printable_area": ["0x0", "270x0", "270x270", "0x270"],
+            "filament_settings_id": ["Target PLA @M1 0.2"] * 4,
+            "filament_type": ["PLA"] * 4,
+            "filament_colour": ["#FFFFFF"] * 4,
+        }
+        with open(os.path.join(prof_dir, "standard.json"), "w", encoding="utf-8") as f:
+            json.dump(base_04, f)
+        with open(os.path.join(prof_dir, "minis02.json"), "w", encoding="utf-8") as f:
+            json.dump(base_02, f)
+
+        old_est = estimate.ESTIMATE_DIR
+        estimate.ESTIMATE_DIR = est_dir
+        self.addCleanup(setattr, estimate, "ESTIMATE_DIR", old_est)
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        port = httpd.server_address[1]
+        th = threading.Thread(target=httpd.serve_forever, daemon=True)
+        th.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+        def post(url_path, payload):
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{url_path}",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read().decode("utf-8"))
+
+        rel_src = "Home & Office/ConvTest/planter.3mf"
+        rel_ro = "Figures & Minis/Big Collection/ConvRO/ro_planter.3mf"
+
+        # 1) Inspect answers the exact contract shape with writable=True
+        st, data = post("/api/convert/inspect", {"path": rel_src})
+        self.assertEqual(st, 200)
+        self.assertTrue(data["writable"])
+        self.assertEqual(data["target"], "standard")
+        self.assertEqual(len(data["targets"]), 2)
+        self.assertEqual(data["project"]["slicer"], "Bambu Studio")
+        self.assertEqual(data["project"]["printer"], "CoreBox X1 0.4 nozzle")
+        self.assertEqual(data["project"]["nozzle"], 0.4)
+        self.assertEqual(len(data["project"]["plates"]), 2)
+        self.assertEqual(len(data["project"]["colours"]), 3)
+        self.assertGreaterEqual(data["project"]["settings_changed"], 6)
+        self.assertEqual(len(data["mapping"]), 3)
+        self.assertIn("PLA", data["choices"])
+        self.assertIn("PETG", data["choices"])
+        # Empty spool must not appear in choices
+        self.assertFalse(any("Empty Red" in s["name"] for s in data["choices"]["PLA"]))
+        self.assertEqual(set(data["mapping"][0]["spool"].keys()), {"id", "name", "hex", "material", "open"})
+        self.assertEqual(set(data["choices"]["PLA"][0].keys()), {"id", "name", "hex", "open"})
+        # Never leak server paths
+        self.assertNotIn(config.ROOT, json.dumps(data))
+
+        # Inspect on read-only folder reports writable=False
+        st_ro_i, data_ro_i = post("/api/convert/inspect", {"path": rel_ro})
+        self.assertEqual(st_ro_i, 200)
+        self.assertFalse(data_ro_i["writable"])
+
+        # Inspect on non-Orca 3MF or non-3MF answers 400
+        st_plain, data_plain = post("/api/convert/inspect", {"path": "Home & Office/ConvTest/plain.3mf"})
+        self.assertEqual(st_plain, 400)
+        self.assertIn("error", data_plain)
+
+        # 2) Convert writes copy beside original, answers library path, leaves original unchanged
+        req_map = [
+            {
+                "slot": m["slot"],
+                "target_slot": m["target_slot"],
+                "spool_id": m["spool"]["id"] if m["spool"] else None,
+                "hex": m["hex"],
+                "material": m["material"],
+            }
+            for m in data["mapping"]
+        ]
+        st_c, conv1 = post("/api/convert", {"path": rel_src, "target": "standard", "mapping": req_map})
+        self.assertEqual(st_c, 200)
+        self.assertTrue(conv1["ok"])
+        self.assertTrue(conv1["path"].startswith("Home & Office/ConvTest/"))
+        self.assertNotIn(config.ROOT, json.dumps(conv1))
+        out1_disk = os.path.join(config.ROOT, conv1["path"])
+        self.assertTrue(os.path.isfile(out1_disk))
+        with open(src_disk, "rb") as f:
+            self.assertEqual(f.read(), orig_bytes)
+
+        # Copy has base profile's printer name and machine keys (printable_area) + mapping colours
+        with zipfile.ZipFile(out1_disk, "r") as z:
+            cfg = json.loads(z.read("Metadata/project_settings.config"))
+            ms_text = z.read("Metadata/model_settings.config").decode("utf-8")
+        self.assertEqual(cfg["printer_settings_id"], "MultiHead M1 (0.4 nozzle)")
+        self.assertEqual(cfg["printable_area"], ["0x0", "270x0", "270x270", "0x270"])
+        self.assertEqual(cfg["filament_colour"], ["#B83030", "#F0F0EC", "#2E3F50"])
+        self.assertEqual(cfg["filament_multi_colors"], ["#B83030", "#F0F0EC", "#2E3F50"])
+        # Per-object speed was dropped for another printer and reported, while per-object infill stayed
+        self.assertNotIn('key="outer_wall_speed"', ms_text)
+        self.assertIn('key="sparse_infill_density"', ms_text)
+        skipped_keys = [s["key"] for s in conv1["report"]["skipped"]]
+        self.assertTrue(any("Planter Body" in k and "outer_wall_speed" in k for k in skipped_keys))
+        self.assertTrue(all("why" in s for s in conv1["report"]["skipped"]))
+
+        # 3) Two converts in a row give two different files
+        st_c2, conv2 = post("/api/convert", {"path": rel_src, "target": "standard", "mapping": req_map})
+        self.assertEqual(st_c2, 200)
+        self.assertNotEqual(conv2["path"], conv1["path"])
+        self.assertTrue(os.path.isfile(os.path.join(config.ROOT, conv2["path"])))
+
+        # 4) Bad mapping checks -> HTTP 400
+        bad_slot = [dict(req_map[0], target_slot=99), req_map[1], req_map[2]]
+        st_b1, d_b1 = post("/api/convert", {"path": rel_src, "target": "standard", "mapping": bad_slot})
+        self.assertEqual(st_b1, 400)
+        self.assertIn("error", d_b1)
+
+        bad_src_slot = [dict(req_map[0], slot=9), req_map[1], req_map[2]]
+        st_b2, d_b2 = post("/api/convert", {"path": rel_src, "target": "standard", "mapping": bad_src_slot})
+        self.assertEqual(st_b2, 400)
+        self.assertIn("error", d_b2)
+
+        petg_id = data["choices"]["PETG"][0]["id"]
+        wrong_mat = [dict(req_map[0], spool_id=petg_id), req_map[1], req_map[2]]
+        st_b3, d_b3 = post("/api/convert", {"path": rel_src, "target": "standard", "mapping": wrong_mat})
+        self.assertEqual(st_b3, 400)
+        self.assertIn("error", d_b3)
+
+        # 5) Read-only folder -> HTTP 409 read_only
+        st_ro, d_ro = post("/api/convert", {"path": rel_ro, "target": "standard", "mapping": req_map})
+        self.assertEqual(st_ro, 409)
+        self.assertEqual(d_ro["error"], "read_only")
+        self.assertTrue(d_ro.get("message"))
+
+        # 6) When slicing helper has no profiles folder -> Setup fallback target + one-colour note in report
+        estimate.ESTIMATE_DIR = os.path.join(est_dir, "missing")
+        st_fb_i, fb_i = post("/api/convert/inspect", {"path": rel_src})
+        self.assertEqual(st_fb_i, 200)
+        self.assertEqual(len(fb_i["targets"]), 1)
+        self.assertEqual(fb_i["target"], "setup")
+        st_fb_c, fb_c = post("/api/convert", {"path": rel_src, "target": "setup", "mapping": req_map})
+        self.assertEqual(st_fb_c, 200)
+        self.assertTrue(any("one colour" in s["why"] for s in fb_c["report"]["skipped"]))
 
 
 if __name__ == "__main__":
