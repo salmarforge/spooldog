@@ -19,6 +19,7 @@ import meshio
 import profiles
 import settings
 import spoolman
+import spoolmatch
 from config import (
     EST_ID_RE, HEX_RE, MAX_PHOTO_BYTES,
     BED, MODEL_EXT, PHOTO_DIR, PRINTER_URL, ROOT, SLICER_DOC_URL, STATUSES, NotFound, PayloadTooLarge,
@@ -323,11 +324,23 @@ def _job_hex(item):
 
 
 def _spool_for(rows, hx):
-    """The usable spool with a known amount nearest that colour (the same closeness as _spool_row); of two as
-    near, the one with less left."""
+    """The usable spool with a known amount nearest that colour (the same closeness as _spool_row), an open one
+    before a sealed one; of two as near, the one with less left."""
     near = [r for r in rows if r.get("left_g") is not None and not r.get("out") and not r.get("nocolour")
             and r.get("hex") not in (None, "rainbow") and _hexdist(r["hex"], hx) < 40]
-    return min(near, key=lambda r: (round(_hexdist(r["hex"], hx), 3), r["left_g"]), default=None)
+    return min(near, key=lambda r: (not spoolmatch.is_open(r), round(_hexdist(r["hex"], hx), 3), r["left_g"]),
+               default=None)
+
+
+def _book_spool(rows, item, hx):
+    """The spool a printed job's grams come off: when it went out through Send, the spool matched to the head's
+    report then (finish, open, brand, colour; the same pick the Filaments page shows), else the nearest colour."""
+    head = item.get("sent_head")
+    if isinstance(head, dict) and head.get("type") and head.get("hex"):
+        m = spoolmatch.rank(head, [r for r in rows if r.get("left_g") is not None])
+        if m:
+            return m[0][2]
+    return _spool_for(rows, hx)
 
 
 def _use_spool(item, entry):
@@ -344,7 +357,7 @@ def _use_spool(item, entry):
         if spoolman.tracks_prints():
             return
         rows, msg = spoolman.spools()
-        sp = _spool_for(rows or [], hx)
+        sp = _book_spool(rows or [], item, hx)
         if not sp:      # use() logs its own failures; this is the one case that would pass silently
             log(f"spool not updated: {int(round(g))} g dropped, " + ("Spoolman didn't answer" if rows is None else f"no Spoolman spool near {hx}"))
         elif spoolman.use(sp["spoolman_id"], round(g)):
@@ -352,7 +365,7 @@ def _use_spool(item, entry):
                               "took": int(round(g)), "spoolman_id": sp["spoolman_id"]}
         return
     try:
-        got = FILAMENT_STORE.take(lambda rows: _spool_for(rows, hx), g)
+        got = FILAMENT_STORE.take(lambda rows: _book_spool(rows, item, hx), g)
     except Exception as e:      # the outcome counts even when the filament list can't be written
         log(f"spool not updated: {e}")
         return
@@ -1484,6 +1497,8 @@ def _send_mesh(qid, item, plan, scale, w):
         os.makedirs(os.path.join(ROOT, plan["project_dir"]), exist_ok=True)
     jid = estimate.submit_send(tris, plan["profile"], item.get("title") or stem_of(item["path"]), dict(plan, set=sets))
     del tris
+    rep = next((h for h in (printer_loaded().get("heads") or []) if h.get("head") == plan["head"]), None)
+    rep = spoolmatch.head_report(rep) if plan["loaded"] and rep and rep.get("present") else None
     with QUEUE_STORE.lock:
         q = QUEUE_STORE.load()
         it = next(x for x in q["items"] if x["id"] == qid)
@@ -1492,6 +1507,8 @@ def _send_mesh(qid, item, plan, scale, w):
             "preset": plan["preset"], "colour": plan["colour_name"], "loaded": plan["loaded"],
             "hex": plan["colour"],
         }
+        if rep:
+            it["sending"]["report"] = rep       # what the head said it holds: its spool takes the grams
         QUEUE_STORE.save(q)
         item = it
     threading.Thread(target=_send_watch, args=(qid, jid), daemon=True).start()
@@ -1519,6 +1536,10 @@ def _send_watch(qid, jid):
             sd = (it or {}).pop("sending", None) if it else None
             if it is not None and r and r.get("ok") and not r.get("dry") and HEX_RE.match(str((sd or {}).get("hex") or "")):
                 it["sent_hex"] = sd["hex"].upper()      # the colour it went out in: its spool loses the grams
+                if sd.get("report"):
+                    it["sent_head"] = sd["report"]      # and the head it went to: the spool is matched on it
+                else:
+                    it.pop("sent_head", None)
             if it is not None:
                 QUEUE_STORE.save(q)
         if it is None:

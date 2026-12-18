@@ -1,5 +1,8 @@
 # What's new
 
+## 2026-12-18
+- Loaded spools are matched by finish and by which spools are open, not only by colour, so prints are taken off the right spool. A matte white head now finds your open matte white, not a sealed plain white beside it; a print sent from the site takes its grams off that spool, and one printed from elsewhere takes them off an open spool before a sealed one of the same colour.
+
 ## 2026-12-17
 - Queued jobs keep the right colours. When a job is moved to another file (a prepared project that numbers its filaments differently), its colours now follow the new file, filament by filament, and a spool you picked stays when the new file uses the same colour. Opening a queued job in the 3D view shows its colours in the Queue panel and the Colour pane, and saving a change there (copies, a note) no longer wipes them.
 - Packs, small fixes: a picture in a readme that comes from the internet now shows as a link ("Picture: …") instead of loading, so opening a pack fetches nothing from outside your server; pictures inside the pack still show. On a phone, a long file name in a pack's file list now uses the whole row, with what it is and its size under it. In Save to collection, the number beside a collection changes as soon as you tick or untick it.
