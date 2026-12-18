@@ -1,5 +1,8 @@
 # What's new
 
+## 2026-12-18
+- Head cards say when they aren't sure which spool is loaded. On the Filaments page, a head whose spool could be one of a few close ones reads "maybe" and lists them ("Not sure which spool: matte black or high speed black"), with the reason; the spool list tags those "maybe on head 2" instead of "on head 2". A matte or silk head now shows your matte or silk spool rather than the nearest plain one.
+
 ## 2026-12-17
 - Queued jobs keep the right colours. When a job is moved to another file (a prepared project that numbers its filaments differently), its colours now follow the new file, filament by filament, and a spool you picked stays when the new file uses the same colour. Opening a queued job in the 3D view shows its colours in the Queue panel and the Colour pane, and saving a change there (copies, a note) no longer wipes them.
 - Packs, small fixes: a picture in a readme that comes from the internet now shows as a link ("Picture: …") instead of loading, so opening a pack fetches nothing from outside your server; pictures inside the pack still show. On a phone, a long file name in a pack's file list now uses the whole row, with what it is and its size under it. In Save to collection, the number beside a collection changes as soon as you tick or untick it.

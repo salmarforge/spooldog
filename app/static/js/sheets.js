@@ -22,15 +22,39 @@ import { MAKERS, SPOOL_SIZES, splitBrand, makerColours } from './filament-data.j
 import { rowCard, collectionCard, isCatId, TEXT as CAT } from './catalogs.js';
 
 // ================================================================== Filaments helpers & sheet
+// The same spool in two lists: Spoolman spools by their id, this site's own list by its line.
+function sameSpool(a, b) {
+  if (!a || !b) return false;
+  if (a.spoolman_id != null || b.spoolman_id != null) return a.spoolman_id === b.spoolman_id;
+  return a.line != null && a.line === b.line;
+}
+
+// Which spool is on a head. The server decides (it also takes the grams off that spool after a print) and says
+// when it is not sure; `match: null` means no spool of that material is close, so the printer's own preset
+// shows. Only an older server without `match` falls back to the nearest colour here.
 export function headName(h, list) {
-  let best = null;
-  let d = 1e9;
-  for (const f of list) {
-    if ((f.material || '').toUpperCase() !== (h.type || '').toUpperCase()) continue;
-    const dd = hexDist(f.hex, h.hex) + (h.sub && (f.finish || '').toLowerCase().includes(h.sub.toLowerCase()) ? -15 : 0);
-    if (dd < d) { d = dd; best = f; }
+  if (h && 'match' in h) {
+    const m = h.match;
+    if (m && m.spool) {
+      const pick = (s) => list.find((x) => sameSpool(x, s)) || s;
+      return {
+        ...pick(m.spool),
+        matched: true,
+        sure: m.sure !== false,
+        why: m.why || '',
+        alts: (m.alts || []).map((a) => pick(a.spool || a)),
+      };
+    }
+  } else {
+    let best = null;
+    let d = 1e9;
+    for (const f of list) {
+      if ((f.material || '').toUpperCase() !== (h.type || '').toUpperCase()) continue;
+      const dd = hexDist(f.hex, h.hex) + (h.sub && (f.finish || '').toLowerCase().includes(h.sub.toLowerCase()) ? -15 : 0);
+      if (dd < d) { d = dd; best = f; }
+    }
+    if (best && d < 60) return { ...best, matched: true, sure: true, why: '', alts: [] };
   }
-  if (best && d < 60) return { ...best, matched: true };
   return {
     colour: h.hex,
     brand: [h.vendor, h.type, h.sub].filter(Boolean).join(' '),
@@ -38,6 +62,14 @@ export function headName(h, list) {
     hex: h.hex,
     material: h.type,
   };
+}
+
+// Short names for "matte Black or high speed Black": finish (when not plain) and colour, with the brand added
+// only where two names would otherwise read the same.
+export function spoolShortNames(spools) {
+  const base = (s) => [s.finish && !/^plain$/i.test(s.finish) ? s.finish : '', s.colour].filter(Boolean).join(' ');
+  const names = spools.map(base);
+  return names.map((n, i) => (names.indexOf(n) !== names.lastIndexOf(n) && spools[i].brand ? `${spools[i].brand} ${n}` : n));
 }
 
 export function groupBy(list) {
@@ -94,17 +126,18 @@ export async function openFilaments() {
   }
   // Which head each listed spool is loaded on, by the same matching as the "In the printer now" cards.
   // Nothing when no printer is set up or it did not answer.
+  // An unsure match tags its spool and the close alternatives "maybe on head N", never as fact.
   const onHeads = new Map();
+  const maybeHeads = new Map();
+  const tagOn = (map, f, n) => { if (!map.has(f)) map.set(f, []); map.get(f).push(n); };
   if (hasPrinter() && pr.heads) {
     const mine = list.filter(usable);
     for (const h of pr.heads) {
       if (!h.present) continue;
       const m = headName(h, mine);
       if (!m.matched) continue;
-      const hit = mine.find((x) => x.line === m.line);
-      if (!hit) continue;
-      if (!onHeads.has(hit)) onHeads.set(hit, []);
-      onHeads.get(hit).push(h.head);
+      const hits = [m, ...(m.sure ? [] : m.alts)].map((s) => mine.find((x) => sameSpool(x, s))).filter(Boolean);
+      for (const hit of hits) tagOn(m.sure ? onHeads : maybeHeads, hit, h.head);
     }
   }
   const h2 = (t) => { const h = document.createElement('h2'); h.textContent = t; return h; };
@@ -134,12 +167,30 @@ export async function openFilaments() {
       sw.style.background = h.present ? swatchBg(h.hex) : 'transparent';
       const txt = document.createElement('div');
       const b = document.createElement('b');
-      b.textContent = h.present ? `Head ${h.head}: ${f.matched ? f.colour : h.hex}` : `Head ${h.head}: Empty`;
+      const unsure = h.present && f.matched && !f.sure;
+      b.textContent = !h.present ? `Head ${h.head}: Empty`
+        : `Head ${h.head}: ${f.matched ? (unsure ? 'maybe ' : '') + f.colour : h.hex}`;
       const sm = document.createElement('small');
       sm.textContent = !h.present
         ? 'No spool loaded'
-        : (f.matched ? `${f.brand} · ${f.material} ${f.finish}` : [h.vendor, h.type, h.sub].filter(Boolean).join(' '));
+        : (f.matched && !unsure ? [f.brand, `${f.material} ${f.finish || ''}`.trim()].filter(Boolean).join(' · ')
+          : [h.vendor, h.type, h.sub].filter(Boolean).join(' '));
       txt.append(b, sm);
+      if (unsure) {
+        // Not sure which of the close spools this is: say so, with the names it could be and why.
+        const names = spoolShortNames([f, ...f.alts]);
+        const q = document.createElement('small');
+        q.className = 'head-unsure';
+        q.textContent = 'Not sure which spool'
+          + (names.length > 1 ? `: ${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : '');
+        txt.append(q);
+        if (f.why) {
+          const w = document.createElement('small');
+          w.textContent = f.why;
+          txt.append(w);
+        }
+        c.title = [q.textContent, f.why].filter(Boolean).join(' · ');
+      }
       c.append(sw, txt);
       if (h.present && !f.matched && !fromSm) {
         const add = document.createElement('button');
@@ -184,11 +235,12 @@ export async function openFilaments() {
         // Where the spool is and its status sit beside the name, so the row's right side only holds its buttons.
         const tags = document.createElement('span');
         tags.className = 'ftags';
-        const hs = onHeads.get(f);
-        if (hs) {
+        for (const [map, word] of [[onHeads, 'on'], [maybeHeads, 'maybe on']]) {
+          const hs = map.get(f);
+          if (!hs) continue;
           const tag = document.createElement('span');
-          tag.className = 'status-tag onhead';
-          tag.textContent = (hs.length > 1 ? 'on heads ' : 'on head ') + hs.join(', ');
+          tag.className = 'status-tag onhead' + (word === 'on' ? '' : ' maybe');
+          tag.textContent = `${word} ${hs.length > 1 ? 'heads' : 'head'} ${hs.join(', ')}`;
           tags.append(tag);
         }
         if (f.status && f.status !== 'have') {
