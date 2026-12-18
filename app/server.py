@@ -51,6 +51,7 @@ from queue_service import (
     touch_ask_heartbeat,
 )
 import backup
+import convert3mf
 import credits
 import headspool
 import catalogs
@@ -494,6 +495,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(
                     estimate_start(str(b.get("path", "")), b.get("scale"), b.get("profile"), b.get("tune"), bool(b.get("retry")))
                 )
+            if u.path == "/api/convert/inspect":
+                _heavy_limiter.check(ip)
+                status, out = convert3mf.api_inspect(self.body_json())
+                return self.send_json(out, status)
+            if u.path == "/api/convert":
+                _heavy_limiter.check(ip)
+                status, out = convert3mf.api_convert(self.body_json())
+                return self.send_json(out, status)
             m = _RE_Q_SEND.match(u.path)
             if m:
                 _heavy_limiter.check(ip)
