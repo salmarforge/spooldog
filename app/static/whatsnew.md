@@ -1,6 +1,7 @@
 # What's new
 
 ## 2026-12-18
+- Head cards say when they aren't sure which spool is loaded. On the Filaments page, a head whose spool could be one of a few close ones reads "maybe" and lists them ("Not sure which spool: matte black or high speed black"), with the reason; the spool list tags those "maybe on head 2" instead of "on head 2". A matte or silk head now shows your matte or silk spool rather than the nearest plain one.
 - Loaded spools are matched by finish and by which spools are open, not only by colour, so prints are taken off the right spool. A matte white head now finds your open matte white, not a sealed plain white beside it; a print sent from the site takes its grams off that spool, and one printed from elsewhere takes them off an open spool before a sealed one of the same colour.
 
 ## 2026-12-17
