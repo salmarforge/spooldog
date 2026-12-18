@@ -2878,6 +2878,17 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertTrue(len(fdata["filaments"]) >= 1)
 
+    def test_printed_job_books_its_grams_off_the_matched_spool(self):
+        import queue_service
+        rows = [dict(r) for r in SpoolMatchTest.ROWS]
+        sent = {"sent_hex": "#FFFFFF", "sent_head": {"type": "PLA", "sub": "Matte", "vendor": "Snapmaker", "hex": "#FFFFFF"}}
+        self.assertEqual(queue_service._book_spool(rows, sent, "#FFFFFF")["colour"], "Chalk")
+        # no head report (printed from elsewhere): by colour, but an open spool before a sealed one
+        self.assertEqual(queue_service._book_spool(rows[:4], {"sent_hex": "#F5F5F2"}, "#F5F5F2")["colour"], "Chalk")
+        self.assertEqual(queue_service._book_spool([rows[1]], {}, "#F5F5F2")["colour"], "Snow")
+        # a spool with no amount known can't take grams
+        self.assertEqual(queue_service._book_spool([dict(rows[0], left_g=None), rows[1]], sent, "#FFFFFF")["colour"], "Snow")
+
 
 class DemoModeTest(unittest.TestCase):
     """SPOOLDOG_DEMO=1 builds a made-up library in the cache and never touches PRINTS_ROOT / PRINTS_DATA."""
@@ -5034,6 +5045,70 @@ class McpTest(unittest.TestCase):
         p, n = json.loads(out.stdout.strip().splitlines()[-1])
         self.assertEqual((p["source"], p["state"], p["summary"], n), ("filing", "pending", "Add tags sorted to b.stl", 1))
         self.assertNotIn("by", p)
+
+class SpoolMatchTest(unittest.TestCase):
+    """Which spool is on a printer head: finish, open before sealed, brand, then colour."""
+
+    ROWS = [
+        {"colour": "Chalk", "hex": "#EDEDE8", "material": "PLA", "finish": "matte", "brand": "Acme", "status": "have", "line": 2, "left_g": 400},
+        {"colour": "Snow", "hex": "#F5F5F2", "material": "PLA", "finish": "plain", "brand": "Acme", "status": "unopened", "line": 3, "left_g": 1000},
+        {"colour": "Coal", "hex": "#2B2B2B", "material": "PLA", "finish": "matte", "brand": "Acme", "status": "have", "line": 4, "left_g": 300},
+        {"colour": "Ink", "hex": "#1C1C1C", "material": "PLA", "finish": "high speed", "brand": "Zoomfil", "status": "have", "line": 5, "left_g": 700},
+        {"colour": "Frost", "hex": "#F0F0F0", "material": "PETG", "finish": "plain", "brand": "Acme", "status": "have", "line": 6, "left_g": 900},
+    ]
+
+    @staticmethod
+    def head(typ="PLA", sub="Matte", vendor="Snapmaker", hx="#FFFFFF"):
+        return {"type": typ, "sub": sub, "vendor": vendor, "hex": hx, "present": True}
+
+    def test_finish_picks_the_spool_before_colour(self):
+        import spoolmatch
+        m = spoolmatch.match_head(self.head(), self.ROWS)
+        self.assertEqual((m["spool"]["colour"], m["spool"]["line"], m["sure"]), ("Chalk", 2, True))
+        self.assertIn("matte PLA", m["why"])
+        self.assertEqual([a["colour"] for a in m["alts"]], ["Snow"])
+        self.assertEqual(set(m["spool"]), {"colour", "hex", "material", "finish", "brand", "status", "line"})
+        self.assertEqual(spoolmatch.match_head(self.head(hx="#000000"), self.ROWS)["spool"]["colour"], "Coal")
+        self.assertEqual(spoolmatch.match_head(self.head(sub="SnapSpeed", hx="#000000"), self.ROWS)["spool"]["colour"], "Ink")
+        # PETG head: only the PETG spool; a colour too far away: nothing
+        self.assertEqual(spoolmatch.match_head(self.head("PETG", ""), self.ROWS)["spool"]["colour"], "Frost")
+        self.assertIsNone(spoolmatch.match_head(self.head(hx="#FF0000"), self.ROWS))
+        self.assertIsNone(spoolmatch.match_head(self.head(), [dict(r, out=True) for r in self.ROWS]))
+
+    def test_open_before_sealed_and_unknown_finish_by_colour(self):
+        import spoolmatch
+        rows = self.ROWS + [{"colour": "Chalk", "hex": "#EDEDE8", "material": "PLA", "finish": "matte", "brand": "Acme", "status": "unopened", "line": 7}]
+        for order in (rows, rows[::-1]):
+            m = spoolmatch.match_head(self.head(), order)
+            self.assertEqual((m["spool"]["line"], m["sure"]), (2, True))      # a second spool of the same kind: still sure
+        # empty sub-type: no finish known, the nearest white by colour (open first)
+        m = spoolmatch.match_head(self.head(sub="", hx="#F4F4F0"), self.ROWS)
+        self.assertEqual(m["spool"]["colour"], "Chalk")
+        m = spoolmatch.match_head(self.head(sub="", hx="#F4F4F0"), [dict(r, status="have") for r in self.ROWS])
+        self.assertEqual(m["spool"]["colour"], "Snow")
+        # a known finish nobody has: the nearest still, but not sure
+        m = spoolmatch.match_head(self.head(sub="Silk"), self.ROWS)
+        self.assertEqual((m["sure"], m["why"]), (False, "no silk PLA in your list"))
+
+    def test_close_spools_of_another_brand_are_unsure_and_a_real_vendor_decides(self):
+        import spoolmatch
+        rows = [{"colour": "Black", "hex": "#1A1A1A", "material": "PLA", "finish": "plain", "brand": "Acme", "status": "have", "line": 1},
+                {"colour": "Black", "hex": "#151515", "material": "PLA", "finish": "plain", "brand": "Bolt", "status": "have", "line": 2}]
+        m = spoolmatch.match_head(self.head(sub="Basic", hx="#161616"), rows)
+        self.assertEqual((m["spool"]["brand"], m["sure"], m["why"]), ("Bolt", False, "two black PLA spools are close"))
+        m = spoolmatch.match_head(self.head(sub="Basic", vendor="Acme", hx="#161616"), rows)
+        self.assertEqual((m["spool"]["brand"], m["sure"]), ("Acme", True))
+        self.assertIn("Acme", m["why"])
+        # a printer maker's preset name says nothing about the spool
+        m = spoolmatch.match_head(self.head(sub="Basic", vendor="Bambu Lab", hx="#161616"), rows)
+        self.assertEqual(m["spool"]["brand"], "Bolt")
+        # Spoolman rows: the spool's id, its finish read from the filament's name
+        sm = [dict(r, finish="", spoolman_id=i, colour=c) for i, (r, c) in enumerate(zip(self.ROWS[:2], ("Matte Chalk", "Snow")))]
+        for r in sm:
+            r.pop("line")
+        m = spoolmatch.match_head(self.head(), sm)
+        self.assertEqual((m["spool"]["spoolman_id"], "line" in m["spool"]), (0, False))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -59,6 +59,7 @@ import profiles
 import proposals
 import settings
 import spoolman
+import spoolmatch
 import tags
 from store import COLL_STORE, FILAMENT_STORE
 
@@ -322,6 +323,7 @@ class Handler(BaseHTTPRequestHandler):
         sm_rows, source, status = spool_rows()
         if source == "spoolman":
             out.update(filaments=sm_rows, source="spoolman")
+        out["printer"] = spoolmatch.match_heads(out["printer"], out["filaments"])   # each present head's spool
         if status is not None:
             out["spoolman"] = status
         return out
