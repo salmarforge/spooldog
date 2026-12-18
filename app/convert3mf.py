@@ -493,11 +493,13 @@ def read_project(path: str, require_orca: bool = False) -> dict:
         for s in range(1, n_slots + 1):
             hx = _norm_hex(fil_colors[s - 1]) if s <= len(fil_colors) else ""
             mat = str(fil_types[s - 1]).strip() if s <= len(fil_types) and fil_types[s - 1] else "PLA"
+            objs = slot_objects.get(s, [])
             colours.append({
                 "slot": s,
                 "hex": hx,
                 "material": mat,
-                "objects": slot_objects.get(s, []),
+                "used": bool(objs),
+                "objects": objs,
             })
 
         slicer = _detect_slicer(app_str, cfg)
@@ -524,26 +526,90 @@ def _spool_summary(row: dict) -> dict:
     return out
 
 
-def _target_filament_profile(target: dict, material: str) -> str:
+_KNOWN_MATERIALS = (
+    "PETG-CF", "PETG-GF", "PLA-CF", "PLA-GF", "PA-CF", "PA-GF", "ABS-GF", "ASA-CF",
+    "PETG", "PLA", "TPU", "ABS", "ASA", "PVA", "HIPS", "NYLON", "PEEK", "PC", "PA", "PP",
+)
+
+
+def _material_in_name(material: str, text: str) -> bool:
+    mat = str(material or "").strip()
+    if not mat or not text:
+        return False
+    return bool(re.search(rf"(?<![A-Za-z0-9-]){re.escape(mat)}(?![A-Za-z0-9-])", text, re.I))
+
+
+def _infer_material_from_profile(profile_name: str) -> str:
+    for mat in _KNOWN_MATERIALS:
+        if _material_in_name(mat, profile_name):
+            return mat
+    return ""
+
+
+def _resolve_filament_profile(target: dict, material: str) -> tuple[str, bool, str]:
+    """Return (profile_name, profile_ok, warning_sentence) for `material` on `target`.
+
+    Never invents a profile name: if the target has no filament profile for `material`,
+    keeps the target's base filament profile (or empty string if none) and marks
+    `profile_ok = False` with a plain warning sentence.
+    """
     target = target if isinstance(target, dict) else {}
+    mat = str(material or "PLA").strip() or "PLA"
+    mat_up = mat.upper()
+
     by_mat = target.get("filament_profiles")
     if isinstance(by_mat, dict):
         for k, v in by_mat.items():
-            if str(k).strip().upper() == material.upper() and str(v or "").strip():
-                return str(v).strip()
+            if str(k).strip().upper() == mat_up and str(v or "").strip():
+                return str(v).strip(), True, ""
+
     fp = str(target.get("filament_profile") or "").strip()
     if fp:
-        return fp
-    printer = str(target.get("printer_profile") or target.get("printer") or "").strip()
-    return f"Generic {material} @{printer}" if printer else f"Generic {material}"
+        base_mat = str(target.get("filament_material") or "").strip()
+        if not base_mat and isinstance(by_mat, dict):
+            for k, v in by_mat.items():
+                if str(v or "").strip() == fp and str(k or "").strip():
+                    base_mat = str(k).strip()
+                    break
+        if not base_mat:
+            base_mat = _infer_material_from_profile(fp)
+        if base_mat and base_mat.upper() == mat_up:
+            return fp, True, ""
+        if not base_mat and _material_in_name(mat, fp):
+            return fp, True, ""
+        if base_mat:
+            note = f"No {mat} profile for this printer yet: the copy uses the {base_mat} one, so check the temperatures in the slicer."
+        else:
+            note = f"No {mat} profile for this printer yet: the copy uses the printer's default profile, so check the temperatures in the slicer."
+        return fp, False, note
+
+    return "", False, f"No {mat} profile for this printer yet: pick one in the slicer and check the temperatures."
+
+
+def _target_filament_profile(target: dict, material: str) -> str:
+    return _resolve_filament_profile(target, material)[0]
+
+
+def _append_note(reason: str, note: str) -> str:
+    r = str(reason or "").strip()
+    n = str(note or "").strip()
+    if not n:
+        return r
+    if not r:
+        return n
+    if n in r:
+        return r
+    sep = " " if r.endswith((".", "!", "?")) else ". "
+    return f"{r}{sep}{n}"
 
 
 def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = None) -> list[dict]:
     """Propose one filament per colour slot: same material, spools on hand first
     (open before sealed, then nearest colour, matching spoolmatch.py's ranking idea).
 
-    Any slot can be overridden via `overrides` ({slot: {...}}) or by editing the returned
-    list before passing it to `convert()`.
+    Unused slots are left on their original colour with `spool: null` and reason
+    "not used by any object". Any slot can be overridden via `overrides` ({slot: {...}})
+    or by editing the returned list before passing it to `convert()`.
     """
     rows = list(rows or [])
     target = target if isinstance(target, dict) else {}
@@ -561,21 +627,48 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
         src_hex = _norm_hex(entry.get("hex")) or "#B0B6BE"
         mat = str(entry.get("material") or "PLA").strip() or "PLA"
         mat_up = mat.upper()
-        default_prof = _target_filament_profile(target, mat)
+        used = bool(entry.get("used", True))
+        default_prof, default_ok, default_note = _resolve_filament_profile(target, mat)
 
         if slot in ov_map and isinstance(ov_map[slot], dict):
             ov = ov_map[slot]
             ov_spool = ov.get("spool")
             ov_hex = _norm_hex(ov.get("hex") or (ov_spool.get("hex") if isinstance(ov_spool, dict) else "")) or src_hex
             ov_mat = str(ov.get("material") or (ov_spool.get("material") if isinstance(ov_spool, dict) else "") or mat).strip()
+            if str(ov.get("filament_profile") or "").strip():
+                ov_prof = str(ov.get("filament_profile")).strip()
+                ov_ok = bool(ov.get("profile_ok", True))
+                ov_note = ""
+            else:
+                ov_prof, ov_ok, ov_note = _resolve_filament_profile(target, ov_mat)
+            ov_reason = str(ov.get("reason") or "chosen by you").strip()
+            if not ov_ok and ov_note:
+                ov_reason = _append_note(ov_reason, ov_note)
             proposed.append({
                 "slot": slot,
                 "target_slot": int(ov.get("target_slot") or slot),
                 "hex": ov_hex,
                 "material": ov_mat,
-                "filament_profile": str(ov.get("filament_profile") or _target_filament_profile(target, ov_mat)).strip(),
+                "filament_profile": ov_prof,
+                "profile_ok": ov_ok,
                 "spool": _spool_summary(ov_spool) if isinstance(ov_spool, dict) else None,
-                "reason": str(ov.get("reason") or "chosen by you").strip(),
+                "reason": ov_reason,
+            })
+            continue
+
+        if not used:
+            reason = "not used by any object"
+            if not default_ok and default_note:
+                reason = _append_note(reason, default_note)
+            proposed.append({
+                "slot": slot,
+                "target_slot": slot,
+                "hex": src_hex,
+                "material": mat,
+                "filament_profile": default_prof,
+                "profile_ok": default_ok,
+                "spool": None,
+                "reason": reason,
             })
             continue
 
@@ -598,6 +691,8 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
             else:
                 how = "exact colour" if d == 0 else ("nearest colour" if d <= 80 else "closest colour on hand")
                 reason = f"{mat}, sealed spool (no open one on hand), {how}"
+            if not default_ok and default_note:
+                reason = _append_note(reason, default_note)
             chosen_hex = _norm_hex(best.get("hex")) or src_hex
             proposed.append({
                 "slot": slot,
@@ -605,18 +700,24 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
                 "hex": chosen_hex,
                 "material": mat,
                 "filament_profile": default_prof,
+                "profile_ok": default_ok,
                 "spool": _spool_summary(best),
                 "reason": reason,
             })
         else:
+            if default_ok:
+                reason = f"no {mat} spool on hand; kept original colour with target profile"
+            else:
+                reason = _append_note(f"no {mat} spool on hand; kept original colour", default_note)
             proposed.append({
                 "slot": slot,
                 "target_slot": slot,
                 "hex": src_hex,
                 "material": mat,
                 "filament_profile": default_prof,
+                "profile_ok": default_ok,
                 "spool": None,
-                "reason": f"no {mat} spool on hand; kept original colour with target profile",
+                "reason": reason,
             })
     return proposed
 
@@ -739,15 +840,27 @@ def _normalize_mapping(project: dict, target: dict, mapping) -> list[dict]:
         tgt_slot = int(item.get("target_slot") or slot)
         mat = str(item.get("material") or "PLA").strip() or "PLA"
         hx = _norm_hex(item.get("hex")) or "#B0B6BE"
-        prof = str(item.get("filament_profile") or _target_filament_profile(target, mat)).strip()
+        res_prof, res_ok, res_note = _resolve_filament_profile(target, mat)
+        if str(item.get("filament_profile") or "").strip():
+            prof = str(item.get("filament_profile")).strip()
+            prof_ok = bool(item["profile_ok"]) if "profile_ok" in item else res_ok
+            prof_note = "" if prof_ok else res_note
+        else:
+            prof = res_prof
+            prof_ok = bool(item["profile_ok"]) if "profile_ok" in item else res_ok
+            prof_note = "" if prof_ok else res_note
+        reason = str(item.get("reason") or "")
+        if not prof_ok and prof_note:
+            reason = _append_note(reason, prof_note)
         out.append({
             "slot": slot,
             "target_slot": tgt_slot,
             "hex": hx,
             "material": mat,
             "filament_profile": prof,
+            "profile_ok": prof_ok,
             "spool": item.get("spool"),
-            "reason": str(item.get("reason") or ""),
+            "reason": reason,
         })
     return out
 
@@ -807,18 +920,36 @@ def convert(path: str, target: dict, mapping=None, out_path: str = None, base_co
             })
 
     # Build slot remapping and target filament arrays.
-    slot_map = {m["slot"]: m["target_slot"] for m in norm_mapping}
+    # Unused slots stay on their original colour/material in the copy and are not counted in the report.
+    src_colours = project.get("colours") or []
+    src_by_slot = {int(c["slot"]): c for c in src_colours}
+    used_slots = {int(c["slot"]) for c in src_colours if c.get("used", True)}
+    report_mapping = [m for m in norm_mapping if m["slot"] in used_slots or m["slot"] not in src_by_slot]
+
+    slot_map = {m["slot"]: m["target_slot"] for m in report_mapping}
     remap_needed = any(src != dst for src, dst in slot_map.items())
-    n_out = max([m["target_slot"] for m in norm_mapping] + [len(norm_mapping), 1])
+    n_out = max([m["target_slot"] for m in report_mapping] + [int(c["slot"]) for c in src_colours] + [1])
 
     fil_colours = ["#B0B6BE"] * n_out
     fil_types = ["PLA"] * n_out
     fil_profiles = [_target_filament_profile(target, "PLA")] * n_out
-    for m in norm_mapping:
+    for c in src_colours:
+        idx = int(c["slot"]) - 1
+        mat = str(c.get("material") or "PLA").strip() or "PLA"
+        fil_colours[idx] = _norm_hex(c.get("hex")) or "#B0B6BE"
+        fil_types[idx] = mat
+        fil_profiles[idx] = _target_filament_profile(target, mat)
+    for m in report_mapping:
         idx = m["target_slot"] - 1
         fil_colours[idx] = m["hex"]
         fil_types[idx] = m["material"]
         fil_profiles[idx] = m["filament_profile"]
+        if not m.get("profile_ok", True):
+            skipped.append({
+                "key": f"filament profile (slot {m['slot']})",
+                "value": m["material"],
+                "reason": f"no {m['material']} profile for this printer yet",
+            })
 
     # Assemble Metadata/project_settings.config.
     new_cfg = copy.deepcopy(base_config) if isinstance(base_config, dict) else {}
@@ -898,7 +1029,7 @@ def convert(path: str, target: dict, mapping=None, out_path: str = None, base_co
         "target_nozzle": target_nozzle,
         "same_machine": same_machine,
         "plates": len(project["plates"]),
-        "mapping": norm_mapping,
+        "mapping": report_mapping,
         "kept": kept,
         "skipped": skipped,
         "dropped_files": dropped_files,
@@ -935,6 +1066,18 @@ def _api_spool(row: dict | None) -> dict | None:
     }
 
 
+def _merge_filament_map(dst: dict, src: dict) -> None:
+    if not isinstance(src, dict):
+        return
+    seen = {k.upper() for k in dst}
+    for k, v in src.items():
+        mat = str(k or "").strip()
+        fstr = str(v or "").strip()
+        if mat and fstr and mat.upper() not in seen:
+            dst[mat] = fstr
+            seen.add(mat.upper())
+
+
 def _target_from_profile_json(stem: str, cfg: dict) -> dict:
     printer = str(cfg.get("printer_settings_id") or cfg.get("printer_model") or stem).strip()
     nozzle = _parse_nozzle(cfg, printer) or 0.4
@@ -948,13 +1091,26 @@ def _target_from_profile_json(stem: str, cfg: dict) -> dict:
         fil_types = [fil_types]
     elif not isinstance(fil_types, list):
         fil_types = []
-    fil_profile = next((str(x).strip() for x in fil_ids if str(x or "").strip()), "")
+    fil_profile = ""
+    fil_material = ""
+    for idx, x in enumerate(fil_ids):
+        fstr = str(x or "").strip()
+        if fstr:
+            fil_profile = fstr
+            if idx < len(fil_types) and str(fil_types[idx] or "").strip():
+                fil_material = str(fil_types[idx]).strip()
+            break
+    if not fil_material and fil_types:
+        fil_material = next((str(x).strip() for x in fil_types if str(x or "").strip()), "")
+    if not fil_material and fil_profile:
+        fil_material = _infer_material_from_profile(fil_profile)
     fil_by_mat = {}
     for ft, fid in zip(fil_types, fil_ids):
         mat = str(ft or "").strip()
         fstr = str(fid or "").strip()
         if mat and fstr and mat.upper() not in {k.upper() for k in fil_by_mat}:
             fil_by_mat[mat] = fstr
+    _merge_filament_map(fil_by_mat, cfg.get("filament_profiles"))
     return {
         "id": stem,
         "printer": printer,
@@ -962,10 +1118,45 @@ def _target_from_profile_json(stem: str, cfg: dict) -> dict:
         "printer_profile": str(cfg.get("printer_settings_id") or printer).strip(),
         "process_profile": str(cfg.get("print_settings_id") or "").strip(),
         "filament_profile": fil_profile,
+        "filament_material": fil_material,
         "filament_profiles": fil_by_mat,
         "base_config": cfg,
         "default": False,
     }
+
+
+def _load_extra_filaments(est_dir: str, prof_dir: str) -> dict:
+    """Read optional filaments.json (in estimate/ or estimate/profiles/) if present."""
+    for p in (os.path.join(prof_dir, "filaments.json") if prof_dir else "",
+              os.path.join(est_dir, "filaments.json") if est_dir else ""):
+        if p and os.path.isfile(p):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+            except (OSError, ValueError):
+                pass
+    return {}
+
+
+def _apply_extra_filaments(t: dict, extra: dict) -> None:
+    if not isinstance(extra, dict) or not extra:
+        return
+    mkey = (_norm_printer(t["printer"]), round(float(t["nozzle"]), 2))
+    # Support flat {material: profile_name} or nested {printer_label: {material: profile_name}}.
+    flat = {k: v for k, v in extra.items() if isinstance(v, str)}
+    if flat:
+        _merge_filament_map(t["filament_profiles"], flat)
+    for k, v in extra.items():
+        if not isinstance(v, dict):
+            continue
+        k_nozzle = _parse_nozzle({}, k)
+        k_printer = _norm_printer(k)
+        if k == t["printer"] or k == t["printer_profile"] or k == t["id"]:
+            _merge_filament_map(t["filament_profiles"], v)
+        elif k_printer == mkey[0] and (k_nozzle is None or abs(float(k_nozzle) - mkey[1]) < 1e-3):
+            _merge_filament_map(t["filament_profiles"], v)
 
 
 def _discover_targets() -> tuple[list[dict], dict[str, dict]]:
@@ -974,6 +1165,7 @@ def _discover_targets() -> tuple[list[dict], dict[str, dict]]:
     import settings
 
     default_nozzle = profiles.resolve("everyday")["nozzle"]
+    est_dir = config.estimate._p("") if getattr(config, "estimate", None) is not None else ""
     prof_dir = config.estimate._p("profiles") if getattr(config, "estimate", None) is not None else ""
     raw_targets = []
     all_by_id = {}
@@ -985,6 +1177,8 @@ def _discover_targets() -> tuple[list[dict], dict[str, dict]]:
             entries = []
         for fname in entries:
             if fname.startswith(".") or not fname.lower().endswith(".json"):
+                continue
+            if fname.lower() == "filaments.json":
                 continue
             fpath = os.path.join(prof_dir, fname)
             if not os.path.isfile(fpath):
@@ -1010,22 +1204,33 @@ def _discover_targets() -> tuple[list[dict], dict[str, dict]]:
             "printer_profile": printer_name,
             "process_profile": "",
             "filament_profile": "",
+            "filament_material": "",
             "filament_profiles": {},
             "base_config": None,
             "default": True,
         }
         return [fallback], {"setup": fallback}
 
-    # Deduplicate profiles that describe the same printer and nozzle, preferring "standard" / "everyday".
+    # Deduplicate profiles that describe the same printer and nozzle, preferring "standard" / "everyday",
+    # while pooling filament profiles by material across all base profile files for that printer + nozzle.
     def _rank(t):
         low = t["id"].lower()
         return (0 if low == "standard" else (1 if low == "everyday" else 2), low)
 
+    ordered = sorted(raw_targets, key=_rank)
+    extra_fils = _load_extra_filaments(est_dir, prof_dir)
     by_machine = {}
-    for t in sorted(raw_targets, key=_rank):
+    merged_fil_by_machine = {}
+    for t in ordered:
         mkey = (_norm_printer(t["printer"]), round(float(t["nozzle"]), 2))
+        pool = merged_fil_by_machine.setdefault(mkey, {})
+        _merge_filament_map(pool, t["filament_profiles"])
         if mkey not in by_machine:
             by_machine[mkey] = t
+    for t in ordered:
+        mkey = (_norm_printer(t["printer"]), round(float(t["nozzle"]), 2))
+        t["filament_profiles"] = dict(merged_fil_by_machine[mkey])
+        _apply_extra_filaments(t, extra_fils)
     targets = list(by_machine.values())
 
     # Pick default target: prefer "standard", else first matching Setup's default nozzle, else first.
@@ -1140,6 +1345,7 @@ def api_inspect(body: dict) -> tuple[int, dict]:
             "hex": m["hex"],
             "material": m["material"],
             "filament_profile": m["filament_profile"],
+            "profile_ok": bool(m.get("profile_ok", True)),
             "spool": _api_spool(m.get("spool")),
             "reason": m["reason"],
         }
@@ -1200,6 +1406,7 @@ def api_convert(body: dict) -> tuple[int, dict]:
 
     src_colours = proj.get("colours") or []
     src_by_slot = {int(c["slot"]): c for c in src_colours}
+    used_slots = {int(c["slot"]) for c in src_colours if c.get("used", True)}
     n_slots = max(len(src_colours), 1)
 
     req_mapping = body.get("mapping")
@@ -1212,13 +1419,15 @@ def api_convert(body: dict) -> tuple[int, dict]:
                 "hex": m["hex"],
                 "material": m["material"],
                 "filament_profile": m["filament_profile"],
+                "profile_ok": bool(m.get("profile_ok", True)),
                 "spool": _api_spool(m.get("spool")),
                 "reason": m["reason"],
             }
             for m in norm_mapping
+            if m["slot"] in used_slots
         ]
     else:
-        if not isinstance(req_mapping, list) or (src_colours and not req_mapping):
+        if not isinstance(req_mapping, list) or (src_colours and used_slots and not req_mapping):
             return 400, {"error": "Mapping must be a list of colour slot entries."}
         seen_slots = set()
         norm_by_slot = {}
@@ -1260,15 +1469,35 @@ def api_convert(body: dict) -> tuple[int, dict]:
             else:
                 hx = (_norm_hex(spool_row.get("hex")) if spool_row else "") or _norm_hex(src_c.get("hex")) or "#B0B6BE"
 
-            norm_by_slot[slot] = {
-                "slot": slot,
-                "target_slot": tgt_slot,
-                "hex": hx,
-                "material": src_mat,
-                "filament_profile": _target_filament_profile(selected, src_mat),
-                "spool": _api_spool(spool_row),
-                "reason": "chosen spool" if spool_row else "kept colour",
-            }
+            prof, prof_ok, prof_note = _resolve_filament_profile(selected, src_mat)
+            if slot not in used_slots:
+                reason = "not used by any object"
+                if not prof_ok and prof_note:
+                    reason = _append_note(reason, prof_note)
+                norm_by_slot[slot] = {
+                    "slot": slot,
+                    "target_slot": slot,
+                    "hex": _norm_hex(src_c.get("hex")) or "#B0B6BE",
+                    "material": src_mat,
+                    "filament_profile": prof,
+                    "profile_ok": prof_ok,
+                    "spool": None,
+                    "reason": reason,
+                }
+            else:
+                reason = "chosen spool" if spool_row else "kept colour"
+                if not prof_ok and prof_note:
+                    reason = _append_note(reason, prof_note)
+                norm_by_slot[slot] = {
+                    "slot": slot,
+                    "target_slot": tgt_slot,
+                    "hex": hx,
+                    "material": src_mat,
+                    "filament_profile": prof,
+                    "profile_ok": prof_ok,
+                    "spool": _api_spool(spool_row),
+                    "reason": reason,
+                }
         # Fill any unmentioned source slots with their original colour/material.
         norm_mapping = []
         for c in src_colours:
@@ -1277,16 +1506,21 @@ def api_convert(body: dict) -> tuple[int, dict]:
                 norm_mapping.append(norm_by_slot[s])
             else:
                 mat = str(c.get("material") or "PLA").strip() or "PLA"
+                prof, prof_ok, prof_note = _resolve_filament_profile(selected, mat)
+                reason = "not used by any object" if s not in used_slots else "kept colour"
+                if not prof_ok and prof_note:
+                    reason = _append_note(reason, prof_note)
                 norm_mapping.append({
                     "slot": s,
                     "target_slot": s,
                     "hex": _norm_hex(c.get("hex")) or "#B0B6BE",
                     "material": mat,
-                    "filament_profile": _target_filament_profile(selected, mat),
+                    "filament_profile": prof,
+                    "profile_ok": prof_ok,
                     "spool": None,
-                    "reason": "kept colour",
+                    "reason": reason,
                 })
-        api_mapping = norm_mapping
+        api_mapping = [m for m in norm_mapping if m["slot"] in used_slots]
 
     try:
         rep = convert(disk, selected, norm_mapping, base_config=selected.get("base_config"))

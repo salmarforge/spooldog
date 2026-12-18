@@ -5386,9 +5386,9 @@ class Convert3mfTest(unittest.TestCase):
                 {"n": 2, "objects": ["Drip Tray"]},
             ])
             self.assertEqual(len(proj["colours"]), 3)
-            self.assertEqual(proj["colours"][0], {"slot": 1, "hex": "#CC2222", "material": "PLA", "objects": ["Planter Body"]})
-            self.assertEqual(proj["colours"][1], {"slot": 2, "hex": "#F2F2EE", "material": "PLA", "objects": ["Planter Body", "Top Rim"]})
-            self.assertEqual(proj["colours"][2], {"slot": 3, "hex": "#334455", "material": "PETG", "objects": ["Planter Body", "Drip Tray"]})
+            self.assertEqual(proj["colours"][0], {"slot": 1, "hex": "#CC2222", "material": "PLA", "used": True, "objects": ["Planter Body"]})
+            self.assertEqual(proj["colours"][1], {"slot": 2, "hex": "#F2F2EE", "material": "PLA", "used": True, "objects": ["Planter Body", "Top Rim"]})
+            self.assertEqual(proj["colours"][2], {"slot": 3, "hex": "#334455", "material": "PETG", "used": True, "objects": ["Planter Body", "Drip Tray"]})
             self.assertEqual(proj["settings"]["sparse_infill_density"], "25%")
             self.assertEqual(proj["settings"]["outer_wall_speed"], "180")
 
@@ -5774,6 +5774,276 @@ class Convert3mfTest(unittest.TestCase):
         st_fb_c, fb_c = post("/api/convert", {"path": rel_src, "target": "setup", "mapping": req_map})
         self.assertEqual(st_fb_c, 200)
         self.assertTrue(any("one colour" in s["why"] for s in fb_c["report"]["skipped"]))
+
+    def test_convert_unused_slots_and_material_profiles(self):
+        """Unused slots are marked and skipped in proposals/reports; filament profiles match material."""
+        app_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app"))
+        if app_dir not in sys.path:
+            sys.path.insert(0, app_dir)
+        os.environ.setdefault("PRINTS_ROOT", tempfile.mkdtemp(prefix="spooldog-conv2-r-"))
+        os.environ.setdefault("PRINTS_DATA", tempfile.mkdtemp(prefix="spooldog-conv2-d-"))
+        os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-conv2-c-"))
+
+        import config
+        import convert3mf
+        import estimate
+        import server
+
+        for d in (config.ROOT, config.DATA, config.CACHE):
+            os.makedirs(d, exist_ok=True)
+
+        conv_dir = os.path.join(config.ROOT, "Home & Office", "ConvUnusedTest")
+        os.makedirs(conv_dir, exist_ok=True)
+        self.addCleanup(shutil.rmtree, conv_dir, True)
+
+        def make_four_slot_project(filename, paint_slot_hex="0C", obj2_extruder=None):
+            """4 slots: slot 1 PLA, slot 2 PETG, slot 3 PLA (painted), slot 4 TPU.
+            If obj2_extruder is set, adds a second object using that extruder."""
+            path = os.path.join(conv_dir, filename)
+            obj2_xml = ""
+            item2_xml = ""
+            ms_obj2 = ""
+            ms_inst2 = ""
+            if obj2_extruder is not None:
+                obj2_xml = (
+                    '    <object id="2" type="model"><mesh><vertices>'
+                    '<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>'
+                    '<vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/>'
+                    '</vertices><triangles>'
+                    '<triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="1" v3="3"/>'
+                    '<triangle v1="1" v2="2" v3="3"/><triangle v1="2" v2="0" v3="3"/>'
+                    '</triangles></mesh></object>\n'
+                )
+                item2_xml = '    <item objectid="2" transform="1 0 0 0 1 0 0 0 1 90 50 0"/>\n'
+                ms_obj2 = (
+                    '  <object id="2">\n'
+                    '    <metadata key="name" value="Bracket Clip"/>\n'
+                    f'    <metadata key="extruder" value="{obj2_extruder}"/>\n'
+                    '  </object>\n'
+                )
+                ms_inst2 = '    <model_instance><metadata key="object_id" value="2"/><metadata key="instance_id" value="0"/></model_instance>\n'
+
+            model_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<model unit="millimeter" xml:lang="en-US" '
+                'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+                '  <metadata name="Application">OrcaSlicer-2.2.0</metadata>\n'
+                '  <resources>\n'
+                '    <object id="1" type="model"><mesh><vertices>'
+                '<vertex x="0" y="0" z="0"/><vertex x="20" y="0" z="0"/>'
+                '<vertex x="0" y="20" z="0"/><vertex x="0" y="0" z="20"/>'
+                '</vertices><triangles>'
+                '<triangle v1="0" v2="1" v3="2"/>'
+                f'<triangle v1="0" v2="1" v3="3" paint_color="{paint_slot_hex}"/>'
+                '<triangle v1="1" v2="2" v3="3"/>'
+                '<triangle v1="2" v2="0" v3="3"/>'
+                '</triangles></mesh></object>\n'
+                + obj2_xml +
+                '  </resources>\n'
+                '  <build>\n'
+                '    <item objectid="1" transform="1 0 0 0 1 0 0 0 1 50 50 0"/>\n'
+                + item2_xml +
+                '  </build>\n'
+                '</model>\n'
+            )
+            model_settings = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<config>\n'
+                '  <object id="1">\n'
+                '    <metadata key="name" value="Desk Tray"/>\n'
+                '    <metadata key="extruder" value="1"/>\n'
+                '  </object>\n'
+                + ms_obj2 +
+                '  <plate>\n'
+                '    <metadata key="plater_id" value="1"/>\n'
+                '    <model_instance><metadata key="object_id" value="1"/><metadata key="instance_id" value="0"/></model_instance>\n'
+                + ms_inst2 +
+                '  </plate>\n'
+                '</config>\n'
+            )
+            proj_cfg = {
+                "from": "project",
+                "printer_settings_id": "CoreBox X1 0.4 nozzle",
+                "printer_model": "CoreBox X1",
+                "print_settings_id": "0.20mm Standard @CoreBox X1",
+                "nozzle_diameter": ["0.4"],
+                "filament_settings_id": ["Src PLA 1", "Src PETG 2", "Src PLA 3", "Src TPU 4"],
+                "filament_colour": ["#CC2222", "#FF88AA", "#22AA44", "#222222"],
+                "filament_multi_colors": ["#CC2222", "#FF88AA", "#22AA44", "#222222"],
+                "filament_type": ["PLA", "PETG", "PLA", "TPU"],
+                "sparse_infill_density": "20%",
+                "different_settings_to_system": ["sparse_infill_density", "", "", "", "", ""],
+            }
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("3D/3dmodel.model", model_xml)
+                z.writestr("Metadata/model_settings.config", model_settings)
+                z.writestr("Metadata/project_settings.config", json.dumps(proj_cfg, indent=1))
+            return path
+
+        # Project A: 4 slots; slot 1 used by object, slot 3 used only by painting, slots 2 (PETG) & 4 (TPU) unused
+        make_four_slot_project("tray_4slot.3mf")
+        # Project B: same 4 slots, plus a second object using slot 2 (PETG) so PETG is used
+        make_four_slot_project("tray_petg_used.3mf", obj2_extruder=2)
+
+        fil_path = os.path.join(config.ROOT, config.FILAMENT_FILE)
+        old_fil_raw = open(fil_path, "rb").read() if os.path.exists(fil_path) else None
+        os.makedirs(os.path.dirname(fil_path), exist_ok=True)
+        with open(fil_path, "w", encoding="utf-8") as f:
+            f.write(
+                "# Filaments\n\n"
+                "| Colour | Hex | Material | Finish | Brand | Spool | Status | Notes |\n"
+                "|---|---|---|---|---|---|---|---|\n"
+                "| Brick | #B83030 | PLA | matte | Acme | 1 kg | have | Open |\n"
+                "| Moss | #249E40 | PLA | plain | Acme | 1 kg | have | Open |\n"
+                "| Black | #111111 | PETG | plain | Acme | 1 kg | unopened | Sealed |\n"
+            )
+
+        def _restore_fil():
+            if old_fil_raw is not None:
+                with open(fil_path, "wb") as f:
+                    f.write(old_fil_raw)
+        self.addCleanup(_restore_fil)
+
+        est_dir = tempfile.mkdtemp(prefix="spooldog-conv2-est-")
+        self.addCleanup(shutil.rmtree, est_dir, True)
+        prof_dir = os.path.join(est_dir, "profiles")
+        os.makedirs(prof_dir, exist_ok=True)
+
+        # Target initially has ONLY a PLA profile file
+        base_pla = {
+            "from": "project",
+            "printer_settings_id": "MultiHead M1 (0.4 nozzle)",
+            "printer_model": "MultiHead M1",
+            "print_settings_id": "0.20mm Standard @MultiHead M1",
+            "nozzle_diameter": ["0.4", "0.4", "0.4", "0.4"],
+            "filament_settings_id": ["Target PLA @M1 0.4"] * 4,
+            "filament_type": ["PLA"] * 4,
+            "filament_colour": ["#FFFFFF"] * 4,
+        }
+        with open(os.path.join(prof_dir, "standard.json"), "w", encoding="utf-8") as f:
+            json.dump(base_pla, f)
+
+        old_est = estimate.ESTIMATE_DIR
+        estimate.ESTIMATE_DIR = est_dir
+        self.addCleanup(setattr, estimate, "ESTIMATE_DIR", old_est)
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        port = httpd.server_address[1]
+        th = threading.Thread(target=httpd.serve_forever, daemon=True)
+        th.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+        def post(url_path, payload):
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{url_path}",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read().decode("utf-8"))
+
+        rel_a = "Home & Office/ConvUnusedTest/tray_4slot.3mf"
+        rel_b = "Home & Office/ConvUnusedTest/tray_petg_used.3mf"
+
+        # 1) Inspect Project A without a PETG profile on the target
+        st, data = post("/api/convert/inspect", {"path": rel_a})
+        self.assertEqual(st, 200)
+        cols = data["project"]["colours"]
+        self.assertEqual(len(cols), 4)
+        # Slots 1 and 3 (painted) are used; slots 2 and 4 are unused
+        self.assertEqual([c["used"] for c in cols], [True, False, True, False])
+        self.assertEqual(cols[2]["objects"], ["Desk Tray"])
+
+        m = data["mapping"]
+        self.assertEqual(len(m), 4)
+        # Slot 1 (used PLA): spool matched, profile_ok True
+        self.assertTrue(m[0]["profile_ok"])
+        self.assertEqual(m[0]["filament_profile"], "Target PLA @M1 0.4")
+        self.assertEqual(m[0]["spool"]["name"], "Acme Brick")
+        # Slot 2 (unused PETG): original colour, spool None, profile_ok False with plain sentence
+        self.assertIsNone(m[1]["spool"])
+        self.assertEqual(m[1]["hex"], "#FF88AA")
+        self.assertFalse(m[1]["profile_ok"])
+        self.assertEqual(m[1]["filament_profile"], "Target PLA @M1 0.4")
+        self.assertIn("not used by any object", m[1]["reason"])
+        self.assertIn("No PETG profile for this printer yet", m[1]["reason"])
+        self.assertIn("PLA", m[1]["reason"])
+        # Slot 3 (used only by painting, PLA): spool matched, profile_ok True
+        self.assertTrue(m[2]["profile_ok"])
+        self.assertEqual(m[2]["spool"]["name"], "Acme Moss")
+        # Slot 4 (unused TPU): original colour, spool None, profile_ok False
+        self.assertIsNone(m[3]["spool"])
+        self.assertEqual(m[3]["hex"], "#222222")
+        self.assertFalse(m[3]["profile_ok"])
+        self.assertIn("not used by any object", m[3]["reason"])
+
+        # 2) Convert Project A: unused slots stay on original colour & material, not counted in report
+        st_c, conv_a = post("/api/convert", {"path": rel_a, "target": "standard"})
+        self.assertEqual(st_c, 200)
+        self.assertEqual([x["slot"] for x in conv_a["report"]["mapping"]], [1, 3])
+        self.assertTrue(all(x["profile_ok"] for x in conv_a["report"]["mapping"]))
+        with zipfile.ZipFile(os.path.join(config.ROOT, conv_a["path"]), "r") as z:
+            cfg_a = json.loads(z.read("Metadata/project_settings.config"))
+        self.assertEqual(cfg_a["filament_type"], ["PLA", "PETG", "PLA", "TPU"])
+        self.assertEqual(cfg_a["filament_colour"], ["#B83030", "#FF88AA", "#249E40", "#222222"])
+        self.assertEqual(cfg_a["filament_settings_id"][1], "Target PLA @M1 0.4")
+
+        # 3) Convert Project B (where slot 2 PETG IS used) without a PETG profile -> listed in skipped
+        st_b, conv_b = post("/api/convert", {"path": rel_b, "target": "standard"})
+        self.assertEqual(st_b, 200)
+        self.assertEqual([x["slot"] for x in conv_b["report"]["mapping"]], [1, 2, 3])
+        petg_m = next(x for x in conv_b["report"]["mapping"] if x["slot"] == 2)
+        self.assertFalse(petg_m["profile_ok"])
+        self.assertIn("No PETG profile for this printer yet", petg_m["reason"])
+        self.assertTrue(
+            any("filament profile" in s["key"] and "no PETG profile for this printer yet" in s["why"]
+                for s in conv_b["report"]["skipped"])
+        )
+        with zipfile.ZipFile(os.path.join(config.ROOT, conv_b["path"]), "r") as z:
+            cfg_b = json.loads(z.read("Metadata/project_settings.config"))
+        self.assertEqual(cfg_b["filament_type"][1], "PETG")
+        self.assertEqual(cfg_b["filament_settings_id"][1], "Target PLA @M1 0.4")
+
+        # 4) Add a second profile file carrying a PETG profile for the same printer & 0.4 nozzle
+        petg_prof = {
+            "from": "project",
+            "printer_settings_id": "MultiHead M1 (0.4 nozzle)",
+            "printer_model": "MultiHead M1",
+            "print_settings_id": "0.20mm PETG @MultiHead M1",
+            "nozzle_diameter": ["0.4", "0.4", "0.4", "0.4"],
+            "filament_settings_id": ["Target PETG @M1 0.4"] * 4,
+            "filament_type": ["PETG"] * 4,
+            "filament_colour": ["#FFFFFF"] * 4,
+        }
+        with open(os.path.join(prof_dir, "petg.json"), "w", encoding="utf-8") as f:
+            json.dump(petg_prof, f)
+
+        st2, data2 = post("/api/convert/inspect", {"path": rel_a, "target": "standard"})
+        self.assertEqual(st2, 200)
+        m2 = data2["mapping"]
+        # Slot 2 (PETG) now picks the PETG profile and profile_ok is True
+        self.assertTrue(m2[1]["profile_ok"])
+        self.assertEqual(m2[1]["filament_profile"], "Target PETG @M1 0.4")
+        self.assertEqual(m2[1]["reason"], "not used by any object")
+        # Slot 4 (TPU) still has no TPU profile
+        self.assertFalse(m2[3]["profile_ok"])
+
+        # Convert Project B now: PETG uses Target PETG @M1 0.4, profile_ok True, not in skipped
+        st_b2, conv_b2 = post("/api/convert", {"path": rel_b, "target": "standard"})
+        self.assertEqual(st_b2, 200)
+        petg_m2 = next(x for x in conv_b2["report"]["mapping"] if x["slot"] == 2)
+        self.assertTrue(petg_m2["profile_ok"])
+        self.assertEqual(petg_m2["filament_profile"], "Target PETG @M1 0.4")
+        self.assertFalse(any("filament profile" in s["key"] for s in conv_b2["report"]["skipped"]))
+        with zipfile.ZipFile(os.path.join(config.ROOT, conv_b2["path"]), "r") as z:
+            cfg_b2 = json.loads(z.read("Metadata/project_settings.config"))
+        self.assertEqual(cfg_b2["filament_type"][1], "PETG")
+        self.assertEqual(cfg_b2["filament_settings_id"][1], "Target PETG @M1 0.4")
 
 
 if __name__ == "__main__":
