@@ -254,24 +254,34 @@ def _parse_attrs(raw: bytes) -> dict[str, str]:
             for k, v in _ATTR_RE.findall(raw)}
 
 
-def _extract_changed_settings(cfg: dict) -> dict:
-    """Extract the changed settings a project carries from Metadata/project_settings.config."""
+def _extract_changed_settings(cfg: dict) -> tuple[dict, set[str]]:
+    """Extract the changed settings a project carries from Metadata/project_settings.config,
+    along with the set of keys that came from the machine-overrides section."""
     if not isinstance(cfg, dict):
-        return {}
+        return {}, set()
     diff = cfg.get("different_settings_to_system")
     if isinstance(diff, list):
-        keys = []
+        proc_keys = []
         if diff and isinstance(diff[0], str):
-            keys.extend(k.strip() for k in diff[0].split(";") if k.strip())
+            proc_keys.extend(k.strip() for k in diff[0].split(";") if k.strip())
         # Machine-level overrides sit in the last slot when the list has process + filaments + machine.
+        mach_keys = []
         fil_count = len(cfg.get("filament_colour") or cfg.get("filament_settings_id") or [])
         if len(diff) >= max(2, fil_count + 2) and isinstance(diff[-1], str):
-            keys.extend(k.strip() for k in diff[-1].split(";") if k.strip())
+            mach_keys.extend(k.strip() for k in diff[-1].split(";") if k.strip())
         out = {}
-        for k in keys:
+        proc_set = set()
+        machine_set = set()
+        for k in proc_keys:
             if k not in _STRUCTURAL_KEYS and k in cfg:
                 out[k] = cfg[k]
-        return out
+                proc_set.add(k)
+        for k in mach_keys:
+            if k not in _STRUCTURAL_KEYS and k in cfg:
+                out[k] = cfg[k]
+                if k not in proc_set:
+                    machine_set.add(k)
+        return out, machine_set
     out = {}
     for k, v in cfg.items():
         if k in _STRUCTURAL_KEYS:
@@ -279,7 +289,7 @@ def _extract_changed_settings(cfg: dict) -> dict:
         if isinstance(v, list) and k not in _KNOWN_KEYS:
             continue
         out[k] = v
-    return out
+    return out, set()
 
 
 def _is_printer_tuned(key: str) -> bool:
@@ -562,13 +572,15 @@ def read_project(path: str, require_orca: bool = False) -> dict:
         if require_orca and slicer == "PrusaSlicer":
             raise ConvertError("PrusaSlicer projects are not supported yet; only Orca-family projects can be converted.")
         printer = str(cfg.get("printer_settings_id") or cfg.get("printer_model") or "").strip()
+        settings_map, machine_keys = _extract_changed_settings(cfg)
         return {
             "slicer": slicer,
             "printer": printer,
             "nozzle": _parse_nozzle(cfg, printer),
             "plates": plates,
             "colours": colours,
-            "settings": _extract_changed_settings(cfg),
+            "settings": settings_map,
+            "machine_keys": machine_keys,
             "object_settings": obj_settings,
         }
 
@@ -956,9 +968,11 @@ def convert(path: str, target: dict, mapping=None, out_path: str = None, base_co
     same_nozzle = (project["nozzle"] is not None and abs(float(project["nozzle"]) - float(target_nozzle)) < 1e-3)
     same_machine = same_printer and same_nozzle
 
-    # Classify changed settings: carry keys the target's base profile knows (unless printer-tuned
-    # or machine G-code); without a base profile, fall back to app/profiles.py's known keys.
+    # Classify changed settings: carry keys the target's base profile knows (unless printer-tuned,
+    # machine G-code, or a machine-section override from a different printer); without a base profile,
+    # fall back to app/profiles.py's known keys.
     has_base = isinstance(base_config, dict)
+    machine_keys = set(project.get("machine_keys") or ())
     kept = {}
     skipped = []
     for k, v in (project.get("settings") or {}).items():
@@ -979,6 +993,12 @@ def convert(path: str, target: dict, mapping=None, out_path: str = None, base_co
                     "value": v,
                     "reason": _skip_reason(k, same_machine, same_printer and not same_nozzle),
                 })
+        elif k in machine_keys and not same_printer:
+            skipped.append({
+                "key": k,
+                "value": v,
+                "reason": "setting of the original printer; the target printer uses its own",
+            })
         elif (k in base_config) if has_base else (k in _KNOWN_KEYS):
             kept[k] = v
         else:
@@ -1052,7 +1072,9 @@ def convert(path: str, target: dict, mapping=None, out_path: str = None, base_co
         else:
             new_cfg[k] = v
 
-    new_cfg["different_settings_to_system"] = [";".join(sorted(kept.keys()))] + [""] * (n_out + 1)
+    kept_proc = sorted(k for k in kept if k not in machine_keys)
+    kept_mach = sorted(k for k in kept if k in machine_keys)
+    new_cfg["different_settings_to_system"] = [";".join(kept_proc)] + [""] * n_out + [";".join(kept_mach)]
 
     # Pick a non-overwriting output path and write atomically (os.link / O_EXCL).
     raw_out = out_path if out_path else default_out_path(path, target)

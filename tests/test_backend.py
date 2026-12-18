@@ -6383,6 +6383,121 @@ class Convert3mfTest(unittest.TestCase):
         skip_fb = {s["key"]: s["why"] for s in conv_fb8["report"]["skipped"]}
         self.assertEqual(skip_fb.get("top_surface_pattern"), "the target printer's slicer has no such setting")
 
+    def test_convert_skips_machine_settings_on_different_printer(self):
+        import convert3mf
+        tmp = tempfile.mkdtemp(prefix="spooldog-conv-mach-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        src_path = os.path.join(tmp, "machine_override.3mf")
+        model_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<model unit="millimeter" xml:lang="en-US" '
+            'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+            '  <metadata name="Application">OrcaSlicer-2.2.0</metadata>\n'
+            '  <resources>\n'
+            '    <object id="1" type="model"><mesh><vertices>'
+            '<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>'
+            '<vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/>'
+            '</vertices><triangles>'
+            '<triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="1" v3="3"/>'
+            '<triangle v1="1" v2="2" v3="3"/><triangle v1="2" v2="0" v3="3"/>'
+            '</triangles></mesh></object>\n'
+            '  </resources>\n'
+            '  <build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 20 20 0"/></build>\n'
+            '</model>\n'
+        )
+        ms_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<config>\n'
+            '  <object id="1"><metadata key="name" value="Block"/><metadata key="extruder" value="1"/></object>\n'
+            '  <plate><metadata key="plater_id" value="1"/>'
+            '    <model_instance><metadata key="object_id" value="1"/><metadata key="instance_id" value="0"/></model_instance>'
+            '  </plate>\n'
+            '</config>\n'
+        )
+        src_area = ["0x0", "350x0", "350x350", "0x350"]
+        tgt_area = ["0x0", "250x0", "250x250", "0x250"]
+        src_cfg = {
+            "from": "project",
+            "printer_settings_id": "SourceBox S1 (0.4 nozzle)",
+            "printer_model": "SourceBox S1",
+            "print_settings_id": "0.20mm Standard @S1",
+            "nozzle_diameter": ["0.4"],
+            "filament_settings_id": ["Src PLA"],
+            "filament_colour": ["#CC2222"],
+            "filament_multi_colors": ["#CC2222"],
+            "filament_type": ["PLA"],
+            "top_surface_pattern": "hilbertcurve",
+            "printable_area": src_area,
+            "printable_height": "350",
+            "different_settings_to_system": [
+                "top_surface_pattern",
+                "",
+                "printable_area;printable_height",
+            ],
+        }
+        with zipfile.ZipFile(src_path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("3D/3dmodel.model", model_xml)
+            z.writestr("Metadata/model_settings.config", ms_xml)
+            z.writestr("Metadata/project_settings.config", json.dumps(src_cfg, indent=1))
+
+        proj = convert3mf.read_project(src_path)
+        self.assertEqual(proj["machine_keys"], {"printable_area", "printable_height"})
+        self.assertIn("top_surface_pattern", proj["settings"])
+        self.assertIn("printable_area", proj["settings"])
+
+        base_cfg = {
+            "from": "project",
+            "printer_settings_id": "TargetBox T1 (0.4 nozzle)",
+            "printer_model": "TargetBox T1",
+            "print_settings_id": "0.20mm Standard @T1",
+            "nozzle_diameter": ["0.4"],
+            "filament_settings_id": ["Target PLA @T1"],
+            "filament_type": ["PLA"],
+            "filament_colour": ["#FFFFFF"],
+            "top_surface_pattern": "monotonicline",
+            "printable_area": tgt_area,
+            "printable_height": "250",
+        }
+        target_other = {
+            "printer": "TargetBox T1 (0.4 nozzle)",
+            "printer_profile": "TargetBox T1 (0.4 nozzle)",
+            "nozzle": 0.4,
+            "filament_profile": "Target PLA @T1",
+        }
+        rep = convert3mf.convert(src_path, target_other, base_config=base_cfg)
+        self.assertEqual(rep["kept"].get("top_surface_pattern"), "hilbertcurve")
+        self.assertNotIn("printable_area", rep["kept"])
+        self.assertNotIn("printable_height", rep["kept"])
+        skipped_by_key = {s["key"]: s["reason"] for s in rep["skipped"]}
+        self.assertEqual(
+            skipped_by_key.get("printable_area"),
+            "setting of the original printer; the target printer uses its own",
+        )
+        self.assertEqual(
+            skipped_by_key.get("printable_height"),
+            "setting of the original printer; the target printer uses its own",
+        )
+        with zipfile.ZipFile(rep["out_path"], "r") as z:
+            out_cfg = json.loads(z.read("Metadata/project_settings.config"))
+        self.assertEqual(out_cfg["top_surface_pattern"], "hilbertcurve")
+        self.assertEqual(out_cfg["printable_area"], tgt_area)
+        self.assertEqual(out_cfg["printable_height"], "250")
+
+        # Same printer (even with a different nozzle) keeps non-tuned machine overrides.
+        target_same = {
+            "printer": "SourceBox S1 (0.6 nozzle)",
+            "printer_profile": "SourceBox S1 (0.6 nozzle)",
+            "nozzle": 0.6,
+            "filament_profile": "Src PLA",
+        }
+        rep_same = convert3mf.convert(src_path, target_same, base_config=base_cfg)
+        self.assertEqual(rep_same["kept"].get("printable_area"), src_area)
+        self.assertEqual(rep_same["kept"].get("top_surface_pattern"), "hilbertcurve")
+        with zipfile.ZipFile(rep_same["out_path"], "r") as z:
+            out_same = json.loads(z.read("Metadata/project_settings.config"))
+        self.assertEqual(out_same["printable_area"], src_area)
+        self.assertEqual(out_same["different_settings_to_system"][-1], "printable_area;printable_height")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
