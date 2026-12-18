@@ -5982,16 +5982,18 @@ class Convert3mfTest(unittest.TestCase):
         self.assertFalse(m[3]["profile_ok"])
         self.assertIn("not used by any object", m[3]["reason"])
 
-        # 2) Convert Project A: unused slots stay on original colour & material, not counted in report
+        # 2) Convert Project A: unused slots are dropped and used slots (1, 3) pack onto heads (1, 2)
         st_c, conv_a = post("/api/convert", {"path": rel_a, "target": "standard"})
         self.assertEqual(st_c, 200)
         self.assertEqual([x["slot"] for x in conv_a["report"]["mapping"]], [1, 3])
+        self.assertEqual([x["target_slot"] for x in conv_a["report"]["mapping"]], [1, 2])
         self.assertTrue(all(x["profile_ok"] for x in conv_a["report"]["mapping"]))
         with zipfile.ZipFile(os.path.join(config.ROOT, conv_a["path"]), "r") as z:
             cfg_a = json.loads(z.read("Metadata/project_settings.config"))
-        self.assertEqual(cfg_a["filament_type"], ["PLA", "PETG", "PLA", "TPU"])
-        self.assertEqual(cfg_a["filament_colour"], ["#B83030", "#FF88AA", "#249E40", "#222222"])
-        self.assertEqual(cfg_a["filament_settings_id"][1], "Target PLA @M1 0.4")
+        self.assertEqual(cfg_a["filament_type"], ["PLA", "PLA"])
+        self.assertEqual(cfg_a["filament_colour"], ["#B83030", "#249E40"])
+        self.assertEqual(cfg_a["filament_multi_colors"], ["#B83030", "#249E40"])
+        self.assertEqual(cfg_a["filament_settings_id"], ["Target PLA @M1 0.4", "Target PLA @M1 0.4"])
 
         # 3) Convert Project B (where slot 2 PETG IS used) without a PETG profile -> listed in skipped
         st_b, conv_b = post("/api/convert", {"path": rel_b, "target": "standard"})
@@ -6044,6 +6046,457 @@ class Convert3mfTest(unittest.TestCase):
             cfg_b2 = json.loads(z.read("Metadata/project_settings.config"))
         self.assertEqual(cfg_b2["filament_type"][1], "PETG")
         self.assertEqual(cfg_b2["filament_settings_id"][1], "Target PETG @M1 0.4")
+
+    def test_convert_pack_heads_fit_and_target_settings(self):
+        """Pack used slots onto target heads, warn when colours exceed heads, carry target-known settings."""
+        app_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app"))
+        if app_dir not in sys.path:
+            sys.path.insert(0, app_dir)
+        os.environ.setdefault("PRINTS_ROOT", tempfile.mkdtemp(prefix="spooldog-conv3-r-"))
+        os.environ.setdefault("PRINTS_DATA", tempfile.mkdtemp(prefix="spooldog-conv3-d-"))
+        os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-conv3-c-"))
+
+        import config
+        import convert3mf
+        import estimate
+        import meshio
+        import server
+
+        for d in (config.ROOT, config.DATA, config.CACHE):
+            os.makedirs(d, exist_ok=True)
+
+        conv_dir = os.path.join(config.ROOT, "Home & Office", "ConvPackTest")
+        os.makedirs(conv_dir, exist_ok=True)
+        self.addCleanup(shutil.rmtree, conv_dir, True)
+
+        # 1) 8-slot project where only slots 1, 6, 8 are used (painted triangles + object extruders),
+        #    with changed top_surface_pattern and outer_wall_speed.
+        eight_path = os.path.join(conv_dir, "eight_slot_sparse.3mf")
+        eight_model = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<model unit="millimeter" xml:lang="en-US" '
+            'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+            '  <metadata name="Application">OrcaSlicer-2.2.0</metadata>\n'
+            '  <resources>\n'
+            '    <object id="1" type="model"><mesh><vertices>'
+            '<vertex x="0" y="0" z="0"/><vertex x="20" y="0" z="0"/>'
+            '<vertex x="0" y="20" z="0"/><vertex x="0" y="0" z="20"/>'
+            '</vertices><triangles>'
+            '<triangle v1="0" v2="1" v3="2"/>'
+            '<triangle v1="0" v2="1" v3="3" paint_color="3C"/>'
+            '<triangle v1="1" v2="2" v3="3" paint_color="5C"/>'
+            '<triangle v1="2" v2="0" v3="3"/>'
+            '</triangles></mesh></object>\n'
+            '    <object id="2" type="model"><mesh><vertices>'
+            '<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>'
+            '<vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/>'
+            '</vertices><triangles>'
+            '<triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="1" v3="3"/>'
+            '<triangle v1="1" v2="2" v3="3"/><triangle v1="2" v2="0" v3="3"/>'
+            '</triangles></mesh></object>\n'
+            '    <object id="3" type="model"><mesh><vertices>'
+            '<vertex x="0" y="0" z="0"/><vertex x="8" y="0" z="0"/>'
+            '<vertex x="0" y="8" z="0"/><vertex x="0" y="0" z="8"/>'
+            '</vertices><triangles>'
+            '<triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="1" v3="3"/>'
+            '<triangle v1="1" v2="2" v3="3"/><triangle v1="2" v2="0" v3="3"/>'
+            '</triangles></mesh></object>\n'
+            '  </resources>\n'
+            '  <build>\n'
+            '    <item objectid="1" transform="1 0 0 0 1 0 0 0 1 20 20 0"/>\n'
+            '    <item objectid="2" transform="1 0 0 0 1 0 0 0 1 60 20 0"/>\n'
+            '    <item objectid="3" transform="1 0 0 0 1 0 0 0 1 90 20 0"/>\n'
+            '  </build>\n'
+            '</model>\n'
+        )
+        eight_ms = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<config>\n'
+            '  <object id="1"><metadata key="name" value="Main Tile"/><metadata key="extruder" value="1"/></object>\n'
+            '  <object id="2"><metadata key="name" value="Accent Pin"/><metadata key="extruder" value="6"/></object>\n'
+            '  <object id="3"><metadata key="name" value="Border Cap"/><metadata key="extruder" value="8"/></object>\n'
+            '  <plate><metadata key="plater_id" value="1"/>'
+            '    <model_instance><metadata key="object_id" value="1"/><metadata key="instance_id" value="0"/></model_instance>'
+            '    <model_instance><metadata key="object_id" value="2"/><metadata key="instance_id" value="0"/></model_instance>'
+            '    <model_instance><metadata key="object_id" value="3"/><metadata key="instance_id" value="0"/></model_instance>'
+            '  </plate>\n'
+            '</config>\n'
+        )
+        eight_cfg = {
+            "from": "project",
+            "printer_settings_id": "EightSlot S8 0.4 nozzle",
+            "printer_model": "EightSlot S8",
+            "print_settings_id": "0.20mm Standard @S8",
+            "nozzle_diameter": ["0.4"],
+            "filament_settings_id": [f"Src PLA {i}" for i in range(1, 9)],
+            "filament_colour": [
+                "#CC2222", "#111111", "#222222", "#333333",
+                "#444444", "#22AA44", "#555555", "#2266CC",
+            ],
+            "filament_multi_colors": [
+                "#CC2222", "#111111", "#222222", "#333333",
+                "#444444", "#22AA44", "#555555", "#2266CC",
+            ],
+            "filament_type": ["PLA"] * 8,
+            "top_surface_pattern": "hilbertcurve",
+            "outer_wall_speed": "190",
+            "different_settings_to_system": [
+                "top_surface_pattern;outer_wall_speed", "", "", "", "", "", "", "", "", "",
+            ],
+        }
+        with zipfile.ZipFile(eight_path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("3D/3dmodel.model", eight_model)
+            z.writestr("Metadata/model_settings.config", eight_ms)
+            z.writestr("Metadata/project_settings.config", json.dumps(eight_cfg, indent=1))
+
+        # 2) 6-colour project (all 6 slots used) to test > 4 heads
+        six_path = os.path.join(conv_dir, "six_colours.3mf")
+        six_objs = []
+        six_items = []
+        six_ms_objs = []
+        six_ms_insts = []
+        for idx in range(1, 7):
+            six_objs.append(
+                f'    <object id="{idx}" type="model"><mesh><vertices>'
+                '<vertex x="0" y="0" z="0"/><vertex x="5" y="0" z="0"/>'
+                '<vertex x="0" y="5" z="0"/><vertex x="0" y="0" z="5"/>'
+                '</vertices><triangles>'
+                '<triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="1" v3="3"/>'
+                '<triangle v1="1" v2="2" v3="3"/><triangle v1="2" v2="0" v3="3"/>'
+                '</triangles></mesh></object>\n'
+            )
+            six_items.append(f'    <item objectid="{idx}" transform="1 0 0 0 1 0 0 0 1 {idx * 15} 20 0"/>\n')
+            six_ms_objs.append(
+                f'  <object id="{idx}"><metadata key="name" value="Chip {idx}"/>'
+                f'<metadata key="extruder" value="{idx}"/></object>\n'
+            )
+            six_ms_insts.append(
+                f'    <model_instance><metadata key="object_id" value="{idx}"/>'
+                '<metadata key="instance_id" value="0"/></model_instance>\n'
+            )
+        six_model = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<model unit="millimeter" xml:lang="en-US" '
+            'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+            '  <metadata name="Application">OrcaSlicer-2.2.0</metadata>\n'
+            '  <resources>\n' + "".join(six_objs) + '  </resources>\n'
+            '  <build>\n' + "".join(six_items) + '  </build>\n'
+            '</model>\n'
+        )
+        six_ms = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<config>\n' + "".join(six_ms_objs) +
+            '  <plate><metadata key="plater_id" value="1"/>\n' + "".join(six_ms_insts) + '  </plate>\n'
+            '</config>\n'
+        )
+        six_colours = ["#CC2222", "#EE8800", "#EEDD22", "#22AA44", "#2266CC", "#8844CC"]
+        six_cfg = {
+            "from": "project",
+            "printer_settings_id": "EightSlot S8 0.4 nozzle",
+            "printer_model": "EightSlot S8",
+            "print_settings_id": "0.20mm Standard @S8",
+            "nozzle_diameter": ["0.4"],
+            "filament_settings_id": [f"Src PLA {i}" for i in range(1, 7)],
+            "filament_colour": six_colours,
+            "filament_multi_colors": six_colours,
+            "filament_type": ["PLA"] * 6,
+            "different_settings_to_system": ["", "", "", "", "", "", "", ""],
+        }
+        with zipfile.ZipFile(six_path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("3D/3dmodel.model", six_model)
+            z.writestr("Metadata/model_settings.config", six_ms)
+            z.writestr("Metadata/project_settings.config", json.dumps(six_cfg, indent=1))
+
+        # Filaments matching the 3 used colours of the 8-slot project
+        fil_path = os.path.join(config.ROOT, config.FILAMENT_FILE)
+        old_fil_raw = open(fil_path, "rb").read() if os.path.exists(fil_path) else None
+        os.makedirs(os.path.dirname(fil_path), exist_ok=True)
+        with open(fil_path, "w", encoding="utf-8") as f:
+            f.write(
+                "# Filaments\n\n"
+                "| Colour | Hex | Material | Finish | Brand | Spool | Status | Notes |\n"
+                "|---|---|---|---|---|---|---|---|\n"
+                "| Brick | #CC2222 | PLA | plain | Acme | 1 kg | have | Open |\n"
+                "| Moss | #22AA44 | PLA | plain | Acme | 1 kg | have | Open |\n"
+                "| Cobalt | #2266CC | PLA | plain | Acme | 1 kg | have | Open |\n"
+            )
+
+        def _restore_fil():
+            if old_fil_raw is not None:
+                with open(fil_path, "wb") as f:
+                    f.write(old_fil_raw)
+        self.addCleanup(_restore_fil)
+
+        est_dir = tempfile.mkdtemp(prefix="spooldog-conv3-est-")
+        self.addCleanup(shutil.rmtree, est_dir, True)
+        prof_dir = os.path.join(est_dir, "profiles")
+        os.makedirs(prof_dir, exist_ok=True)
+
+        # Target A: 4-head printer whose base profile KNOWS top_surface_pattern and outer_wall_speed
+        base_with_key = {
+            "from": "project",
+            "printer_settings_id": "MultiHead M1 (0.4 nozzle)",
+            "printer_model": "MultiHead M1",
+            "print_settings_id": "0.20mm Standard @M1",
+            "nozzle_diameter": ["0.4", "0.4", "0.4", "0.4"],
+            "filament_settings_id": ["Target PLA @M1"] * 4,
+            "filament_type": ["PLA"] * 4,
+            "filament_colour": ["#FFFFFF"] * 4,
+            "top_surface_pattern": "monotonicline",
+            "outer_wall_speed": "120",
+        }
+        # Target B: single-extruder 4-filament printer whose base profile does NOT have top_surface_pattern
+        base_without_key = {
+            "from": "project",
+            "printer_settings_id": "SingleNozzle C4 (0.4 nozzle)",
+            "printer_model": "SingleNozzle C4",
+            "print_settings_id": "0.20mm Standard @C4",
+            "nozzle_diameter": ["0.4"],
+            "filament_settings_id": ["Target PLA @C4"] * 4,
+            "filament_type": ["PLA"] * 4,
+            "filament_colour": ["#FFFFFF"] * 4,
+            "outer_wall_speed": "120",
+        }
+        with open(os.path.join(prof_dir, "standard.json"), "w", encoding="utf-8") as f:
+            json.dump(base_with_key, f)
+        with open(os.path.join(prof_dir, "single4.json"), "w", encoding="utf-8") as f:
+            json.dump(base_without_key, f)
+
+        old_est = estimate.ESTIMATE_DIR
+        estimate.ESTIMATE_DIR = est_dir
+        self.addCleanup(setattr, estimate, "ESTIMATE_DIR", old_est)
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        port = httpd.server_address[1]
+        th = threading.Thread(target=httpd.serve_forever, daemon=True)
+        th.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+        def post(url_path, payload):
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{url_path}",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read().decode("utf-8"))
+
+        rel_eight = "Home & Office/ConvPackTest/eight_slot_sparse.3mf"
+        rel_six = "Home & Office/ConvPackTest/six_colours.3mf"
+
+        # A) Inspect 8-slot project with used slots 1, 6, 8 against 4-head target
+        st, insp = post("/api/convert/inspect", {"path": rel_eight, "target": "standard"})
+        self.assertEqual(st, 200)
+        self.assertTrue(insp["fits"])
+        self.assertEqual(insp["note"], "")
+        heads_by_id = {t["id"]: t["heads"] for t in insp["targets"]}
+        self.assertEqual(heads_by_id["standard"], 4)
+        self.assertEqual(heads_by_id["single4"], 4)
+        used_rows = [m for m in insp["mapping"] if m["slot"] in (1, 6, 8)]
+        self.assertEqual([(m["slot"], m["target_slot"]) for m in used_rows], [(1, 1), (6, 2), (8, 3)])
+
+        # Convert using the exact payload shape the page sends (all rows with target_slot from proposal)
+        req_map = [
+            {
+                "slot": m["slot"],
+                "target_slot": m["target_slot"] or m["slot"],
+                "spool_id": m["spool"]["id"] if m["spool"] else None,
+                "hex": m["hex"],
+                "material": m["material"],
+            }
+            for m in insp["mapping"]
+        ]
+        st_c, conv = post("/api/convert", {"path": rel_eight, "target": "standard", "mapping": req_map})
+        self.assertEqual(st_c, 200)
+        out_disk = os.path.join(config.ROOT, conv["path"])
+        with zipfile.ZipFile(out_disk, "r") as z:
+            cfg = json.loads(z.read("Metadata/project_settings.config"))
+        self.assertEqual(len(cfg["filament_colour"]), 3)
+        self.assertEqual(cfg["filament_colour"], ["#CC2222", "#22AA44", "#2266CC"])
+        self.assertEqual(cfg["filament_multi_colors"], ["#CC2222", "#22AA44", "#2266CC"])
+        self.assertEqual(cfg["filament_type"], ["PLA", "PLA", "PLA"])
+        # top_surface_pattern is KEPT because standard's base profile has that key; outer_wall_speed is DROPPED
+        self.assertEqual(cfg["top_surface_pattern"], "hilbertcurve")
+        self.assertEqual(conv["report"]["kept"].get("top_surface_pattern"), "hilbertcurve")
+        self.assertNotIn("outer_wall_speed", conv["report"]["kept"])
+        skip_map = {s["key"]: s["why"] for s in conv["report"]["skipped"]}
+        self.assertIn("outer_wall_speed", skip_map)
+        self.assertIn("different printer", skip_map["outer_wall_speed"])
+
+        # Painted triangles and object extruders moved to slots 1, 2, 3
+        conv_proj = convert3mf.read_project(out_disk)
+        self.assertEqual([c["slot"] for c in conv_proj["colours"]], [1, 2, 3])
+        self.assertEqual([c["hex"] for c in conv_proj["colours"]], ["#CC2222", "#22AA44", "#2266CC"])
+        self.assertEqual(conv_proj["colours"][0]["objects"], ["Main Tile"])
+        self.assertEqual(set(conv_proj["colours"][1]["objects"]), {"Main Tile", "Accent Pin"})
+        self.assertEqual(set(conv_proj["colours"][2]["objects"]), {"Main Tile", "Border Cap"})
+        with open(out_disk, "rb") as f:
+            _tris, slots, palette = meshio.read_mesh(f.read(), ".3mf")
+        self.assertEqual(palette, ["#CC2222", "#22AA44", "#2266CC"])
+        self.assertEqual(set(slots.tolist()), {1, 2, 3})
+
+        # B) Convert against target whose base profile lacks top_surface_pattern -> skipped with new wording
+        st_c2, conv_no_key = post("/api/convert", {"path": rel_eight, "target": "single4"})
+        self.assertEqual(st_c2, 200)
+        self.assertNotIn("top_surface_pattern", conv_no_key["report"]["kept"])
+        skip_map2 = {s["key"]: s["why"] for s in conv_no_key["report"]["skipped"]}
+        self.assertEqual(skip_map2.get("top_surface_pattern"), "the target printer's slicer has no such setting")
+        self.assertIn("outer_wall_speed", skip_map2)
+
+        # C) 6-colour project for 4-head target -> fits: false + plain sentence; convert still writes copy
+        #    and puts the same sentence first in skipped
+        expected_note = (
+            "This project uses 6 colours; the MultiHead M1 holds 4. "
+            "Convert keeps them, and the slicer will ask you to merge some."
+        )
+        st_six_i, insp_six = post("/api/convert/inspect", {"path": rel_six, "target": "standard"})
+        self.assertEqual(st_six_i, 200)
+        self.assertFalse(insp_six["fits"])
+        self.assertEqual(insp_six["note"], expected_note)
+
+        st_six_c, conv_six = post("/api/convert", {"path": rel_six, "target": "standard"})
+        self.assertEqual(st_six_c, 200)
+        self.assertTrue(os.path.isfile(os.path.join(config.ROOT, conv_six["path"])))
+        self.assertTrue(conv_six["report"]["skipped"])
+        self.assertEqual(conv_six["report"]["skipped"][0]["why"], expected_note)
+        with zipfile.ZipFile(os.path.join(config.ROOT, conv_six["path"]), "r") as z:
+            cfg_six = json.loads(z.read("Metadata/project_settings.config"))
+        self.assertEqual(len(cfg_six["filament_colour"]), 6)
+
+        # D) Without a base profile: keeps packing, does not cap (fits: true, heads: null)
+        estimate.ESTIMATE_DIR = os.path.join(est_dir, "missing")
+        st_fb_i, insp_fb = post("/api/convert/inspect", {"path": rel_six})
+        self.assertEqual(st_fb_i, 200)
+        self.assertTrue(insp_fb["fits"])
+        self.assertEqual(insp_fb["note"], "")
+        self.assertIsNone(insp_fb["targets"][0]["heads"])
+        st_fb_8, conv_fb8 = post("/api/convert", {"path": rel_eight, "target": "setup"})
+        self.assertEqual(st_fb_8, 200)
+        with zipfile.ZipFile(os.path.join(config.ROOT, conv_fb8["path"]), "r") as z:
+            cfg_fb8 = json.loads(z.read("Metadata/project_settings.config"))
+        self.assertEqual(len(cfg_fb8["filament_colour"]), 3)
+        skip_fb = {s["key"]: s["why"] for s in conv_fb8["report"]["skipped"]}
+        self.assertEqual(skip_fb.get("top_surface_pattern"), "the target printer's slicer has no such setting")
+
+    def test_convert_skips_machine_settings_on_different_printer(self):
+        import convert3mf
+        tmp = tempfile.mkdtemp(prefix="spooldog-conv-mach-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        src_path = os.path.join(tmp, "machine_override.3mf")
+        model_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<model unit="millimeter" xml:lang="en-US" '
+            'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+            '  <metadata name="Application">OrcaSlicer-2.2.0</metadata>\n'
+            '  <resources>\n'
+            '    <object id="1" type="model"><mesh><vertices>'
+            '<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>'
+            '<vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/>'
+            '</vertices><triangles>'
+            '<triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="1" v3="3"/>'
+            '<triangle v1="1" v2="2" v3="3"/><triangle v1="2" v2="0" v3="3"/>'
+            '</triangles></mesh></object>\n'
+            '  </resources>\n'
+            '  <build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 20 20 0"/></build>\n'
+            '</model>\n'
+        )
+        ms_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<config>\n'
+            '  <object id="1"><metadata key="name" value="Block"/><metadata key="extruder" value="1"/></object>\n'
+            '  <plate><metadata key="plater_id" value="1"/>'
+            '    <model_instance><metadata key="object_id" value="1"/><metadata key="instance_id" value="0"/></model_instance>'
+            '  </plate>\n'
+            '</config>\n'
+        )
+        src_area = ["0x0", "350x0", "350x350", "0x350"]
+        tgt_area = ["0x0", "250x0", "250x250", "0x250"]
+        src_cfg = {
+            "from": "project",
+            "printer_settings_id": "SourceBox S1 (0.4 nozzle)",
+            "printer_model": "SourceBox S1",
+            "print_settings_id": "0.20mm Standard @S1",
+            "nozzle_diameter": ["0.4"],
+            "filament_settings_id": ["Src PLA"],
+            "filament_colour": ["#CC2222"],
+            "filament_multi_colors": ["#CC2222"],
+            "filament_type": ["PLA"],
+            "top_surface_pattern": "hilbertcurve",
+            "printable_area": src_area,
+            "printable_height": "350",
+            "different_settings_to_system": [
+                "top_surface_pattern",
+                "",
+                "printable_area;printable_height",
+            ],
+        }
+        with zipfile.ZipFile(src_path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("3D/3dmodel.model", model_xml)
+            z.writestr("Metadata/model_settings.config", ms_xml)
+            z.writestr("Metadata/project_settings.config", json.dumps(src_cfg, indent=1))
+
+        proj = convert3mf.read_project(src_path)
+        self.assertEqual(proj["machine_keys"], {"printable_area", "printable_height"})
+        self.assertIn("top_surface_pattern", proj["settings"])
+        self.assertIn("printable_area", proj["settings"])
+
+        base_cfg = {
+            "from": "project",
+            "printer_settings_id": "TargetBox T1 (0.4 nozzle)",
+            "printer_model": "TargetBox T1",
+            "print_settings_id": "0.20mm Standard @T1",
+            "nozzle_diameter": ["0.4"],
+            "filament_settings_id": ["Target PLA @T1"],
+            "filament_type": ["PLA"],
+            "filament_colour": ["#FFFFFF"],
+            "top_surface_pattern": "monotonicline",
+            "printable_area": tgt_area,
+            "printable_height": "250",
+        }
+        target_other = {
+            "printer": "TargetBox T1 (0.4 nozzle)",
+            "printer_profile": "TargetBox T1 (0.4 nozzle)",
+            "nozzle": 0.4,
+            "filament_profile": "Target PLA @T1",
+        }
+        rep = convert3mf.convert(src_path, target_other, base_config=base_cfg)
+        self.assertEqual(rep["kept"].get("top_surface_pattern"), "hilbertcurve")
+        self.assertNotIn("printable_area", rep["kept"])
+        self.assertNotIn("printable_height", rep["kept"])
+        skipped_by_key = {s["key"]: s["reason"] for s in rep["skipped"]}
+        self.assertEqual(
+            skipped_by_key.get("printable_area"),
+            "setting of the original printer; the target printer uses its own",
+        )
+        self.assertEqual(
+            skipped_by_key.get("printable_height"),
+            "setting of the original printer; the target printer uses its own",
+        )
+        with zipfile.ZipFile(rep["out_path"], "r") as z:
+            out_cfg = json.loads(z.read("Metadata/project_settings.config"))
+        self.assertEqual(out_cfg["top_surface_pattern"], "hilbertcurve")
+        self.assertEqual(out_cfg["printable_area"], tgt_area)
+        self.assertEqual(out_cfg["printable_height"], "250")
+
+        # Same printer (even with a different nozzle) keeps non-tuned machine overrides.
+        target_same = {
+            "printer": "SourceBox S1 (0.6 nozzle)",
+            "printer_profile": "SourceBox S1 (0.6 nozzle)",
+            "nozzle": 0.6,
+            "filament_profile": "Src PLA",
+        }
+        rep_same = convert3mf.convert(src_path, target_same, base_config=base_cfg)
+        self.assertEqual(rep_same["kept"].get("printable_area"), src_area)
+        self.assertEqual(rep_same["kept"].get("top_surface_pattern"), "hilbertcurve")
+        with zipfile.ZipFile(rep_same["out_path"], "r") as z:
+            out_same = json.loads(z.read("Metadata/project_settings.config"))
+        self.assertEqual(out_same["printable_area"], src_area)
+        self.assertEqual(out_same["different_settings_to_system"][-1], "printable_area;printable_height")
 
 
 if __name__ == "__main__":

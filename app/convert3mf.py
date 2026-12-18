@@ -254,24 +254,34 @@ def _parse_attrs(raw: bytes) -> dict[str, str]:
             for k, v in _ATTR_RE.findall(raw)}
 
 
-def _extract_changed_settings(cfg: dict) -> dict:
-    """Extract the changed settings a project carries from Metadata/project_settings.config."""
+def _extract_changed_settings(cfg: dict) -> tuple[dict, set[str]]:
+    """Extract the changed settings a project carries from Metadata/project_settings.config,
+    along with the set of keys that came from the machine-overrides section."""
     if not isinstance(cfg, dict):
-        return {}
+        return {}, set()
     diff = cfg.get("different_settings_to_system")
     if isinstance(diff, list):
-        keys = []
+        proc_keys = []
         if diff and isinstance(diff[0], str):
-            keys.extend(k.strip() for k in diff[0].split(";") if k.strip())
+            proc_keys.extend(k.strip() for k in diff[0].split(";") if k.strip())
         # Machine-level overrides sit in the last slot when the list has process + filaments + machine.
+        mach_keys = []
         fil_count = len(cfg.get("filament_colour") or cfg.get("filament_settings_id") or [])
         if len(diff) >= max(2, fil_count + 2) and isinstance(diff[-1], str):
-            keys.extend(k.strip() for k in diff[-1].split(";") if k.strip())
+            mach_keys.extend(k.strip() for k in diff[-1].split(";") if k.strip())
         out = {}
-        for k in keys:
+        proc_set = set()
+        machine_set = set()
+        for k in proc_keys:
             if k not in _STRUCTURAL_KEYS and k in cfg:
                 out[k] = cfg[k]
-        return out
+                proc_set.add(k)
+        for k in mach_keys:
+            if k not in _STRUCTURAL_KEYS and k in cfg:
+                out[k] = cfg[k]
+                if k not in proc_set:
+                    machine_set.add(k)
+        return out, machine_set
     out = {}
     for k, v in cfg.items():
         if k in _STRUCTURAL_KEYS:
@@ -279,7 +289,7 @@ def _extract_changed_settings(cfg: dict) -> dict:
         if isinstance(v, list) and k not in _KNOWN_KEYS:
             continue
         out[k] = v
-    return out
+    return out, set()
 
 
 def _is_printer_tuned(key: str) -> bool:
@@ -309,7 +319,63 @@ def _skip_reason(key: str, same_machine: bool, diff_nozzle: bool) -> str:
         if key in _FILAMENT_THERMAL_KEYS:
             return f"filament flow or temperature from the original setup; dropped for {why_target}"
         return f"printer-tuned setting; dropped for {why_target}"
-    return "not a portable print setting carried across slicers"
+    return "the target printer's slicer has no such setting"
+
+
+def _target_heads(cfg) -> int | None:
+    """Infer how many filament heads/slots a target printer holds from its base profile."""
+    if not isinstance(cfg, dict):
+        return None
+    extruder_lens = []
+    for k in ("nozzle_diameter", "extruder_colour"):
+        v = cfg.get(k)
+        if isinstance(v, list) and v:
+            extruder_lens.append(len(v))
+    n = max(extruder_lens) if extruder_lens else 0
+    if n > 1:
+        return n
+    fil_lens = []
+    for k in ("filament_colour", "filament_settings_id", "filament_type"):
+        v = cfg.get(k)
+        if isinstance(v, list) and v:
+            fil_lens.append(len(v))
+    n_fil = max(fil_lens) if fil_lens else 0
+    if n_fil > 1:
+        return n_fil
+    if n >= 1:
+        return n
+    if n_fil >= 1:
+        return n_fil
+    return None
+
+
+def _fit_check(used_count: int, target: dict, base_config: dict | None = None) -> tuple[bool, str]:
+    """Check whether `used_count` colours fit on `target`'s heads."""
+    heads = target.get("heads") if isinstance(target, dict) else None
+    if heads is None and isinstance(base_config, dict):
+        heads = _target_heads(base_config)
+    if heads is None or used_count <= heads:
+        return True, ""
+    printer_label = _strip_nozzle(
+        (target.get("printer") or target.get("printer_profile") or "this printer")
+        if isinstance(target, dict) else "this printer"
+    ) or "this printer"
+    return (
+        False,
+        f"This project uses {used_count} colours; the {printer_label} holds {heads}. "
+        f"Convert keeps them, and the slicer will ask you to merge some.",
+    )
+
+
+def _packed_slot_order(project: dict) -> dict[int, int]:
+    """Map each used 1-based source slot to its packed 1-based target head in original order."""
+    order = {}
+    nxt = 0
+    for entry in (project.get("colours") or []):
+        if entry.get("used", True):
+            nxt += 1
+            order[int(entry["slot"])] = nxt
+    return order
 
 
 def read_project(path: str, require_orca: bool = False) -> dict:
@@ -506,13 +572,15 @@ def read_project(path: str, require_orca: bool = False) -> dict:
         if require_orca and slicer == "PrusaSlicer":
             raise ConvertError("PrusaSlicer projects are not supported yet; only Orca-family projects can be converted.")
         printer = str(cfg.get("printer_settings_id") or cfg.get("printer_model") or "").strip()
+        settings_map, machine_keys = _extract_changed_settings(cfg)
         return {
             "slicer": slicer,
             "printer": printer,
             "nozzle": _parse_nozzle(cfg, printer),
             "plates": plates,
             "colours": colours,
-            "settings": _extract_changed_settings(cfg),
+            "settings": settings_map,
+            "machine_keys": machine_keys,
             "object_settings": obj_settings,
         }
 
@@ -621,6 +689,7 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
             except (TypeError, ValueError):
                 pass
 
+    used_order = _packed_slot_order(project)
     proposed = []
     for entry in (project.get("colours") or []):
         slot = int(entry["slot"])
@@ -628,6 +697,7 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
         mat = str(entry.get("material") or "PLA").strip() or "PLA"
         mat_up = mat.upper()
         used = bool(entry.get("used", True))
+        packed_slot = used_order.get(slot)
         default_prof, default_ok, default_note = _resolve_filament_profile(target, mat)
 
         if slot in ov_map and isinstance(ov_map[slot], dict):
@@ -644,9 +714,10 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
             ov_reason = str(ov.get("reason") or "chosen by you").strip()
             if not ov_ok and ov_note:
                 ov_reason = _append_note(ov_reason, ov_note)
+            ov_tgt = ov.get("target_slot")
             proposed.append({
                 "slot": slot,
-                "target_slot": int(ov.get("target_slot") or slot),
+                "target_slot": int(ov_tgt) if ov_tgt else packed_slot,
                 "hex": ov_hex,
                 "material": ov_mat,
                 "filament_profile": ov_prof,
@@ -662,7 +733,7 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
                 reason = _append_note(reason, default_note)
             proposed.append({
                 "slot": slot,
-                "target_slot": slot,
+                "target_slot": None,
                 "hex": src_hex,
                 "material": mat,
                 "filament_profile": default_prof,
@@ -696,7 +767,7 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
             chosen_hex = _norm_hex(best.get("hex")) or src_hex
             proposed.append({
                 "slot": slot,
-                "target_slot": slot,
+                "target_slot": packed_slot,
                 "hex": chosen_hex,
                 "material": mat,
                 "filament_profile": default_prof,
@@ -711,7 +782,7 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
                 reason = _append_note(f"no {mat} spool on hand; kept original colour", default_note)
             proposed.append({
                 "slot": slot,
-                "target_slot": slot,
+                "target_slot": packed_slot,
                 "hex": src_hex,
                 "material": mat,
                 "filament_profile": default_prof,
@@ -834,10 +905,12 @@ def _normalize_mapping(project: dict, target: dict, mapping) -> list[dict]:
         return propose_mapping(project, [], target)
     if isinstance(mapping, dict):
         return propose_mapping(project, [], target, overrides=mapping)
+    used_order = _packed_slot_order(project)
     out = []
     for i, item in enumerate(mapping, 1):
         slot = int(item.get("slot") or i)
-        tgt_slot = int(item.get("target_slot") or slot)
+        raw_tgt = item.get("target_slot")
+        tgt_slot = int(raw_tgt) if raw_tgt else used_order.get(slot)
         mat = str(item.get("material") or "PLA").strip() or "PLA"
         hx = _norm_hex(item.get("hex")) or "#B0B6BE"
         res_prof, res_ok, res_note = _resolve_filament_profile(target, mat)
@@ -895,13 +968,23 @@ def convert(path: str, target: dict, mapping=None, out_path: str = None, base_co
     same_nozzle = (project["nozzle"] is not None and abs(float(project["nozzle"]) - float(target_nozzle)) < 1e-3)
     same_machine = same_printer and same_nozzle
 
-    # Classify changed settings using app/profiles.py's known keys (no second mapping).
+    # Classify changed settings: carry keys the target's base profile knows (unless printer-tuned,
+    # machine G-code, or a machine-section override from a different printer); without a base profile,
+    # fall back to app/profiles.py's known keys.
+    has_base = isinstance(base_config, dict)
+    machine_keys = set(project.get("machine_keys") or ())
     kept = {}
     skipped = []
     for k, v in (project.get("settings") or {}).items():
         if k in _STRUCTURAL_KEYS:
             continue
-        if _is_printer_tuned(k):
+        if "gcode" in k:
+            skipped.append({
+                "key": k,
+                "value": v,
+                "reason": _skip_reason(k, same_machine, same_printer and not same_nozzle),
+            })
+        elif _is_printer_tuned(k):
             if same_machine:
                 kept[k] = v
             else:
@@ -910,7 +993,13 @@ def convert(path: str, target: dict, mapping=None, out_path: str = None, base_co
                     "value": v,
                     "reason": _skip_reason(k, same_machine, same_printer and not same_nozzle),
                 })
-        elif k in _KNOWN_KEYS:
+        elif k in machine_keys and not same_printer:
+            skipped.append({
+                "key": k,
+                "value": v,
+                "reason": "setting of the original printer; the target printer uses its own",
+            })
+        elif (k in base_config) if has_base else (k in _KNOWN_KEYS):
             kept[k] = v
         else:
             skipped.append({
@@ -919,26 +1008,22 @@ def convert(path: str, target: dict, mapping=None, out_path: str = None, base_co
                 "reason": _skip_reason(k, same_machine, same_printer and not same_nozzle),
             })
 
-    # Build slot remapping and target filament arrays.
-    # Unused slots stay on their original colour/material in the copy and are not counted in the report.
+    # Build slot remapping and packed target filament arrays (unused slots are dropped from the copy).
     src_colours = project.get("colours") or []
     src_by_slot = {int(c["slot"]): c for c in src_colours}
     used_slots = {int(c["slot"]) for c in src_colours if c.get("used", True)}
     report_mapping = [m for m in norm_mapping if m["slot"] in used_slots or m["slot"] not in src_by_slot]
+    for pos, m in enumerate(report_mapping, 1):
+        if not m.get("target_slot"):
+            m["target_slot"] = pos
 
     slot_map = {m["slot"]: m["target_slot"] for m in report_mapping}
     remap_needed = any(src != dst for src, dst in slot_map.items())
-    n_out = max([m["target_slot"] for m in report_mapping] + [int(c["slot"]) for c in src_colours] + [1])
+    n_out = max([m["target_slot"] for m in report_mapping] + [1])
 
     fil_colours = ["#B0B6BE"] * n_out
     fil_types = ["PLA"] * n_out
     fil_profiles = [_target_filament_profile(target, "PLA")] * n_out
-    for c in src_colours:
-        idx = int(c["slot"]) - 1
-        mat = str(c.get("material") or "PLA").strip() or "PLA"
-        fil_colours[idx] = _norm_hex(c.get("hex")) or "#B0B6BE"
-        fil_types[idx] = mat
-        fil_profiles[idx] = _target_filament_profile(target, mat)
     for m in report_mapping:
         idx = m["target_slot"] - 1
         fil_colours[idx] = m["hex"]
@@ -950,6 +1035,15 @@ def convert(path: str, target: dict, mapping=None, out_path: str = None, base_co
                 "value": m["material"],
                 "reason": f"no {m['material']} profile for this printer yet",
             })
+
+    fits, fit_note = _fit_check(len(report_mapping), target, base_config)
+    if not fits:
+        heads = target.get("heads") if target.get("heads") is not None else _target_heads(base_config)
+        skipped.insert(0, {
+            "key": "colours",
+            "value": f"{len(report_mapping)} / {heads}",
+            "reason": fit_note,
+        })
 
     # Assemble Metadata/project_settings.config.
     new_cfg = copy.deepcopy(base_config) if isinstance(base_config, dict) else {}
@@ -978,7 +1072,9 @@ def convert(path: str, target: dict, mapping=None, out_path: str = None, base_co
         else:
             new_cfg[k] = v
 
-    new_cfg["different_settings_to_system"] = [";".join(sorted(kept.keys()))] + [""] * (n_out + 1)
+    kept_proc = sorted(k for k in kept if k not in machine_keys)
+    kept_mach = sorted(k for k in kept if k in machine_keys)
+    new_cfg["different_settings_to_system"] = [";".join(kept_proc)] + [""] * n_out + [";".join(kept_mach)]
 
     # Pick a non-overwriting output path and write atomically (os.link / O_EXCL).
     raw_out = out_path if out_path else default_out_path(path, target)
@@ -1115,6 +1211,7 @@ def _target_from_profile_json(stem: str, cfg: dict) -> dict:
         "id": stem,
         "printer": printer,
         "nozzle": nozzle,
+        "heads": _target_heads(cfg),
         "printer_profile": str(cfg.get("printer_settings_id") or printer).strip(),
         "process_profile": str(cfg.get("print_settings_id") or "").strip(),
         "filament_profile": fil_profile,
@@ -1201,6 +1298,7 @@ def _discover_targets() -> tuple[list[dict], dict[str, dict]]:
             "id": "setup",
             "printer": printer_name,
             "nozzle": default_nozzle,
+            "heads": None,
             "printer_profile": printer_name,
             "process_profile": "",
             "filament_profile": "",
@@ -1352,6 +1450,8 @@ def api_inspect(body: dict) -> tuple[int, dict]:
         for m in proposed
     ]
     writable, _ro_msg = _check_writable(rel, disk)
+    used_count = sum(1 for c in (proj.get("colours") or []) if c.get("used", True))
+    fits, fit_note = _fit_check(used_count, selected, selected.get("base_config"))
     return 200, {
         "project": {
             "slicer": proj["slicer"],
@@ -1362,10 +1462,18 @@ def api_inspect(body: dict) -> tuple[int, dict]:
             "settings_changed": len(proj["settings"]) + len(proj.get("object_settings") or ()),
         },
         "targets": [
-            {"id": t["id"], "printer": t["printer"], "nozzle": t["nozzle"], "default": bool(t["default"])}
+            {
+                "id": t["id"],
+                "printer": t["printer"],
+                "nozzle": t["nozzle"],
+                "heads": t.get("heads"),
+                "default": bool(t["default"]),
+            }
             for t in targets
         ],
         "target": selected["id"],
+        "fits": fits,
+        "note": fit_note,
         "mapping": api_mapping,
         "choices": _build_choices(proj, usable_rows),
         "writable": writable,
@@ -1407,6 +1515,7 @@ def api_convert(body: dict) -> tuple[int, dict]:
     src_colours = proj.get("colours") or []
     src_by_slot = {int(c["slot"]): c for c in src_colours}
     used_slots = {int(c["slot"]) for c in src_colours if c.get("used", True)}
+    used_order = _packed_slot_order(proj)
     n_slots = max(len(src_colours), 1)
 
     req_mapping = body.get("mapping")
@@ -1441,9 +1550,12 @@ def api_convert(body: dict) -> tuple[int, dict]:
                 return 400, {"error": f"Colour slot {slot} is listed more than once."}
             seen_slots.add(slot)
 
-            tgt_slot = _parse_slot_int(item.get("target_slot")) if "target_slot" in item else slot
-            if tgt_slot is None or not (1 <= tgt_slot <= n_slots):
-                return 400, {"error": f"Target slot {item.get('target_slot')} must be between 1 and {n_slots}."}
+            if slot in used_slots:
+                tgt_slot = _parse_slot_int(item.get("target_slot")) if "target_slot" in item else used_order.get(slot, slot)
+                if tgt_slot is None or not (1 <= tgt_slot <= n_slots):
+                    return 400, {"error": f"Target slot {item.get('target_slot')} must be between 1 and {n_slots}."}
+            else:
+                tgt_slot = None
 
             src_c = src_by_slot[slot]
             src_mat = str(src_c.get("material") or "PLA").strip() or "PLA"
@@ -1476,7 +1588,7 @@ def api_convert(body: dict) -> tuple[int, dict]:
                     reason = _append_note(reason, prof_note)
                 norm_by_slot[slot] = {
                     "slot": slot,
-                    "target_slot": slot,
+                    "target_slot": None,
                     "hex": _norm_hex(src_c.get("hex")) or "#B0B6BE",
                     "material": src_mat,
                     "filament_profile": prof,
@@ -1512,7 +1624,7 @@ def api_convert(body: dict) -> tuple[int, dict]:
                     reason = _append_note(reason, prof_note)
                 norm_mapping.append({
                     "slot": s,
-                    "target_slot": s,
+                    "target_slot": used_order.get(s) if s in used_slots else None,
                     "hex": _norm_hex(c.get("hex")) or "#B0B6BE",
                     "material": mat,
                     "filament_profile": prof,
