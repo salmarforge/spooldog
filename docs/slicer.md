@@ -33,6 +33,22 @@ Spooldog talks to OrcaSlicer through a small watcher script (`orca/prints-estima
 To keep Orca estimates active while turning Send to printer off (for example on a test copy of Spooldog), set
 `PRINTS_SEND=0`. See [the slicer helper notes](development.md#the-slicer-helper-advanced) for details.
 
+### Pictures in sliced G-code
+
+OrcaSlicer run from the command line puts no pictures into the G-code, so whatever adds them afterwards may draw a
+multicolour print in one colour. `app/gcode_thumbs.py` fixes that after the slice: it swaps every
+`; thumbnail begin WxH …` block in the header for the same size cut from the project's own plate picture
+(`Metadata/plate_1.png` in the sliced 3MF, drawn in the filament colours), or from Spooldog's multicolour render of
+the model when the 3MF has none. Nothing else in the file changes, byte for byte; large files are streamed and the
+file is replaced in one step.
+
+```
+python3 -m app.gcode_thumbs FILE.gcode --from PROJECT.3mf [--plate N] [--out OUT.gcode]
+```
+
+It prints what it did as JSON and exits 0 (also when the file has no pictures to replace), or 1 when the picture or
+the file could not be used; the G-code is then left as it was. It needs Pillow, and numpy only for the render.
+
 ## Universal profiles and full OrcaSlicer tuning
 
 Instead of juggling dozens of rigid printer/nozzle/layer presets, Spooldog gives you **four universal profiles**
