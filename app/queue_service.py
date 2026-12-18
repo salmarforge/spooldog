@@ -102,7 +102,44 @@ def _clean_colours(cs):
     return out
 
 
-def _apply_fields(item, body, agent=None):
+def _file_filaments(rel):
+    """[(filament number, '#RRGGBB')] for the filaments a 3MF or AMF actually uses, by its own numbers; None when
+    the file has no filament colours (one colour, STL, OBJ) or can't be read right now."""
+    if ext_of(rel) not in (".3mf", ".amf"):
+        return None
+    try:
+        with membudget.HEAVY.take(membudget.guess_peak(rel), f"colours {rel}", wait=5):
+            data = read_bytes(rel)
+            _, slots, palette = meshio.read_mesh(data, ext_of(rel))
+            del data
+    except Exception as e:
+        log(f"queue: could not read the filaments of {rel}: {e}")
+        return None
+    if slots is None:
+        return None
+    out = []
+    for s in sorted(int(s) for s in np.unique(slots)):
+        if s >= 1:
+            out.append((s, palette[s - 1] if s - 1 < len(palette) else "#B0B6BE"))
+    return out or None
+
+
+def _colours_for_file(old, fils):
+    """The colours list for a new file: one entry per filament it uses, numbered as in the file. A colour the user
+    picked for the same hex is kept (name, finish, brand, material); otherwise the file's own colour."""
+    out = []
+    for slot, hx in fils:
+        hx = hx.upper()
+        mine = next((c for c in old or [] if str(c.get("hex", "")).upper() == hx), None)
+        if mine:
+            out.append({**mine, "slot": slot, "hex": hx})
+        else:
+            out.append({"slot": slot, "hex": hx, "colour": "file colour", "finish": "", "brand": "", "material": ""})
+    return out
+
+
+def _apply_fields(item, body, agent=None, new_fils=None):
+    """new_fils: (path, filaments) read before the queue lock was taken, so a swapped file isn't parsed under it."""
     if body.get("path") and "id" in item:
         p = str(body["path"]).strip("/")
         resolve(p)
@@ -110,6 +147,13 @@ def _apply_fields(item, body, agent=None):
             item["source"] = item["path"]      # the file it started from (library original) stays linked
         if item.get("path") != p and "scale" not in body:
             item["scale"] = 100.0       # a new file (a prepared project) is made at its final size: don't scale it again
+        if item.get("path") != p and "colours" not in body:
+            # the old colours are numbered for the old file: rebuild them for the new one (a file with no filament
+            # colours keeps the list)
+            if new_fils is None or new_fils[0] != p:
+                new_fils = (p, _file_filaments(p))
+            if new_fils[1]:
+                item["colours"] = _colours_for_file(item.get("colours"), new_fils[1])
         item["path"] = p
         if "size" not in body:
             item.pop("size", None)      # the old file's measurements: a re-scaled version is another size
@@ -617,6 +661,12 @@ def q_add(body):
 
 
 def q_change(qid, body, agent=None):
+    new_fils = None
+    p = str(body.get("path") or "").strip("/")
+    if p and "colours" not in body:     # a swapped file is read before the lock, not under it
+        cur = next((it for it in QUEUE_STORE.load()["items"] if it["id"] == qid), None)
+        if cur is not None and cur.get("path") != p:
+            new_fils = (p, _file_filaments(p))
     with QUEUE_STORE.lock:
         q = QUEUE_STORE.load()
         items = q["items"]
@@ -628,7 +678,7 @@ def q_change(qid, body, agent=None):
             item["list"] = _check_list(q, str(body["list"]))
             items.append(items.pop(idx))
             idx = len(items) - 1
-        _apply_fields(item, body, agent)
+        _apply_fields(item, body, agent, new_fils)
         mv = body.get("move")
         if mv in ("up", "down"):        # past the next unprinted item of the same list
             live = [i for i, it in enumerate(items) if it.get("status") != "printed" and it["list"] == item["list"]]

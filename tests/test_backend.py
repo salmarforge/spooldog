@@ -977,6 +977,59 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual(both["scale"], 150.0)      # a scale sent with the new file wins
         self.json_req("DELETE", f"/api/queue/{item['id']}")
 
+    @staticmethod
+    def _multi_filament_3mf(colours, extruders):
+        """A small 3MF: one tetrahedron per extruder number in extruders, filament colours as given."""
+        import io
+        tet = ('<vertices><vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="0" y="10" z="0"/>'
+               '<vertex x="0" y="0" z="10"/></vertices><triangles><triangle v1="0" v2="2" v3="1"/>'
+               '<triangle v1="0" v2="1" v3="3"/><triangle v1="1" v2="2" v3="3"/><triangle v1="0" v2="3" v3="2"/>'
+               '</triangles>')
+        objs = "".join(f'<object id="{i + 1}" type="model"><mesh>{tet}</mesh></object>' for i in range(len(extruders)))
+        items = "".join(f'<item objectid="{i + 1}" transform="1 0 0 0 1 0 0 0 1 {i * 20} 0 0"/>'
+                        for i in range(len(extruders)))
+        model = ('<?xml version="1.0" encoding="UTF-8"?><model xmlns="http://schemas.microsoft.com/3dmanufacturing/'
+                 f'core/2015/02"><resources>{objs}</resources><build>{items}</build></model>')
+        ms = "<config>" + "".join(f'<object id="{i + 1}"><metadata key="extruder" value="{e}"/></object>'
+                                  for i, e in enumerate(extruders)) + "</config>"
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("3D/3dmodel.model", model)
+            z.writestr("Metadata/model_settings.config", ms)
+            z.writestr("Metadata/project_settings.config", json.dumps({"filament_colour": colours}))
+        return buf.getvalue()
+
+    def test_queue_new_file_rebuilds_colours(self):
+        # a prepared project numbers its filaments for the printer: the job's colours follow the new file's numbers
+        d = os.path.join(self.root, "Home & Office", "Colour Swap")
+        os.makedirs(d, exist_ok=True)
+        self.addCleanup(shutil.rmtree, d, True)
+        white, red, black = "#F2F2F2", "#C0302A", "#151515"
+        with open(os.path.join(d, "lamp.3mf"), "wb") as f:
+            f.write(self._multi_filament_3mf([white, red, black], [1, 2, 3]))
+        with open(os.path.join(d, "lamp prepared.3mf"), "wb") as f:
+            f.write(self._multi_filament_3mf(["#00FF00", red, white, black], [2, 3, 4]))
+        mine = {"slot": 2, "hex": red, "colour": "Poppy Red", "finish": "matte", "brand": "Acme", "material": "PLA"}
+        start = [{"slot": 1, "hex": white, "colour": "file colour"}, mine,
+                 {"slot": 3, "hex": black, "colour": "file colour"}]
+        st, _, item = self.json_req("POST", "/api/queue", {"path": "Home & Office/Colour Swap/lamp.3mf",
+                                                           "colours": start})
+        self.assertEqual(st, 200)
+        self.addCleanup(self.json_req, "DELETE", f"/api/queue/{item['id']}")
+        st, _, moved = self.json_req("POST", f"/api/queue/{item['id']}",
+                                     {"path": "Home & Office/Colour Swap/lamp prepared.3mf"})
+        self.assertEqual(st, 200)
+        self.assertEqual([(c["slot"], c["hex"]) for c in moved["colours"]], [(2, red), (3, white), (4, black)])
+        self.assertEqual(moved["colours"][0], {**mine, "slot": 2})          # the chosen red spool is kept
+        self.assertEqual(moved["colours"][1]["colour"], "file colour")
+        # an explicit colours list sent with the new file wins
+        st, _, back = self.json_req("POST", f"/api/queue/{item['id']}",
+                                    {"path": "Home & Office/Colour Swap/lamp.3mf", "colours": [mine]})
+        self.assertEqual(back["colours"], [mine])
+        # a file with no filament colours keeps the list
+        st, _, stl = self.json_req("POST", f"/api/queue/{item['id']}", {"path": "Home & Office/Test Bracket/bracket.stl"})
+        self.assertEqual(stl["colours"], [mine])
+
     def test_queue_old_file_becomes_default_list(self):
         """A version 1 queue.json loads as one default list with every item and field kept, and is kept as a copy."""
         tmp = tempfile.mkdtemp(prefix="spooldog-qv1-")
