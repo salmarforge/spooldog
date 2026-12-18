@@ -1787,7 +1787,7 @@ function showEstimate(md) {
   const hidePick = !!(e && e.profile === 'project');
   $('estProfile').hidden = hidePick;
   $('estTuneBtn').hidden = hidePick;
-  $('convertBtn').hidden = !(md && /\.3mf$/i.test(md.path) && !isPack(md) && (md.painted || hidePick));
+  $('convertBtn').hidden = !(md && /\.3mf$/i.test(md.path) && !isPack(md));
   if (hidePick) {
     $('estTune').hidden = true;
     $('estTuneBtn').setAttribute('aria-expanded', 'false');

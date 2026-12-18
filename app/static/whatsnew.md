@@ -1,7 +1,7 @@
 # What's new
 
 ## 2026-12-18
-- Convert a slicer project for your printer: open a 3MF, tap Convert for my printer, check which spool each colour gets, and a copy is saved beside the original.
+- Convert a slicer project for your printer: open a 3MF, tap Convert for my printer, check which spool each colour gets, and a copy is saved beside the original. Slots no object uses are folded away, and a colour whose material has no profile for your printer says so.
 - Tell the site which spool is on a head; it remembers until you change the spool. Tap a head card on the Filaments page, pick the spool from the list (best matches first, with a search box), and the card says "chosen by you". When the printer reports another material, finish or colour on that head, the card asks again. Prints sent from the site take their grams off the spool you chose, and a print sent from elsewhere only takes grams off a spool of its own material (a PETG print no longer empties a PLA spool of the same colour).
 - Head cards say when they aren't sure which spool is loaded. On the Filaments page, a head whose spool could be one of a few close ones reads "maybe" and lists them ("Not sure which spool: matte black or high speed black"), with the reason; the spool list tags those "maybe on head 2" instead of "on head 2". A matte or silk head now shows your matte or silk spool rather than the nearest plain one.
 - Loaded spools are matched by finish and by which spools are open, not only by colour, so prints are taken off the right spool. A matte white head now finds your open matte white, not a sealed plain white beside it; a print sent from the site takes its grams off that spool, and one printed from elsewhere takes them off an open spool before a sealed one of the same colour.
