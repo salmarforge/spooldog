@@ -1,0 +1,1258 @@
+"""Parametric two-colour nameplate builder (TrueType glyf -> 2D polygons -> watertight 3D 3MF).
+
+Pure Python + numpy only. Ships an OFL bold sans TrueType font in app/fonts/.
+"""
+from functools import lru_cache
+import math
+import os
+import re
+import struct
+import zipfile
+
+import numpy as np
+
+DEFAULT_FONT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "AtkinsonHyperlegible-Bold.ttf")
+
+_DEFAULT_COLOURS = {"plate": "#2B2B2E", "text": "#F0F0EA"}
+_HEX_COLOUR = re.compile(r"^#?[0-9A-Fa-f]{6}$")
+
+
+# ---------------------------------------------------------------- TrueType glyf reader
+
+class _TTFont:
+    """Minimal TrueType (glyf/loca/cmap-4/hmtx/kern) outline reader."""
+
+    def __init__(self, path: str):
+        with open(path, "rb") as f:
+            data = f.read()
+        self._data = data
+        if len(data) < 12:
+            raise ValueError("font file too small")
+        sfnt, num_tables = struct.unpack(">IH", data[:6])
+        if sfnt not in (0x00010000, 0x74727565):  # 1.0 or 'true'
+            raise ValueError("not a TrueType glyf font")
+        tables = {}
+        for i in range(num_tables):
+            off = 12 + i * 16
+            tag, _chk, toff, tlen = struct.unpack(">4sIII", data[off:off + 16])
+            tables[tag.decode("latin1")] = (toff, tlen)
+        for req in ("head", "hhea", "hmtx", "maxp", "cmap", "loca", "glyf"):
+            if req not in tables:
+                raise ValueError(f"font missing required table {req}")
+        self._tables = tables
+
+        # head
+        hoff, _ = tables["head"]
+        self.units_per_em = struct.unpack(">H", data[hoff + 18:hoff + 20])[0]
+        self._loca_fmt = struct.unpack(">h", data[hoff + 50:hoff + 52])[0]
+
+        # maxp
+        moff, _ = tables["maxp"]
+        self.num_glyphs = struct.unpack(">H", data[moff + 4:moff + 6])[0]
+
+        # hhea
+        hhoff, _ = tables["hhea"]
+        self.ascender, self.descender, self.line_gap = struct.unpack(">hhh", data[hhoff + 4:hhoff + 10])
+        num_hmetrics = struct.unpack(">H", data[hhoff + 34:hhoff + 36])[0]
+
+        # OS/2 (cap height)
+        self.cap_height = 0
+        if "OS/2" in tables:
+            ooff, olen = tables["OS/2"]
+            ver = struct.unpack(">H", data[ooff:ooff + 2])[0]
+            if ver >= 2 and olen >= 90:
+                self.cap_height = struct.unpack(">h", data[ooff + 88:ooff + 90])[0]
+        if self.cap_height <= 0:
+            self.cap_height = int(round(self.units_per_em * 0.7))
+
+        # hmtx
+        hm_off, _ = tables["hmtx"]
+        self._adv = [0] * self.num_glyphs
+        self._lsb = [0] * self.num_glyphs
+        last_adv = 0
+        for g in range(min(num_hmetrics, self.num_glyphs)):
+            adv, lsb = struct.unpack(">Hh", data[hm_off + g * 4:hm_off + g * 4 + 4])
+            self._adv[g] = adv
+            self._lsb[g] = lsb
+            last_adv = adv
+        extra_off = hm_off + num_hmetrics * 4
+        for g in range(num_hmetrics, self.num_glyphs):
+            self._adv[g] = last_adv
+            self._lsb[g] = struct.unpack(">h", data[extra_off + (g - num_hmetrics) * 2:
+                                                    extra_off + (g - num_hmetrics) * 2 + 2])[0]
+
+        # loca
+        loff, _ = tables["loca"]
+        if self._loca_fmt == 0:
+            raw = struct.unpack(f">{self.num_glyphs + 1}H", data[loff:loff + (self.num_glyphs + 1) * 2])
+            self._loca = [x * 2 for x in raw]
+        else:
+            self._loca = list(struct.unpack(f">{self.num_glyphs + 1}I", data[loff:loff + (self.num_glyphs + 1) * 4]))
+
+        self._glyf_off = tables["glyf"][0]
+        self._cmap = self._parse_cmap4()
+        self._kern = self._parse_kern()
+        self._raw_cache = {}
+
+    def _parse_cmap4(self):
+        data = self._data
+        coff, _ = self._tables["cmap"]
+        nsub = struct.unpack(">H", data[coff + 2:coff + 4])[0]
+        chosen = None
+        for i in range(nsub):
+            pid, eid, sub = struct.unpack(">HHI", data[coff + 4 + i * 8:coff + 12 + i * 8])
+            fmt = struct.unpack(">H", data[coff + sub:coff + sub + 2])[0]
+            if fmt != 4:
+                continue
+            if (pid == 3 and eid == 1) or (pid == 0 and eid in (3, 4)):
+                chosen = coff + sub
+                if pid == 3:
+                    break
+            elif chosen is None:
+                chosen = coff + sub
+        if chosen is None:
+            raise ValueError("font has no cmap format 4 subtable")
+
+        seg_count = struct.unpack(">H", data[chosen + 6:chosen + 8])[0] // 2
+        p = chosen + 14
+        end_codes = struct.unpack(f">{seg_count}H", data[p:p + 2 * seg_count])
+        p += 2 * seg_count + 2  # reservedPad
+        start_codes = struct.unpack(f">{seg_count}H", data[p:p + 2 * seg_count])
+        p += 2 * seg_count
+        id_deltas = struct.unpack(f">{seg_count}h", data[p:p + 2 * seg_count])
+        p += 2 * seg_count
+        range_off_base = p
+        id_ranges = struct.unpack(f">{seg_count}H", data[p:p + 2 * seg_count])
+
+        cmap = {}
+        for i in range(seg_count):
+            sc, ec = start_codes[i], end_codes[i]
+            if sc == 0xFFFF and ec == 0xFFFF:
+                break
+            delta = id_deltas[i]
+            roff = id_ranges[i]
+            if roff == 0:
+                for cp in range(sc, ec + 1):
+                    gid = (cp + delta) & 0xFFFF
+                    if gid:
+                        cmap[cp] = gid
+            else:
+                for cp in range(sc, ec + 1):
+                    addr = range_off_base + 2 * i + roff + 2 * (cp - sc)
+                    g = struct.unpack(">H", data[addr:addr + 2])[0]
+                    if g:
+                        gid = (g + delta) & 0xFFFF
+                        if gid:
+                            cmap[cp] = gid
+        return cmap
+
+    def _parse_kern(self):
+        kern = {}
+        if "kern" not in self._tables:
+            return kern
+        data = self._data
+        koff, klen = self._tables["kern"]
+        if klen < 4:
+            return kern
+        ver, ntables = struct.unpack(">HH", data[koff:koff + 4])
+        if ver != 0:
+            return kern
+        p = koff + 4
+        for _ in range(ntables):
+            if p + 6 > koff + klen:
+                break
+            _sver, slen, cov = struct.unpack(">HHH", data[p:p + 6])
+            fmt = cov >> 8
+            horiz = cov & 1
+            if fmt == 0 and horiz and p + 14 <= koff + klen:
+                npairs = struct.unpack(">H", data[p + 6:p + 8])[0]
+                q = p + 14
+                for _ in range(npairs):
+                    if q + 6 > koff + klen:
+                        break
+                    left, right, val = struct.unpack(">HHh", data[q:q + 6])
+                    kern[(left, right)] = val
+                    q += 6
+            p += slen
+        return kern
+
+    def glyph_id(self, ch: str) -> int:
+        return self._cmap.get(ord(ch), 0)
+
+    def advance(self, gid: int) -> int:
+        return self._adv[gid] if 0 <= gid < self.num_glyphs else 0
+
+    def kerning(self, left_gid: int, right_gid: int) -> int:
+        return self._kern.get((left_gid, right_gid), 0)
+
+    def _read_glyph_raw(self, gid: int, depth: int = 0):
+        """Return list of contours, each a list of (x, y, on_curve) in font units."""
+        if gid in self._raw_cache:
+            return self._raw_cache[gid]
+        if depth > 8 or gid < 0 or gid >= self.num_glyphs:
+            return []
+        o0, o1 = self._loca[gid], self._loca[gid + 1]
+        if o0 == o1:
+            return []
+        data = self._data
+        p = self._glyf_off + o0
+        n_contours = struct.unpack(">h", data[p:p + 2])[0]
+        p += 10  # skip n_contours + xMin, yMin, xMax, yMax
+
+        if n_contours >= 0:
+            if n_contours == 0:
+                return []
+            end_pts = struct.unpack(f">{n_contours}H", data[p:p + 2 * n_contours])
+            p += 2 * n_contours
+            n_pts = end_pts[-1] + 1
+            instr_len = struct.unpack(">H", data[p:p + 2])[0]
+            p += 2 + instr_len
+
+            flags = []
+            while len(flags) < n_pts:
+                fl = data[p]
+                p += 1
+                flags.append(fl)
+                if fl & 0x08:  # repeat
+                    rep = data[p]
+                    p += 1
+                    flags.extend([fl] * rep)
+
+            xs = [0] * n_pts
+            x = 0
+            for i, fl in enumerate(flags):
+                if fl & 0x02:
+                    dx = data[p]
+                    p += 1
+                    x += dx if (fl & 0x10) else -dx
+                elif not (fl & 0x10):
+                    dx = struct.unpack(">h", data[p:p + 2])[0]
+                    p += 2
+                    x += dx
+                xs[i] = x
+
+            ys = [0] * n_pts
+            y = 0
+            for i, fl in enumerate(flags):
+                if fl & 0x04:
+                    dy = data[p]
+                    p += 1
+                    y += dy if (fl & 0x20) else -dy
+                elif not (fl & 0x20):
+                    dy = struct.unpack(">h", data[p:p + 2])[0]
+                    p += 2
+                    y += dy
+                ys[i] = y
+
+            contours = []
+            start = 0
+            for ep in end_pts:
+                contours.append([(float(xs[i]), float(ys[i]), bool(flags[i] & 0x01)) for i in range(start, ep + 1)])
+                start = ep + 1
+            self._raw_cache[gid] = contours
+            return contours
+
+        # Composite glyph (n_contours < 0)
+        contours = []
+        while True:
+            cflags, cgid = struct.unpack(">HH", data[p:p + 4])
+            p += 4
+            if cflags & 0x0001:  # ARG_1_AND_2_ARE_WORDS
+                a1, a2 = struct.unpack(">hh" if (cflags & 0x0002) else ">HH", data[p:p + 4])
+                p += 4
+            else:
+                a1, a2 = struct.unpack(">bb" if (cflags & 0x0002) else ">BB", data[p:p + 2])
+                p += 2
+            dx, dy = (float(a1), float(a2)) if (cflags & 0x0002) else (0.0, 0.0)
+            m00, m01, m10, m11 = 1.0, 0.0, 0.0, 1.0
+            if cflags & 0x0008:  # WE_HAVE_A_SCALE
+                s = struct.unpack(">h", data[p:p + 2])[0] / 16384.0
+                p += 2
+                m00 = m11 = s
+            elif cflags & 0x0040:  # WE_HAVE_AN_X_AND_Y_SCALE
+                sx, sy = struct.unpack(">hh", data[p:p + 4])
+                p += 4
+                m00, m11 = sx / 16384.0, sy / 16384.0
+            elif cflags & 0x0080:  # WE_HAVE_A_TWO_BY_TWO
+                a, b, c, d = struct.unpack(">hhhh", data[p:p + 8])
+                p += 8
+                m00, m01, m10, m11 = a / 16384.0, b / 16384.0, c / 16384.0, d / 16384.0
+
+            sub_contours = self._read_glyph_raw(cgid, depth + 1)
+            for sc in sub_contours:
+                contours.append([(m00 * x + m10 * y + dx, m01 * x + m11 * y + dy, on) for (x, y, on) in sc])
+
+            if not (cflags & 0x0020):  # MORE_COMPONENTS
+                break
+        self._raw_cache[gid] = contours
+        return contours
+
+    def glyph_polygons(self, gid: int, scale: float, flat_tol_mm: float = 0.05):
+        """Return flattened 2D contours in mm (list of list of (x, y)) for glyph gid."""
+        raw = self._read_glyph_raw(gid)
+        if not raw:
+            return []
+        tol_fu = max(flat_tol_mm / max(scale, 1e-9), 0.1)
+        out = []
+        for contour in raw:
+            pts = _flatten_tt_contour(contour, tol_fu)
+            if len(pts) >= 3:
+                scaled = [(x * scale, y * scale) for (x, y) in pts]
+                cleaned = _clean_polygon(scaled)
+                if len(cleaned) >= 3 and abs(_signed_area(cleaned)) > 1e-6:
+                    out.append(cleaned)
+        return out
+
+
+@lru_cache(maxsize=4)
+def _load_font(path: str = DEFAULT_FONT) -> _TTFont:
+    return _TTFont(path)
+
+
+def _flatten_quad(p0, p1, p2, tol, out, depth=0):
+    """Recursively flatten quadratic Bezier (p0, p1, p2) into `out` (excluding p0, including p2)."""
+    # Midpoint deviation from chord p0-p2 is 0.25 * |p0 - 2*p1 + p2|
+    dx = p0[0] - 2.0 * p1[0] + p2[0]
+    dy = p0[1] - 2.0 * p1[1] + p2[1]
+    if depth >= 10 or (dx * dx + dy * dy) <= (4.0 * tol) ** 2:
+        out.append(p2)
+        return
+    m01 = ((p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5)
+    m12 = ((p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5)
+    mid = ((m01[0] + m12[0]) * 0.5, (m01[1] + m12[1]) * 0.5)
+    _flatten_quad(p0, m01, mid, tol, out, depth + 1)
+    _flatten_quad(mid, m12, p2, tol, out, depth + 1)
+
+
+def _flatten_tt_contour(contour, tol):
+    """Expand TrueType on/off-curve contour into flattened 2D points."""
+    n = len(contour)
+    if n < 2:
+        return []
+    # Find first on-curve point; if none, start at midpoint of last and first
+    first_on = next((i for i, p in enumerate(contour) if p[2]), None)
+    if first_on is None:
+        start = ((contour[-1][0] + contour[0][0]) * 0.5, (contour[-1][1] + contour[0][1]) * 0.5)
+        seq = list(contour)
+    else:
+        start = (contour[first_on][0], contour[first_on][1])
+        seq = contour[first_on + 1:] + contour[:first_on]
+
+    out = [start]
+    cur = start
+    i = 0
+    m = len(seq)
+    while i < m:
+        x, y, on = seq[i]
+        if on:
+            pt = (x, y)
+            out.append(pt)
+            cur = pt
+            i += 1
+        else:
+            ctrl = (x, y)
+            if i + 1 < m:
+                nx, ny, non = seq[i + 1]
+                if non:
+                    end = (nx, ny)
+                    i += 2
+                else:
+                    end = ((x + nx) * 0.5, (y + ny) * 0.5)
+                    i += 1
+            else:
+                end = start
+                i += 1
+            _flatten_quad(cur, ctrl, end, tol, out)
+            cur = end
+    # Close back to start if last point isn't start
+    if len(out) > 1 and (out[-1][0] - out[0][0]) ** 2 + (out[-1][1] - out[0][1]) ** 2 < 1e-12:
+        out.pop()
+    return out
+
+
+# ---------------------------------------------------------------- 2D polygon geometry & triangulation
+
+def _signed_area(pts) -> float:
+    n = len(pts)
+    if n < 3:
+        return 0.0
+    a = 0.0
+    x0, y0 = pts[-1]
+    for x1, y1 in pts:
+        a += x0 * y1 - x1 * y0
+        x0, y0 = x1, y1
+    return 0.5 * a
+
+
+def _clean_polygon(pts, eps: float = 1e-5):
+    """Remove duplicate consecutive vertices and collinear vertices."""
+    if not pts:
+        return []
+    # Deduplicate consecutive points
+    dedup = [pts[0]]
+    eps2 = eps * eps
+    for p in pts[1:]:
+        dx, dy = p[0] - dedup[-1][0], p[1] - dedup[-1][1]
+        if dx * dx + dy * dy > eps2:
+            dedup.append(p)
+    while len(dedup) > 1:
+        dx, dy = dedup[-1][0] - dedup[0][0], dedup[-1][1] - dedup[0][1]
+        if dx * dx + dy * dy <= eps2:
+            dedup.pop()
+        else:
+            break
+    if len(dedup) < 3:
+        return dedup
+
+    # Remove strictly collinear vertices (iterative pass)
+    changed = True
+    cur = dedup
+    while changed and len(cur) >= 3:
+        changed = False
+        nxt = []
+        n = len(cur)
+        for i in range(n):
+            a = cur[(i - 1) % n]
+            b = cur[i]
+            c = cur[(i + 1) % n]
+            abx, aby = b[0] - a[0], b[1] - a[1]
+            bcx, bcy = c[0] - b[0], c[1] - b[1]
+            cross = abx * bcy - aby * bcx
+            dot = abx * bcx + aby * bcy
+            # Drop collinear point if it lies on segment a-c (dot >= 0) or is a zero-width spike
+            l2 = (abx * abx + aby * aby) * (bcx * bcx + bcy * bcy)
+            if l2 == 0.0 or (cross * cross <= 1e-14 * l2 and dot >= 0.0):
+                changed = True
+            else:
+                nxt.append(b)
+        cur = nxt
+    return cur
+
+
+def _point_in_polygon(px: float, py: float, poly) -> bool:
+    """Ray-casting point-in-polygon test."""
+    inside = False
+    x1, y1 = poly[-1]
+    for x2, y2 in poly:
+        if (y1 > py) != (y2 > py):
+            x_int = x1 + (py - y1) * (x2 - x1) / (y2 - y1)
+            if px < x_int:
+                inside = not inside
+        x1, y1 = x2, y2
+    return inside
+
+
+def _classify_contours(contours):
+    """Group contours into [(outer_ccw, [hole_cw, ...]), ...] using nesting depth."""
+    n = len(contours)
+    if n == 0:
+        return []
+    areas = [abs(_signed_area(c)) for c in contours]
+    parents = [-1] * n
+    depths = [0] * n
+    for i in range(n):
+        px, py = contours[i][0]
+        best_parent = -1
+        best_area = float("inf")
+        depth = 0
+        for j in range(n):
+            if i == j or areas[j] <= areas[i]:
+                continue
+            if _point_in_polygon(px, py, contours[j]):
+                depth += 1
+                if areas[j] < best_area:
+                    best_area = areas[j]
+                    best_parent = j
+        parents[i] = best_parent
+        depths[i] = depth
+
+    groups = {}
+    for i in range(n):
+        if depths[i] % 2 == 0:
+            c = list(contours[i])
+            if _signed_area(c) < 0:
+                c.reverse()
+            groups[i] = (c, [])
+    for i in range(n):
+        if depths[i] % 2 == 1:
+            p = parents[i]
+            if p in groups:
+                c = list(contours[i])
+                if _signed_area(c) > 0:
+                    c.reverse()
+                groups[p][1].append(c)
+    return list(groups.values())
+
+
+def _cross2(ax, ay, bx, by, cx, cy) -> float:
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+
+
+def _point_in_tri(px, py, ax, ay, bx, by, cx, cy, eps=1e-11) -> bool:
+    """True if (px, py) is inside or on boundary of CCW triangle (a, b, c)."""
+    c1 = _cross2(ax, ay, bx, by, px, py)
+    c2 = _cross2(bx, by, cx, cy, px, py)
+    c3 = _cross2(cx, cy, ax, ay, px, py)
+    return c1 >= -eps and c2 >= -eps and c3 >= -eps
+
+
+def _segments_intersect_proper(ax, ay, bx, by, cx, cy, dx, dy) -> bool:
+    """True if open segments AB and CD intersect (or touch strictly inside)."""
+    c1 = _cross2(ax, ay, bx, by, cx, cy)
+    c2 = _cross2(ax, ay, bx, by, dx, dy)
+    c3 = _cross2(cx, cy, dx, dy, ax, ay)
+    c4 = _cross2(cx, cy, dx, dy, bx, by)
+    if (c1 > 1e-12 and c2 < -1e-12) or (c1 < -1e-12 and c2 > 1e-12):
+        if (c3 > 1e-12 and c4 < -1e-12) or (c3 < -1e-12 and c4 > 1e-12):
+            return True
+    return False
+
+
+def _bridge_hole(outer, hole):
+    """Bridge one CW hole into a CCW outer polygon (lists of (orig_idx, x, y))."""
+    # 1. Rightmost vertex M of hole
+    m_idx = max(range(len(hole)), key=lambda i: (hole[i][1], hole[i][2]))
+    _, mx, my = hole[m_idx]
+
+    # 2. Cast ray +x from M to find closest intersection I on outer
+    n = len(outer)
+    best_x = float("inf")
+    best_edge = -1
+    hit_vertex = -1
+
+    for i in range(n):
+        _, x1, y1 = outer[i]
+        _, x2, y2 = outer[(i + 1) % n]
+        # Only consider edges that cross or touch y == my on the right of mx
+        # For a CCW outer, an edge crossing upward (y1 <= my < y2) has interior on the left
+        if abs(y1 - my) <= 1e-12 and x1 >= mx - 1e-12:
+            if x1 < best_x - 1e-12:
+                best_x = x1
+                best_edge = i
+                hit_vertex = i
+        if (y1 <= my < y2) or (y2 <= my < y1):
+            if abs(y2 - y1) > 1e-15:
+                t = (my - y1) / (y2 - y1)
+                ix = x1 + t * (x2 - x1)
+                if ix >= mx - 1e-12 and ix < best_x - 1e-12:
+                    best_x = ix
+                    best_edge = i
+                    hit_vertex = -1
+
+    if best_edge < 0:
+        # Fallback: pick closest visible vertex of outer
+        p_idx = min(range(n), key=lambda i: (outer[i][1] - mx) ** 2 + (outer[i][2] - my) ** 2)
+    elif hit_vertex >= 0:
+        p_idx = hit_vertex
+    else:
+        a_idx = best_edge
+        b_idx = (best_edge + 1) % n
+        p_idx = a_idx if outer[a_idx][1] >= outer[b_idx][1] else b_idx
+        px, py = outer[p_idx][1], outer[p_idx][2]
+        ix, iy = best_x, my
+
+        # Triangle (M, I, P) orientation for containment test
+        area2 = _cross2(mx, my, ix, iy, px, py)
+        if abs(area2) > 1e-12:
+            if area2 > 0:
+                t_a, t_b, t_c = (mx, my), (ix, iy), (px, py)
+            else:
+                t_a, t_b, t_c = (mx, my), (px, py), (ix, iy)
+            # Check reflex vertices of outer inside triangle (M, I, P)
+            best_r = -1
+            best_angle = float("inf")
+            best_dist2 = float("inf")
+            p_orig = outer[p_idx][0]
+            for i in range(n):
+                oid, rx, ry = outer[i]
+                if oid == p_orig:
+                    continue
+                # Reflex test on CCW polygon: cross(prev, curr, next) <= 0
+                prev_pt = outer[(i - 1) % n]
+                next_pt = outer[(i + 1) % n]
+                if _cross2(prev_pt[1], prev_pt[2], rx, ry, next_pt[1], next_pt[2]) > 1e-12:
+                    continue
+                if _point_in_tri(rx, ry, t_a[0], t_a[1], t_b[0], t_b[1], t_c[0], t_c[1]):
+                    dx, dy = rx - mx, ry - my
+                    dist2 = dx * dx + dy * dy
+                    if dist2 < 1e-14:
+                        continue
+                    ang = abs(math.atan2(dy, dx))
+                    if ang < best_angle - 1e-12 or (abs(ang - best_angle) <= 1e-12 and dist2 < best_dist2):
+                        best_angle = ang
+                        best_dist2 = dist2
+                        best_r = i
+            if best_r >= 0:
+                p_idx = best_r
+
+    # If multiple copies of the same vertex exist in outer (from earlier bridges), pick the one
+    # whose local angular sector contains the segment P -> M.
+    p_orig = outer[p_idx][0]
+    copies = [i for i, v in enumerate(outer) if v[0] == p_orig]
+    if len(copies) > 1:
+        for ci in copies:
+            vp = outer[(ci - 1) % n]
+            vc = outer[ci]
+            vn = outer[(ci + 1) % n]
+            if _in_cone(vp[1], vp[2], vc[1], vc[2], vn[1], vn[2], mx, my):
+                p_idx = ci
+                break
+
+    # Splice hole into outer: outer[0..p_idx] + hole[m_idx..] + hole[..m_idx] + outer[p_idx..]
+    return outer[:p_idx + 1] + hole[m_idx:] + hole[:m_idx + 1] + outer[p_idx:]
+
+
+def _in_cone(px, py, cx, cy, nx, ny, tx, ty) -> bool:
+    """True if ray C->T lies inside the interior cone of CCW corner (prev=P, curr=C, next=N)."""
+    if _cross2(px, py, cx, cy, nx, ny) >= 0:
+        # Convex vertex: T must be strictly left of P->C and C->N
+        return _cross2(px, py, cx, cy, tx, ty) > 0 and _cross2(cx, cy, nx, ny, tx, ty) > 0
+    # Reflex vertex: T is in cone iff NOT (right of P->C and right of C->N)
+    return not (_cross2(px, py, cx, cy, tx, ty) <= 0 and _cross2(cx, cy, nx, ny, tx, ty) <= 0)
+
+
+def _triangulate_poly_with_holes(outer_ccw, holes_cw):
+    """Triangulate a 2D polygon with holes.
+    Returns (verts_2d, tris_idx, contours_idx) where:
+      - verts_2d: list of (x, y)
+      - tris_idx: list of (i0, i1, i2) CCW triangles referencing verts_2d
+      - contours_idx: list of vertex index lists (outer CCW, holes CW) for side-wall extrusion
+    """
+    verts_2d = []
+    contours_idx = []
+
+    outer_v = []
+    for x, y in outer_ccw:
+        idx = len(verts_2d)
+        verts_2d.append((x, y))
+        outer_v.append((idx, x, y))
+    contours_idx.append([v[0] for v in outer_v])
+
+    holes_v = []
+    for h in holes_cw:
+        hv = []
+        for x, y in h:
+            idx = len(verts_2d)
+            verts_2d.append((x, y))
+            hv.append((idx, x, y))
+        contours_idx.append([v[0] for v in hv])
+        holes_v.append(hv)
+
+    # Sort holes by rightmost vertex descending so bridges don't cross unbridged holes
+    holes_v.sort(key=lambda h: max(v[1] for v in h), reverse=True)
+
+    poly = outer_v
+    for hv in holes_v:
+        poly = _bridge_hole(poly, hv)
+
+    tris = _ear_clip(poly)
+    return verts_2d, tris, contours_idx
+
+
+def _ear_clip(poly):
+    """Ear-clipping triangulation of a CCW simple polygon (possibly with bridge duplicates).
+    Returns list of (i0, i1, i2) CCW triangles using original vertex indices.
+    """
+    pts = list(poly)
+    tris = []
+    guard = len(pts) * len(pts) + 20
+
+    while len(pts) > 3 and guard > 0:
+        guard -= 1
+        n = len(pts)
+
+        # First, collapse any zero-width bridge spikes (prev.orig == next.orig)
+        collapsed = False
+        for i in range(n):
+            ip = (i - 1) % n
+            in_ = (i + 1) % n
+            if pts[ip][0] == pts[in_][0]:
+                # Remove i and in_ (or ip and i)
+                if in_ > i:
+                    pts.pop(in_)
+                    pts.pop(i)
+                else:
+                    pts.pop(i)
+                    pts.pop(in_)
+                collapsed = True
+                break
+        if collapsed:
+            continue
+
+        # Find a valid ear (prefer strictly positive area)
+        best_ear = -1
+        best_score = -1.0
+        for pass_idx in (0, 1):
+            for i in range(n):
+                a = pts[(i - 1) % n]
+                b = pts[i]
+                c = pts[(i + 1) % n]
+                if a[0] == b[0] or b[0] == c[0] or a[0] == c[0]:
+                    continue
+                area2 = _cross2(a[1], a[2], b[1], b[2], c[1], c[2])
+                if pass_idx == 0:
+                    if area2 <= 1e-12:
+                        continue
+                else:
+                    if area2 < -1e-10:
+                        continue
+
+                # Check no other vertex lies inside/on triangle (a, b, c)
+                ax, ay, bx, by, cx, cy = a[1], a[2], b[1], b[2], c[1], c[2]
+                minx = min(ax, bx, cx) - 1e-11
+                maxx = max(ax, bx, cx) + 1e-11
+                miny = min(ay, by, cy) - 1e-11
+                maxy = max(ay, by, cy) + 1e-11
+                blocked = False
+                a_id, b_id, c_id = a[0], b[0], c[0]
+                for j in range(n):
+                    p = pts[j]
+                    if p[0] == a_id or p[0] == b_id or p[0] == c_id:
+                        continue
+                    px, py = p[1], p[2]
+                    if px < minx or px > maxx or py < miny or py > maxy:
+                        continue
+                    if _point_in_tri(px, py, ax, ay, bx, by, cx, cy):
+                        blocked = True
+                        break
+                if blocked:
+                    continue
+
+                # Score by triangle quality (area / perimeter^2) to avoid slivers
+                l1 = math.hypot(bx - ax, by - ay)
+                l2 = math.hypot(cx - bx, cy - by)
+                l3 = math.hypot(ax - cx, ay - cy)
+                perim2 = (l1 + l2 + l3) ** 2 + 1e-18
+                score = area2 / perim2
+                if score > best_score:
+                    best_score = score
+                    best_ear = i
+            if best_ear >= 0:
+                break
+
+        if best_ear < 0:
+            # Last resort: clip vertex with smallest non-negative or least-negative cross
+            best_ear = max(range(n), key=lambda i: _cross2(
+                pts[(i - 1) % n][1], pts[(i - 1) % n][2],
+                pts[i][1], pts[i][2],
+                pts[(i + 1) % n][1], pts[(i + 1) % n][2],
+            ))
+
+        a = pts[(best_ear - 1) % n]
+        b = pts[best_ear]
+        c = pts[(best_ear + 1) % n]
+        if a[0] != b[0] and b[0] != c[0] and a[0] != c[0]:
+            tris.append((a[0], b[0], c[0]))
+        pts.pop(best_ear)
+
+    if len(pts) == 3:
+        a, b, c = pts[0], pts[1], pts[2]
+        if a[0] != b[0] and b[0] != c[0] and a[0] != c[0]:
+            tris.append((a[0], b[0], c[0]))
+    return tris
+
+
+def _extrude_groups(groups, z0: float, z1: float):
+    """Extrude [(outer_ccw, [hole_cw, ...]), ...] from z0 to z1 into a watertight (verts, tris)."""
+    all_verts = []
+    all_tris = []
+    v_offset = 0
+
+    for outer_ccw, holes_cw in groups:
+        v2d, cap_tris, contours_idx = _triangulate_poly_with_holes(outer_ccw, holes_cw)
+        if not cap_tris:
+            continue
+        nv = len(v2d)
+        # Top vertices: v_offset .. v_offset + nv - 1 (at z1)
+        # Bottom vertices: v_offset + nv .. v_offset + 2*nv - 1 (at z0)
+        top_v = [(x, y, z1) for (x, y) in v2d]
+        bot_v = [(x, y, z0) for (x, y) in v2d]
+        all_verts.extend(top_v)
+        all_verts.extend(bot_v)
+
+        t_off = v_offset
+        b_off = v_offset + nv
+
+        # Top cap (CCW, normal +Z)
+        for a, b, c in cap_tris:
+            all_tris.append((t_off + a, t_off + b, t_off + c))
+        # Bottom cap (CW, normal -Z)
+        for a, b, c in cap_tris:
+            all_tris.append((b_off + a, b_off + c, b_off + b))
+        # Side walls along every contour (outer CCW -> outward normals; hole CW -> inward normals)
+        for contour in contours_idx:
+            m = len(contour)
+            for i in range(m):
+                u = contour[i]
+                v = contour[(i + 1) % m]
+                all_tris.append((t_off + u, b_off + u, b_off + v))
+                all_tris.append((t_off + u, b_off + v, t_off + v))
+
+        v_offset += 2 * nv
+
+    if not all_verts or not all_tris:
+        return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 3), dtype=np.int32)
+    return np.array(all_verts, dtype=np.float32), np.array(all_tris, dtype=np.int32)
+
+
+# ---------------------------------------------------------------- Plate shapes & hole clearance
+
+def _rounded_rect_contour(w: float, h: float, corner_r: float, flat_tol: float = 0.05):
+    """CCW contour of a rounded rectangle centered at (0, 0) with width w, height h."""
+    hw, hh = w * 0.5, h * 0.5
+    r = max(0.0, min(corner_r, hw - 0.01, hh - 0.01))
+    if r <= 0.01:
+        return [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)]
+    # Segments per 90-degree corner for chord error <= flat_tol
+    cos_arg = max(-1.0, min(1.0, 1.0 - flat_tol / r))
+    dtheta = 2.0 * math.acos(cos_arg) if cos_arg < 1.0 else (math.pi * 0.5)
+    n_seg = max(4, min(64, int(math.ceil((math.pi * 0.5) / max(dtheta, 1e-4)))))
+
+    corners = [
+        (hw - r, -hh + r, -math.pi * 0.5, 0.0),          # bottom-right
+        (hw - r, hh - r, 0.0, math.pi * 0.5),             # top-right
+        (-hw + r, hh - r, math.pi * 0.5, math.pi),        # top-left
+        (-hw + r, -hh + r, math.pi, math.pi * 1.5),       # bottom-left
+    ]
+    pts = []
+    for cx, cy, a0, a1 in corners:
+        for k in range(n_seg + 1):
+            ang = a0 + (a1 - a0) * (k / n_seg)
+            pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+    return _clean_polygon(pts)
+
+
+def _oval_contour(w: float, h: float, flat_tol: float = 0.05):
+    """CCW contour of an ellipse centered at (0, 0) with width w, height h."""
+    a, b = w * 0.5, h * 0.5
+    r_max = max(a, b, 0.1)
+    cos_arg = max(-1.0, min(1.0, 1.0 - min(0.5, flat_tol / r_max)))
+    dtheta = 2.0 * math.acos(cos_arg) if cos_arg < 1.0 else 0.1
+    n_seg = max(48, min(256, int(math.ceil((2.0 * math.pi) / max(dtheta, 1e-4)))))
+    # Ensure divisible by 4 so exact extremes (+/-a, 0) and (0, +/-b) are vertices!
+    n_seg = ((n_seg + 3) // 4) * 4
+    pts = []
+    for k in range(n_seg):
+        ang = 2.0 * math.pi * k / n_seg
+        pts.append((a * math.cos(ang), b * math.sin(ang)))
+    return pts
+
+
+def _circle_hole_contour(cx: float, cy: float, r: float, flat_tol: float = 0.05):
+    """CW contour of a circular hole centered at (cx, cy) with radius r."""
+    cos_arg = max(-1.0, min(1.0, 1.0 - min(0.5, flat_tol / max(r, 0.1))))
+    dtheta = 2.0 * math.acos(cos_arg) if cos_arg < 1.0 else 0.2
+    n_seg = max(24, min(128, int(math.ceil((2.0 * math.pi) / max(dtheta, 1e-4)))))
+    pts = []
+    for k in range(n_seg):
+        ang = -2.0 * math.pi * k / n_seg  # negative angle -> CW
+        pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+    return pts
+
+
+def _point_to_segment_dist(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
+    dx, dy = bx - ax, by - ay
+    l2 = dx * dx + dy * dy
+    if l2 <= 1e-18:
+        return math.hypot(px - ax, py - ay)
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / l2))
+    return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+
+
+def _min_dist_to_contour(px: float, py: float, contour) -> float:
+    best = float("inf")
+    ax, ay = contour[-1]
+    for bx, by in contour:
+        d = _point_to_segment_dist(px, py, ax, ay, bx, by)
+        if d < best:
+            best = d
+        ax, ay = bx, by
+    return best
+
+
+# ---------------------------------------------------------------- Text layout & build
+
+def _normalize_colour(value, fallback: str) -> str:
+    if isinstance(value, str) and _HEX_COLOUR.match(value.strip()):
+        s = value.strip().lstrip("#").upper()
+        return "#" + s
+    return fallback
+
+
+def _layout_text(lines_spec, font: _TTFont):
+    """Layout lines into a list of (outer_ccw, [hole_cw, ...]) groups + warnings + bbox.
+    Returns (groups, bbox_or_None, warnings).
+    """
+    warnings = []
+    missing_chars = []
+    missing_seen = set()
+
+    rendered_lines = []  # list of (line_groups, xmin, xmax, ymin, ymax, size_mm)
+    for entry in lines_spec:
+        if not isinstance(entry, dict):
+            continue
+        text = str(entry.get("text") or "")
+        size_mm = float(entry.get("size_mm") or 12.0)
+        if size_mm <= 0:
+            size_mm = 12.0
+        scale = size_mm / float(font.cap_height)
+
+        pen_x = 0.0
+        prev_gid = None
+        line_groups = []
+        lxmin = float("inf")
+        lxmax = float("-inf")
+        lymin = float("inf")
+        lymax = float("-inf")
+
+        for ch in text:
+            if ch in ("\r", "\n"):
+                continue
+            if ch == " ":
+                sp_gid = font.glyph_id(" ")
+                adv = font.advance(sp_gid) if sp_gid else int(font.units_per_em * 0.28)
+                pen_x += adv * scale
+                prev_gid = sp_gid or None
+                continue
+            gid = font.glyph_id(ch)
+            if gid == 0:
+                if ch not in missing_seen:
+                    missing_seen.add(ch)
+                    missing_chars.append(ch)
+                prev_gid = None
+                continue
+            if prev_gid is not None:
+                pen_x += font.kerning(prev_gid, gid) * scale
+
+            contours = font.glyph_polygons(gid, scale, flat_tol_mm=0.05)
+            if contours:
+                shifted = [[(x + pen_x, y) for (x, y) in c] for c in contours]
+                for c in shifted:
+                    for x, y in c:
+                        if x < lxmin:
+                            lxmin = x
+                        if x > lxmax:
+                            lxmax = x
+                        if y < lymin:
+                            lymin = y
+                        if y > lymax:
+                            lymax = y
+                line_groups.extend(_classify_contours(shifted))
+
+            pen_x += font.advance(gid) * scale
+            prev_gid = gid
+
+        if line_groups:
+            rendered_lines.append((line_groups, lxmin, lxmax, lymin, lymax, size_mm))
+
+    for ch in missing_chars:
+        warnings.append(f"Skipped unsupported character '{ch}'")
+
+    if not rendered_lines:
+        return [], None, warnings
+
+    # Stack lines top-to-bottom, each horizontally centered at x=0
+    all_groups = []
+    cur_top = 0.0
+    for idx, (lgroups, lxmin, lxmax, lymin, lymax, size_mm) in enumerate(rendered_lines):
+        dx = -0.5 * (lxmin + lxmax)
+        if idx == 0:
+            dy = -lymax
+            cur_top = lymin + dy
+        else:
+            prev_size = rendered_lines[idx - 1][5]
+            gap = 0.35 * min(prev_size, size_mm)
+            target_top = cur_top - gap
+            dy = target_top - lymax
+            cur_top = lymin + dy
+
+        for outer, holes in lgroups:
+            s_outer = [(x + dx, y + dy) for (x, y) in outer]
+            s_holes = [[(x + dx, y + dy) for (x, y) in h] for h in holes]
+            all_groups.append((s_outer, s_holes))
+
+    # Compute overall text bbox and center at (0, 0)
+    xs = [x for o, _ in all_groups for (x, _y) in o]
+    ys = [y for o, _ in all_groups for (_x, y) in o]
+    txmin, txmax = min(xs), max(xs)
+    tymin, tymax = min(ys), max(ys)
+    cx = 0.5 * (txmin + txmax)
+    cy = 0.5 * (tymin + tymax)
+
+    centered = []
+    for outer, holes in all_groups:
+        c_outer = [(x - cx, y - cy) for (x, y) in outer]
+        c_holes = [[(x - cx, y - cy) for (x, y) in h] for h in holes]
+        centered.append((c_outer, c_holes))
+
+    half_w = 0.5 * (txmax - txmin)
+    half_h = 0.5 * (tymax - tymin)
+    return centered, (-half_w, half_w, -half_h, half_h), warnings
+
+
+def _shift_groups(groups, dx: float, dy: float):
+    if dx == 0.0 and dy == 0.0:
+        return groups
+    return [
+        ([(x + dx, y + dy) for (x, y) in o], [[(x + dx, y + dy) for (x, y) in h] for h in hs])
+        for o, hs in groups
+    ]
+
+
+def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
+    """Build a two-colour nameplate from spec.
+
+    Returns:
+      {"ok": bool, "size_mm": [w, h, t], "bodies": {"plate": (verts, tris), "text": (verts, tris)},
+       "warnings": [str], ...}
+    """
+    if not isinstance(spec, dict):
+        return {"ok": False, "error": "Spec must be an object.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
+
+    lines = spec.get("lines")
+    if not isinstance(lines, list) or not lines:
+        return {"ok": False, "error": "Text cannot be empty.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
+
+    has_any_text = any(isinstance(ln, dict) and str(ln.get("text") or "").strip() for ln in lines)
+    if not has_any_text:
+        return {"ok": False, "error": "Text cannot be empty.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
+
+    shape = str(spec.get("shape") or "rounded").strip().lower()
+    if shape not in ("rounded", "oval"):
+        return {"ok": False, "error": f"Unknown plate shape '{shape}'.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
+
+    plate_mm = float(spec.get("plate_mm") if spec.get("plate_mm") is not None else 2.0)
+    text_mm = float(spec.get("text_mm") if spec.get("text_mm") is not None else 1.0)
+    margin_mm = float(spec.get("margin_mm") if spec.get("margin_mm") is not None else 4.0)
+    corner_mm = float(spec.get("corner_mm") if spec.get("corner_mm") is not None else 3.0)
+    if plate_mm <= 0 or text_mm <= 0 or margin_mm < 0 or corner_mm < 0:
+        return {"ok": False, "error": "Plate and text dimensions must be positive.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
+
+    hole_spec = spec.get("hole")
+    hole_d = 0.0
+    hole_wall = 0.0
+    if hole_spec is not None:
+        if not isinstance(hole_spec, dict):
+            return {"ok": False, "error": "Hole spec must be an object or null.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
+        hole_d = float(hole_spec.get("d_mm") or 0.0)
+        hole_wall = float(hole_spec.get("wall_mm") or 0.0)
+        if hole_d <= 0 or hole_wall <= 0:
+            return {"ok": False, "error": "Hole diameter and wall thickness must be positive.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
+
+    font = _load_font(font_path)
+    text_groups, bbox, warnings = _layout_text(lines, font)
+    if not text_groups or bbox is None:
+        return {
+            "ok": False,
+            "error": "No renderable characters in text.",
+            "size_mm": [0.0, 0.0, 0.0],
+            "bodies": {},
+            "warnings": warnings,
+        }
+
+    txmin, txmax, tymin, tymax = bbox
+    text_w = txmax - txmin
+    text_h = tymax - tymin
+
+    # Compute plate size, text offset, and optional keyring hole
+    plate_holes = []
+    text_dx = 0.0
+
+    if hole_d > 0:
+        r_hole = hole_d * 0.5
+        hole_gap = max(margin_mm, hole_wall)
+        # Base height must fit both text + margins and hole + 2*wall
+        plate_h = max(text_h + 2.0 * margin_mm, hole_d + 2.0 * hole_wall)
+        # Base width: wall + hole_d + hole_gap + text_w + margin_mm
+        plate_w = hole_wall + hole_d + hole_gap + text_w + margin_mm
+        # Position hole near left edge, text to its right
+        hole_x = -plate_w * 0.5 + hole_wall + r_hole
+        text_left_target = hole_x + r_hole + hole_gap
+        text_dx = text_left_target - txmin
+
+        if shape == "rounded":
+            # Ensure rounded corners don't encroach on hole_wall around hole_x
+            plate_outer = _rounded_rect_contour(plate_w, plate_h, corner_mm)
+            min_d = _min_dist_to_contour(hole_x, 0.0, plate_outer)
+            req_d = r_hole + hole_wall
+            if min_d < req_d - 1e-4:
+                extra = req_d - min_d + 0.05
+                plate_h += 2.0 * extra
+                plate_outer = _rounded_rect_contour(plate_w, plate_h, corner_mm)
+        else:
+            # Oval: ensure both the hole keeps >= hole_wall in every direction AND text fits inside oval
+            req_d = r_hole + hole_wall
+            # Analytical condition for a circle of radius req_d internally tangent at (-a, 0):
+            # ellipse curvature radius at (-a, 0) is b^2 / a >= req_d.
+            a = plate_w * 0.5
+            b = plate_h * 0.5
+            for _ in range(12):
+                hole_x = -a + req_d
+                avail_left = hole_x + r_hole + hole_gap
+                # Center text in [avail_left, a - margin_mm] so it sits in the wide middle of the oval
+                avail_right = max(avail_left + text_w, a - margin_mm)
+                target_cx = 0.5 * (avail_left + avail_right)
+                text_dx = max(avail_left - txmin, target_cx)
+                if b * b / max(a, 1e-6) < req_d:
+                    b = math.sqrt(req_d * a)
+                ea = max(a - margin_mm, 0.5)
+                eb = max(b - margin_mm, 0.5)
+                max_u = 0.0
+                for o, _ in text_groups:
+                    for x, y in o:
+                        sx = x + text_dx
+                        u = math.hypot(sx / ea, y / eb)
+                        if u > max_u:
+                            max_u = u
+                if max_u > 1.001:
+                    scale_up = math.sqrt(max_u)  # gentle step so text recenters cleanly
+                    a = max(a, ea * scale_up + margin_mm)
+                    b = max(b, eb * scale_up + margin_mm)
+                else:
+                    break
+            plate_w, plate_h = 2.0 * a, 2.0 * b
+            hole_x = -a + req_d
+            avail_left = hole_x + r_hole + hole_gap
+            avail_right = max(avail_left + text_w, a - margin_mm)
+            text_dx = max(avail_left - txmin, 0.5 * (avail_left + avail_right))
+            plate_outer = _oval_contour(plate_w, plate_h)
+            # Final discrete polygon wall check
+            min_d = _min_dist_to_contour(hole_x, 0.0, plate_outer)
+            if min_d < req_d - 1e-4:
+                grow = req_d - min_d + 0.05
+                plate_h += 2.0 * grow
+                plate_w += 2.0 * grow
+                hole_x = -plate_w * 0.5 + req_d
+                avail_left = hole_x + r_hole + hole_gap
+                avail_right = max(avail_left + text_w, plate_w * 0.5 - margin_mm)
+                text_dx = max(avail_left - txmin, 0.5 * (avail_left + avail_right))
+                plate_outer = _oval_contour(plate_w, plate_h)
+
+        plate_holes.append(_circle_hole_contour(hole_x, 0.0, r_hole))
+    else:
+        plate_w = text_w + 2.0 * margin_mm
+        plate_h = text_h + 2.0 * margin_mm
+        if shape == "rounded":
+            plate_outer = _rounded_rect_contour(plate_w, plate_h, corner_mm)
+        else:
+            # Expand oval minimally so text corners sit comfortably inside with margin_mm
+            a = plate_w * 0.5
+            b = plate_h * 0.5
+            ea = max(a - margin_mm, 0.5)
+            eb = max(b - margin_mm, 0.5)
+            max_u = 0.0
+            for o, _ in text_groups:
+                for x, y in o:
+                    u = math.hypot(x / ea, y / eb)
+                    if u > max_u:
+                        max_u = u
+            if max_u > 1.0:
+                a = ea * max_u + margin_mm
+                b = eb * max_u + margin_mm
+            plate_w, plate_h = 2.0 * a, 2.0 * b
+            plate_outer = _oval_contour(plate_w, plate_h)
+
+    text_groups = _shift_groups(text_groups, text_dx, 0.0)
+
+    # Extrude plate [0, plate_mm] and text [plate_mm, plate_mm + text_mm]
+    plate_verts, plate_tris = _extrude_groups([(plate_outer, plate_holes)], 0.0, plate_mm)
+    text_verts, text_tris = _extrude_groups(text_groups, plate_mm, plate_mm + text_mm)
+
+    if len(plate_tris) == 0 or len(text_tris) == 0:
+        return {
+            "ok": False,
+            "error": "Failed to generate printable geometry.",
+            "size_mm": [0.0, 0.0, 0.0],
+            "bodies": {},
+            "warnings": warnings,
+        }
+
+    total_t = plate_mm + text_mm
+    return {
+        "ok": True,
+        "size_mm": [round(float(plate_w), 4), round(float(plate_h), 4), round(float(total_t), 4)],
+        "bodies": {
+            "plate": (plate_verts, plate_tris),
+            "text": (text_verts, text_tris),
+        },
+        "warnings": warnings,
+    }
+
+
+# ---------------------------------------------------------------- Core-spec 3MF writer
+
+_CONTENT_TYPES_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml" />
+  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml" />
+</Types>
+"""
+
+_RELS_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" />
+</Relationships>
+"""
+
+
+def _mesh_xml(verts: np.ndarray, tris: np.ndarray) -> str:
+    v_lines = [f'          <vertex x="{v[0]:.4f}" y="{v[1]:.4f}" z="{v[2]:.4f}" />' for v in verts]
+    t_lines = [f'          <triangle v1="{int(t[0])}" v2="{int(t[1])}" v3="{int(t[2])}" />' for t in tris]
+    return (
+        "      <mesh>\n"
+        "        <vertices>\n"
+        + "\n".join(v_lines)
+        + "\n        </vertices>\n"
+        "        <triangles>\n"
+        + "\n".join(t_lines)
+        + "\n        </triangles>\n"
+        "      </mesh>"
+    )
+
+
+def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
+    """Build nameplate from spec and write a core-spec two-object 3MF to path.
+
+    Returns the same dict as build(spec) without the 'bodies' key.
+    """
+    res = build(spec, font_path=font_path)
+    out = {k: v for k, v in res.items() if k != "bodies"}
+    if not res.get("ok"):
+        return out
+
+    colours = spec.get("colours") if isinstance(spec.get("colours"), dict) else {}
+    plate_col = _normalize_colour(colours.get("plate"), _DEFAULT_COLOURS["plate"])
+    text_col = _normalize_colour(colours.get("text"), _DEFAULT_COLOURS["text"])
+
+    plate_verts, plate_tris = res["bodies"]["plate"]
+    text_verts, text_tris = res["bodies"]["text"]
+
+    model_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<model unit="millimeter" xml:lang="en-US" '
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+        "  <resources>\n"
+        '    <basematerials id="1">\n'
+        f'      <base name="Plate" displaycolor="{plate_col}FF" />\n'
+        f'      <base name="Text" displaycolor="{text_col}FF" />\n'
+        "    </basematerials>\n"
+        '    <object id="2" type="model" name="Plate" pid="1" pindex="0">\n'
+        + _mesh_xml(plate_verts, plate_tris)
+        + "\n    </object>\n"
+        '    <object id="3" type="model" name="Text" pid="1" pindex="1">\n'
+        + _mesh_xml(text_verts, text_tris)
+        + "\n    </object>\n"
+        "  </resources>\n"
+        "  <build>\n"
+        '    <item objectid="2" />\n'
+        '    <item objectid="3" />\n'
+        "  </build>\n"
+        "</model>\n"
+    )
+
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", _CONTENT_TYPES_XML)
+        zf.writestr("_rels/.rels", _RELS_XML)
+        zf.writestr("3D/3dmodel.model", model_xml)
+
+    return out

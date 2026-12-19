@@ -191,6 +191,8 @@ _ATTR = re.compile(rb'([\w:.-]+)\s*=\s*"([^"]*)"')
 _OBJ = re.compile(rb"<(?:\w+:)?object\b([^>]*)>(.*?)</(?:\w+:)?object>", re.S)
 _COMP = re.compile(rb"<(?:\w+:)?component\b([^>]*?)/?>")
 _ITEM = re.compile(rb"<(?:\w+:)?item\b([^>]*?)/?>")
+_BASEMATS = re.compile(rb"<(?:\w+:)?basematerials\b([^>]*)>(.*?)</(?:\w+:)?basematerials>", re.S)
+_BASE = re.compile(rb"<(?:\w+:)?base\b([^>]*?)/?>")
 _VERT_FAST = re.compile(rb'<(?:\w+:)?vertex\s+x="([^"]+)"\s+y="([^"]+)"\s+z="([^"]+)"')
 _VERT_ANY = re.compile(rb"<(?:\w+:)?vertex\b([^>]*?)/?>")
 _TRI = re.compile(rb"<(?:\w+:)?triangle\b([^>]*?)/?>")
@@ -351,7 +353,8 @@ def _read_3mf(data: bytes):
         except Exception:
             pass
 
-    objects = {}   # (file, id) -> dict(mesh=(v, f, paint_uint8) or None, comps=[(file, id, matrix)])
+    objects = {}   # (file, id) -> dict(mesh=(v, f, paint_uint8) or None, comps=[(file, id, matrix)], pid, pindex)
+    base_mats = {}   # (file, id) -> [displaycolor, ...]
     root_items = []
     xml_budget = [MAX_3MF_XML_BYTES]
     parsed_faces = [0]
@@ -362,11 +365,17 @@ def _read_3mf(data: bytes):
     def load(file):
         raw = _read_zip_bounded(z, file, xml_budget[0])
         xml_budget[0] -= len(raw)
+        if b"basematerials" in raw:
+            for bm in _BASEMATS.finditer(raw):
+                ba = attrs(bm.group(1))
+                cols = [attrs(m.group(1)).get("displaycolor", "") for m in _BASE.finditer(bm.group(2))]
+                if ba.get("id") and cols:
+                    base_mats[(file, ba["id"])] = cols
         if file == root_model:
             root_items.extend(attrs(m.group(1)) for m in _ITEM.finditer(raw))
         for a_raw, body in _objects(raw):
             a = attrs(a_raw)
-            entry = {"mesh": None, "comps": []}
+            entry = {"mesh": None, "comps": [], "pid": a.get("pid"), "pindex": a.get("pindex")}
             if b"<mesh" in body or b":mesh" in body:
                 mesh = _parse_mesh(body, face_budget=max(0, MAX_MESH_FACES - parsed_faces[0]))
                 parsed_faces[0] += len(mesh[1])
@@ -383,6 +392,8 @@ def _read_3mf(data: bytes):
 
     out_t, out_s = [], []
     emitted_faces = [0]
+    bm_slots = {}   # (file, pid, pindex) -> 1-based slot
+    bm_colors = []
 
     def emit(file, oid, mat, top_id, depth=0):
         e = objects.get((file, oid))
@@ -395,7 +406,23 @@ def _read_3mf(data: bytes):
                 raise MeshTooLarge("This model has too many faces to open safely in the viewer.")
             vt = (v @ mat[:3, :3] + mat[3, :3]).astype(np.float32)
             out_t.append(vt[f])
-            base = max(0, min(int(extruder.get((top_id, oid), extruder.get((top_id, None), 1))), 255))
+            if (top_id, oid) in extruder or (top_id, None) in extruder:
+                base = max(0, min(int(extruder.get((top_id, oid), extruder.get((top_id, None), 1))), 255))
+            elif e["pid"] and e["pindex"] is not None and (file, e["pid"]) in base_mats:
+                key = (file, e["pid"], e["pindex"])
+                slot = bm_slots.get(key)
+                if slot is None:
+                    try:
+                        pidx = int(e["pindex"])
+                        col = base_mats[(file, e["pid"])][pidx]
+                    except (ValueError, IndexError):
+                        col = ""
+                    slot = min(len(bm_colors) + 1, 255)
+                    bm_slots[key] = slot
+                    bm_colors.append(col)
+                base = slot
+            else:
+                base = 1
             if paint is not None and len(paint) == len(f):
                 out_s.append(np.where(paint, paint, np.uint8(base)))
             else:
@@ -416,6 +443,8 @@ def _read_3mf(data: bytes):
     tris = out_t[0] if len(out_t) == 1 else np.concatenate(out_t)
     slots = out_s[0] if len(out_s) == 1 else np.concatenate(out_s)
     del out_t, out_s
+    if not fil_colors and bm_colors:
+        fil_colors = bm_colors
     palette = []
     for c in fil_colors:
         c = (c or "").lstrip("#")[:6]

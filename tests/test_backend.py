@@ -6710,5 +6710,197 @@ class Convert3mfTest(unittest.TestCase):
         self.assertEqual(rep_same["kept"].get("sparse_infill_density"), "30%")
 
 
+class NameplateTest(unittest.TestCase):
+    """Two-colour nameplate geometry (TrueType glyf -> watertight 3D bodies -> core-spec 3MF)."""
+
+    def _assert_watertight(self, verts, tris, label=""):
+        import numpy as np
+        self.assertGreater(len(verts), 0, f"{label}: empty vertices")
+        self.assertGreater(len(tris), 0, f"{label}: empty triangles")
+        directed = {}
+        undirected = {}
+        for tri in tris:
+            a, b, c = int(tri[0]), int(tri[1]), int(tri[2])
+            self.assertNotEqual(a, b, f"{label}: degenerate tri")
+            self.assertNotEqual(b, c, f"{label}: degenerate tri")
+            self.assertNotEqual(a, c, f"{label}: degenerate tri")
+            for u, v in ((a, b), (b, c), (c, a)):
+                directed[(u, v)] = directed.get((u, v), 0) + 1
+                k = (u, v) if u < v else (v, u)
+                undirected[k] = undirected.get(k, 0) + 1
+        bad_u = [e for e, n in undirected.items() if n != 2]
+        self.assertEqual(bad_u, [], f"{label}: edges not used twice: {bad_u[:5]}")
+        bad_d = [e for e, n in directed.items() if n != 1 or directed.get((e[1], e[0]), 0) != 1]
+        self.assertEqual(bad_d, [], f"{label}: mismatched directed half-edges: {bad_d[:5]}")
+        v = verts.astype(np.float64)[tris]
+        vol = float(np.sum(np.einsum("ij,ij->i", v[:, 0], np.cross(v[:, 1], v[:, 2]))) / 6.0)
+        self.assertGreater(vol, 0.0, f"{label}: signed volume must be positive")
+        return vol
+
+    @staticmethod
+    def _point_covered_on_top(px, py, verts, tris, z_top):
+        """True if (px, py) lies inside any top-cap triangle at z == z_top."""
+        for tri in tris:
+            a, b, c = verts[int(tri[0])], verts[int(tri[1])], verts[int(tri[2])]
+            if abs(float(a[2]) - z_top) > 1e-3 or abs(float(b[2]) - z_top) > 1e-3 or abs(float(c[2]) - z_top) > 1e-3:
+                continue
+            ax, ay = float(a[0]), float(a[1])
+            bx, by = float(b[0]), float(b[1])
+            cx, cy = float(c[0]), float(c[1])
+            c1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+            c2 = (cx - bx) * (py - by) - (cy - by) * (px - bx)
+            c3 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx)
+            if c1 >= -1e-6 and c2 >= -1e-6 and c3 >= -1e-6:
+                return True
+        return False
+
+    def test_watertight_bodies_and_plate_size_within_tolerance(self):
+        import nameplate
+        spec = {
+            "lines": [{"text": "OAK RIDGE", "size_mm": 12}, {"text": "555-0198", "size_mm": 7}],
+            "shape": "rounded",
+            "plate_mm": 2.0,
+            "text_mm": 1.0,
+            "margin_mm": 4.0,
+            "corner_mm": 3.0,
+            "hole": None,
+            "colours": {"plate": "#1F2937", "text": "#F9FAFB"},
+        }
+        res = nameplate.build(spec)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["warnings"], [])
+        pv, pt = res["bodies"]["plate"]
+        tv, tt = res["bodies"]["text"]
+        self._assert_watertight(pv, pt, "rounded plate")
+        self._assert_watertight(tv, tt, "rounded text")
+
+        # Mesh bounds match size_mm and spec within 0.1 mm
+        p_min, p_max = pv.min(axis=0), pv.max(axis=0)
+        t_min, t_max = tv.min(axis=0), tv.max(axis=0)
+        w, h, t = res["size_mm"]
+        self.assertAlmostEqual(float(p_max[0] - p_min[0]), w, delta=0.1)
+        self.assertAlmostEqual(float(p_max[1] - p_min[1]), h, delta=0.1)
+        self.assertAlmostEqual(float(p_max[2] - p_min[2]), 2.0, delta=0.05)
+        self.assertAlmostEqual(float(t_min[2]), 2.0, delta=0.05)
+        self.assertAlmostEqual(float(t_max[2]), 3.0, delta=0.05)
+        self.assertAlmostEqual(t, 3.0, delta=0.05)
+        # Margin around text on rounded rectangle
+        self.assertAlmostEqual(float((p_max[0] - p_min[0]) - (t_max[0] - t_min[0])), 8.0, delta=0.1)
+        self.assertAlmostEqual(float((p_max[1] - p_min[1]) - (t_max[1] - t_min[1])), 8.0, delta=0.1)
+
+    def test_letters_O_B_8_keep_their_holes(self):
+        import nameplate
+        for ch, expected_holes in (("O", 1), ("B", 2), ("8", 2)):
+            spec = {
+                "lines": [{"text": ch, "size_mm": 16}],
+                "shape": "rounded",
+                "plate_mm": 2.0,
+                "text_mm": 1.0,
+                "margin_mm": 4.0,
+                "corner_mm": 2.0,
+                "hole": None,
+            }
+            res = nameplate.build(spec)
+            self.assertTrue(res["ok"], ch)
+            tv, tt = res["bodies"]["text"]
+            self._assert_watertight(tv, tt, f"glyph {ch}")
+
+            # Verify contour classification produced the expected hole count and no top cap covers any hole center
+            font = nameplate._load_font()
+            groups, _, _ = nameplate._layout_text(spec["lines"], font)
+            self.assertEqual(len(groups), 1, ch)
+            outer, holes = groups[0]
+            self.assertEqual(len(holes), expected_holes, f"{ch} should have {expected_holes} holes")
+            for hi, hole in enumerate(holes):
+                hx = sum(p[0] for p in hole) / len(hole)
+                hy = sum(p[1] for p in hole) / len(hole)
+                self.assertFalse(
+                    self._point_covered_on_top(hx, hy, tv, tt, 3.0),
+                    f"{ch} hole {hi} center ({hx:.2f}, {hy:.2f}) was filled in",
+                )
+
+    def test_keyring_hole_keeps_wall_on_rounded_and_oval(self):
+        import nameplate
+        for shape in ("rounded", "oval"):
+            spec = {
+                "lines": [{"text": "BOB", "size_mm": 12}],
+                "shape": shape,
+                "plate_mm": 2.0,
+                "text_mm": 1.0,
+                "margin_mm": 4.0,
+                "corner_mm": 3.0,
+                "hole": {"d_mm": 4.0, "wall_mm": 2.5},
+            }
+            res = nameplate.build(spec)
+            self.assertTrue(res["ok"], shape)
+            pv, pt = res["bodies"]["plate"]
+            tv, tt = res["bodies"]["text"]
+            self._assert_watertight(pv, pt, f"{shape} plate with hole")
+            self._assert_watertight(tv, tt, f"{shape} text with hole")
+
+            # Hole center sits at x = x_min + wall_mm + d_mm/2, y = 0
+            p_min, p_max = pv.min(axis=0), pv.max(axis=0)
+            hole_x = float(p_min[0]) + 2.5 + 2.0
+            # Plate height must accommodate at least d_mm + 2 * wall_mm
+            self.assertGreaterEqual(float(p_max[1] - p_min[1]), 4.0 + 2.0 * 2.5 - 0.05)
+            # Hole center must be open (not covered by top cap)
+            self.assertFalse(self._point_covered_on_top(hole_x, 0.0, pv, pt, 2.0), f"{shape}: hole filled")
+            # Leftmost text vertex must not overlap the hole (keeps at least wall_mm gap)
+            t_min_x = float(tv[:, 0].min())
+            self.assertGreaterEqual(t_min_x - (hole_x + 2.0), 2.5 - 0.1, f"{shape}: text too close to hole")
+
+    def test_missing_characters_warn_and_empty_text_fails_plainly(self):
+        import nameplate
+        empty = nameplate.build({"lines": [{"text": "   ", "size_mm": 12}]})
+        self.assertFalse(empty["ok"])
+        self.assertTrue(empty.get("error"))
+
+        with_missing = nameplate.build({"lines": [{"text": "HI \u2603", "size_mm": 12}]})
+        self.assertTrue(with_missing["ok"])
+        self.assertEqual(len(with_missing["warnings"]), 1)
+        self.assertIn("\u2603", with_missing["warnings"][0])
+        self._assert_watertight(*with_missing["bodies"]["text"], "missing-char text")
+
+    def test_write_3mf_reads_back_with_two_objects_and_colours(self):
+        import numpy as np
+        import nameplate
+        import meshio
+        spec = {
+            "lines": [{"text": "TAG 8", "size_mm": 12}],
+            "shape": "oval",
+            "plate_mm": 2.0,
+            "text_mm": 1.0,
+            "margin_mm": 4.0,
+            "corner_mm": 3.0,
+            "hole": {"d_mm": 4.0, "wall_mm": 2.5},
+            "colours": {"plate": "#112233", "text": "#AABBCC"},
+        }
+        built = nameplate.build(spec)
+        self.assertTrue(built["ok"])
+        expected_tris = len(built["bodies"]["plate"][1]) + len(built["bodies"]["text"][1])
+
+        with tempfile.TemporaryDirectory() as td:
+            out_path = os.path.join(td, "plate.3mf")
+            meta = nameplate.write_3mf(spec, out_path)
+            self.assertTrue(meta["ok"])
+            self.assertNotIn("bodies", meta)
+            self.assertEqual(meta["size_mm"], built["size_mm"])
+
+            with open(out_path, "rb") as f:
+                raw = f.read()
+            # Core-spec XML has two objects and base materials
+            with zipfile.ZipFile(out_path, "r") as zf:
+                model_xml = zf.read("3D/3dmodel.model").decode("utf-8")
+            self.assertEqual(model_xml.count("<object "), 2)
+            self.assertIn("<basematerials", model_xml)
+
+            # Site's own reader loads both objects with their two colours
+            tris, slots, palette = meshio.read_mesh(raw, ".3mf")
+            self.assertEqual(len(tris), expected_tris)
+            self.assertIsNotNone(slots)
+            self.assertEqual(sorted(int(s) for s in np.unique(slots)), [1, 2])
+            self.assertEqual(palette, ["#112233", "#AABBCC"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
