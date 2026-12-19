@@ -289,7 +289,7 @@ def _extract_changed_settings(cfg: dict) -> tuple[dict, set[str]]:
         if isinstance(v, list) and k not in _KNOWN_KEYS:
             continue
         out[k] = v
-    return out, set()
+    return out, set(out.keys())
 
 
 def _is_printer_tuned(key: str) -> bool:
@@ -554,16 +554,24 @@ def read_project(path: str, require_orca: bool = False) -> dict:
 
         fil_colors = cfg.get("filament_colour") or cfg.get("filament_multi_colors") or []
         fil_types = cfg.get("filament_type") or []
+        if isinstance(fil_types, str):
+            fil_types = [fil_types]
+        fil_ids = cfg.get("filament_settings_id") or []
+        if isinstance(fil_ids, str):
+            fil_ids = [fil_ids]
         n_slots = max(len(fil_colors), len(fil_types), max_used_slot)
         colours = []
         for s in range(1, n_slots + 1):
             hx = _norm_hex(fil_colors[s - 1]) if s <= len(fil_colors) else ""
             mat = str(fil_types[s - 1]).strip() if s <= len(fil_types) and fil_types[s - 1] else "PLA"
+            fid = str(fil_ids[s - 1]).strip() if s <= len(fil_ids) and fil_ids[s - 1] else ""
+            finish = _extract_finish(fid, mat)
             objs = slot_objects.get(s, [])
             colours.append({
                 "slot": s,
                 "hex": hx,
                 "material": mat,
+                "finish": finish,
                 "used": bool(objs),
                 "objects": objs,
             })
@@ -671,9 +679,43 @@ def _append_note(reason: str, note: str) -> str:
     return f"{r}{sep}{n}"
 
 
+_FINISH_PATTERNS = (
+    (re.compile(r"(?<![a-z])silk", re.I), "silk"),
+    (re.compile(r"(?<![a-z])matte(?![a-z])", re.I), "matte"),
+    (re.compile(r"(?<![a-z])glow", re.I), "glow"),
+    (re.compile(r"(?<![a-z])marble(?![a-z])", re.I), "marble"),
+    (re.compile(r"(?<![a-z])wood", re.I), "wood"),
+    (re.compile(r"(?<![a-z])(?:sparkle|galaxy)(?![a-z])", re.I), "sparkle"),
+    (re.compile(r"(?<![a-z])translucent(?![a-z])", re.I), "translucent"),
+    (re.compile(r"(?<![a-z])metal(?:lic)?(?![a-z])", re.I), "metal"),
+)
+
+
+def _extract_finish(*texts) -> str:
+    """Return a canonical finish ('silk', 'matte', 'glow', 'marble', 'wood', 'sparkle',
+    'translucent', 'metal') from filament preset names or types, else ''."""
+    for text in texts:
+        s = str(text or "").strip()
+        if not s:
+            continue
+        for pat, name in _FINISH_PATTERNS:
+            if pat.search(s):
+                return name
+    return ""
+
+
+def _row_finish(row: dict) -> str:
+    """Normalised finish of a spool row for converter ranking; '' when unknown."""
+    raw = str(row.get("finish") or "").strip()
+    if raw:
+        known = _extract_finish(raw)
+        return known or raw.lower()
+    return _extract_finish(row.get("colour"))
+
+
 def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = None) -> list[dict]:
-    """Propose one filament per colour slot: same material, spools on hand first
-    (open before sealed, then nearest colour, matching spoolmatch.py's ranking idea).
+    """Propose one filament per colour slot: same material, then same finish, then open before
+    sealed, then nearest colour (reusing spoolmatch.rank_spools).
 
     Unused slots are left on their original colour with `spool: null` and reason
     "not used by any object". Any slot can be overridden via `overrides` ({slot: {...}})
@@ -695,7 +737,7 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
         slot = int(entry["slot"])
         src_hex = _norm_hex(entry.get("hex")) or "#B0B6BE"
         mat = str(entry.get("material") or "PLA").strip() or "PLA"
-        mat_up = mat.upper()
+        finish = str(entry.get("finish") or "").strip()
         used = bool(entry.get("used", True))
         packed_slot = used_order.get(slot)
         default_prof, default_ok, default_note = _resolve_filament_profile(target, mat)
@@ -705,6 +747,7 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
             ov_spool = ov.get("spool")
             ov_hex = _norm_hex(ov.get("hex") or (ov_spool.get("hex") if isinstance(ov_spool, dict) else "")) or src_hex
             ov_mat = str(ov.get("material") or (ov_spool.get("material") if isinstance(ov_spool, dict) else "") or mat).strip()
+            ov_finish = str(ov.get("finish") if "finish" in ov else finish).strip()
             if str(ov.get("filament_profile") or "").strip():
                 ov_prof = str(ov.get("filament_profile")).strip()
                 ov_ok = bool(ov.get("profile_ok", True))
@@ -720,6 +763,7 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
                 "target_slot": int(ov_tgt) if ov_tgt else packed_slot,
                 "hex": ov_hex,
                 "material": ov_mat,
+                "finish": ov_finish,
                 "filament_profile": ov_prof,
                 "profile_ok": ov_ok,
                 "spool": _spool_summary(ov_spool) if isinstance(ov_spool, dict) else None,
@@ -736,6 +780,7 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
                 "target_slot": None,
                 "hex": src_hex,
                 "material": mat,
+                "finish": finish,
                 "filament_profile": default_prof,
                 "profile_ok": default_ok,
                 "spool": None,
@@ -743,25 +788,19 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
             })
             continue
 
-        candidates = []
-        for r in rows:
-            if not spoolmatch.usable(r):
-                continue
-            if str(r.get("material") or "").strip().upper() != mat_up:
-                continue
-            d = spoolmatch.hexdist(r.get("hex"), src_hex)
-            candidates.append(((0 if spoolmatch.is_open(r) else 1, round(d, 3)), d, r))
-        candidates.sort(key=lambda x: x[0])
+        candidates = spoolmatch.rank_spools(mat, src_hex, rows, finish=finish, finish_of=_row_finish)
 
         if candidates:
             key, d, best = candidates[0]
-            open_flag = key[0] == 0
-            if open_flag:
-                how = "exact colour" if d == 0 else ("nearest colour" if d <= 80 else "closest colour on hand")
-                reason = f"{mat}, open spool, {how}"
-            else:
-                how = "exact colour" if d == 0 else ("nearest colour" if d <= 80 else "closest colour on hand")
-                reason = f"{mat}, sealed spool (no open one on hand), {how}"
+            same_finish = bool(finish and key[0] == 0)
+            open_flag = key[1] == 0
+            how = "exact colour" if d == 0 else ("nearest colour" if d <= 80 else "closest colour on hand")
+            parts = [mat]
+            if same_finish:
+                parts.append(f"same finish ({finish})")
+            parts.append("open spool" if open_flag else "sealed spool (no open one on hand)")
+            parts.append(how)
+            reason = ", ".join(parts)
             if not default_ok and default_note:
                 reason = _append_note(reason, default_note)
             chosen_hex = _norm_hex(best.get("hex")) or src_hex
@@ -770,6 +809,7 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
                 "target_slot": packed_slot,
                 "hex": chosen_hex,
                 "material": mat,
+                "finish": finish,
                 "filament_profile": default_prof,
                 "profile_ok": default_ok,
                 "spool": _spool_summary(best),
@@ -785,6 +825,7 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
                 "target_slot": packed_slot,
                 "hex": src_hex,
                 "material": mat,
+                "finish": finish,
                 "filament_profile": default_prof,
                 "profile_ok": default_ok,
                 "spool": None,
@@ -906,12 +947,14 @@ def _normalize_mapping(project: dict, target: dict, mapping) -> list[dict]:
     if isinstance(mapping, dict):
         return propose_mapping(project, [], target, overrides=mapping)
     used_order = _packed_slot_order(project)
+    src_finish = {int(c["slot"]): str(c.get("finish") or "").strip() for c in (project.get("colours") or [])}
     out = []
     for i, item in enumerate(mapping, 1):
         slot = int(item.get("slot") or i)
         raw_tgt = item.get("target_slot")
         tgt_slot = int(raw_tgt) if raw_tgt else used_order.get(slot)
         mat = str(item.get("material") or "PLA").strip() or "PLA"
+        finish = str(item.get("finish") if "finish" in item else src_finish.get(slot, "")).strip()
         hx = _norm_hex(item.get("hex")) or "#B0B6BE"
         res_prof, res_ok, res_note = _resolve_filament_profile(target, mat)
         if str(item.get("filament_profile") or "").strip():
@@ -930,6 +973,7 @@ def _normalize_mapping(project: dict, target: dict, mapping) -> list[dict]:
             "target_slot": tgt_slot,
             "hex": hx,
             "material": mat,
+            "finish": finish,
             "filament_profile": prof,
             "profile_ok": prof_ok,
             "spool": item.get("spool"),
@@ -1442,6 +1486,7 @@ def api_inspect(body: dict) -> tuple[int, dict]:
             "target_slot": m["target_slot"],
             "hex": m["hex"],
             "material": m["material"],
+            "finish": str(m.get("finish") or ""),
             "filament_profile": m["filament_profile"],
             "profile_ok": bool(m.get("profile_ok", True)),
             "spool": _api_spool(m.get("spool")),
@@ -1527,6 +1572,7 @@ def api_convert(body: dict) -> tuple[int, dict]:
                 "target_slot": m["target_slot"],
                 "hex": m["hex"],
                 "material": m["material"],
+                "finish": str(m.get("finish") or ""),
                 "filament_profile": m["filament_profile"],
                 "profile_ok": bool(m.get("profile_ok", True)),
                 "spool": _api_spool(m.get("spool")),
@@ -1581,6 +1627,7 @@ def api_convert(body: dict) -> tuple[int, dict]:
             else:
                 hx = (_norm_hex(spool_row.get("hex")) if spool_row else "") or _norm_hex(src_c.get("hex")) or "#B0B6BE"
 
+            src_finish = str(src_c.get("finish") or "").strip()
             prof, prof_ok, prof_note = _resolve_filament_profile(selected, src_mat)
             if slot not in used_slots:
                 reason = "not used by any object"
@@ -1591,6 +1638,7 @@ def api_convert(body: dict) -> tuple[int, dict]:
                     "target_slot": None,
                     "hex": _norm_hex(src_c.get("hex")) or "#B0B6BE",
                     "material": src_mat,
+                    "finish": src_finish,
                     "filament_profile": prof,
                     "profile_ok": prof_ok,
                     "spool": None,
@@ -1605,6 +1653,7 @@ def api_convert(body: dict) -> tuple[int, dict]:
                     "target_slot": tgt_slot,
                     "hex": hx,
                     "material": src_mat,
+                    "finish": src_finish,
                     "filament_profile": prof,
                     "profile_ok": prof_ok,
                     "spool": _api_spool(spool_row),
@@ -1627,6 +1676,7 @@ def api_convert(body: dict) -> tuple[int, dict]:
                     "target_slot": used_order.get(s) if s in used_slots else None,
                     "hex": _norm_hex(c.get("hex")) or "#B0B6BE",
                     "material": mat,
+                    "finish": str(c.get("finish") or "").strip(),
                     "filament_profile": prof,
                     "profile_ok": prof_ok,
                     "spool": None,
