@@ -1241,8 +1241,8 @@ def _mesh_xml(verts: np.ndarray, tris: np.ndarray) -> str:
     )
 
 
-def _custom_gcode_per_layer_xml(height_mm: float, colour_hex: str) -> str:
-    z_str = f"{float(height_mm):.4f}".rstrip("0")
+def _custom_gcode_per_layer_xml(top_z_mm: float, colour_hex: str) -> str:
+    z_str = f"{float(top_z_mm):.4f}".rstrip("0")
     if z_str.endswith("."):
         z_str += "0"
     return (
@@ -1261,7 +1261,7 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
     """Build nameplate from spec and write a core-spec two-object 3MF to path.
 
     When spec['colour_change'] is true (the default), also writes Orca-family
-    Metadata/custom_gcode_per_layer.xml with a colour change at plate_mm.
+    Metadata/custom_gcode_per_layer.xml so the swap happens before the first layer above plate_mm.
     Returns the same dict as build(spec) without the 'bodies' key.
     """
     res = build(spec, font_path=font_path)
@@ -1307,7 +1307,8 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
         zf.writestr("_rels/.rels", _RELS_XML)
         zf.writestr("3D/3dmodel.model", model_xml)
         if colour_change:
-            zf.writestr("Metadata/custom_gcode_per_layer.xml", _custom_gcode_per_layer_xml(plate_mm, text_col))
+            # Strictly above plate_mm (below any real layer height) so Orca matches the first text layer, not the plate's top layer.
+            zf.writestr("Metadata/custom_gcode_per_layer.xml", _custom_gcode_per_layer_xml(plate_mm + 0.01, text_col))
 
     return out
 

@@ -7201,10 +7201,11 @@ class NameplateTest(unittest.TestCase):
         np_dir = os.path.join(config.ROOT, "Nameplates")
         self.addCleanup(shutil.rmtree, np_dir, True)
         try:
-            # Default spec (colour_change omitted -> True by default) at custom plate_mm
+            # Default spec (colour_change omitted -> True by default) at non-default plate_mm
+            plate_mm = 1.6
             spec_on = {
                 "lines": [{"text": "STUDIO", "size_mm": 12}],
-                "plate_mm": 2.4,
+                "plate_mm": plate_mm,
                 "text_mm": 1.0,
                 "colours": {"plate": "#202428", "text": "#F5D042"},
             }
@@ -7226,7 +7227,9 @@ class NameplateTest(unittest.TestCase):
             self.assertEqual(plate.find("plate_info").get("id"), "1")
             layer = plate.find("layer")
             self.assertIsNotNone(layer)
-            self.assertAlmostEqual(float(layer.get("top_z")), 2.4, places=4)
+            top_z = float(layer.get("top_z"))
+            self.assertGreater(top_z, plate_mm)
+            self.assertLess(top_z, plate_mm + 0.05)
             self.assertEqual(layer.get("type"), "0")
             self.assertEqual(layer.get("extruder"), "2")
             self.assertEqual(layer.get("color"), "#F5D042")
