@@ -7181,6 +7181,94 @@ class NameplateTest(unittest.TestCase):
         finally:
             config.DATA = old_data
 
+    def test_nameplate_colour_change_3mf(self):
+        import zipfile
+        import xml.etree.ElementTree as ET
+        import numpy as np
+        os.environ.setdefault("PRINTS_ROOT", tempfile.mkdtemp(prefix="spooldog-np-r-"))
+        os.environ.setdefault("PRINTS_DATA", tempfile.mkdtemp(prefix="spooldog-np-d-"))
+        os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-np-c-"))
+        import config
+        import convert3mf
+        import meshio
+        import nameplate
+
+        td = tempfile.mkdtemp(prefix="spooldog-np-cc-")
+        self.addCleanup(shutil.rmtree, td, True)
+        old_data = config.DATA
+        config.DATA = os.path.join(td, "data")
+        os.makedirs(config.DATA, exist_ok=True)
+        np_dir = os.path.join(config.ROOT, "Nameplates")
+        self.addCleanup(shutil.rmtree, np_dir, True)
+        try:
+            # Default spec (colour_change omitted -> True by default) at custom plate_mm
+            spec_on = {
+                "lines": [{"text": "STUDIO", "size_mm": 12}],
+                "plate_mm": 2.4,
+                "text_mm": 1.0,
+                "colours": {"plate": "#202428", "text": "#F5D042"},
+            }
+            st1, prev_on = nameplate.api_preview(spec_on)
+            self.assertEqual(st1, 200, prev_on)
+            st_s1, save_on = nameplate.api_save({"key": prev_on["key"], "name": "SwapOn"})
+            self.assertEqual(st_s1, 200, save_on)
+            saved_on = os.path.join(config.ROOT, save_on["path"])
+
+            with zipfile.ZipFile(saved_on, "r") as zf:
+                names = set(zf.namelist())
+                self.assertIn("Metadata/custom_gcode_per_layer.xml", names)
+                xml_raw = zf.read("Metadata/custom_gcode_per_layer.xml")
+
+            root = ET.fromstring(xml_raw)
+            self.assertEqual(root.tag, "custom_gcodes_per_layer")
+            plate = root.find("plate")
+            self.assertIsNotNone(plate)
+            self.assertEqual(plate.find("plate_info").get("id"), "1")
+            layer = plate.find("layer")
+            self.assertIsNotNone(layer)
+            self.assertAlmostEqual(float(layer.get("top_z")), 2.4, places=4)
+            self.assertEqual(layer.get("type"), "0")
+            self.assertEqual(layer.get("extruder"), "2")
+            self.assertEqual(layer.get("color"), "#F5D042")
+            self.assertEqual(layer.get("gcode"), "color_change")
+            self.assertEqual(plate.find("mode").get("value"), "SingleExtruder")
+
+            # Still reads back through meshio with both colours
+            with open(saved_on, "rb") as f:
+                raw_on = f.read()
+            tris, slots, palette = meshio.read_mesh(raw_on, ".3mf")
+            self.assertGreater(len(tris), 0)
+            self.assertEqual(sorted(int(s) for s in np.unique(slots)), [1, 2])
+            self.assertEqual(palette, ["#202428", "#F5D042"])
+
+            # convert3mf inspect on it still works cleanly
+            proj = convert3mf.read_project(saved_on, require_orca=False)
+            self.assertEqual(len(proj["plates"]), 1)
+            self.assertEqual(len(proj["plates"][0]["objects"]), 2)
+            st_ci, res_ci = convert3mf.api_inspect({"path": save_on["path"]})
+            self.assertEqual(st_ci, 400)
+            self.assertIn("Orca-family", res_ci.get("error", ""))
+            self.assertTrue(convert3mf._should_drop_entry("Metadata/custom_gcode_per_layer.xml"))
+
+            # With colour_change off: plain two-body 3MF with no custom_gcode_per_layer.xml
+            spec_off = dict(spec_on, colour_change=False)
+            st2, prev_off = nameplate.api_preview(spec_off)
+            self.assertEqual(st2, 200, prev_off)
+            self.assertNotEqual(prev_off["key"], prev_on["key"])
+            st_s2, save_off = nameplate.api_save({"key": prev_off["key"], "name": "SwapOff"})
+            self.assertEqual(st_s2, 200, save_off)
+            saved_off = os.path.join(config.ROOT, save_off["path"])
+
+            with zipfile.ZipFile(saved_off, "r") as zf:
+                self.assertEqual(set(zf.namelist()), {"[Content_Types].xml", "_rels/.rels", "3D/3dmodel.model"})
+
+            # Non-boolean colour_change is rejected with 400
+            st_bad, err_bad = nameplate.api_preview(dict(spec_on, colour_change="yes"))
+            self.assertEqual(st_bad, 400, err_bad)
+            self.assertTrue(err_bad.get("error"))
+        finally:
+            config.DATA = old_data
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

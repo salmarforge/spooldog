@@ -1241,9 +1241,27 @@ def _mesh_xml(verts: np.ndarray, tris: np.ndarray) -> str:
     )
 
 
+def _custom_gcode_per_layer_xml(height_mm: float, colour_hex: str) -> str:
+    z_str = f"{float(height_mm):.4f}".rstrip("0")
+    if z_str.endswith("."):
+        z_str += "0"
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        "<custom_gcodes_per_layer>\n"
+        "  <plate>\n"
+        '    <plate_info id="1"/>\n'
+        f'    <layer top_z="{z_str}" type="0" extruder="2" color="{colour_hex}" extra="" gcode="color_change"/>\n'
+        '    <mode value="SingleExtruder"/>\n'
+        "  </plate>\n"
+        "</custom_gcodes_per_layer>\n"
+    )
+
+
 def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
     """Build nameplate from spec and write a core-spec two-object 3MF to path.
 
+    When spec['colour_change'] is true (the default), also writes Orca-family
+    Metadata/custom_gcode_per_layer.xml with a colour change at plate_mm.
     Returns the same dict as build(spec) without the 'bodies' key.
     """
     res = build(spec, font_path=font_path)
@@ -1254,6 +1272,9 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
     colours = spec.get("colours") if isinstance(spec.get("colours"), dict) else {}
     plate_col = _normalize_colour(colours.get("plate"), _DEFAULT_COLOURS["plate"])
     text_col = _normalize_colour(colours.get("text"), _DEFAULT_COLOURS["text"])
+    plate_mm = float(spec.get("plate_mm") if spec.get("plate_mm") is not None else 2.0)
+    raw_cc = spec.get("colour_change")
+    colour_change = True if raw_cc is None else bool(raw_cc)
 
     plate_verts, plate_tris = res["bodies"]["plate"]
     text_verts, text_tris = res["bodies"]["text"]
@@ -1285,6 +1306,8 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
         zf.writestr("[Content_Types].xml", _CONTENT_TYPES_XML)
         zf.writestr("_rels/.rels", _RELS_XML)
         zf.writestr("3D/3dmodel.model", model_xml)
+        if colour_change:
+            zf.writestr("Metadata/custom_gcode_per_layer.xml", _custom_gcode_per_layer_xml(plate_mm, text_col))
 
     return out
 
@@ -1406,6 +1429,14 @@ def _normalize_spec(spec) -> tuple[dict | None, str | None]:
         else:
             return None, f"Invalid {k} colour; use #RRGGBB."
 
+    raw_cc = spec.get("colour_change")
+    if raw_cc is None:
+        colour_change = True
+    elif isinstance(raw_cc, bool):
+        colour_change = raw_cc
+    else:
+        return None, "colour_change must be true or false."
+
     return {
         "lines": norm_lines,
         "shape": shape,
@@ -1414,6 +1445,7 @@ def _normalize_spec(spec) -> tuple[dict | None, str | None]:
         "margin_mm": margin_mm,
         "corner_mm": corner_mm,
         "hole": norm_hole,
+        "colour_change": colour_change,
         "colours": norm_cols,
     }, None
 
