@@ -3,8 +3,10 @@
 Pure Python + numpy only. Ships an OFL bold sans TrueType font in app/fonts/.
 """
 from functools import lru_cache
+import csv
 import errno
 import hashlib
+import io
 import json
 import math
 import os
@@ -13,6 +15,7 @@ import secrets
 import shutil
 import struct
 import threading
+from xml.sax.saxutils import escape as _xml_escape
 import zipfile
 
 import numpy as np
@@ -24,6 +27,11 @@ _HEX_COLOUR = re.compile(r"^#?[0-9A-Fa-f]{6}$")
 _DRAFT_KEY_RE = re.compile(r"^[0-9a-f]{16,32}$")
 _SAFE_NAME_RE = re.compile(r'[\x00-\x1f:*?"<>|]')
 _MAX_DRAFTS = 20
+_MAX_BATCH_NAMES = 200
+_BATCH_GAP_MM = 3.0
+_BATCH_EDGE_MARGIN_MM = 5.0
+_FALLBACK_BED_MM = (220.0, 220.0)
+_DEFAULT_BATCH_LINE_SIZES = (12.0, 9.0, 7.0)
 _DRAFT_LOCK = threading.Lock()
 
 
@@ -1313,6 +1321,451 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- Batch parsing, nesting & multi-plate 3MF
+
+def _parse_printable_area(cfg) -> tuple[float, float, float, float] | None:
+    """Return (bed_w, bed_d, min_x, min_y) from an Orca/Prusa profile dict, or None if absent."""
+    if not isinstance(cfg, dict):
+        return None
+    raw = cfg.get("printable_area") or cfg.get("bed_shape")
+    if isinstance(raw, str):
+        pts = [p.strip() for p in raw.split(",") if p.strip()]
+    elif isinstance(raw, list):
+        pts = [str(p).strip() for p in raw if str(p).strip()]
+    else:
+        return None
+    xs, ys = [], []
+    for pt in pts:
+        if "x" not in pt and "X" not in pt:
+            continue
+        sep = "x" if "x" in pt else "X"
+        parts = pt.split(sep, 1)
+        try:
+            x = float(parts[0].strip())
+            y = float(parts[1].strip())
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(x) and math.isfinite(y):
+            xs.append(x)
+            ys.append(y)
+    if len(xs) < 2:
+        return None
+    w = max(xs) - min(xs)
+    d = max(ys) - min(ys)
+    if w <= 1.0 or d <= 1.0:
+        return None
+    return round(w, 4), round(d, 4), round(min(xs), 4), round(min(ys), 4)
+
+
+def _resolve_printer_bed(printer_id=None) -> tuple[dict | None, str | None]:
+    """Resolve printer bed dimensions from convert3mf's discovered printer profiles."""
+    import convert3mf
+
+    targets, all_by_id = convert3mf._discover_targets()
+    req = str(printer_id or "").strip()
+    if req:
+        selected = all_by_id.get(req)
+        if selected is None:
+            req_low = req.lower()
+            for t in list(targets) + list(all_by_id.values()):
+                if str(t.get("id") or "").lower() == req_low or str(t.get("printer") or "").lower() == req_low:
+                    selected = t
+                    break
+        if selected is None:
+            return None, f"Unknown printer '{req}'."
+    else:
+        selected = next((t for t in targets if t.get("default")), targets[0])
+
+    parsed = _parse_printable_area(selected.get("base_config"))
+    if parsed is not None:
+        bed_w, bed_d, bx0, by0 = parsed
+        bed_known = True
+    else:
+        bed_w, bed_d = _FALLBACK_BED_MM
+        bx0, by0 = 0.0, 0.0
+        bed_known = False
+
+    return {
+        "id": selected["id"],
+        "printer": selected["printer"],
+        "bed_mm": [bed_w, bed_d],
+        "bed_origin": [bx0, by0],
+        "bed_known": bed_known,
+        "base_config": selected.get("base_config"),
+    }, None
+
+
+def api_printers() -> tuple[int, dict]:
+    """Handle GET /api/nameplate/printers."""
+    import convert3mf
+
+    targets, _ = convert3mf._discover_targets()
+    out = []
+    for t in targets:
+        parsed = _parse_printable_area(t.get("base_config"))
+        if parsed is not None:
+            bed_mm = [parsed[0], parsed[1]]
+            bed_known = True
+        else:
+            bed_mm = [float(_FALLBACK_BED_MM[0]), float(_FALLBACK_BED_MM[1])]
+            bed_known = False
+        out.append({
+            "id": t["id"],
+            "printer": t["printer"],
+            "bed_mm": bed_mm,
+            "bed_known": bed_known,
+            "default": bool(t.get("default")),
+        })
+    return 200, {"printers": out}
+
+
+def parse_batch_names(raw_names) -> tuple[list[list[str]] | None, str | None]:
+    """Parse pasted text, CSV text, or a list of rows into [[line1, ...], ...] (1..3 lines per row)."""
+    rows = []
+    if isinstance(raw_names, str):
+        text = raw_names.lstrip("\ufeff")
+        try:
+            reader = csv.reader(io.StringIO(text, newline=""))
+            raw_rows = list(reader)
+        except csv.Error as e:
+            return None, f"Could not read names list: {e}"
+        for raw_row in raw_rows:
+            cells = [c.strip() for c in raw_row]
+            while cells and not cells[-1]:
+                cells.pop()
+            if not cells or not any(cells):
+                continue
+            if len(cells) > 3:
+                return None, "Each name can have at most 3 lines."
+            if sum(len(c) for c in cells) > 200:
+                return None, "A name row is too long (at most 200 characters)."
+            rows.append(cells)
+    elif isinstance(raw_names, list):
+        for entry in raw_names:
+            if isinstance(entry, str):
+                s = entry.strip()
+                if not s:
+                    continue
+                if len(s) > 200:
+                    return None, "A name row is too long (at most 200 characters)."
+                rows.append([s])
+            elif isinstance(entry, (list, tuple)):
+                cells = []
+                for c in entry:
+                    if c is None:
+                        cells.append("")
+                    elif isinstance(c, str):
+                        cells.append(c.strip())
+                    else:
+                        return None, "Each line in a name row must be text."
+                while cells and not cells[-1]:
+                    cells.pop()
+                if not cells or not any(cells):
+                    continue
+                if len(cells) > 3:
+                    return None, "Each name can have at most 3 lines."
+                if sum(len(c) for c in cells) > 200:
+                    return None, "A name row is too long (at most 200 characters)."
+                rows.append(cells)
+            else:
+                return None, "Each name entry must be text or a list of lines."
+    else:
+        return None, "Names must be pasted text, CSV text, or a list of rows."
+
+    if not rows:
+        return None, "Add at least one name."
+    if len(rows) > _MAX_BATCH_NAMES:
+        return None, f"Too many names (at most {_MAX_BATCH_NAMES} per batch)."
+    return rows, None
+
+
+def _nest_items(
+    items: list[dict],
+    bed_mm: tuple[float, float],
+    bed_origin: tuple[float, float] = (0.0, 0.0),
+    gap_mm: float = _BATCH_GAP_MM,
+    edge_margin_mm: float = _BATCH_EDGE_MARGIN_MM,
+) -> tuple[list[list[tuple[dict, float, float]]] | None, str | None]:
+    """Shelf-pack items (tallest-first) onto as many plates as needed.
+
+    Returns (plates, error) where each plate is a list of (item, center_x, center_y)
+    in plate-local coordinates inside [bed_x0 + edge_margin, bed_x0 + bed_w - edge_margin] x
+    [bed_y0 + edge_margin, bed_y0 + bed_d - edge_margin].
+    """
+    bed_w, bed_d = float(bed_mm[0]), float(bed_mm[1])
+    bx0, by0 = float(bed_origin[0]), float(bed_origin[1])
+    x_min = bx0 + edge_margin_mm
+    x_max = bx0 + bed_w - edge_margin_mm
+    y_min = by0 + edge_margin_mm
+    y_max = by0 + bed_d - edge_margin_mm
+    usable_w = x_max - x_min
+    usable_d = y_max - y_min
+    if usable_w <= 0.0 or usable_d <= 0.0:
+        return None, f"Printer bed ({bed_w:g} × {bed_d:g} mm) is too small for nesting."
+
+    for it in items:
+        if it["w"] > usable_w + 1e-6 or it["h"] > usable_d + 1e-6:
+            return None, (
+                f"Nameplate '{it['label']}' ({it['w']:.1f} × {it['h']:.1f} mm) "
+                f"is larger than the usable printer bed ({usable_w:.1f} × {usable_d:.1f} mm)."
+            )
+
+    ordered = sorted(items, key=lambda it: (-it["h"], -it["w"], it["index"]))
+    plates = []  # list of {"shelves": [{"y", "h", "x_cursor"}], "next_y", "placements"}
+
+    for it in ordered:
+        w, h = it["w"], it["h"]
+        placed = False
+        for pl in plates:
+            # Try existing shelves on this plate first
+            for sh in pl["shelves"]:
+                if h <= sh["h"] + 1e-6 and sh["x_cursor"] + gap_mm + w <= x_max + 1e-6:
+                    x_left = sh["x_cursor"] + gap_mm
+                    y_bot = sh["y"]
+                    sh["x_cursor"] = x_left + w
+                    pl["placements"].append((it, round(x_left + w * 0.5, 4), round(y_bot + h * 0.5, 4)))
+                    placed = True
+                    break
+            if placed:
+                break
+            # Try a new shelf on this plate
+            y0 = pl["next_y"] + (gap_mm if pl["shelves"] else 0.0)
+            if y0 + h <= y_max + 1e-6:
+                pl["shelves"].append({"y": y0, "h": h, "x_cursor": x_min + w})
+                pl["next_y"] = y0 + h
+                pl["placements"].append((it, round(x_min + w * 0.5, 4), round(y0 + h * 0.5, 4)))
+                placed = True
+                break
+        if not placed:
+            plates.append({
+                "shelves": [{"y": y_min, "h": h, "x_cursor": x_min + w}],
+                "next_y": y_min + h,
+                "placements": [(it, round(x_min + w * 0.5, 4), round(y_min + h * 0.5, 4))],
+            })
+
+    return [pl["placements"] for pl in plates], None
+
+
+def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
+    """Build a batch of nameplates nested onto printer plates and write one Orca-family multi-plate 3MF."""
+    rows = batch_spec["names"]
+    line_sizes = batch_spec["line_sizes"]
+    bed_mm = batch_spec["bed_mm"]
+    bed_origin = batch_spec["bed_origin"]
+    plate_mm = float(batch_spec["plate_mm"])
+    colours = batch_spec["colours"]
+    plate_col = colours["plate"]
+    text_col = colours["text"]
+    colour_change = bool(batch_spec["colour_change"])
+
+    built_items = []
+    warnings = []
+    seen_warnings = set()
+
+    if not batch_spec.get("bed_known", True):
+        w_msg = f"No printer bed size found in profiles; using {bed_mm[0]:g} × {bed_mm[1]:g} mm."
+        warnings.append(w_msg)
+        seen_warnings.add(w_msg)
+
+    name_counts = {}
+    for idx, row in enumerate(rows):
+        row_lines = []
+        for col_i, cell in enumerate(row):
+            if not cell:
+                continue
+            sz = line_sizes[col_i] if col_i < len(line_sizes) else line_sizes[-1]
+            row_lines.append({"text": cell, "size_mm": sz})
+        label = next((c for c in row if c), f"Nameplate {idx + 1}")
+        single_spec = {
+            "lines": row_lines,
+            "shape": batch_spec["shape"],
+            "plate_mm": batch_spec["plate_mm"],
+            "text_mm": batch_spec["text_mm"],
+            "margin_mm": batch_spec["margin_mm"],
+            "corner_mm": batch_spec["corner_mm"],
+            "hole": batch_spec["hole"],
+            "colour_change": colour_change,
+            "colours": colours,
+        }
+        res = build(single_spec, font_path=font_path)
+        for w in res.get("warnings") or []:
+            if w not in seen_warnings:
+                seen_warnings.add(w)
+                warnings.append(w)
+        if not res.get("ok"):
+            return {
+                "ok": False,
+                "error": f"Row {idx + 1} ('{label}'): {res.get('error') or 'Could not build nameplate.'}",
+                "plates": 0,
+                "count": 0,
+                "warnings": warnings,
+            }
+
+        cnt = name_counts.get(label, 0) + 1
+        name_counts[label] = cnt
+        obj_name = label if cnt == 1 else f"{label} ({cnt})"
+
+        pv, pt = res["bodies"]["plate"]
+        tv, tt = res["bodies"]["text"]
+        # Use exact vertex extents so placement matches built geometry cleanly
+        w_mm = float(pv[:, 0].max() - pv[:, 0].min())
+        h_mm = float(pv[:, 1].max() - pv[:, 1].min())
+        built_items.append({
+            "index": idx,
+            "label": label,
+            "obj_name": obj_name,
+            "w": w_mm,
+            "h": h_mm,
+            "plate_body": (pv, pt),
+            "text_body": (tv, tt),
+        })
+
+    plates, nest_err = _nest_items(
+        built_items,
+        (bed_mm[0], bed_mm[1]),
+        (bed_origin[0], bed_origin[1]),
+        gap_mm=_BATCH_GAP_MM,
+        edge_margin_mm=_BATCH_EDGE_MARGIN_MM,
+    )
+    if nest_err is not None:
+        return {"ok": False, "error": nest_err, "plates": 0, "count": 0, "warnings": warnings}
+
+    # Assemble 3D/3dmodel.model and Metadata/model_settings.config
+    obj_xml_parts = []
+    build_items = []
+    ms_objects = []
+    ms_plates = []
+
+    next_id = 2
+    identify_id = 1
+    for p_idx, placements in enumerate(plates, 1):
+        plate_instances = []
+        for it, cx, cy in placements:
+            plate_part_id = next_id
+            text_part_id = next_id + 1
+            asm_id = next_id + 2
+            next_id += 3
+
+            pv, pt = it["plate_body"]
+            tv, tt = it["text_body"]
+            esc_name = _xml_escape(it["obj_name"], {'"': "&quot;", "'": "&apos;"})
+
+            obj_xml_parts.append(
+                f'    <object id="{plate_part_id}" type="model" name="Plate" pid="1" pindex="0">\n'
+                + _mesh_xml(pv, pt)
+                + "\n    </object>"
+            )
+            obj_xml_parts.append(
+                f'    <object id="{text_part_id}" type="model" name="Text" pid="1" pindex="1">\n'
+                + _mesh_xml(tv, tt)
+                + "\n    </object>"
+            )
+            obj_xml_parts.append(
+                f'    <object id="{asm_id}" type="model" name="{esc_name}">\n'
+                "      <components>\n"
+                f'        <component objectid="{plate_part_id}" />\n'
+                f'        <component objectid="{text_part_id}" />\n'
+                "      </components>\n"
+                "    </object>"
+            )
+            build_items.append(
+                f'    <item objectid="{asm_id}" transform="1 0 0 0 1 0 0 0 1 {cx:.4f} {cy:.4f} 0" />'
+            )
+            ms_objects.append(
+                f'  <object id="{asm_id}">\n'
+                f'    <metadata key="name" value="{esc_name}"/>\n'
+                '    <metadata key="extruder" value="1"/>\n'
+                f'    <part id="{plate_part_id}" subtype="normal_part">\n'
+                '      <metadata key="name" value="Plate"/>\n'
+                '      <metadata key="extruder" value="1"/>\n'
+                '    </part>\n'
+                f'    <part id="{text_part_id}" subtype="normal_part">\n'
+                '      <metadata key="name" value="Text"/>\n'
+                '      <metadata key="extruder" value="2"/>\n'
+                '    </part>\n'
+                '  </object>'
+            )
+            plate_instances.append(
+                '    <model_instance>\n'
+                f'      <metadata key="object_id" value="{asm_id}"/>\n'
+                '      <metadata key="instance_id" value="0"/>\n'
+                f'      <metadata key="identify_id" value="{identify_id}"/>\n'
+                '    </model_instance>'
+            )
+            identify_id += 1
+
+        ms_plates.append(
+            '  <plate>\n'
+            f'    <metadata key="plater_id" value="{p_idx}"/>\n'
+            f'    <metadata key="plater_name" value="Plate {p_idx}"/>\n'
+            + "\n".join(plate_instances)
+            + '\n  </plate>'
+        )
+
+    model_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<model unit="millimeter" xml:lang="en-US" '
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+        "  <resources>\n"
+        '    <basematerials id="1">\n'
+        f'      <base name="Plate" displaycolor="{plate_col}FF" />\n'
+        f'      <base name="Text" displaycolor="{text_col}FF" />\n'
+        "    </basematerials>\n"
+        + "\n".join(obj_xml_parts)
+        + "\n  </resources>\n"
+        "  <build>\n"
+        + "\n".join(build_items)
+        + "\n  </build>\n"
+        "</model>\n"
+    )
+
+    model_settings_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        "<config>\n"
+        + "\n".join(ms_objects)
+        + "\n"
+        + "\n".join(ms_plates)
+        + "\n</config>\n"
+    )
+
+    bx0, by0 = float(bed_origin[0]), float(bed_origin[1])
+    bw, bd = float(bed_mm[0]), float(bed_mm[1])
+    project_cfg = {
+        "from": "project",
+        "filament_colour": [plate_col, text_col],
+        "filament_multi_colors": [plate_col, text_col],
+        "filament_type": ["PLA", "PLA"],
+        "printable_area": [
+            f"{bx0:g}x{by0:g}",
+            f"{bx0 + bw:g}x{by0:g}",
+            f"{bx0 + bw:g}x{by0 + bd:g}",
+            f"{bx0:g}x{by0 + bd:g}",
+        ],
+    }
+    if batch_spec.get("printer"):
+        project_cfg["printer_model"] = batch_spec["printer"]
+        project_cfg["printer_settings_id"] = batch_spec["printer"]
+
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", _CONTENT_TYPES_XML)
+        zf.writestr("_rels/.rels", _RELS_XML)
+        zf.writestr("3D/3dmodel.model", model_xml)
+        zf.writestr("Metadata/model_settings.config", model_settings_xml)
+        zf.writestr("Metadata/project_settings.config", json.dumps(project_cfg, indent=2))
+        if colour_change:
+            # Written once: per layer height, the same across all plates.
+            zf.writestr("Metadata/custom_gcode_per_layer.xml", _custom_gcode_per_layer_xml(plate_mm + 0.01, text_col))
+
+    return {
+        "ok": True,
+        "plates": len(plates),
+        "count": len(built_items),
+        "bed_mm": [bw, bd],
+        "printer": batch_spec.get("printer") or "",
+        "warnings": warnings,
+    }
+
+
 # ---------------------------------------------------------------- Draft preview & library save
 
 def _draft_dir() -> str:
@@ -1351,41 +1804,8 @@ def _parse_num(value, default: float, label: str, lo: float, hi: float, strict_l
     return round(v, 4), None
 
 
-def _normalize_spec(spec) -> tuple[dict | None, str | None]:
-    """Validate and canonicalize a nameplate spec for hashing and building."""
-    if not isinstance(spec, dict):
-        return None, "Spec must be a JSON object."
-
-    raw_lines = spec.get("lines")
-    if not isinstance(raw_lines, list) or not raw_lines:
-        return None, "Text cannot be empty."
-    if len(raw_lines) > 10:
-        return None, "Too many lines of text (at most 10)."
-
-    norm_lines = []
-    total_chars = 0
-    has_text = False
-    for entry in raw_lines:
-        if not isinstance(entry, dict):
-            return None, "Each text line must be an object."
-        text = entry.get("text")
-        if text is None:
-            text = ""
-        elif not isinstance(text, str):
-            return None, "Line text must be a string."
-        size_mm, err = _parse_num(entry.get("size_mm"), 12.0, "Text size", 0.0, 200.0, strict_lo=True)
-        if err:
-            return None, err
-        if text.strip():
-            has_text = True
-        total_chars += len(text)
-        norm_lines.append({"text": text, "size_mm": size_mm})
-
-    if not has_text:
-        return None, "Text cannot be empty."
-    if total_chars > 200:
-        return None, "Text is too long (at most 200 characters)."
-
+def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
+    """Validate and canonicalize template fields shared by single-plate and batch specs."""
     shape = str(spec.get("shape") or "rounded").strip().lower()
     if shape not in ("rounded", "oval"):
         return None, f"Unknown plate shape '{shape}'."
@@ -1439,7 +1859,6 @@ def _normalize_spec(spec) -> tuple[dict | None, str | None]:
         return None, "colour_change must be true or false."
 
     return {
-        "lines": norm_lines,
         "shape": shape,
         "plate_mm": plate_mm,
         "text_mm": text_mm,
@@ -1449,6 +1868,109 @@ def _normalize_spec(spec) -> tuple[dict | None, str | None]:
         "colour_change": colour_change,
         "colours": norm_cols,
     }, None
+
+
+def _normalize_spec(spec) -> tuple[dict | None, str | None]:
+    """Validate and canonicalize a single-plate nameplate spec for hashing and building."""
+    if not isinstance(spec, dict):
+        return None, "Spec must be a JSON object."
+
+    raw_lines = spec.get("lines")
+    if not isinstance(raw_lines, list) or not raw_lines:
+        return None, "Text cannot be empty."
+    if len(raw_lines) > 10:
+        return None, "Too many lines of text (at most 10)."
+
+    norm_lines = []
+    total_chars = 0
+    has_text = False
+    for entry in raw_lines:
+        if not isinstance(entry, dict):
+            return None, "Each text line must be an object."
+        text = entry.get("text")
+        if text is None:
+            text = ""
+        elif not isinstance(text, str):
+            return None, "Line text must be a string."
+        size_mm, err = _parse_num(entry.get("size_mm"), 12.0, "Text size", 0.0, 200.0, strict_lo=True)
+        if err:
+            return None, err
+        if text.strip():
+            has_text = True
+        total_chars += len(text)
+        norm_lines.append({"text": text, "size_mm": size_mm})
+
+    if not has_text:
+        return None, "Text cannot be empty."
+    if total_chars > 200:
+        return None, "Text is too long (at most 200 characters)."
+
+    tmpl, err = _normalize_template(spec)
+    if err is not None:
+        return None, err
+    out = {"lines": norm_lines}
+    out.update(tmpl)
+    return out, None
+
+
+def _normalize_batch_spec(spec) -> tuple[dict | None, str | None]:
+    """Validate and canonicalize a batch nameplate spec (template + names + printer bed)."""
+    if not isinstance(spec, dict):
+        return None, "Spec must be a JSON object."
+
+    rows, err = parse_batch_names(spec.get("names"))
+    if err is not None:
+        return None, err
+
+    tmpl, err = _normalize_template(spec)
+    if err is not None:
+        return None, err
+
+    # Line sizes from template `lines` (text ignored) or `line_sizes`, else defaults.
+    line_sizes = []
+    raw_lines = spec.get("lines")
+    raw_sizes = spec.get("line_sizes")
+    if raw_lines is not None:
+        if not isinstance(raw_lines, list):
+            return None, "Lines must be a list of line size objects."
+        if len(raw_lines) > 10:
+            return None, "Too many lines of text (at most 10)."
+        for entry in raw_lines[:3]:
+            if not isinstance(entry, dict):
+                return None, "Each text line must be an object."
+            sz, serr = _parse_num(entry.get("size_mm"), 12.0, "Text size", 0.0, 200.0, strict_lo=True)
+            if serr:
+                return None, serr
+            line_sizes.append(sz)
+    elif raw_sizes is not None:
+        if not isinstance(raw_sizes, list):
+            return None, "line_sizes must be a list of numbers."
+        for val in raw_sizes[:3]:
+            sz, serr = _parse_num(val, 12.0, "Text size", 0.0, 200.0, strict_lo=True)
+            if serr:
+                return None, serr
+            line_sizes.append(sz)
+    if not line_sizes:
+        line_sizes = list(_DEFAULT_BATCH_LINE_SIZES)
+
+    printer_arg = spec.get("printer")
+    if printer_arg is not None and not isinstance(printer_arg, str):
+        return None, "Printer must be a string."
+    bed_info, berr = _resolve_printer_bed(printer_arg)
+    if berr is not None:
+        return None, berr
+
+    out = {
+        "batch": True,
+        "names": rows,
+        "line_sizes": line_sizes,
+        "printer": bed_info["printer"],
+        "bed_mm": bed_info["bed_mm"],
+        "bed_origin": bed_info["bed_origin"],
+        "bed_known": bed_info["bed_known"],
+    }
+    out.update(tmpl)
+    return out, None
 
 
 def _spec_key(norm_spec: dict) -> str:
@@ -1507,8 +2029,82 @@ def _read_draft_meta(key: str) -> dict:
         return {}
 
 
+def _api_preview_batch(body: dict) -> tuple[int, dict]:
+    """Handle batch preview for POST /api/nameplate/preview when `names` is supplied."""
+    norm, err = _normalize_batch_spec(body)
+    if err is not None:
+        return 400, {"error": err}
+
+    key = _spec_key(norm)
+    ddir = _draft_dir()
+    os.makedirs(ddir, exist_ok=True)
+    p3mf = os.path.join(ddir, f"{key}.3mf")
+    pmeta = os.path.join(ddir, f"{key}.json")
+
+    with _DRAFT_LOCK:
+        if os.path.isfile(p3mf) and os.path.isfile(pmeta):
+            meta = _read_draft_meta(key)
+            if "plates" in meta and "count" in meta and "warnings" in meta:
+                try:
+                    os.utime(p3mf, None)
+                except OSError:
+                    pass
+                return 200, {
+                    "key": key,
+                    "plates": meta["plates"],
+                    "count": meta["count"],
+                    "bed_mm": meta.get("bed_mm", norm["bed_mm"]),
+                    "printer": meta.get("printer", norm["printer"]),
+                    "warnings": meta["warnings"],
+                }
+
+    tmp3mf = os.path.join(ddir, f".{key}.{secrets.token_hex(4)}.3mf.tmp")
+    tmpmeta = os.path.join(ddir, f".{key}.{secrets.token_hex(4)}.json.tmp")
+    try:
+        res = write_batch_3mf(norm, tmp3mf)
+        if not res.get("ok"):
+            return 400, {"error": res.get("error") or "Could not build nameplate batch."}
+
+        count = res["count"]
+        default_name = f"Batch of {count}"
+        meta = {
+            "plates": res["plates"],
+            "count": count,
+            "bed_mm": res["bed_mm"],
+            "printer": res["printer"],
+            "warnings": res["warnings"],
+            "first_line": default_name,
+        }
+        with open(tmpmeta, "w", encoding="utf-8") as f:
+            json.dump(meta, f, ensure_ascii=False)
+
+        with _DRAFT_LOCK:
+            os.replace(tmp3mf, p3mf)
+            os.replace(tmpmeta, pmeta)
+            _prune_drafts(ddir, _MAX_DRAFTS)
+
+        return 200, {
+            "key": key,
+            "plates": res["plates"],
+            "count": count,
+            "bed_mm": res["bed_mm"],
+            "printer": res["printer"],
+            "warnings": res["warnings"],
+        }
+    finally:
+        for tmp in (tmp3mf, tmpmeta):
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+
+
 def api_preview(body: dict) -> tuple[int, dict]:
-    """Handle POST /api/nameplate/preview."""
+    """Handle POST /api/nameplate/preview (single plate, or batch when `names` is present)."""
+    if isinstance(body, dict) and body.get("names") is not None:
+        return _api_preview_batch(body)
+
     norm, err = _normalize_spec(body)
     if err is not None:
         return 400, {"error": err}

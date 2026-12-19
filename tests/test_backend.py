@@ -7272,6 +7272,228 @@ class NameplateTest(unittest.TestCase):
         finally:
             config.DATA = old_data
 
+    def test_nameplate_batch_nested_multiplate_3mf(self):
+        from unittest import mock
+        import xml.etree.ElementTree as ET
+        import zipfile
+        import numpy as np
+        os.environ.setdefault("PRINTS_ROOT", tempfile.mkdtemp(prefix="spooldog-npb-r-"))
+        os.environ.setdefault("PRINTS_DATA", tempfile.mkdtemp(prefix="spooldog-npb-d-"))
+        os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-npb-c-"))
+        import config
+        import convert3mf
+        import estimate
+        import meshio
+        import nameplate
+
+        td = tempfile.mkdtemp(prefix="spooldog-np-batch-")
+        self.addCleanup(shutil.rmtree, td, True)
+        old_data = config.DATA
+        old_est_dir = estimate.ESTIMATE_DIR
+        config.DATA = os.path.join(td, "data")
+        est_root = os.path.join(td, "estimate")
+        prof_dir = os.path.join(est_root, "profiles")
+        os.makedirs(config.DATA, exist_ok=True)
+        os.makedirs(prof_dir, exist_ok=True)
+        estimate.ESTIMATE_DIR = est_root
+        np_dir = os.path.join(config.ROOT, "Nameplates")
+        self.addCleanup(shutil.rmtree, np_dir, True)
+
+        # Write two printer profiles with different beds (small 160x160, big 320x320)
+        small_cfg = {
+            "printer_settings_id": "Compact 0.4 nozzle",
+            "printer_model": "Compact",
+            "nozzle_diameter": ["0.4"],
+            "printable_area": ["0x0", "160x0", "160x160", "0x160"],
+        }
+        big_cfg = {
+            "printer_settings_id": "Workbench XL 0.4 nozzle",
+            "printer_model": "Workbench XL",
+            "nozzle_diameter": ["0.4"],
+            "printable_area": ["0x0", "320x0", "320x320", "0x320"],
+        }
+        with open(os.path.join(prof_dir, "compact.json"), "w", encoding="utf-8") as f:
+            json.dump(small_cfg, f)
+        with open(os.path.join(prof_dir, "standard.json"), "w", encoding="utf-8") as f:
+            json.dump(big_cfg, f)
+
+        # 20 names as header-free CSV: includes quoted cell with comma, 2-line and 3-line rows, and blank rows
+        csv_lines = [
+            '"Oak, Shelf 1",Workshop',
+            "",
+            "Maple,Bin 2,Top",
+            "Birch",
+            "Cedar,Drawer 4",
+            "Pine",
+            "Alder,Rack 6",
+            "Rowan",
+            "Hazel,Box 8,Low",
+            "Willow",
+            "Ash,Shelf 10",
+            "   ",
+            "Linden",
+            "Beech,Tray 12",
+            "Spruce",
+            "Larch,Shelf 14",
+            "Cypress",
+            "Poplar,Bin 16",
+            "Elm",
+            "Chestnut,Rack 18",
+            "Walnut",
+            "Sycamore,Box 20",
+        ]
+        csv_text = "\n".join(csv_lines) + "\n"
+
+        try:
+            # Printers list reads bed sizes from estimate/profiles/*.json
+            st_p, plist = nameplate.api_printers()
+            self.assertEqual(st_p, 200)
+            by_id = {p["id"]: p for p in plist["printers"]}
+            self.assertEqual(by_id["compact"]["bed_mm"], [160.0, 160.0])
+            self.assertTrue(by_id["compact"]["bed_known"])
+            self.assertEqual(by_id["standard"]["bed_mm"], [320.0, 320.0])
+
+            base_spec = {
+                "names": csv_text,
+                "lines": [{"size_mm": 12}, {"size_mm": 8}, {"size_mm": 6}],
+                "shape": "rounded",
+                "plate_mm": 2.0,
+                "text_mm": 1.0,
+                "margin_mm": 4.0,
+                "corner_mm": 3.0,
+                "colours": {"plate": "#202428", "text": "#F5D042"},
+                "colour_change": True,
+            }
+
+            # 1) Small bed (160x160): must span more than one plate
+            st_sm, res_sm = nameplate.api_preview(dict(base_spec, printer="compact"))
+            self.assertEqual(st_sm, 200, res_sm)
+            self.assertEqual(res_sm["count"], 20)
+            self.assertGreater(res_sm["plates"], 1)
+            self.assertEqual(res_sm["bed_mm"], [160.0, 160.0])
+            sm_path = nameplate.draft_path(res_sm["key"])
+            self.assertTrue(os.path.isfile(sm_path))
+
+            # Cache hit on repeat call does not rebuild
+            with mock.patch.object(nameplate, "write_batch_3mf", side_effect=AssertionError("should not rebuild")):
+                st_sm2, res_sm2 = nameplate.api_preview(dict(base_spec, printer="compact"))
+            self.assertEqual(st_sm2, 200)
+            self.assertEqual(res_sm2["key"], res_sm["key"])
+            self.assertEqual(res_sm2["plates"], res_sm["plates"])
+
+            # Verify every object sits inside its plate's bed [5, 155] x [5, 155] with >= 3mm gap
+            with zipfile.ZipFile(sm_path, "r") as zf:
+                znames = set(zf.namelist())
+                self.assertIn("Metadata/model_settings.config", znames)
+                self.assertIn("Metadata/project_settings.config", znames)
+                self.assertIn("Metadata/custom_gcode_per_layer.xml", znames)
+
+                # Colour change entry is present ONCE
+                cc_root = ET.fromstring(zf.read("Metadata/custom_gcode_per_layer.xml"))
+                cc_layers = [el for el in cc_root.iter("layer") if el.get("gcode") == "color_change"]
+                self.assertEqual(len(cc_layers), 1)
+                self.assertGreater(float(cc_layers[0].get("top_z")), 2.0)
+                self.assertEqual(cc_layers[0].get("color"), "#F5D042")
+
+                # Parse 3D/3dmodel.model and Metadata/model_settings.config
+                ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+                mroot = ET.fromstring(zf.read("3D/3dmodel.model"))
+                mesh_boxes = {}
+                asm_comps = {}
+                for ob in mroot.findall("m:resources/m:object", ns):
+                    oid = ob.get("id")
+                    mesh = ob.find("m:mesh", ns)
+                    if mesh is not None:
+                        xs = [float(v.get("x")) for v in mesh.findall("m:vertices/m:vertex", ns)]
+                        ys = [float(v.get("y")) for v in mesh.findall("m:vertices/m:vertex", ns)]
+                        mesh_boxes[oid] = (min(xs), max(xs), min(ys), max(ys))
+                    comps = [c.get("objectid") for c in ob.findall("m:components/m:component", ns)]
+                    if comps:
+                        asm_comps[oid] = comps
+
+                item_tf = {}
+                for it in mroot.findall("m:build/m:item", ns):
+                    parts = [float(x) for x in it.get("transform").split()]
+                    item_tf[it.get("objectid")] = (parts[9], parts[10])
+
+                self.assertEqual(len(item_tf), 20)
+                for oid, comps in asm_comps.items():
+                    self.assertEqual(len(comps), 2)
+
+                ms_root = ET.fromstring(zf.read("Metadata/model_settings.config"))
+                ms_plates = ms_root.findall("plate")
+                self.assertEqual(len(ms_plates), res_sm["plates"])
+
+                total_assigned = 0
+                for pl in ms_plates:
+                    boxes = []
+                    for inst in pl.findall("model_instance"):
+                        oid = next(md.get("value") for md in inst.findall("metadata") if md.get("key") == "object_id")
+                        tx, ty = item_tf[oid]
+                        plate_cid = asm_comps[oid][0]
+                        x0, x1, y0, y1 = mesh_boxes[plate_cid]
+                        bx0, bx1, by0, by1 = x0 + tx, x1 + tx, y0 + ty, y1 + ty
+                        # Inside bed with 5 mm edge margin
+                        self.assertGreaterEqual(bx0, 5.0 - 1e-3)
+                        self.assertLessEqual(bx1, 155.0 + 1e-3)
+                        self.assertGreaterEqual(by0, 5.0 - 1e-3)
+                        self.assertLessEqual(by1, 155.0 + 1e-3)
+                        boxes.append((bx0, bx1, by0, by1))
+                        total_assigned += 1
+                    # Pairwise separation >= 3.0 mm gap in X or Y
+                    for i in range(len(boxes)):
+                        for j in range(i + 1, len(boxes)):
+                            a, b = boxes[i], boxes[j]
+                            gx = max(b[0] - a[1], a[0] - b[1])
+                            gy = max(b[2] - a[3], a[2] - b[3])
+                            self.assertGreaterEqual(max(gx, gy), 3.0 - 1e-2)
+                self.assertEqual(total_assigned, 20)
+
+            # 2) Same 20 names on big bed (320x320): fits on fewer plates
+            st_bg, res_bg = nameplate.api_preview(dict(base_spec, printer="standard"))
+            self.assertEqual(st_bg, 200, res_bg)
+            self.assertEqual(res_bg["count"], 20)
+            self.assertLess(res_bg["plates"], res_sm["plates"])
+
+            # 3) Reads back through meshio with 2 colours
+            with open(sm_path, "rb") as f:
+                raw_sm = f.read()
+            tris, slots, palette = meshio.read_mesh(raw_sm, ".3mf")
+            self.assertGreater(len(tris), 0)
+            self.assertEqual(sorted(int(s) for s in np.unique(slots)), [1, 2])
+            self.assertEqual(palette, ["#202428", "#F5D042"])
+            # Multi-plate layout in viewer spreads plates along X (width > single bed)
+            self.assertGreater(float(tris[:, :, 0].max() - tris[:, :, 0].min()), 160.0)
+
+            # 4) Save to library (default name "Batch of 20.3mf", no overwrite) and convert3mf inspect
+            st_s1, save1 = nameplate.api_save({"key": res_sm["key"]})
+            self.assertEqual(st_s1, 200, save1)
+            self.assertEqual(save1["path"], "Nameplates/Batch of 20.3mf")
+            st_s2, save2 = nameplate.api_save({"key": res_sm["key"]})
+            self.assertEqual(st_s2, 200, save2)
+            self.assertEqual(save2["path"], "Nameplates/Batch of 20 (2).3mf")
+
+            st_ci, res_ci = convert3mf.api_inspect({"path": save1["path"]})
+            self.assertEqual(st_ci, 200, res_ci)
+            self.assertEqual(len(res_ci["project"]["plates"]), res_sm["plates"])
+            self.assertEqual(sum(len(p["objects"]) for p in res_ci["project"]["plates"]), 20)
+            self.assertEqual(len(res_ci["project"]["colours"]), 2)
+
+            # 5) 201 names -> plain 400
+            too_many = "\n".join(f"Tag {i}" for i in range(201))
+            st_201, err_201 = nameplate.api_preview(dict(base_spec, names=too_many, printer="compact"))
+            self.assertEqual(st_201, 400, err_201)
+            self.assertIn("200", err_201.get("error", ""))
+
+            # Empty names and unknown printer -> plain 400
+            st_empty, _ = nameplate.api_preview(dict(base_spec, names="  \n\n  ", printer="compact"))
+            self.assertEqual(st_empty, 400)
+            st_unk, _ = nameplate.api_preview(dict(base_spec, printer="nonexistent-printer"))
+            self.assertEqual(st_unk, 400)
+        finally:
+            config.DATA = old_data
+            estimate.ESTIMATE_DIR = old_est_dir
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

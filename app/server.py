@@ -775,6 +775,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/nameplate/mesh":
                 body = nameplate.draft_mesh(q("key"), q("max") or MAX_FACES)
                 return self.send_bytes(body, "application/octet-stream", "private, max-age=3600")
+            if u.path == "/api/nameplate/printers":
+                status, out = nameplate.api_printers()
+                return self.send_json(out, status)
             if u.path == "/api/nameplate/draft":
                 p, dl_name = nameplate.draft_download(q("key"), q("name"))
                 return self.send_file(
