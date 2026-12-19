@@ -1,5 +1,8 @@
 # What's new
 
+## 2026-12-19
+- Make a nameplate: tap Nameplate at the top, type up to three lines (each with its own size), pick a rounded or oval plate, a keyring hole and two colours from your filaments, then Preview to see it in the 3D view. Save to library puts it in a Nameplates folder as a two-colour 3MF that you queue like any model.
+
 ## 2026-12-18
 - Head cards show they can be tapped to pick the spool; colour names no longer say silk twice.
 - Convert for my printer now prefers a spool with the same finish (silk, matte...).
