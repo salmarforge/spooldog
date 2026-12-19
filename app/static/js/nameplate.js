@@ -1,6 +1,8 @@
 // The Nameplate sheet (#np): up to three lines of text on a two-colour plate. Preview builds a draft on the
 // server and shows it in the viewer; Save to library writes it into the library and opens it like any model.
 // The fields live in this module, so they are still there after the viewer, or after leaving and coming back.
+// "Many names" swaps the line fields for a list (pasted, or read from a CSV file in the browser): one nameplate per
+// row, the same shape, sizes and colours for all, laid out on as many plates of the chosen printer as they need.
 
 import { $, viewHash, usable, swatchBg } from './utils.js';
 import { loadFilaments, go, back, hooks } from './api.js';
@@ -9,6 +11,7 @@ import { groupBy } from './sheets.js';
 
 const MIN_MM = 4;
 const MAX_MM = 40;
+const MAX_NAMES = 200;   // the server's limit per batch
 const HOLE = { d_mm: 4, wall_mm: 3 };
 // Used when no spools are set up: the server's own two plain colours.
 const PLAIN = [
@@ -23,10 +26,14 @@ const form = {
   colour_change: true,
   plate: null,   // { hex, colour, ... }
   text: null,
+  many: false,    // "Many names" mode
+  names: '',      // the list as typed or read from a file
+  printer: '',    // printer id for the plate size in "Many names"; '' = the app's default
 };
-let draft = null;      // { key, spec: JSON string it was built from, size_mm, warnings }
+let draft = null;      // { key, spec: JSON string it was built from, size_mm, warnings, count, plates }
 let busy = false;
 let built = false;
+let printers = null;   // GET /api/nameplate/printers, once
 
 const hexOk = (h) => /^#[0-9a-f]{6}$/i.test(h || '');
 const lum = (h) => {
@@ -45,7 +52,72 @@ function el(tag, props = {}, ...kids) {
   return e;
 }
 
+// The list as rows of 1–3 lines: one row per text line; a comma or a tab starts the next line of the same plate.
+// Quotes work as in a CSV file ("Smith, Jr", or a quote doubled inside quotes).
+export function parseNames(text) {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  let atStart = true;   // at the start of a cell: a quote here opens a quoted cell
+  const endRow = () => {
+    row.push(cell);
+    const cells = row.map((c) => c.trim());
+    while (cells.length && !cells[cells.length - 1]) cells.pop();
+    if (cells.some(Boolean)) rows.push(cells);
+    row = [];
+    cell = '';
+    atStart = true;
+  };
+  const t = String(text || '').replace(/^\ufeff/, '');
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (quoted) {
+      if (c === '"' && t[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') quoted = false; else cell += c;
+    } else if (c === '"' && atStart && !cell.trim()) {
+      quoted = true; cell = ''; atStart = false;
+    } else if (c === ',' || c === '\t') {
+      row.push(cell); cell = ''; atStart = true;
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && t[i + 1] === '\n') i++;
+      endRow();
+    } else {
+      cell += c;
+      if (c !== ' ') atStart = false;
+    }
+  }
+  endRow();
+  return rows;
+}
+
+// The rows to make, without a spreadsheet's heading row ("Name", "Names", "First name" as its first cell).
+const HEADING = /^(first[ _]?)?names?$/i;
+const nameRows = () => {
+  const rows = parseNames(form.names);
+  return rows.length && HEADING.test(rows[0][0] || '') ? rows.slice(1) : rows;
+};
+
+// What is wrong with the list, in plain words, or '' when it can be sent.
+function namesProblem(rows) {
+  if (!rows.length) return 'Add some names first: one nameplate per line.';
+  if (rows.length > MAX_NAMES) return `That is ${rows.length} names; one batch takes at most ${MAX_NAMES}. Split the list and make two batches.`;
+  const long = rows.findIndex((r) => r.length > 3);
+  if (long >= 0) return `Name ${long + 1} (${rows[long][0] || '…'}) has more than three parts. A nameplate has at most three lines: use at most two commas per name.`;
+  return '';
+}
+
 function spec() {
+  if (form.many) {
+    return {
+      names: nameRows(),
+      lines: form.lines.map((l) => ({ size_mm: l.size })),
+      shape: form.shape,
+      hole: form.hole ? { ...HOLE } : null,
+      colour_change: form.colour_change,
+      colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
+      ...(form.printer ? { printer: form.printer } : {}),
+    };
+  }
   return {
     lines: form.lines.filter((l) => l.text.trim()).map((l) => ({ text: l.text.trim(), size_mm: l.size })),
     shape: form.shape,
@@ -55,7 +127,8 @@ function spec() {
   };
 }
 
-const plateName = () => form.lines.map((l) => l.text.trim()).find(Boolean) || 'Nameplate';
+const plateName = () => (form.many ? `Batch of ${draft && draft.count ? draft.count : 'nameplates'}`
+  : form.lines.map((l) => l.text.trim()).find(Boolean) || 'Nameplate');
 
 // "Skipped unsupported character 'X'" from the server becomes one plain sentence.
 function plainWarnings(list) {
@@ -63,7 +136,9 @@ function plainWarnings(list) {
   const other = [];
   for (const w of list || []) {
     const m = /^Skipped unsupported character '(.+)'$/.exec(w);
-    if (m) { if (!skipped.includes(m[1])) skipped.push(m[1]); } else other.push(w);
+    if (m) { if (!skipped.includes(m[1])) skipped.push(m[1]); continue; }
+    const bed = /^No printer bed size found in profiles; using (.+)\.$/.exec(w);
+    other.push(bed ? `The printer's bed size is not known, so the plates are laid out for ${bed[1]}.` : w);
   }
   const out = [];
   if (skipped.length) {
@@ -96,7 +171,14 @@ async function postJson(url, body) {
 // Build (or reuse) the draft for what is in the fields now. Returns the draft or null after saying why.
 async function build() {
   const s = spec();
-  if (!s.lines.length) {
+  if (form.many) {
+    const problem = namesProblem(s.names);
+    if (problem) {
+      say('bad', problem);
+      if ($('npNames')) $('npNames').focus();
+      return null;
+    }
+  } else if (!s.lines.length) {
     say('bad', 'Type some text first.');
     $('npL0').focus();
     return null;
@@ -115,11 +197,16 @@ async function build() {
     say('bad', j.message || j.error || `The plate could not be made (${r.status}).`);
     return null;
   }
-  draft = { key: j.key, spec: key, size_mm: j.size_mm, warnings: plainWarnings(j.warnings) };
+  draft = { key: j.key, spec: key, size_mm: j.size_mm, warnings: plainWarnings(j.warnings), count: j.count, plates: j.plates };
   return draft;
 }
 
 function sizeLine(d) {
+  if (form.many) {
+    if (!d.count) return '';
+    const n = `${d.count} ${d.count === 1 ? 'nameplate' : 'nameplates'}`;
+    return `${n} on ${d.plates} ${d.plates === 1 ? 'plate' : 'plates'}.`;
+  }
   const s = d && d.size_mm;
   return s && s.length >= 2 ? `The plate is ${Math.round(s[0])} × ${Math.round(s[1])} mm.` : '';
 }
@@ -127,7 +214,7 @@ function sizeLine(d) {
 async function preview() {
   if (busy) return;
   setBusy(true, 'preview');
-  say('', 'Building the plate…');
+  say('', form.many ? 'Laying out the nameplates… a long list can take a little while.' : 'Building the plate…');
   const d = await build();
   setBusy(false);
   if (!d) return;
@@ -148,7 +235,7 @@ async function save() {
   if (!d) { setBusy(false); return; }
   let res;
   try {
-    res = await postJson('/api/nameplate/save', { key: d.key, name: plateName() });
+    res = await postJson('/api/nameplate/save', form.many ? { key: d.key } : { key: d.key, name: plateName() });
   } catch {
     setBusy(false);
     say('bad', 'Could not reach the server. Check the connection and try again.');
@@ -162,20 +249,16 @@ async function save() {
     return;
   }
   say('ok', `Saved as ${j.path}.`);
-  toast('Nameplate saved to the library');
+  toast(form.many ? 'Nameplates saved to the library' : 'Nameplate saved to the library');
   go(viewHash(j.path));
 }
 
 // ------------------------------------------------------------------ Fields
-function lineRow(i) {
+const LINE_LABELS = ['First line', 'Second line', 'Third line'];
+
+function stepper(i) {
   const l = form.lines[i];
-  const label = ['First line', 'Second line', 'Third line'][i];
-  const input = el('input', {
-    id: 'npL' + i, type: 'text', value: l.text, maxLength: 60, autocomplete: 'off',
-    placeholder: i === 0 ? 'Your name' : 'Optional', enterKeyHint: 'done',
-  });
-  input.oninput = () => { l.text = input.value; };
-  input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); preview(); } };
+  const label = LINE_LABELS[i];
   const val = el('output', { class: 'np-size', textContent: `${l.size} mm` });
   const step = (d) => {
     l.size = Math.min(MAX_MM, Math.max(MIN_MM, l.size + d));
@@ -188,11 +271,126 @@ function lineRow(i) {
   dn.onclick = () => step(-1);
   up.onclick = () => step(1);
   step(0);
+  return el('div', { class: 'np-stepper', role: 'group', 'aria-label': `Letter height, ${label.toLowerCase()}` },
+    el('span', { class: 'np-steplab', textContent: form.many ? `${label}, letter height` : 'Letter height' }), dn, val, up);
+}
+
+function lineRow(i) {
+  const l = form.lines[i];
+  const label = LINE_LABELS[i];
+  const input = el('input', {
+    id: 'npL' + i, type: 'text', value: l.text, maxLength: 60, autocomplete: 'off',
+    placeholder: i === 0 ? 'Your name' : 'Optional', enterKeyHint: 'done',
+  });
+  input.oninput = () => { l.text = input.value; };
+  input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); preview(); } };
   return el('div', { class: 'np-line' },
     el('label', { class: 'np-lab', htmlFor: 'npL' + i, textContent: label }),
     input,
-    el('div', { class: 'np-stepper', role: 'group', 'aria-label': `Letter height, ${label.toLowerCase()}` },
-      el('span', { class: 'np-steplab', textContent: 'Letter height' }), dn, val, up));
+    stepper(i));
+}
+
+// "12 names", or what is wrong with the list, under the box as it is typed
+function countLine(out) {
+  const rows = nameRows();
+  const problem = rows.length ? namesProblem(rows) : '';
+  out.classList.toggle('bad', !!problem);
+  const head = HEADING.test((parseNames(form.names)[0] || [])[0] || '') ? ' (the heading row is left out)' : '';
+  out.textContent = problem || (rows.length ? `${rows.length} ${rows.length === 1 ? 'name' : 'names'}${head}` : 'No names yet');
+}
+
+function printerLabel(p) {
+  const bed = p.bed_known && p.bed_mm ? ` (bed ${Math.round(p.bed_mm[0])} × ${Math.round(p.bed_mm[1])} mm)` : '';
+  return (p.printer || p.id) + bed;
+}
+
+async function loadPrinters() {
+  if (printers) return printers;
+  try {
+    const r = await fetch('/api/nameplate/printers');
+    const j = await r.json();
+    printers = Array.isArray(j.printers) ? j.printers : [];
+  } catch {
+    return [];   // try again next time the list is shown
+  }
+  return printers;
+}
+
+// The printer the plates are laid out for: a picker when there are several, its name when there is one.
+function printerRow() {
+  const wrap = el('div', { class: 'np-printer' });
+  loadPrinters().then((list) => {
+    if (!list.length) return;
+    if (!list.some((p) => p.id === form.printer)) form.printer = (list.find((p) => p.default) || list[0]).id;
+    if (list.length === 1) {
+      wrap.append(el('div', { class: 'np-lab', textContent: 'Plates for' }), el('div', { class: 'np-pname', textContent: printerLabel(list[0]) }));
+      return;
+    }
+    const sel = el('select', { id: 'npPrinter', class: 'np-select' });
+    for (const p of list) sel.append(el('option', { value: p.id, textContent: printerLabel(p), selected: p.id === form.printer }));
+    sel.onchange = () => { form.printer = sel.value; };
+    wrap.append(el('label', { class: 'np-lab', htmlFor: 'npPrinter', textContent: 'Plates for this printer' }), sel);
+  });
+  return wrap;
+}
+
+function namesBlock() {
+  const box = el('textarea', {
+    id: 'npNames', class: 'np-names', value: form.names, rows: 10, spellcheck: false, autocomplete: 'off',
+    placeholder: 'Sam Rivers\nAlex Moreno, Team Blue\nJo Park, Coach, Since 2019',
+  });
+  const out = el('p', { class: 'np-count', id: 'npCount', 'aria-live': 'polite' });
+  box.oninput = () => { form.names = box.value; countLine(out); };
+  box.onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); preview(); } };
+  countLine(out);
+
+  // read in the browser; nothing is sent until Preview
+  const file = el('input', { type: 'file', id: 'npFile', accept: '.csv,.txt,.tsv,text/csv,text/plain', hidden: true });
+  file.onchange = async () => {
+    const f = file.files && file.files[0];
+    file.value = '';
+    if (!f) return;
+    if (f.size > 512 * 1024) { say('bad', `${f.name} is too big for a list of names.`); return; }
+    let text;
+    try { text = await f.text(); } catch { say('bad', `${f.name} could not be read.`); return; }
+    form.names = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+    box.value = form.names;
+    countLine(out);
+    const n = nameRows().length;
+    say('', `Read ${n} ${n === 1 ? 'name' : 'names'} from ${f.name}. Check the list, then Preview.`);
+  };
+  const pick = el('button', { type: 'button', class: 'mini np-file', textContent: 'Choose CSV file' });
+  pick.onclick = () => file.click();
+
+  return el('div', { class: 'np-many' },
+    el('label', { class: 'np-lab', htmlFor: 'npNames', textContent: 'Names' }),
+    el('p', { class: 'np-hint', textContent: 'One nameplate per line. A comma or a tab starts the next line on the same plate, up to three lines. A spreadsheet saved as CSV works too.' }),
+    box, out,
+    el('div', { class: 'np-filerow' }, pick, file),
+    printerRow(),
+    el('div', { class: 'np-lab', textContent: 'Letter height' }),
+    stepper(0), stepper(1), stepper(2));
+}
+
+function textCard() {
+  const card = el('section', { class: 'np-card' });
+  const fill = () => {
+    card.innerHTML = '';
+    card.append(el('h3', { textContent: 'Text' }),
+      segmented('How many', [[false, 'One plate'], [true, 'Many names']], () => form.many, (v) => {
+        if (v === form.many) return;
+        form.many = v;
+        draft = null;
+        say('', '');
+        fill();
+        const first = card.querySelector('.np-seg .on');
+        if (first) first.focus();
+      }),
+      ...(form.many ? [namesBlock()]
+        : [el('p', { class: 'np-hint np-hint-top', textContent: 'Up to three lines. Empty lines are left out.' }), lineRow(0), lineRow(1), lineRow(2)]));
+  };
+  fill();
+  return card;
 }
 
 function segmented(name, options, get, set) {
@@ -271,9 +469,7 @@ async function render() {
   if (!has(form.plate)) form.plate = byLum[0];
   if (!has(form.text)) form.text = byLum[byLum.length - 1];
 
-  const text = el('section', { class: 'np-card' }, el('h3', { textContent: 'Text' }),
-    el('p', { class: 'np-hint', textContent: 'Up to three lines. Empty lines are left out.' }),
-    lineRow(0), lineRow(1), lineRow(2));
+  const text = textCard();
 
   const plate = el('section', { class: 'np-card' }, el('h3', { textContent: 'Plate' }),
     el('div', { class: 'np-lab', textContent: 'Shape' }),

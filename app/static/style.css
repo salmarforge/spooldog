@@ -4404,6 +4404,30 @@ dialog.dlg .cvt-warn[hidden] { display: none; }
 .np-size { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
 .np-seg { display: flex; gap: 8px; }
 .np-seg .mini { flex: 1; min-height: 44px; }
+.np-card h3 + .np-seg { margin: 8px 0 4px; }
+.np-hint-top { margin-top: 10px; }
+.np-many .np-hint { margin-bottom: 8px; }
+.np-names {
+  display: block;
+  width: 100%;
+  min-height: 220px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+  resize: vertical;
+  box-sizing: border-box;
+}
+.np-count { margin: 6px 0 0; font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.np-count.bad { color: var(--danger); }
+.np-filerow { display: flex; margin-top: 10px; }
+.np-file.mini { flex: 1; min-height: 48px; font-size: 15px; }
+.np-select { width: 100%; min-height: 46px; padding: 8px 10px; font: inherit; font-size: 15px; }
+.np-pname { font-size: 14.5px; }
+.np-many .np-stepper .np-steplab { color: var(--text-secondary); }
+@media (min-width: 600px) {
+  .np-file.mini { flex: 0 0 auto; min-width: 200px; }
+}
 .np-check { display: flex; align-items: center; gap: 12px; margin-top: 14px; min-height: 44px; cursor: pointer; }
 .np-check input { width: 22px; height: 22px; accent-color: var(--acc); flex: none; }
 .np-check span { display: flex; flex-direction: column; }
