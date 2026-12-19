@@ -57,6 +57,7 @@ import headspool
 import catalogs
 import mcp
 import meshio
+import nameplate
 import profiles
 import proposals
 import settings
@@ -503,6 +504,14 @@ class Handler(BaseHTTPRequestHandler):
                 _heavy_limiter.check(ip)
                 status, out = convert3mf.api_convert(self.body_json())
                 return self.send_json(out, status)
+            if u.path == "/api/nameplate/preview":
+                _heavy_limiter.check(ip)
+                status, out = nameplate.api_preview(self.body_json())
+                return self.send_json(out, status)
+            if u.path == "/api/nameplate/save":
+                _heavy_limiter.check(ip)
+                status, out = nameplate.api_save(self.body_json())
+                return self.send_json(out, status)
             m = _RE_Q_SEND.match(u.path)
             if m:
                 _heavy_limiter.check(ip)
@@ -763,6 +772,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_bytes(b"", "application/octet-stream", "private, no-cache", status=304, extra={"ETag": tag})
                 body = make_mesh(q("path"), q("max") or MAX_FACES)
                 return self.send_bytes(body, "application/octet-stream", "private, no-cache", extra={"ETag": tag} if tag else None)
+            if u.path == "/api/nameplate/mesh":
+                body = nameplate.draft_mesh(q("key"), q("max") or MAX_FACES)
+                return self.send_bytes(body, "application/octet-stream", "private, max-age=3600")
+            if u.path == "/api/nameplate/draft":
+                p, dl_name = nameplate.draft_download(q("key"), q("name"))
+                return self.send_file(
+                    p,
+                    "model/3mf",
+                    {"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(dl_name)}"},
+                )
             if u.path.endswith(".usdz") and u.path.startswith("/ar"):
                 body = make_usdz(q("path"), q("scale", "100"), q("c"))
                 name = os.path.splitext(q("path").rsplit("/", 1)[-1])[0] + ".usdz"

@@ -35,8 +35,9 @@ let openPane = null;
 let selSlotIdx = 0;
 let colourBuild = 0;
 let tQueueBusy = false;
+let draftClose = null;
 
-export const getActiveModel = () => models[active] || null;
+export const getActiveModel = () => (models[active] && !models[active].draft ? models[active] : null);
 export const hasOpenPanel = () => !!openPane;
 
 // ------------------------------------------------------------------ Section cut, X-ray & camera views
@@ -505,14 +506,17 @@ async function fetchWithProgress(url, token) {
   return out.buffer;
 }
 
-async function loadModel(path, token) {
+async function loadModel(path, token, draftKey = '') {
   $('vload').hidden = false;
   $('vbar').hidden = false;
   $('vloadAct').hidden = true;
   $('vloadAct').innerHTML = '';
   $('vbar').firstChild.style.width = '0';
   $('vmsg').textContent = 'Preparing…';
-  const buf = await fetchWithProgress('/mesh?r=2&path=' + enc(path), token);
+  const url = draftKey
+    ? ('/api/nameplate/mesh?key=' + enc(draftKey))
+    : ('/mesh?r=2&path=' + enc(path));
+  const buf = await fetchWithProgress(url, token);
   if (!buf || token !== loadToken) return null;
   $('vmsg').textContent = 'Building 3D view…';
   await new Promise((r) => setTimeout(r, 0));
@@ -536,8 +540,9 @@ async function loadModel(path, token) {
   const root = new THREE.Group();
   root.add(mesh);
   const model = {
-    path,
-    name: baseName(path),
+    path: draftKey ? '' : path,
+    draft: draftKey || '',
+    name: draftKey ? (path || 'Nameplate.3mf') : baseName(path),
     root,
     mesh,
     groups: m.groups,
@@ -549,7 +554,7 @@ async function loadModel(path, token) {
     painted: m.groups.length > 1 || m.groups.some((g) => g.hex),
     slot: m.groups[0].slot,
   };
-  if (!model.painted) {
+  if (!model.painted && !draftKey) {
     if (isMinis(path)) model.colours.set(model.groups[0].slot, state.figureGrey);
     else if (lastSingle) model.colours.set(model.groups[0].slot, lastSingle);
   }
@@ -591,15 +596,33 @@ function applyQueueItem(md, qi) {
   $('qcopies').value = qi.copies || 1;
 }
 
+function setDraftChrome(isDraft) {
+  for (const id of ['tStar', 'tRefs', 'tAR', 'tQueue', 'tTags', 'tCredit', 'vtags']) {
+    const el = $(id);
+    if (el) el.hidden = isDraft;
+  }
+  if (isDraft) {
+    for (const id of ['vdlAll', 'tOrig', 'tAddVer', 'tDelete', 'tOutcome', 'convertBtn', 'vprev', 'vnext', 'vcredit']) {
+      const el = $(id);
+      if (el) el.hidden = true;
+    }
+    $('vtags').innerHTML = '';
+    if (openPane === 'refs' || openPane === 'queue') openPanel(null);
+  }
+}
+
 // ------------------------------------------------------------------ Open / close viewer
 export async function openViewer(path, opts = {}) {
   initGL();
   $('viewer').hidden = false;
   resize();
   if (!running) { running = true; loop(); }
-  if (models[0] && models[0].path === path && !opts.queueItem) return;
-  pendingQueueItem = opts.queueItem || null;
-  const qLoad = !pendingQueueItem && !state.queueData ? loadQueue() : null;
+  const draftKey = opts.draft || '';
+  const isDraft = !!draftKey;
+  if (models[0] && (isDraft ? models[0].draft === draftKey : (!models[0].draft && models[0].path === path)) && !opts.queueItem) return;
+  draftClose = isDraft ? (typeof opts.onClose === 'function' ? opts.onClose : true) : null;
+  pendingQueueItem = isDraft ? null : (opts.queueItem || null);
+  const qLoad = !isDraft && !pendingQueueItem && !state.queueData ? loadQueue() : null;
   const token = ++loadToken;
   setCut(false);
   setXray(false);
@@ -608,25 +631,34 @@ export async function openViewer(path, opts = {}) {
   models = [];
   active = 0;
   $('vpills').hidden = true;
-  $('vtitle').textContent = baseName(path);
-  $('vdl').href = '/raw?path=' + enc(path);
-  $('vdl').setAttribute('download', baseName(path));
-  $('vdlAll').href = '/api/bundle?path=' + enc(path);
+  setDraftChrome(isDraft);
+  const displayName = isDraft ? (path || 'Nameplate.3mf') : baseName(path);
+  const dlName = isDraft ? (/\.3mf$/i.test(displayName) ? displayName : displayName + '.3mf') : displayName;
+  $('vtitle').textContent = displayName;
+  $('vdl').href = isDraft
+    ? ('/api/nameplate/draft?key=' + enc(draftKey) + '&name=' + enc(dlName))
+    : ('/raw?path=' + enc(path));
+  $('vdl').setAttribute('download', dlName);
   $('vdlAll').hidden = true;
   $('tAddVer').hidden = true;
   $('tDelete').hidden = true;
-  const job = ((state.queueData && state.queueData.items) || []).find((it) => it.path === path && it.source);
-  $('tOrig').hidden = !job;
-  if (job) $('tOrig').href = srcHash(job.source);
+  if (!isDraft) {
+    $('vdlAll').href = '/api/bundle?path=' + enc(path);
+    const job = ((state.queueData && state.queueData.items) || []).find((it) => it.path === path && it.source);
+    $('tOrig').hidden = !job;
+    if (job) $('tOrig').href = srcHash(job.source);
+    updatePrevNext(path);
+    remember(path);
+  } else {
+    $('tOrig').hidden = true;
+  }
   $('vinfo').textContent = '';
-  updatePrevNext(path);
-  remember(path);
 
   let md;
   try {
-    md = await loadModel(path, token);
+    md = await loadModel(path, token, draftKey);
   } catch (e) {
-    if (/not found/i.test(e.message)) forget(path);
+    if (!isDraft && /not found/i.test(e.message)) forget(path);
     if (token === loadToken) {
       $('vbar').hidden = true;
       $('vmsg').textContent = 'Could not load this model: ' + e.message;
@@ -649,15 +681,17 @@ export async function openViewer(path, opts = {}) {
   }
   if (qLoad) await qLoad;
   if (!md || token !== loadToken) return;
-  if (!pendingQueueItem) {
-    pendingQueueItem = ((state.queueData && state.queueData.items) || [])
-      .find((i) => i.path === path && i.status !== 'printed') || null;
-  }
-  if (pendingQueueItem) {
-    applyQueueItem(md, pendingQueueItem);
-  } else {
-    $('qnote').value = '';
-    $('qcopies').value = 1;
+  if (!isDraft) {
+    if (!pendingQueueItem) {
+      pendingQueueItem = ((state.queueData && state.queueData.items) || [])
+        .find((i) => i.path === path && i.status !== 'printed') || null;
+    }
+    if (pendingQueueItem) {
+      applyQueueItem(md, pendingQueueItem);
+    } else {
+      $('qnote').value = '';
+      $('qcopies').value = 1;
+    }
   }
   models = [md];
   scene.add(md.root);
@@ -666,13 +700,15 @@ export async function openViewer(path, opts = {}) {
   $('vload').hidden = true;
   refreshPanels();
   measureReset();
-  updateStar(md.path);
+  if (!isDraft) updateStar(md.path);
   arHide();
 
-  const sib = siblings();
-  const si = sib.indexOf(path);
-  if (si >= 0 && sib[si + 1]) {
-    setTimeout(() => { if (models[0] && models[0].path === path) prefetchMesh(sib[si + 1]); }, 1500);
+  if (!isDraft) {
+    const sib = siblings();
+    const si = sib.indexOf(path);
+    if (si >= 0 && sib[si + 1]) {
+      setTimeout(() => { if (models[0] && models[0].path === path) prefetchMesh(sib[si + 1]); }, 1500);
+    }
   }
 }
 
@@ -681,6 +717,8 @@ export function closeViewer() {
   $('viewer').hidden = true;
   running = false;
   loadToken++;
+  draftClose = null;
+  setDraftChrome(false);
   setSpin(false);
   setCut(false);
   setXray(false);
@@ -1032,6 +1070,7 @@ const PANES = {
 };
 
 export function openPanel(name) {
+  if (models[active] && models[active].draft && (name === 'refs' || name === 'queue')) return;
   openPane = openPane === name ? null : name;
   if (openPane) arHide();      // the AR sheet sits where the panel opens
   for (const [k, [pane, btn]] of Object.entries(PANES)) {
@@ -1073,7 +1112,7 @@ async function loadRefs(md, fresh) {
 
 async function refsBadge() {
   const md = models[active];
-  if (!md) return;
+  if (!md || md.draft) return;
   const r = await loadRefs(md);
   if (models[active] === md) {
     $('vtitle').textContent = baseName(md.path);
@@ -1313,8 +1352,8 @@ function renderPills() {
     b.type = 'button';
     b.className = 'pill' + (i === active ? ' on' : '');
     const s = scaledSize(md);
-    b.textContent = `${'AB'[i]}: ${stem(md.path)} · ${mm(s.z)} mm`;
-    b.onclick = () => { active = i; selSlotIdx = 0; layout(false); refreshPanels(); updateStar(md.path); };
+    b.textContent = `${'AB'[i]}: ${stem(md.name || md.path)} · ${mm(s.z)} mm`;
+    b.onclick = () => { active = i; selSlotIdx = 0; layout(false); refreshPanels(); if (!md.draft) updateStar(md.path); };
     p.append(b);
   });
   const x = document.createElement('button');
@@ -1329,7 +1368,7 @@ function renderPills() {
     active = 0;
     layout(true);
     refreshPanels();
-    updateStar(models[0] && models[0].path);
+    if (models[0] && !models[0].draft) updateStar(models[0].path);
   };
   p.append(x);
 }
@@ -1590,7 +1629,7 @@ function arReady(job, auto) {
 }
 
 function arPrefetch() {
-  if ((!canAR && !isAndroid) || !models.length || !openPane) return;
+  if ((!canAR && !isAndroid) || !models.length || !openPane || (models[active] && models[active].draft)) return;
   clearTimeout(arPrefetchT);
   arPrefetchT = setTimeout(() => arPrepare(true), 2500);
 }
@@ -1787,7 +1826,7 @@ function showEstimate(md) {
   const hidePick = !!(e && e.profile === 'project');
   $('estProfile').hidden = hidePick;
   $('estTuneBtn').hidden = hidePick;
-  $('convertBtn').hidden = !(md && /\.3mf$/i.test(md.path) && !isPack(md));
+  $('convertBtn').hidden = !(md && !md.draft && /\.3mf$/i.test(md.path) && !isPack(md));
   if (hidePick) {
     $('estTune').hidden = true;
     $('estTuneBtn').setAttribute('aria-expanded', 'false');
@@ -1841,6 +1880,7 @@ function queueColours(md) {
 async function buildHistory(md) {
   const box = $('qhist');
   box.innerHTML = '';
+  if (!md || md.draft) return;
   let items = [];
   try { items = (await (await fetch('/api/history?path=' + enc(md.path))).json()).items; } catch { return; }
   items = items.filter((it) => it.status === 'printed' || (it.log && it.log.length));
@@ -1974,7 +2014,7 @@ function updatePrevNext(path) {
 }
 
 export function stepModel(d) {
-  if (!models[0]) return;
+  if (!models[0] || models[0].draft) return;
   const s = siblings();
   const i = s.indexOf(models[0].path);
   if (i < 0 || !s[i + d]) return;
@@ -1991,7 +2031,15 @@ export function prefetchMesh(p) {
 
 // ------------------------------------------------------------------ Event wiring
 export function initViewer() {
-  $('vclose').onclick = () => back(dirHash(parentOf(models[0] ? models[0].path : '')));
+  $('vclose').onclick = () => {
+    if (draftClose) {
+      const cb = typeof draftClose === 'function' ? draftClose : null;
+      closeViewer();
+      if (cb) cb();
+      return;
+    }
+    back(dirHash(parentOf(models[0] ? models[0].path : '')));
+  };
   $('vprev').onclick = () => stepModel(-1);
   $('vnext').onclick = () => stepModel(1);
   $('tReset').onclick = () => resetView();
