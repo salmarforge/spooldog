@@ -20,6 +20,7 @@ const form = {
   lines: [{ text: '', size: 14 }, { text: '', size: 9 }, { text: '', size: 7 }],
   shape: 'rounded',
   hole: false,
+  colour_change: true,
   plate: null,   // { hex, colour, ... }
   text: null,
 };
@@ -49,6 +50,7 @@ function spec() {
     lines: form.lines.filter((l) => l.text.trim()).map((l) => ({ text: l.text.trim(), size_mm: l.size })),
     shape: form.shape,
     hole: form.hole ? { ...HOLE } : null,
+    colour_change: form.colour_change,
     colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
   };
 }
@@ -287,7 +289,13 @@ async function render() {
     spools.length ? null : el('p', { class: 'np-hint' }, 'No spools set up yet, so here are two plain colours. ',
       el('a', { href: '#f', textContent: 'Add your spools under Filaments' }), ' to pick from what you own.'),
     colourRow('npPlateCol', 'Plate colour', 'plate', options),
-    colourRow('npTextCol', 'Letter colour', 'text', options));
+    colourRow('npTextCol', 'Letter colour', 'text', options),
+    (() => {
+      const cb = el('input', { type: 'checkbox', id: 'npColourChange', checked: form.colour_change });
+      cb.onchange = () => { form.colour_change = cb.checked; };
+      return el('label', { class: 'np-check', htmlFor: 'npColourChange' }, cb,
+        el('span', {}, el('b', { textContent: 'Swap filament where the letters start (one-head printers)' })));
+    })());
 
   body.innerHTML = '';
   body.append(el('div', { class: 'np-grid' }, text, el('div', { class: 'np-side' }, plate, colours)));
