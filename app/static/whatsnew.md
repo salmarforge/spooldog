@@ -1,6 +1,7 @@
 # What's new
 
 ## 2026-12-19
+- Nameplates for one-head printers: a saved nameplate now asks the slicer to swap filament where the letters start, so the plate prints in one colour and the letters in the other. Untick "Swap filament where the letters start" if your printer has more than one head.
 - Make a nameplate: tap Nameplate at the top, type up to three lines (each with its own size), pick a rounded or oval plate, a keyring hole and two colours from your filaments, then Preview to see it in the 3D view. Save to library puts it in a Nameplates folder as a two-colour 3MF that you queue like any model.
 
 ## 2026-12-18
