@@ -5386,9 +5386,9 @@ class Convert3mfTest(unittest.TestCase):
                 {"n": 2, "objects": ["Drip Tray"]},
             ])
             self.assertEqual(len(proj["colours"]), 3)
-            self.assertEqual(proj["colours"][0], {"slot": 1, "hex": "#CC2222", "material": "PLA", "used": True, "objects": ["Planter Body"]})
-            self.assertEqual(proj["colours"][1], {"slot": 2, "hex": "#F2F2EE", "material": "PLA", "used": True, "objects": ["Planter Body", "Top Rim"]})
-            self.assertEqual(proj["colours"][2], {"slot": 3, "hex": "#334455", "material": "PETG", "used": True, "objects": ["Planter Body", "Drip Tray"]})
+            self.assertEqual(proj["colours"][0], {"slot": 1, "hex": "#CC2222", "material": "PLA", "finish": "", "used": True, "objects": ["Planter Body"]})
+            self.assertEqual(proj["colours"][1], {"slot": 2, "hex": "#F2F2EE", "material": "PLA", "finish": "", "used": True, "objects": ["Planter Body", "Top Rim"]})
+            self.assertEqual(proj["colours"][2], {"slot": 3, "hex": "#334455", "material": "PETG", "finish": "", "used": True, "objects": ["Planter Body", "Drip Tray"]})
             self.assertEqual(proj["settings"]["sparse_infill_density"], "25%")
             self.assertEqual(proj["settings"]["outer_wall_speed"], "180")
 
@@ -6497,6 +6497,217 @@ class Convert3mfTest(unittest.TestCase):
             out_same = json.loads(z.read("Metadata/project_settings.config"))
         self.assertEqual(out_same["printable_area"], src_area)
         self.assertEqual(out_same["different_settings_to_system"][-1], "printable_area;printable_height")
+
+    def test_convert_proposes_spools_by_finish(self):
+        import convert3mf
+        tmp = tempfile.mkdtemp(prefix="spooldog-conv-fin-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        src_path = os.path.join(tmp, "finishes.3mf")
+        model_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<model unit="millimeter" xml:lang="en-US" '
+            'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+            '  <metadata name="Application">OrcaSlicer-2.2.0</metadata>\n'
+            '  <resources>\n'
+            '    <object id="1" type="model"><mesh><vertices>'
+            '<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>'
+            '<vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/>'
+            '</vertices><triangles>'
+            '<triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="1" v3="3"/>'
+            '<triangle v1="1" v2="2" v3="3"/><triangle v1="2" v2="0" v3="3"/>'
+            '</triangles></mesh></object>\n'
+            '  </resources>\n'
+            '  <build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 20 20 0"/></build>\n'
+            '</model>\n'
+        )
+        parts_xml = "".join(
+            f'<part id="{i}"><metadata key="extruder" value="{i}"/></part>'
+            for i in range(1, 10)
+        )
+        ms_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<config>\n'
+            f'  <object id="1"><metadata key="name" value="FinishSample"/>{parts_xml}</object>\n'
+            '  <plate><metadata key="plater_id" value="1"/>'
+            '    <model_instance><metadata key="object_id" value="1"/><metadata key="instance_id" value="0"/></model_instance>'
+            '  </plate>\n'
+            '</config>\n'
+        )
+        src_cfg = {
+            "from": "project",
+            "printer_settings_id": "SourceBox S1 (0.4 nozzle)",
+            "printer_model": "SourceBox S1",
+            "print_settings_id": "0.20mm Standard @S1",
+            "nozzle_diameter": ["0.4"],
+            "filament_settings_id": [
+                "Studio PLA Silk @S1",
+                "Studio PLA Matte @S1",
+                "Studio PLA Glow @S1",
+                "Studio PLA Marble @S1",
+                "Studio PLA Wood @S1",
+                "Studio PLA Galaxy @S1",
+                "Studio PETG Translucent @S1",
+                "Studio PLA Metal @S1",
+                "Studio PLA Basic @S1",
+            ],
+            "filament_colour": [
+                "#E0B020", "#333333", "#66FF66", "#E8E8E4",
+                "#8B5A2B", "#181818", "#99CCFF", "#888899", "#CC2222",
+            ],
+            "filament_type": [
+                "PLA", "PLA", "PLA", "PLA", "PLA", "PLA", "PETG", "PLA", "PLA",
+            ],
+            "different_settings_to_system": [""] * 11,
+        }
+        with zipfile.ZipFile(src_path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("3D/3dmodel.model", model_xml)
+            z.writestr("Metadata/model_settings.config", ms_xml)
+            z.writestr("Metadata/project_settings.config", json.dumps(src_cfg, indent=1))
+
+        proj = convert3mf.read_project(src_path)
+        self.assertEqual(
+            [c["finish"] for c in proj["colours"]],
+            ["silk", "matte", "glow", "marble", "wood", "sparkle", "translucent", "metal", ""],
+        )
+
+        # Also detects finish from filament_type when filament_settings_id is generic.
+        self.assertEqual(convert3mf._extract_finish("Generic @S1", "PLA-Silk"), "silk")
+        self.assertEqual(convert3mf._extract_finish("Generic PLA Sparkle", "PLA"), "sparkle")
+
+        rows = [
+            # Exact colour match for slot 1 (#E0B020), but plain finish: must lose to silk gold below
+            {"colour": "Plain Yellow", "hex": "#E0B020", "material": "PLA", "finish": "plain", "brand": "Acme", "status": "have", "line": 1},
+            # Sealed silk gold closer in colour than open silk gold: open silk still wins
+            {"colour": "Silk Gold Sealed", "hex": "#DCA820", "material": "PLA", "finish": "silk", "brand": "Acme", "status": "unopened", "line": 2},
+            # Open silk gold, further in RGB than Plain Yellow, must win slot 1
+            {"colour": "Silk Gold", "hex": "#C89818", "material": "PLA", "finish": "silk", "brand": "Acme", "status": "have", "line": 3},
+            # Spoolman-style row (empty finish, finish in colour name) for galaxy/sparkle slot 6
+            {"colour": "Galaxy Black", "hex": "#242424", "material": "PLA", "finish": "", "brand": "Bolt", "status": "have", "spoolman_id": 12},
+            # Plain black exact colour for slot 6: must lose to Galaxy Black
+            {"colour": "Plain Black", "hex": "#181818", "material": "PLA", "finish": "plain", "brand": "Acme", "status": "have", "line": 4},
+            # Plain white for marble slot 4 (no marble spool on hand)
+            {"colour": "Plain White", "hex": "#E8E8E4", "material": "PLA", "finish": "plain", "brand": "Acme", "status": "have", "line": 5},
+        ]
+        target = {
+            "printer": "TargetBox T1 (0.4 nozzle)",
+            "printer_profile": "TargetBox T1 (0.4 nozzle)",
+            "nozzle": 0.4,
+            "filament_profile": "Target PLA @T1",
+            "filament_profiles": {"PLA": "Target PLA @T1", "PETG": "Target PETG @T1"},
+        }
+        proposed = convert3mf.propose_mapping(proj, rows, target)
+        # Slot 1 (silk gold): picks open Silk Gold over nearer Plain Yellow and sealed Silk Gold
+        self.assertEqual(proposed[0]["finish"], "silk")
+        self.assertEqual(proposed[0]["spool"]["colour"], "Silk Gold")
+        self.assertIn("same finish (silk), open spool", proposed[0]["reason"])
+        # Slot 6 (galaxy -> sparkle): picks Galaxy Black over exact-hex Plain Black
+        self.assertEqual(proposed[5]["finish"], "sparkle")
+        self.assertEqual(proposed[5]["spool"]["colour"], "Galaxy Black")
+        self.assertIn("same finish (sparkle), open spool", proposed[5]["reason"])
+        # Slot 4 (marble, none on hand): falls back to nearest plain white without claiming same finish
+        self.assertEqual(proposed[3]["finish"], "marble")
+        self.assertEqual(proposed[3]["spool"]["colour"], "Plain White")
+        self.assertNotIn("same finish", proposed[3]["reason"])
+        # Slot 9 (plain/basic): empty finish
+        self.assertEqual(proposed[8]["finish"], "")
+        self.assertNotIn("same finish", proposed[8]["reason"])
+
+    def test_convert_fallback_without_diff_list_skips_all_on_other_printer(self):
+        import convert3mf
+        tmp = tempfile.mkdtemp(prefix="spooldog-conv-fb-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        src_path = os.path.join(tmp, "no_diff_list.3mf")
+        model_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<model unit="millimeter" xml:lang="en-US" '
+            'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+            '  <metadata name="Application">OrcaSlicer-2.2.0</metadata>\n'
+            '  <resources>\n'
+            '    <object id="1" type="model"><mesh><vertices>'
+            '<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>'
+            '<vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/>'
+            '</vertices><triangles>'
+            '<triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="1" v3="3"/>'
+            '<triangle v1="1" v2="2" v3="3"/><triangle v1="2" v2="0" v3="3"/>'
+            '</triangles></mesh></object>\n'
+            '  </resources>\n'
+            '  <build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 20 20 0"/></build>\n'
+            '</model>\n'
+        )
+        ms_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<config>\n'
+            '  <object id="1"><metadata key="name" value="Block"/><metadata key="extruder" value="1"/></object>\n'
+            '  <plate><metadata key="plater_id" value="1"/>'
+            '    <model_instance><metadata key="object_id" value="1"/><metadata key="instance_id" value="0"/></model_instance>'
+            '  </plate>\n'
+            '</config>\n'
+        )
+        # No different_settings_to_system list at all
+        src_cfg = {
+            "from": "project",
+            "printer_settings_id": "SourceBox S1 (0.4 nozzle)",
+            "printer_model": "SourceBox S1",
+            "print_settings_id": "0.20mm Standard @S1",
+            "nozzle_diameter": ["0.4"],
+            "filament_settings_id": ["Src PLA"],
+            "filament_colour": ["#CC2222"],
+            "filament_type": ["PLA"],
+            "printable_height": "350",
+            "top_surface_pattern": "hilbertcurve",
+            "sparse_infill_density": "30%",
+        }
+        with zipfile.ZipFile(src_path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("3D/3dmodel.model", model_xml)
+            z.writestr("Metadata/model_settings.config", ms_xml)
+            z.writestr("Metadata/project_settings.config", json.dumps(src_cfg, indent=1))
+
+        proj = convert3mf.read_project(src_path)
+        self.assertEqual(proj["machine_keys"], set(proj["settings"].keys()))
+
+        base_cfg = {
+            "from": "project",
+            "printer_settings_id": "TargetBox T1 (0.4 nozzle)",
+            "printer_model": "TargetBox T1",
+            "print_settings_id": "0.20mm Standard @T1",
+            "nozzle_diameter": ["0.4"],
+            "filament_settings_id": ["Target PLA @T1"],
+            "filament_type": ["PLA"],
+            "filament_colour": ["#FFFFFF"],
+            "printable_height": "250",
+            "top_surface_pattern": "monotonicline",
+            "sparse_infill_density": "15%",
+        }
+        target_other = {
+            "printer": "TargetBox T1 (0.4 nozzle)",
+            "printer_profile": "TargetBox T1 (0.4 nozzle)",
+            "nozzle": 0.4,
+            "filament_profile": "Target PLA @T1",
+        }
+        rep = convert3mf.convert(src_path, target_other, base_config=base_cfg)
+        self.assertEqual(rep["kept"], {})
+        skipped_by_key = {s["key"]: s["reason"] for s in rep["skipped"]}
+        for k in ("printable_height", "top_surface_pattern", "sparse_infill_density"):
+            self.assertEqual(
+                skipped_by_key.get(k),
+                "setting of the original printer; the target printer uses its own",
+            )
+        with zipfile.ZipFile(rep["out_path"], "r") as z:
+            out_cfg = json.loads(z.read("Metadata/project_settings.config"))
+        self.assertEqual(out_cfg["printable_height"], "250")
+        self.assertEqual(out_cfg["top_surface_pattern"], "monotonicline")
+        self.assertEqual(out_cfg["sparse_infill_density"], "15%")
+
+        # Same printer still keeps compatible keys from the fallback
+        target_same = {
+            "printer": "SourceBox S1 (0.4 nozzle)",
+            "printer_profile": "SourceBox S1 (0.4 nozzle)",
+            "nozzle": 0.4,
+            "filament_profile": "Src PLA",
+        }
+        rep_same = convert3mf.convert(src_path, target_same, base_config=base_cfg)
+        self.assertEqual(rep_same["kept"].get("top_surface_pattern"), "hilbertcurve")
+        self.assertEqual(rep_same["kept"].get("sparse_infill_density"), "30%")
 
 
 if __name__ == "__main__":

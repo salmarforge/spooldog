@@ -83,27 +83,44 @@ def _kind(row):
             spool_finish(row))
 
 
-def rank(head, rows):
-    """[(key, distance, row)] for the spools that can be on this head, best first. key = (finish, open, brand,
+def rank_spools(material, hx, rows, finish="", vendor="", cap=None, cap_finish=None, finish_of=None):
+    """[(key, distance, row)] for usable spools of `material`, best first. key = (finish, open, brand,
     distance): each 0 is better. A spool with no finish known sits between a match and a mismatch."""
-    mat = str(head.get("type") or "").strip().upper()
-    hx = str(head.get("hex") or "")
+    mat = str(material or "").strip().upper()
+    hx = str(hx or "")
     if not mat or not hx:
         return []
-    want, vendor = head_finish(head), strong_vendor(head).lower()
+    want = str(finish or "").strip().lower()
+    vendor = str(vendor or "").strip().lower()
+    get_finish = finish_of or spool_finish
     out = []
     for r in rows:
         if not usable(r) or str(r.get("material") or "").strip().upper() != mat:
             continue
         d = hexdist(r["hex"], hx)
-        f = spool_finish(r)
+        f = get_finish(r)
         fin = 0 if not want or f == want else (1 if not f else 2)
-        if d > (CAP_FINISH if want and f == want else CAP):
+        limit = cap_finish if (cap_finish is not None and want and f == want) else cap
+        if limit is not None and d > limit:
             continue
         brand = 0 if not vendor or vendor in str(r.get("brand") or "").lower() else 1
         out.append(((fin, 0 if is_open(r) else 1, brand, round(d, 3)), d, r))
     out.sort(key=lambda x: x[0])
     return out
+
+
+def rank(head, rows):
+    """[(key, distance, row)] for the spools that can be on this head, best first. key = (finish, open, brand,
+    distance): each 0 is better. A spool with no finish known sits between a match and a mismatch."""
+    return rank_spools(
+        head.get("type"),
+        head.get("hex"),
+        rows,
+        finish=head_finish(head),
+        vendor=strong_vendor(head),
+        cap=CAP,
+        cap_finish=CAP_FINISH,
+    )
 
 
 def _auto(head, rows):
