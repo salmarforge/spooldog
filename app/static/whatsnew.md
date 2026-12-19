@@ -1,6 +1,7 @@
 # What's new
 
 ## 2026-12-18
+- Head cards show they can be tapped to pick the spool; colour names no longer say silk twice.
 - Convert for my printer now prefers a spool with the same finish (silk, matte...).
 - Convert a slicer project for your printer: open a 3MF, tap Convert for my printer, check which spool each colour gets, and a copy is saved beside the original. Slots no object uses are folded away, and a colour whose material has no profile for your printer says so. Colours are moved onto your printer's heads in order, so a project made for an 8-colour printer fits a 4-head one.
 - Tell the site which spool is on a head; it remembers until you change the spool. Tap a head card on the Filaments page, pick the spool from the list (best matches first, with a search box), and the card says "chosen by you". When the printer reports another material, finish or colour on that head, the card asks again. Prints sent from the site take their grams off the spool you chose, and a print sent from elsewhere only takes grams off a spool of its own material (a PETG print no longer empties a PLA spool of the same colour).

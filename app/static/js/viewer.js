@@ -6,7 +6,7 @@ import { OrbitControls } from '/vendor/OrbitControls.js';
 
 import {
   $, enc, bed, cfg, inLib, isMinis, DEFAULT_COLOUR, parentOf, baseName, stem,
-  dirHash, viewHash, srcHash, thumbUrl, fmtSize, fmtMin, fmtEst, mm, usable, swatchBg,
+  dirHash, viewHash, srcHash, thumbUrl, fmtSize, fmtMin, fmtEst, mm, usable, swatchBg, colourWithFinish,
   hexDist, qDescribe, isPack, hasSlicer, loadSettings, slicerDocUrl, profileCatalog,
   layerBounds, defaultLayerFor, profileMath,
 } from './utils.js';
@@ -1888,7 +1888,7 @@ function buildQueuePane() {
     const i = document.createElement('i');
     i.style.background = swatchBg(c.hex);
     const l = document.createElement('span');
-    l.textContent = (md.painted ? c.slot + ': ' : '') + c.colour + (c.finish ? ' ' + c.finish : '');
+    l.textContent = (md.painted ? c.slot + ': ' : '') + colourWithFinish(c.colour, c.finish);
     w.append(i, l);
     cs.append(w);
   }

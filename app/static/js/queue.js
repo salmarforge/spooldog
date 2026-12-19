@@ -1,7 +1,7 @@
 // Print queue sheet: lists with due dates and totals, copies done, drag-to-reorder, sorting, Send to printer, Ask <agent>, and print log photos.
 
 import {
-  $, enc, STATUSES, STATUS_TEXT, parentOf, dirHash, srcHash, thumbUrl, swatchBg,
+  $, enc, STATUSES, STATUS_TEXT, parentOf, dirHash, srcHash, thumbUrl, swatchBg, colourWithFinish,
   fmtMin, fmtEst, doneAt, qDescribe, isPack, multiColour, isTyping, stripText, hasPrinter, hasSlicer, canSend,
 } from './utils.js';
 import {
@@ -877,7 +877,7 @@ function queueRow(it, i, n) {
       const s = document.createElement('i');
       s.style.background = swatchBg(c.hex);
       const l = document.createElement('span');
-      l.textContent = (c.slot ? c.slot + ': ' : '') + c.colour + (c.finish ? ` ${c.finish}` : '');
+      l.textContent = (c.slot ? c.slot + ': ' : '') + colourWithFinish(c.colour, c.finish);
       w.append(s, l);
       cs.append(w);
     }

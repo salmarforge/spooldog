@@ -2,7 +2,7 @@
 // lets the user pick the target printer and spool per colour, and saves a
 // converted copy beside the original.
 
-import { baseName, swatchBg, viewHash } from './utils.js';
+import { baseName, swatchBg, colourWithFinish, viewHash } from './utils.js';
 import { convertInspect, convertProject, go } from './api.js';
 
 const el = (tag, cls, text) => {
@@ -121,6 +121,7 @@ export function openConvertSheet(path) {
       const orig = origBySlot.get(slot);
       const origHex = (orig && orig.hex) || m.hex || '#b0b6be';
       const material = m.material || (orig && orig.material) || 'PLA';
+      const finish = String(m.finish || (orig && orig.finish) || '').trim();
       const spool = m.spool ? { ...m.spool } : null;
       const used = orig && typeof orig.used === 'boolean'
         ? orig.used
@@ -132,7 +133,9 @@ export function openConvertSheet(path) {
         target_slot: Number(m.target_slot || slot),
         origHex,
         material,
+        finish,
         spool,
+        proposedSpoolId: spool ? String(spool.id) : '',
         used,
         profile_ok,
         hex: (spool && spool.hex) || m.hex || origHex,
@@ -177,6 +180,19 @@ export function openConvertSheet(path) {
     }
     if (targetWrap.childNodes.length) body.append(targetWrap);
 
+    // Server note (e.g. project has more colours than the printer has heads)
+    const noteText = String(data.note || '').trim();
+    const noteBox = el('p', 'cvt-warn cvt-note', noteText);
+    noteBox.setAttribute('role', 'note');
+    noteBox.hidden = !noteText;
+    body.append(noteBox);
+
+    const rowSpoolLabel = (r) => {
+      if (!r.spool) return 'Original colour';
+      const fin = r.spool.finish || (String(r.spool.id) === r.proposedSpoolId ? r.finish : '');
+      return colourWithFinish(r.spool.name, fin);
+    };
+
     // Inline error and status areas
     const errBox = el('p', 'cvt-err');
     errBox.setAttribute('role', 'alert');
@@ -214,7 +230,7 @@ export function openConvertSheet(path) {
       const chosenSw = el('i', 'cvt-sw');
       chosenSw.style.background = swatchBg(row.hex);
       const chosenTxt = el('div', 'cvt-chosen-txt');
-      const chosenName = el('b', null, row.spool ? row.spool.name : 'Original colour');
+      const chosenName = el('b', null, rowSpoolLabel(row));
       const chosenReason = el('small', 'cvt-reason', row.reason);
       chosenReason.hidden = !row.reason;
       chosenTxt.append(chosenName, chosenReason);
@@ -264,7 +280,7 @@ export function openConvertSheet(path) {
           }
         }
         chosenSw.style.background = swatchBg(row.hex);
-        chosenName.textContent = row.spool ? row.spool.name : 'Original colour';
+        chosenName.textContent = rowSpoolLabel(row);
         chosenReason.textContent = row.reason;
         chosenReason.hidden = !row.reason;
       };
@@ -332,6 +348,11 @@ export function openConvertSheet(path) {
         const res = await convertProject(path, currentTarget, payloadMapping);
         if (!d.open) return;
         runBox.hidden = true;
+        const resNote = String((res && (res.note || (res.report && res.report.note))) || '').trim();
+        if (resNote) {
+          noteBox.textContent = resNote;
+          noteBox.hidden = false;
+        }
         showResult(res, resultBox);
         const openBtn = el('button', 'go', 'Open the copy');
         openBtn.type = 'button';
