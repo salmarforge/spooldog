@@ -25,6 +25,8 @@ export function wireHeadCard(card, head, match, onUpdated) {
     }
     if (match.asked) {
       txt.append(el('small', 'head-ask', `New spool on head ${head.head}? Tap to say which.`));
+    } else if (match.matched && !match.sure) {
+      txt.append(el('small', 'head-hint', 'Tap to say which spool it is'));
     }
   }
 
@@ -47,6 +49,10 @@ export function wireHeadCard(card, head, match, onUpdated) {
     };
     card.append(clr);
   }
+
+  const cue = el('span', 'head-cue', 'Change ›');
+  cue.setAttribute('aria-hidden', 'true');
+  card.append(cue);
 
   card.classList.add('tap');
   card.tabIndex = 0;

@@ -98,6 +98,15 @@ export const mm = (v) => (v >= 100 ? v.toFixed(0) : v.toFixed(1));
 export const usable = (f) => !f.out;
 // hex2: the second colour of a dual-colour spool (the swatch is split in two).
 export const swatchBg = (hex, hex2) => (hex === 'rainbow' ? RAINBOW_BG : hex2 ? `linear-gradient(135deg, ${hex} 50%, ${hex2} 50%)` : hex);
+// Append a non-plain finish to a colour name unless the name already contains it as a whole word.
+export function colourWithFinish(colour, finish) {
+  const name = String(colour || '').trim();
+  const fin = String(finish || '').trim();
+  if (!fin || fin.toLowerCase() === 'plain') return name;
+  if (!name) return fin;
+  const esc = fin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`\\b${esc}\\b`, 'i').test(name) ? name : `${name} ${fin}`;
+}
 export const isTyping = () => !!document.activeElement && ['SELECT', 'INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
 
 export function fmtSize(n) {
