@@ -1479,16 +1479,157 @@ def parse_batch_names(raw_names) -> tuple[list[list[str]] | None, str | None]:
     return rows, None
 
 
+def _maxrects_pack_plate(
+    remaining: list[dict],
+    pad_w: float,
+    pad_h: float,
+    gap_mm: float,
+    heuristic: str,
+) -> tuple[list[tuple[dict, float, float, float, float, bool]], list[dict]]:
+    """Pack as many items as possible from `remaining` onto one padded plate [0, pad_w] x [0, pad_h].
+
+    Returns (placements, unplaced) where each placement is (item, bx, by, w_placed, h_placed, rotated)
+    in usable-bed-local coordinates (origin at x_min, y_min).
+    """
+    eps = 1e-6
+    free = [(0.0, 0.0, pad_w, pad_h)]
+    placements = []
+    unplaced = []
+
+    for it in remaining:
+        rw = it["w"] + gap_mm
+        rh = it["h"] + gap_mm
+        best = None
+        for fx, fy, fw, fh in free:
+            cands = ((rw, rh, False), (rh, rw, True)) if abs(rw - rh) > eps else ((rw, rh, False),)
+            for pw, ph, rot in cands:
+                if pw <= fw + eps and ph <= fh + eps:
+                    rem_s = min(fw - pw, fh - ph)
+                    rem_l = max(fw - pw, fh - ph)
+                    rot_pen = 1 if rot else 0
+                    if heuristic == "bssf":
+                        score = (rem_s, rem_l, fy, fx, rot_pen)
+                    elif heuristic == "blsf":
+                        score = (rem_l, rem_s, fy, fx, rot_pen)
+                    else:  # "baf"
+                        score = (fw * fh - pw * ph, rem_s, fy, fx, rot_pen)
+                    if best is None or score < best[0]:
+                        best = (score, fx, fy, pw, ph, rot)
+        if best is None:
+            unplaced.append(it)
+            continue
+
+        _, bx, by, pw, ph, rot = best
+        new_free = []
+        bx2, by2 = bx + pw, by + ph
+        for fx, fy, fw, fh in free:
+            fx2, fy2 = fx + fw, fy + fh
+            if bx >= fx2 - eps or bx2 <= fx + eps or by >= fy2 - eps or by2 <= fy + eps:
+                new_free.append((fx, fy, fw, fh))
+                continue
+            if bx > fx + eps:
+                new_free.append((fx, fy, bx - fx, fh))
+            if bx2 < fx2 - eps:
+                new_free.append((bx2, fy, fx2 - bx2, fh))
+            if by > fy + eps:
+                new_free.append((fx, fy, fw, by - fy))
+            if by2 < fy2 - eps:
+                new_free.append((fx, by2, fw, fy2 - by2))
+
+        # Prune free rectangles contained inside another free rectangle
+        pruned = []
+        n = len(new_free)
+        for i in range(n):
+            ax, ay, aw, ah = new_free[i]
+            ax2, ay2 = ax + aw, ay + ah
+            contained = False
+            for j in range(n):
+                if i == j:
+                    continue
+                cx, cy, cw, ch = new_free[j]
+                cx2, cy2 = cx + cw, cy + ch
+                if ax >= cx - eps and ay >= cy - eps and ax2 <= cx2 + eps and ay2 <= cy2 + eps:
+                    if i > j or not (cx >= ax - eps and cy >= ay - eps and cx2 <= ax2 + eps and cy2 <= ay2 + eps):
+                        contained = True
+                        break
+            if not contained:
+                pruned.append(new_free[i])
+        free = pruned
+        placements.append((it, bx, by, pw - gap_mm, ph - gap_mm, rot))
+
+    return placements, unplaced
+
+
+def _pinwheel_pack_plate(
+    remaining: list[dict],
+    pad_w: float,
+    pad_h: float,
+    gap_mm: float,
+) -> tuple[list[tuple[dict, float, float, float, float, bool]], list[dict]]:
+    """Four-quadrant pinwheel packing for long narrow plates that exceed half the bed width/depth."""
+    if not remaining:
+        return [], []
+    eps = 1e-6
+    l_max = max(max(it["w"], it["h"]) + gap_mm for it in remaining)
+    if l_max <= min(pad_w, pad_h) * 0.5 + eps or l_max >= min(pad_w, pad_h) - eps:
+        return [], list(remaining)
+
+    # Disjoint corner strips: cap_x <= min(pad_w - l_max, pad_w/2), cap_y <= min(pad_h - l_max, pad_h/2)
+    cap_x = min(pad_w - l_max, pad_w * 0.5)
+    cap_y = min(pad_h - l_max, pad_h * 0.5)
+    if cap_x <= eps or cap_y <= eps:
+        return [], list(remaining)
+
+    placements = []
+    unplaced = []
+    y0, x1, y2, x3 = 0.0, pad_w, pad_h, 0.0
+    for it in remaining:
+        rw = it["w"] + gap_mm
+        rh = it["h"] + gap_mm
+        if rw >= rh:
+            hw, hh, hrot = rw, rh, False
+        else:
+            hw, hh, hrot = rh, rw, True
+        vw, vh, vrot = hh, hw, not hrot
+
+        if hw <= l_max + eps and y0 + hh <= cap_y + eps:
+            placements.append((it, 0.0, y0, hw - gap_mm, hh - gap_mm, hrot))
+            y0 += hh
+        elif vh <= l_max + eps and x1 - vw >= pad_w - cap_x - eps:
+            x1 -= vw
+            placements.append((it, x1, 0.0, vw - gap_mm, vh - gap_mm, vrot))
+        elif hw <= l_max + eps and y2 - hh >= pad_h - cap_y - eps:
+            y2 -= hh
+            placements.append((it, pad_w - hw, y2, hw - gap_mm, hh - gap_mm, hrot))
+        elif vh <= l_max + eps and x3 + vw <= cap_x + eps:
+            placements.append((it, x3, pad_h - vh, vw - gap_mm, vh - gap_mm, vrot))
+            x3 += vw
+        else:
+            unplaced.append(it)
+    return placements, unplaced
+
+
+def _plate_pack_key(placements: list[tuple[dict, float, float, float, float, bool]]) -> tuple:
+    """Rank candidate packings for one plate (higher is better): more items, more area, fewer rotations, tighter span."""
+    if not placements:
+        return (0, 0.0, 0, 0.0)
+    area = sum(it["w"] * it["h"] for it, *_ in placements)
+    rot_count = sum(1 for *_, rot in placements if rot)
+    max_x = max(bx + pw for _, bx, _, pw, _, _ in placements)
+    max_y = max(by + ph for _, _, by, _, ph, _ in placements)
+    return (len(placements), round(area, 2), -rot_count, -round(max_x * max_y, 2))
+
+
 def _nest_items(
     items: list[dict],
     bed_mm: tuple[float, float],
     bed_origin: tuple[float, float] = (0.0, 0.0),
     gap_mm: float = _BATCH_GAP_MM,
     edge_margin_mm: float = _BATCH_EDGE_MARGIN_MM,
-) -> tuple[list[list[tuple[dict, float, float]]] | None, str | None]:
-    """Shelf-pack items (tallest-first) onto as many plates as needed.
+) -> tuple[list[list[tuple[dict, float, float, bool]]] | None, str | None]:
+    """2D-pack items (with 90-degree rotation when it fits more) onto as few plates as needed.
 
-    Returns (plates, error) where each plate is a list of (item, center_x, center_y)
+    Returns (plates, error) where each plate is a list of (item, center_x, center_y, rotated)
     in plate-local coordinates inside [bed_x0 + edge_margin, bed_x0 + bed_w - edge_margin] x
     [bed_y0 + edge_margin, bed_y0 + bed_d - edge_margin].
     """
@@ -1504,46 +1645,50 @@ def _nest_items(
         return None, f"Printer bed ({bed_w:g} × {bed_d:g} mm) is too small for nesting."
 
     for it in items:
-        if it["w"] > usable_w + 1e-6 or it["h"] > usable_d + 1e-6:
+        w, h = it["w"], it["h"]
+        fits_normal = w <= usable_w + 1e-6 and h <= usable_d + 1e-6
+        fits_rot = h <= usable_w + 1e-6 and w <= usable_d + 1e-6
+        if not (fits_normal or fits_rot):
             return None, (
-                f"Nameplate '{it['label']}' ({it['w']:.1f} × {it['h']:.1f} mm) "
+                f"Nameplate '{it['label']}' ({w:.1f} × {h:.1f} mm) "
                 f"is larger than the usable printer bed ({usable_w:.1f} × {usable_d:.1f} mm)."
             )
 
-    ordered = sorted(items, key=lambda it: (-it["h"], -it["w"], it["index"]))
-    plates = []  # list of {"shelves": [{"y", "h", "x_cursor"}], "next_y", "placements"}
+    pad_w = usable_w + gap_mm
+    pad_h = usable_d + gap_mm
+    remaining = sorted(items, key=lambda it: (-max(it["w"], it["h"]), -min(it["w"], it["h"]), it["index"]))
+    plates = []
 
-    for it in ordered:
-        w, h = it["w"], it["h"]
-        placed = False
-        for pl in plates:
-            # Try existing shelves on this plate first
-            for sh in pl["shelves"]:
-                if h <= sh["h"] + 1e-6 and sh["x_cursor"] + gap_mm + w <= x_max + 1e-6:
-                    x_left = sh["x_cursor"] + gap_mm
-                    y_bot = sh["y"]
-                    sh["x_cursor"] = x_left + w
-                    pl["placements"].append((it, round(x_left + w * 0.5, 4), round(y_bot + h * 0.5, 4)))
-                    placed = True
-                    break
-            if placed:
-                break
-            # Try a new shelf on this plate
-            y0 = pl["next_y"] + (gap_mm if pl["shelves"] else 0.0)
-            if y0 + h <= y_max + 1e-6:
-                pl["shelves"].append({"y": y0, "h": h, "x_cursor": x_min + w})
-                pl["next_y"] = y0 + h
-                pl["placements"].append((it, round(x_min + w * 0.5, 4), round(y0 + h * 0.5, 4)))
-                placed = True
-                break
-        if not placed:
-            plates.append({
-                "shelves": [{"y": y_min, "h": h, "x_cursor": x_min + w}],
-                "next_y": y_min + h,
-                "placements": [(it, round(x_min + w * 0.5, 4), round(y_min + h * 0.5, 4))],
-            })
+    while remaining:
+        best_pl = None
+        best_rem = None
+        best_key = None
+        for heuristic in ("bssf", "blsf", "baf"):
+            pl, rem = _maxrects_pack_plate(remaining, pad_w, pad_h, gap_mm, heuristic)
+            key = _plate_pack_key(pl)
+            if best_key is None or key > best_key:
+                best_pl, best_rem, best_key = pl, rem, key
 
-    return [pl["placements"] for pl in plates], None
+        pw_pl, pw_rem = _pinwheel_pack_plate(remaining, pad_w, pad_h, gap_mm)
+        if pw_pl:
+            pw_key = _plate_pack_key(pw_pl)
+            if pw_key > best_key:
+                best_pl, best_rem, best_key = pw_pl, pw_rem, pw_key
+
+        if not best_pl:
+            it = remaining[0]
+            return None, (
+                f"Nameplate '{it['label']}' ({it['w']:.1f} × {it['h']:.1f} mm) "
+                f"could not be placed on the printer bed ({usable_w:.1f} × {usable_d:.1f} mm)."
+            )
+
+        plates.append([
+            (it, round(x_min + bx + pw * 0.5, 4), round(y_min + by + ph * 0.5, 4), rot)
+            for it, bx, by, pw, ph, rot in best_pl
+        ])
+        remaining = best_rem
+
+    return plates, None
 
 
 def _plate_origin(plate_index: int, plate_count: int, bed_w: float, bed_d: float) -> tuple[float, float]:
@@ -1658,7 +1803,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
         p_idx = p_zero + 1
         origin_x, origin_y = _plate_origin(p_zero, plate_count, bw, bd)
         plate_instances = []
-        for it, cx, cy in placements:
+        for it, cx, cy, rotated in placements:
             plate_part_id = next_id
             text_part_id = next_id + 1
             asm_id = next_id + 2
@@ -1689,8 +1834,13 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
                 "      </components>\n"
                 "    </object>"
             )
+            tf = (
+                f"0 1 0 -1 0 0 0 0 1 {wx:.4f} {wy:.4f} 0"
+                if rotated
+                else f"1 0 0 0 1 0 0 0 1 {wx:.4f} {wy:.4f} 0"
+            )
             build_items.append(
-                f'    <item objectid="{asm_id}" transform="1 0 0 0 1 0 0 0 1 {wx:.4f} {wy:.4f} 0" />'
+                f'    <item objectid="{asm_id}" transform="{tf}" />'
             )
             ms_objects.append(
                 f'  <object id="{asm_id}">\n'
