@@ -6989,6 +6989,198 @@ class NameplateTest(unittest.TestCase):
             self.assertEqual(sorted(int(s) for s in np.unique(slots)), [1, 2])
             self.assertEqual(palette, ["#112233", "#AABBCC"])
 
+    def test_nameplate_preview_mesh_and_save(self):
+        from http.server import ThreadingHTTPServer
+        import urllib.error
+        import urllib.request
+        from unittest import mock
+        import numpy as np
+        os.environ.setdefault("PRINTS_ROOT", tempfile.mkdtemp(prefix="spooldog-np-r-"))
+        os.environ.setdefault("PRINTS_DATA", tempfile.mkdtemp(prefix="spooldog-np-d-"))
+        os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-np-c-"))
+        import config
+        import meshio
+        import nameplate
+        import server
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        port = httpd.server_address[1]
+        th = threading.Thread(target=httpd.serve_forever, daemon=True)
+        th.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+        def post(url_path, payload):
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{url_path}",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read().decode("utf-8"))
+
+        def get_raw(url_path):
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{url_path}", method="GET")
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    return resp.status, resp.read(), dict(resp.headers.items())
+            except urllib.error.HTTPError as e:
+                return e.code, e.read(), {}
+
+        spec = {
+            "lines": [
+                {"text": "WORKSHOP", "size_mm": 14},
+                {"text": "BENCH 2", "size_mm": 9},
+            ],
+            "shape": "rounded",
+            "plate_mm": 2.0,
+            "text_mm": 1.0,
+            "margin_mm": 4.0,
+            "corner_mm": 3.0,
+            "hole": {"d_mm": 4.0, "wall_mm": 2.5},
+            "colours": {"plate": "#1E293B", "text": "#F8FAFC"},
+        }
+
+        # 1) Preview two-line spec -> key, size_mm, warnings, draft in DATA (not ROOT)
+        st, prev1 = post("/api/nameplate/preview", spec)
+        self.assertEqual(st, 200, prev1)
+        key = prev1["key"]
+        self.assertTrue(key)
+        self.assertEqual(len(prev1["size_mm"]), 3)
+        self.assertEqual(prev1["warnings"], [])
+
+        dpath = nameplate.draft_path(key)
+        self.assertTrue(os.path.isfile(dpath))
+        self.assertTrue(os.path.realpath(dpath).startswith(os.path.realpath(config.DATA) + os.sep))
+        self.assertFalse(os.path.realpath(dpath).startswith(os.path.realpath(config.ROOT) + os.sep))
+
+        with open(dpath, "rb") as f:
+            raw_3mf = f.read()
+        tris, slots, palette = meshio.read_mesh(raw_3mf, ".3mf")
+        self.assertGreater(len(tris), 0)
+        self.assertEqual(sorted(int(s) for s in np.unique(slots)), [1, 2])
+        self.assertEqual(palette, ["#1E293B", "#F8FAFC"])
+
+        # 2) Same spec twice gives same key without rebuilding
+        with mock.patch.object(nameplate, "write_3mf", side_effect=AssertionError("should not rebuild")):
+            st2, prev2 = post("/api/nameplate/preview", spec)
+        self.assertEqual(st2, 200, prev2)
+        self.assertEqual(prev2["key"], key)
+        self.assertEqual(prev2["size_mm"], prev1["size_mm"])
+
+        # 3) Draft mesh and download endpoints work for the viewer
+        st_m, mesh_bytes, _ = get_raw(f"/api/nameplate/mesh?key={key}")
+        self.assertEqual(st_m, 200)
+        self.assertEqual(mesh_bytes[:4], b"PMSH")
+        hl = int.from_bytes(mesh_bytes[8:12], "little")
+        head = json.loads(mesh_bytes[12:12 + hl].decode("utf-8"))
+        self.assertEqual(len(head["groups"]), 2)
+        self.assertEqual([g["hex"] for g in head["groups"]], ["#1E293B", "#F8FAFC"])
+
+        st_d, dl_bytes, dl_hdrs = get_raw(f"/api/nameplate/draft?key={key}&name=WORKSHOP")
+        self.assertEqual(st_d, 200)
+        self.assertEqual(dl_bytes, raw_3mf)
+        self.assertIn("WORKSHOP.3mf", dl_hdrs.get("Content-Disposition", ""))
+
+        # 4) Bad specs return 400 with a plain error message
+        for bad in (
+            {"lines": [{"text": "   ", "size_mm": 12}]},
+            {"lines": [{"text": "HI", "size_mm": 12}], "shape": "hexagon"},
+            {"lines": [{"text": "HI", "size_mm": -5}]},
+            {"lines": [{"text": "HI", "size_mm": 12}], "plate_mm": "tall"},
+            {"lines": [{"text": "HI", "size_mm": 12}], "colours": {"plate": "blue", "text": "#FFFFFF"}},
+        ):
+            st_bad, err_bad = post("/api/nameplate/preview", bad)
+            self.assertEqual(st_bad, 400, (bad, st_bad, err_bad))
+            self.assertTrue(isinstance(err_bad.get("error"), str) and err_bad["error"])
+
+        # 5) Save to writable library defaults to Nameplates/<first-line>.3mf
+        np_dir = os.path.join(config.ROOT, "Nameplates")
+        self.addCleanup(shutil.rmtree, np_dir, True)
+        st_s1, save1 = post("/api/nameplate/save", {"key": key})
+        self.assertEqual(st_s1, 200, save1)
+        self.assertEqual(save1["path"], "Nameplates/WORKSHOP.3mf")
+        saved1_disk = os.path.join(config.ROOT, save1["path"])
+        self.assertTrue(os.path.isfile(saved1_disk))
+        with open(saved1_disk, "rb") as f:
+            self.assertEqual(f.read(), raw_3mf)
+
+        # 6) Second save of the same name gets " (2)"
+        st_s2, save2 = post("/api/nameplate/save", {"key": key})
+        self.assertEqual(st_s2, 200, save2)
+        self.assertEqual(save2["path"], "Nameplates/WORKSHOP (2).3mf")
+        self.assertTrue(os.path.isfile(os.path.join(config.ROOT, save2["path"])))
+
+        # 7) Protected library folder is refused with a plain message (409 read_only)
+        old_settings_path = os.path.join(config.DATA, "settings.json")
+        old_settings_raw = None
+        if os.path.exists(old_settings_path):
+            with open(old_settings_path, "rb") as f:
+                old_settings_raw = f.read()
+        with open(old_settings_path, "w", encoding="utf-8") as f:
+            json.dump({
+                "categories": [{"name": "Home & Office"}, {"name": "Figures & Minis"}],
+                "protected": [{"path": "Figures & Minis/Big Collection", "label": "Big Collection"}],
+                "filing": [],
+            }, f)
+
+        def _restore_settings():
+            if old_settings_raw is not None:
+                with open(old_settings_path, "wb") as f:
+                    f.write(old_settings_raw)
+            elif os.path.exists(old_settings_path):
+                os.remove(old_settings_path)
+        self.addCleanup(_restore_settings)
+
+        st_ro1, err_ro1 = post("/api/nameplate/save", {
+            "key": key,
+            "name": "Workshop Tag",
+            "folder": "Figures & Minis/Big Collection",
+        })
+        self.assertEqual(st_ro1, 409, err_ro1)
+        self.assertEqual(err_ro1.get("error"), "read_only")
+        self.assertTrue(err_ro1.get("message"))
+
+        # 8) Read-only filesystem library is also refused with a plain message
+        ro_root = tempfile.mkdtemp(prefix="spooldog-np-ro-")
+        os.chmod(ro_root, 0o555)
+        self.addCleanup(shutil.rmtree, ro_root, True)
+        self.addCleanup(os.chmod, ro_root, 0o755)
+        old_root = config.ROOT
+        config.ROOT = ro_root
+        try:
+            st_ro2, err_ro2 = post("/api/nameplate/save", {"key": key, "name": "Locked"})
+        finally:
+            config.ROOT = old_root
+        self.assertEqual(st_ro2, 409, err_ro2)
+        self.assertEqual(err_ro2.get("error"), "read_only")
+        self.assertTrue(err_ro2.get("message"))
+
+    def test_nameplate_draft_pruning(self):
+        os.environ.setdefault("PRINTS_ROOT", tempfile.mkdtemp(prefix="spooldog-np-r-"))
+        os.environ.setdefault("PRINTS_DATA", tempfile.mkdtemp(prefix="spooldog-np-d-"))
+        os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-np-c-"))
+        import config
+        import nameplate
+
+        td = tempfile.mkdtemp(prefix="spooldog-np-prune-")
+        self.addCleanup(shutil.rmtree, td, True)
+        old_data = config.DATA
+        config.DATA = td
+        try:
+            for i in range(23):
+                st, res = nameplate.api_preview({"lines": [{"text": f"A{i}", "size_mm": 10}]})
+                self.assertEqual(st, 200, res)
+            ddir = os.path.join(td, "nameplates")
+            remaining = [f for f in os.listdir(ddir) if f.endswith(".3mf")]
+            self.assertEqual(len(remaining), 20)
+        finally:
+            config.DATA = old_data
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

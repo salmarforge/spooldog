@@ -3,10 +3,16 @@
 Pure Python + numpy only. Ships an OFL bold sans TrueType font in app/fonts/.
 """
 from functools import lru_cache
+import errno
+import hashlib
+import json
 import math
 import os
 import re
+import secrets
+import shutil
 import struct
+import threading
 import zipfile
 
 import numpy as np
@@ -15,6 +21,10 @@ DEFAULT_FONT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts",
 
 _DEFAULT_COLOURS = {"plate": "#2B2B2E", "text": "#F0F0EA"}
 _HEX_COLOUR = re.compile(r"^#?[0-9A-Fa-f]{6}$")
+_DRAFT_KEY_RE = re.compile(r"^[0-9a-f]{16,32}$")
+_SAFE_NAME_RE = re.compile(r'[\x00-\x1f:*?"<>|]')
+_MAX_DRAFTS = 20
+_DRAFT_LOCK = threading.Lock()
 
 
 # ---------------------------------------------------------------- TrueType glyf reader
@@ -1277,3 +1287,382 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
         zf.writestr("3D/3dmodel.model", model_xml)
 
     return out
+
+
+# ---------------------------------------------------------------- Draft preview & library save
+
+def _draft_dir() -> str:
+    import config
+    return os.path.join(config.DATA, "nameplates")
+
+
+def draft_path(key: str) -> str:
+    """Return the on-disk path of a nameplate draft 3MF for `key` (raises NotFound if key is invalid)."""
+    import config
+    k = str(key or "").strip()
+    if not _DRAFT_KEY_RE.match(k):
+        raise config.NotFound("Nameplate draft not found.")
+    return os.path.join(_draft_dir(), f"{k}.3mf")
+
+
+def _draft_meta_path(key: str) -> str:
+    return draft_path(key)[:-4] + ".json"
+
+
+def _parse_num(value, default: float, label: str, lo: float, hi: float, strict_lo: bool = False):
+    if value is None:
+        return default, None
+    if isinstance(value, bool):
+        return None, f"{label} must be a number."
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None, f"{label} must be a number."
+    if not math.isfinite(v):
+        return None, f"{label} must be a finite number."
+    if (strict_lo and v <= lo) or (not strict_lo and v < lo):
+        return None, f"{label} must be positive." if lo == 0 else f"{label} must be at least {lo}."
+    if v > hi:
+        return None, f"{label} must be at most {hi} mm."
+    return round(v, 4), None
+
+
+def _normalize_spec(spec) -> tuple[dict | None, str | None]:
+    """Validate and canonicalize a nameplate spec for hashing and building."""
+    if not isinstance(spec, dict):
+        return None, "Spec must be a JSON object."
+
+    raw_lines = spec.get("lines")
+    if not isinstance(raw_lines, list) or not raw_lines:
+        return None, "Text cannot be empty."
+    if len(raw_lines) > 10:
+        return None, "Too many lines of text (at most 10)."
+
+    norm_lines = []
+    total_chars = 0
+    has_text = False
+    for entry in raw_lines:
+        if not isinstance(entry, dict):
+            return None, "Each text line must be an object."
+        text = entry.get("text")
+        if text is None:
+            text = ""
+        elif not isinstance(text, str):
+            return None, "Line text must be a string."
+        size_mm, err = _parse_num(entry.get("size_mm"), 12.0, "Text size", 0.0, 200.0, strict_lo=True)
+        if err:
+            return None, err
+        if text.strip():
+            has_text = True
+        total_chars += len(text)
+        norm_lines.append({"text": text, "size_mm": size_mm})
+
+    if not has_text:
+        return None, "Text cannot be empty."
+    if total_chars > 200:
+        return None, "Text is too long (at most 200 characters)."
+
+    shape = str(spec.get("shape") or "rounded").strip().lower()
+    if shape not in ("rounded", "oval"):
+        return None, f"Unknown plate shape '{shape}'."
+
+    plate_mm, err = _parse_num(spec.get("plate_mm"), 2.0, "Plate thickness", 0.0, 50.0, strict_lo=True)
+    if err:
+        return None, err
+    text_mm, err = _parse_num(spec.get("text_mm"), 1.0, "Text thickness", 0.0, 50.0, strict_lo=True)
+    if err:
+        return None, err
+    margin_mm, err = _parse_num(spec.get("margin_mm"), 4.0, "Margin", 0.0, 100.0, strict_lo=False)
+    if err:
+        return None, err
+    corner_mm, err = _parse_num(spec.get("corner_mm"), 3.0, "Corner radius", 0.0, 100.0, strict_lo=False)
+    if err:
+        return None, err
+
+    hole_spec = spec.get("hole")
+    norm_hole = None
+    if hole_spec is not None:
+        if not isinstance(hole_spec, dict):
+            return None, "Hole spec must be an object or null."
+        hole_d, err = _parse_num(hole_spec.get("d_mm"), 0.0, "Hole diameter", 0.0, 50.0, strict_lo=True)
+        if err:
+            return None, "Hole diameter and wall thickness must be positive."
+        hole_wall, err = _parse_num(hole_spec.get("wall_mm"), 0.0, "Hole wall thickness", 0.0, 50.0, strict_lo=True)
+        if err:
+            return None, "Hole diameter and wall thickness must be positive."
+        norm_hole = {"d_mm": hole_d, "wall_mm": hole_wall}
+
+    raw_cols = spec.get("colours")
+    if raw_cols is not None and not isinstance(raw_cols, dict):
+        return None, "Colours must be an object with plate and text hex values."
+    raw_cols = raw_cols or {}
+    norm_cols = {}
+    for k in ("plate", "text"):
+        val = raw_cols.get(k)
+        if val in (None, ""):
+            norm_cols[k] = _DEFAULT_COLOURS[k]
+        elif isinstance(val, str) and _HEX_COLOUR.match(val.strip()):
+            norm_cols[k] = "#" + val.strip().lstrip("#").upper()
+        else:
+            return None, f"Invalid {k} colour; use #RRGGBB."
+
+    return {
+        "lines": norm_lines,
+        "shape": shape,
+        "plate_mm": plate_mm,
+        "text_mm": text_mm,
+        "margin_mm": margin_mm,
+        "corner_mm": corner_mm,
+        "hole": norm_hole,
+        "colours": norm_cols,
+    }, None
+
+
+def _spec_key(norm_spec: dict) -> str:
+    payload = json.dumps(norm_spec, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:20]
+
+
+def _prune_drafts(draft_dir: str, keep: int = _MAX_DRAFTS) -> None:
+    try:
+        entries = os.listdir(draft_dir)
+    except OSError:
+        return
+    drafts = []
+    for name in entries:
+        if not name.endswith(".3mf") or name.startswith("."):
+            continue
+        p = os.path.join(draft_dir, name)
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        drafts.append((st.st_mtime, name[:-4], p))
+    drafts.sort(key=lambda item: item[0], reverse=True)
+    kept_keys = {k for _, k, _ in drafts[:keep]}
+    for _, k, p in drafts[keep:]:
+        for target in (p, os.path.join(draft_dir, f"{k}.json")):
+            try:
+                os.remove(target)
+            except OSError:
+                pass
+    # Clean any orphaned sidecar files
+    for name in entries:
+        if name.endswith(".json") and not name.startswith(".") and name[:-5] not in kept_keys:
+            try:
+                os.remove(os.path.join(draft_dir, name))
+            except OSError:
+                pass
+
+
+def _clean_filename(raw: str, fallback: str = "Nameplate") -> str:
+    name = os.path.basename(str(raw or "").replace("\\", "/")).strip()
+    name = _SAFE_NAME_RE.sub("", name)[:150].lstrip(".").strip()
+    if name.lower().endswith(".3mf"):
+        name = name[:-4].strip()
+    if not name:
+        name = fallback
+    return name + ".3mf"
+
+
+def _read_draft_meta(key: str) -> dict:
+    try:
+        with open(_draft_meta_path(key), "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def api_preview(body: dict) -> tuple[int, dict]:
+    """Handle POST /api/nameplate/preview."""
+    norm, err = _normalize_spec(body)
+    if err is not None:
+        return 400, {"error": err}
+
+    key = _spec_key(norm)
+    ddir = _draft_dir()
+    os.makedirs(ddir, exist_ok=True)
+    p3mf = os.path.join(ddir, f"{key}.3mf")
+    pmeta = os.path.join(ddir, f"{key}.json")
+
+    with _DRAFT_LOCK:
+        if os.path.isfile(p3mf) and os.path.isfile(pmeta):
+            meta = _read_draft_meta(key)
+            if "size_mm" in meta and "warnings" in meta:
+                try:
+                    os.utime(p3mf, None)
+                except OSError:
+                    pass
+                return 200, {
+                    "key": key,
+                    "size_mm": meta["size_mm"],
+                    "warnings": meta["warnings"],
+                }
+
+    tmp3mf = os.path.join(ddir, f".{key}.{secrets.token_hex(4)}.3mf.tmp")
+    tmpmeta = os.path.join(ddir, f".{key}.{secrets.token_hex(4)}.json.tmp")
+    try:
+        res = write_3mf(norm, tmp3mf)
+        if not res.get("ok"):
+            return 400, {"error": res.get("error") or "Could not build nameplate."}
+
+        first_line = next((ln["text"].strip() for ln in norm["lines"] if ln["text"].strip()), "Nameplate")
+        meta = {
+            "size_mm": res["size_mm"],
+            "warnings": res["warnings"],
+            "first_line": first_line,
+        }
+        with open(tmpmeta, "w", encoding="utf-8") as f:
+            json.dump(meta, f, ensure_ascii=False)
+
+        with _DRAFT_LOCK:
+            os.replace(tmp3mf, p3mf)
+            os.replace(tmpmeta, pmeta)
+            _prune_drafts(ddir, _MAX_DRAFTS)
+
+        return 200, {
+            "key": key,
+            "size_mm": res["size_mm"],
+            "warnings": res["warnings"],
+        }
+    finally:
+        for tmp in (tmp3mf, tmpmeta):
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+
+
+def draft_mesh(key: str, max_faces=None) -> bytes:
+    """Encode a draft 3MF into the viewer's binary mesh format."""
+    import config
+    import meshio
+
+    p = draft_path(key)
+    if not os.path.isfile(p):
+        raise config.NotFound("Nameplate draft not found.")
+    try:
+        mf = int(max_faces) if max_faces is not None else config.MAX_FACES
+    except (TypeError, ValueError):
+        mf = config.MAX_FACES
+    mf = max(20_000, min(mf, config.MAX_FACES))
+    with open(p, "rb") as f:
+        data = f.read()
+    tris, slots, palette = meshio.read_mesh(data, ".3mf")
+    total = len(tris)
+    tris, slots = meshio.simplify(tris, slots, mf)
+    return meshio.encode(tris, slots, palette, total)
+
+
+def draft_download(key: str, name: str = "") -> tuple[str, str]:
+    """Return (disk_path, download_filename) for a nameplate draft."""
+    import config
+
+    p = draft_path(key)
+    if not os.path.isfile(p):
+        raise config.NotFound("Nameplate draft not found.")
+    raw_name = str(name or "").strip()
+    if not raw_name:
+        raw_name = _read_draft_meta(key).get("first_line") or "Nameplate"
+    return p, _clean_filename(raw_name)
+
+
+def api_save(body: dict) -> tuple[int, dict]:
+    """Handle POST /api/nameplate/save."""
+    import config
+    import convert3mf
+    import library
+
+    if not isinstance(body, dict):
+        return 400, {"error": "Request body must be a JSON object."}
+
+    key = str(body.get("key") or "").strip()
+    if not key:
+        return 400, {"error": "No draft key was given."}
+    if not _DRAFT_KEY_RE.match(key):
+        return 400, {"error": "Invalid draft key."}
+
+    src = draft_path(key)
+    if not os.path.isfile(src):
+        return 404, {"error": "That nameplate draft is no longer available. Preview it again to rebuild."}
+
+    meta = _read_draft_meta(key)
+    raw_name = str(body.get("name") or "").strip()
+    if not raw_name:
+        raw_name = str(meta.get("first_line") or "").strip() or "Nameplate"
+    fname = _clean_filename(raw_name)
+
+    raw_folder = body.get("folder")
+    if raw_folder is None or not str(raw_folder).strip():
+        folder_rel = "Nameplates"
+    else:
+        parts = []
+        for part in str(raw_folder).replace("\\", "/").split("/"):
+            part = part.strip()
+            if not part or part == ".":
+                continue
+            if part == "..":
+                return 400, {"error": "Invalid folder path."}
+            part = _SAFE_NAME_RE.sub("", part).lstrip(".").strip()
+            if not part:
+                return 400, {"error": "Invalid folder path."}
+            parts.append(part)
+        folder_rel = "/".join(parts) or "Nameplates"
+
+    root_real = os.path.realpath(config.ROOT)
+    target_dir = os.path.realpath(os.path.join(root_real, folder_rel))
+    if target_dir != root_real and not target_dir.startswith(root_real + os.sep):
+        return 400, {"error": "Invalid folder path."}
+
+    rel_check = f"{folder_rel}/{fname}"
+    check_dir = target_dir
+    while not os.path.exists(check_dir) and check_dir != root_real:
+        check_dir = os.path.dirname(check_dir)
+
+    writable, ro_msg = convert3mf._check_writable(rel_check, os.path.join(check_dir, fname))
+    if not writable:
+        msg = ro_msg.replace("a converted copy", "a nameplate")
+        return 409, {"error": "read_only", "message": msg}
+
+    tmp = None
+    try:
+        with library.fs_lock:
+            old_umask = os.umask(0)
+            try:
+                os.makedirs(target_dir, mode=0o777, exist_ok=True)
+            finally:
+                os.umask(old_umask)
+
+            stem = fname[:-4]
+            dst = os.path.join(target_dir, fname)
+            i = 2
+            while os.path.exists(dst):
+                dst = os.path.join(target_dir, f"{stem} ({i}).3mf")
+                i += 1
+
+            tmp = os.path.join(target_dir, f".nameplate-{secrets.token_hex(6)}.part")
+            shutil.copyfile(src, tmp)
+            try:
+                os.chmod(tmp, 0o666)
+            except OSError:
+                pass
+            os.rename(tmp, dst)
+            tmp = None
+    except PermissionError:
+        return 409, {"error": "read_only", "message": "This folder is read-only, so a nameplate cannot be saved here."}
+    except OSError as e:
+        if e.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
+            return 409, {"error": "read_only", "message": "This folder is read-only, so a nameplate cannot be saved here."}
+        return 400, {"error": f"Could not save nameplate: {e}"}
+    finally:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+    library.INDEX_WAKE.set()
+    rel_out = os.path.relpath(dst, root_real).replace(os.sep, "/")
+    return 200, {"path": rel_out}
