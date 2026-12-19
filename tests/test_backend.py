@@ -7415,7 +7415,7 @@ class NameplateTest(unittest.TestCase):
                 item_tf = {}
                 for it in mroot.findall("m:build/m:item", ns):
                     parts = [float(x) for x in it.get("transform").split()]
-                    item_tf[it.get("objectid")] = (parts[9], parts[10])
+                    item_tf[it.get("objectid")] = parts
 
                 self.assertEqual(len(item_tf), 20)
                 for oid, comps in asm_comps.items():
@@ -7435,10 +7435,14 @@ class NameplateTest(unittest.TestCase):
                     boxes = []
                     for inst in pl.findall("model_instance"):
                         oid = next(md.get("value") for md in inst.findall("metadata") if md.get("key") == "object_id")
-                        tx, ty = item_tf[oid]
+                        tf = item_tf[oid]
+                        m00, m01, m10, m11, tx, ty = tf[0], tf[1], tf[3], tf[4], tf[9], tf[10]
                         plate_cid = asm_comps[oid][0]
                         x0, x1, y0, y1 = mesh_boxes[plate_cid]
-                        bx0, bx1, by0, by1 = x0 + tx, x1 + tx, y0 + ty, y1 + ty
+                        corners = [(x, y) for x in (x0, x1) for y in (y0, y1)]
+                        wxs = [m00 * x + m10 * y + tx for x, y in corners]
+                        wys = [m01 * x + m11 * y + ty for x, y in corners]
+                        bx0, bx1, by0, by1 = min(wxs), max(wxs), min(wys), max(wys)
                         # Inside this plate's world bed [origin_k + margin, origin_k + bed - margin]
                         self.assertGreaterEqual(bx0, ox + 5.0 - 1e-3)
                         self.assertLessEqual(bx1, ox + 155.0 + 1e-3)
@@ -7506,6 +7510,110 @@ class NameplateTest(unittest.TestCase):
         finally:
             config.DATA = old_data
             estimate.ESTIMATE_DIR = old_est_dir
+
+    def test_nameplate_batch_tight_packing(self):
+        import math
+        import xml.etree.ElementTree as ET
+        import zipfile
+        import nameplate
+
+        td = tempfile.mkdtemp(prefix="spooldog-np-tight-")
+        self.addCleanup(shutil.rmtree, td, True)
+
+        names40 = [[f"Firstname{i:02d} Long", "555 0100"] for i in range(1, 41)]
+        base_batch = {
+            "batch": True,
+            "line_sizes": [10.0, 6.0],
+            "printer": "Test 270",
+            "bed_origin": [0.0, 0.0],
+            "bed_known": True,
+            "shape": "rounded",
+            "plate_mm": 2.0,
+            "text_mm": 1.0,
+            "margin_mm": 4.0,
+            "corner_mm": 3.0,
+            "hole": None,
+            "colour_change": True,
+            "colours": {"plate": "#2B2B2E", "text": "#F0F0EA"},
+        }
+
+        def check_3mf(path, expected_count, bed_w, bed_d, expected_plates):
+            ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+            with zipfile.ZipFile(path, "r") as zf:
+                mroot = ET.fromstring(zf.read("3D/3dmodel.model"))
+                mesh_boxes = {}
+                asm_comps = {}
+                for ob in mroot.findall("m:resources/m:object", ns):
+                    oid = ob.get("id")
+                    mesh = ob.find("m:mesh", ns)
+                    if mesh is not None:
+                        xs = [float(v.get("x")) for v in mesh.findall("m:vertices/m:vertex", ns)]
+                        ys = [float(v.get("y")) for v in mesh.findall("m:vertices/m:vertex", ns)]
+                        mesh_boxes[oid] = (min(xs), max(xs), min(ys), max(ys))
+                    comps = [c.get("objectid") for c in ob.findall("m:components/m:component", ns)]
+                    if comps:
+                        asm_comps[oid] = comps
+
+                item_tf = {}
+                for it in mroot.findall("m:build/m:item", ns):
+                    item_tf[it.get("objectid")] = [float(x) for x in it.get("transform").split()]
+
+                ms_root = ET.fromstring(zf.read("Metadata/model_settings.config"))
+                ms_plates = ms_root.findall("plate")
+                self.assertEqual(len(ms_plates), expected_plates)
+
+                cols = math.ceil(math.sqrt(len(ms_plates)))
+                total = 0
+                rotated_count = 0
+                for k, pl in enumerate(ms_plates):
+                    row, col = divmod(k, cols)
+                    ox = col * bed_w * 1.2
+                    oy = -row * bed_d * 1.2
+                    boxes = []
+                    for inst in pl.findall("model_instance"):
+                        oid = next(md.get("value") for md in inst.findall("metadata") if md.get("key") == "object_id")
+                        tf = item_tf[oid]
+                        m00, m01, m10, m11, tx, ty = tf[0], tf[1], tf[3], tf[4], tf[9], tf[10]
+                        if abs(m00) < 0.5:
+                            rotated_count += 1
+                        plate_cid = asm_comps[oid][0]
+                        x0, x1, y0, y1 = mesh_boxes[plate_cid]
+                        corners = [(x, y) for x in (x0, x1) for y in (y0, y1)]
+                        wxs = [m00 * x + m10 * y + tx for x, y in corners]
+                        wys = [m01 * x + m11 * y + ty for x, y in corners]
+                        bx0, bx1, by0, by1 = min(wxs), max(wxs), min(wys), max(wys)
+                        self.assertGreaterEqual(bx0, ox + 5.0 - 1e-3)
+                        self.assertLessEqual(bx1, ox + bed_w - 5.0 + 1e-3)
+                        self.assertGreaterEqual(by0, oy + 5.0 - 1e-3)
+                        self.assertLessEqual(by1, oy + bed_d - 5.0 + 1e-3)
+                        boxes.append((bx0, bx1, by0, by1))
+                        total += 1
+                    for i in range(len(boxes)):
+                        for j in range(i + 1, len(boxes)):
+                            a, b = boxes[i], boxes[j]
+                            gx = max(b[0] - a[1], a[0] - b[1])
+                            gy = max(b[2] - a[3], a[2] - b[3])
+                            self.assertGreaterEqual(max(gx, gy), 3.0 - 1e-2)
+                self.assertEqual(total, expected_count)
+                self.assertGreater(rotated_count, 0)
+
+        # 40 two-line names (~130-135 x 30.7 mm) on 270 x 270 bed:
+        # Since every plate is > half the 260 mm usable bed, at most 12 fit per plate (pinwheel),
+        # so ceil(40 / 12) = 4 plates is the geometric minimum (down from 6 without rotation).
+        p40 = os.path.join(td, "batch40.3mf")
+        res40 = nameplate.write_batch_3mf(dict(base_batch, names=names40, bed_mm=[270.0, 270.0]), p40)
+        self.assertTrue(res40["ok"], res40)
+        self.assertEqual(res40["count"], 40)
+        self.assertLessEqual(res40["plates"], 4)
+        check_3mf(p40, 40, 270.0, 270.0, res40["plates"])
+
+        # 20 two-line names on 220 x 220 fallback bed: 8 per plate -> 3 plates (down from 4).
+        p20 = os.path.join(td, "batch20.3mf")
+        res20 = nameplate.write_batch_3mf(dict(base_batch, names=names40[:20], bed_mm=[220.0, 220.0]), p20)
+        self.assertTrue(res20["ok"], res20)
+        self.assertEqual(res20["count"], 20)
+        self.assertLessEqual(res20["plates"], 3)
+        check_3mf(p20, 20, 220.0, 220.0, res20["plates"])
 
 
 if __name__ == "__main__":
