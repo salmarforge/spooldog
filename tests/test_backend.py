@@ -6819,35 +6819,123 @@ class NameplateTest(unittest.TestCase):
                     f"{ch} hole {hi} center ({hx:.2f}, {hy:.2f}) was filled in",
                 )
 
+    @staticmethod
+    def _extract_top_loops(verts, tris, z_top):
+        """Return boundary polygon loops [(x, y), ...] on the top cap at z == z_top."""
+        edges = set()
+        for tri in tris:
+            a, b, c = int(tri[0]), int(tri[1]), int(tri[2])
+            if (
+                abs(float(verts[a][2]) - z_top) < 1e-3
+                and abs(float(verts[b][2]) - z_top) < 1e-3
+                and abs(float(verts[c][2]) - z_top) < 1e-3
+            ):
+                edges.add((a, b))
+                edges.add((b, c))
+                edges.add((c, a))
+        boundary = {u: v for (u, v) in edges if (v, u) not in edges}
+        loops = []
+        seen = set()
+        for start in list(boundary):
+            if start in seen:
+                continue
+            loop = []
+            cur = start
+            while cur not in seen:
+                seen.add(cur)
+                loop.append((float(verts[cur][0]), float(verts[cur][1])))
+                cur = boundary[cur]
+            loops.append(loop)
+        return loops
+
+    def test_overlapping_outer_ring_and_holed_glyph_cap_areas(self):
+        """Å (ring overlaps A) and O (normal hole) must have positive-area cap tris matching contour areas."""
+        import nameplate
+        font = nameplate._load_font()
+        size_mm = 16.0
+        scale = size_mm / float(font.cap_height)
+        for ch, expected_groups in (("Å", 2), ("O", 1)):
+            spec = {
+                "lines": [{"text": ch, "size_mm": size_mm}],
+                "shape": "rounded",
+                "plate_mm": 2.0,
+                "text_mm": 1.0,
+                "margin_mm": 4.0,
+                "corner_mm": 2.0,
+                "hole": None,
+            }
+            res = nameplate.build(spec)
+            self.assertTrue(res["ok"], ch)
+            tv, tt = res["bodies"]["text"]
+            self._assert_watertight(tv, tt, f"glyph {ch}")
+
+            groups, _, _ = nameplate._layout_text(spec["lines"], font)
+            self.assertEqual(len(groups), expected_groups, ch)
+
+            # Every top-cap triangle must have strictly positive 2D area (no inverted triangles)
+            cap_areas = []
+            for tri in tt:
+                a, b, c = tv[int(tri[0])], tv[int(tri[1])], tv[int(tri[2])]
+                if abs(float(a[2]) - 3.0) < 1e-3 and abs(float(b[2]) - 3.0) < 1e-3 and abs(float(c[2]) - 3.0) < 1e-3:
+                    ax, ay = float(a[0]), float(a[1])
+                    bx, by = float(b[0]), float(b[1])
+                    cx, cy = float(c[0]), float(c[1])
+                    area = 0.5 * ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax))
+                    self.assertGreater(area, 0.0, f"{ch}: inverted or degenerate top-cap triangle")
+                    cap_areas.append(area)
+            self.assertGreater(len(cap_areas), 0, ch)
+
+            # Sum of cap triangle areas must equal sum of contour areas (outers minus holes)
+            contours = font.glyph_polygons(font.glyph_id(ch), scale, flat_tol_mm=0.05)
+            expected_area = -sum(nameplate._signed_area(c) for c in contours)
+            self.assertAlmostEqual(sum(cap_areas), expected_area, delta=1e-2, msg=f"{ch}: cap area mismatch")
+
     def test_keyring_hole_keeps_wall_on_rounded_and_oval(self):
         import nameplate
-        for shape in ("rounded", "oval"):
+        wall_mm = 2.5
+        d_mm = 4.0
+        cases = [
+            ("oval", 3.0),
+            ("rounded", 3.0),
+            ("rounded", 10.0),
+        ]
+        for shape, corner_mm in cases:
             spec = {
                 "lines": [{"text": "BOB", "size_mm": 12}],
                 "shape": shape,
                 "plate_mm": 2.0,
                 "text_mm": 1.0,
                 "margin_mm": 4.0,
-                "corner_mm": 3.0,
-                "hole": {"d_mm": 4.0, "wall_mm": 2.5},
+                "corner_mm": corner_mm,
+                "hole": {"d_mm": d_mm, "wall_mm": wall_mm},
             }
             res = nameplate.build(spec)
-            self.assertTrue(res["ok"], shape)
+            self.assertTrue(res["ok"], (shape, corner_mm))
             pv, pt = res["bodies"]["plate"]
             tv, tt = res["bodies"]["text"]
-            self._assert_watertight(pv, pt, f"{shape} plate with hole")
-            self._assert_watertight(tv, tt, f"{shape} text with hole")
+            self._assert_watertight(pv, pt, f"{shape} c={corner_mm} plate with hole")
+            self._assert_watertight(tv, tt, f"{shape} c={corner_mm} text with hole")
 
-            # Hole center sits at x = x_min + wall_mm + d_mm/2, y = 0
-            p_min, p_max = pv.min(axis=0), pv.max(axis=0)
-            hole_x = float(p_min[0]) + 2.5 + 2.0
-            # Plate height must accommodate at least d_mm + 2 * wall_mm
-            self.assertGreaterEqual(float(p_max[1] - p_min[1]), 4.0 + 2.0 * 2.5 - 0.05)
+            # Extract built outer and hole boundary loops from top face and check >= wall_mm with no tolerance
+            loops = self._extract_top_loops(pv, pt, 2.0)
+            self.assertEqual(len(loops), 2, (shape, corner_mm))
+            outer = max(loops, key=lambda lp: abs(nameplate._signed_area(lp)))
+            hole = min(loops, key=lambda lp: abs(nameplate._signed_area(lp)))
+
+            min_wall = min(
+                min(nameplate._min_dist_to_contour(px, py, outer) for px, py in hole),
+                min(nameplate._min_dist_to_contour(px, py, hole) for px, py in outer),
+            )
+            self.assertGreaterEqual(min_wall, wall_mm, f"{shape} corner={corner_mm}: wall {min_wall:.4f} < {wall_mm}")
+
             # Hole center must be open (not covered by top cap)
-            self.assertFalse(self._point_covered_on_top(hole_x, 0.0, pv, pt, 2.0), f"{shape}: hole filled")
+            hx = sum(p[0] for p in hole) / len(hole)
+            hy = sum(p[1] for p in hole) / len(hole)
+            self.assertFalse(self._point_covered_on_top(hx, hy, pv, pt, 2.0), f"{shape}: hole filled")
             # Leftmost text vertex must not overlap the hole (keeps at least wall_mm gap)
+            hole_right = max(p[0] for p in hole)
             t_min_x = float(tv[:, 0].min())
-            self.assertGreaterEqual(t_min_x - (hole_x + 2.0), 2.5 - 0.1, f"{shape}: text too close to hole")
+            self.assertGreaterEqual(t_min_x - hole_right, wall_mm, f"{shape}: text too close to hole")
 
     def test_missing_characters_warn_and_empty_text_fails_plainly(self):
         import nameplate

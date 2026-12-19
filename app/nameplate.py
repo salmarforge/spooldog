@@ -279,8 +279,12 @@ class _TTFont:
                 m00, m01, m10, m11 = a / 16384.0, b / 16384.0, c / 16384.0, d / 16384.0
 
             sub_contours = self._read_glyph_raw(cgid, depth + 1)
+            det = m00 * m11 - m01 * m10
             for sc in sub_contours:
-                contours.append([(m00 * x + m10 * y + dx, m01 * x + m11 * y + dy, on) for (x, y, on) in sc])
+                transformed = [(m00 * x + m10 * y + dx, m01 * x + m11 * y + dy, on) for (x, y, on) in sc]
+                if det < 0:
+                    transformed.reverse()
+                contours.append(transformed)
 
             if not (cflags & 0x0020):  # MORE_COMPONENTS
                 break
@@ -443,44 +447,55 @@ def _point_in_polygon(px: float, py: float, poly) -> bool:
 
 
 def _classify_contours(contours):
-    """Group contours into [(outer_ccw, [hole_cw, ...]), ...] using nesting depth."""
+    """Group TrueType contours into [(outer_ccw, [hole_cw, ...]), ...].
+
+    Outer vs. hole is decided from the font's contour winding (in TrueType glyf,
+    outers wind CW / negative signed area and holes wind CCW / positive signed
+    area) rather than nesting depth alone, so overlapping outers (e.g. the ring
+    of Å overlapping the top of A) remain separate outer islands instead of
+    being misclassified as holes. Each hole is attached to the smallest outer
+    that contains it.
+    """
     n = len(contours)
     if n == 0:
         return []
-    areas = [abs(_signed_area(c)) for c in contours]
-    parents = [-1] * n
-    depths = [0] * n
-    for i in range(n):
-        px, py = contours[i][0]
+    signed_areas = [_signed_area(c) for c in contours]
+    areas = [abs(a) for a in signed_areas]
+
+    # Largest contour is always an outer; use its winding sign (CW in TrueType).
+    largest_idx = max(range(n), key=lambda i: areas[i])
+    outer_is_cw = signed_areas[largest_idx] < 0
+
+    outer_indices = [i for i in range(n) if (signed_areas[i] < 0) == outer_is_cw]
+    hole_indices = [i for i in range(n) if (signed_areas[i] < 0) != outer_is_cw]
+
+    groups = {}
+    for i in outer_indices:
+        c = list(contours[i])
+        if signed_areas[i] < 0:
+            c.reverse()
+        groups[i] = (c, [])
+
+    for i in hole_indices:
+        hole = contours[i]
         best_parent = -1
         best_area = float("inf")
-        depth = 0
-        for j in range(n):
-            if i == j or areas[j] <= areas[i]:
+        for j in outer_indices:
+            if areas[j] <= areas[i]:
                 continue
-            if _point_in_polygon(px, py, contours[j]):
-                depth += 1
+            # Check first vertex; fall back to any vertex in case first lies on an edge
+            if _point_in_polygon(hole[0][0], hole[0][1], contours[j]) or any(
+                _point_in_polygon(px, py, contours[j]) for px, py in hole[1:]
+            ):
                 if areas[j] < best_area:
                     best_area = areas[j]
                     best_parent = j
-        parents[i] = best_parent
-        depths[i] = depth
-
-    groups = {}
-    for i in range(n):
-        if depths[i] % 2 == 0:
-            c = list(contours[i])
-            if _signed_area(c) < 0:
+        if best_parent in groups:
+            c = list(hole)
+            if signed_areas[i] > 0:
                 c.reverse()
-            groups[i] = (c, [])
-    for i in range(n):
-        if depths[i] % 2 == 1:
-            p = parents[i]
-            if p in groups:
-                c = list(contours[i])
-                if _signed_area(c) > 0:
-                    c.reverse()
-                groups[p][1].append(c)
+            groups[best_parent][1].append(c)
+
     return list(groups.values())
 
 
@@ -1059,29 +1074,33 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     text_dx = 0.0
 
     if hole_d > 0:
+        flat_tol = 0.05
         r_hole = hole_d * 0.5
+        # Include 2 * flat_tol so chord error from flattening the plate outline
+        # and the circular hole never pulls the built wall below hole_wall.
+        req_d = r_hole + hole_wall + 2.0 * flat_tol
         hole_gap = max(margin_mm, hole_wall)
-        # Base height must fit both text + margins and hole + 2*wall
-        plate_h = max(text_h + 2.0 * margin_mm, hole_d + 2.0 * hole_wall)
-        # Base width: wall + hole_d + hole_gap + text_w + margin_mm
-        plate_w = hole_wall + hole_d + hole_gap + text_w + margin_mm
+        # Base height must fit both text + margins and hole + 2*(wall + chord buffer)
+        plate_h = max(text_h + 2.0 * margin_mm, 2.0 * req_d)
+        # Base width: req_d (left wall + r_hole) + r_hole + hole_gap + text_w + margin_mm
+        plate_w = req_d + r_hole + hole_gap + text_w + margin_mm
         # Position hole near left edge, text to its right
-        hole_x = -plate_w * 0.5 + hole_wall + r_hole
+        hole_x = -plate_w * 0.5 + req_d
         text_left_target = hole_x + r_hole + hole_gap
         text_dx = text_left_target - txmin
 
         if shape == "rounded":
-            # Ensure rounded corners don't encroach on hole_wall around hole_x
-            plate_outer = _rounded_rect_contour(plate_w, plate_h, corner_mm)
-            min_d = _min_dist_to_contour(hole_x, 0.0, plate_outer)
-            req_d = r_hole + hole_wall
-            if min_d < req_d - 1e-4:
-                extra = req_d - min_d + 0.05
+            # Ensure rounded corners keep at least hole_wall around the built hole polygon
+            plate_outer = _rounded_rect_contour(plate_w, plate_h, corner_mm, flat_tol=flat_tol)
+            for _ in range(8):
+                min_d = _min_dist_to_contour(hole_x, 0.0, plate_outer)
+                if min_d >= r_hole + hole_wall:
+                    break
+                extra = (req_d - min_d) + flat_tol
                 plate_h += 2.0 * extra
-                plate_outer = _rounded_rect_contour(plate_w, plate_h, corner_mm)
+                plate_outer = _rounded_rect_contour(plate_w, plate_h, corner_mm, flat_tol=flat_tol)
         else:
             # Oval: ensure both the hole keeps >= hole_wall in every direction AND text fits inside oval
-            req_d = r_hole + hole_wall
             # Analytical condition for a circle of radius req_d internally tangent at (-a, 0):
             # ellipse curvature radius at (-a, 0) is b^2 / a >= req_d.
             a = plate_w * 0.5
@@ -1115,20 +1134,22 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
             avail_left = hole_x + r_hole + hole_gap
             avail_right = max(avail_left + text_w, a - margin_mm)
             text_dx = max(avail_left - txmin, 0.5 * (avail_left + avail_right))
-            plate_outer = _oval_contour(plate_w, plate_h)
+            plate_outer = _oval_contour(plate_w, plate_h, flat_tol=flat_tol)
             # Final discrete polygon wall check
-            min_d = _min_dist_to_contour(hole_x, 0.0, plate_outer)
-            if min_d < req_d - 1e-4:
-                grow = req_d - min_d + 0.05
+            for _ in range(8):
+                min_d = _min_dist_to_contour(hole_x, 0.0, plate_outer)
+                if min_d >= r_hole + hole_wall:
+                    break
+                grow = (req_d - min_d) + flat_tol
                 plate_h += 2.0 * grow
                 plate_w += 2.0 * grow
-                hole_x = -plate_w * 0.5 + req_d
+                hole_x = -plate_w * 0.5 + req_d + grow
                 avail_left = hole_x + r_hole + hole_gap
                 avail_right = max(avail_left + text_w, plate_w * 0.5 - margin_mm)
                 text_dx = max(avail_left - txmin, 0.5 * (avail_left + avail_right))
-                plate_outer = _oval_contour(plate_w, plate_h)
+                plate_outer = _oval_contour(plate_w, plate_h, flat_tol=flat_tol)
 
-        plate_holes.append(_circle_hole_contour(hole_x, 0.0, r_hole))
+        plate_holes.append(_circle_hole_contour(hole_x, 0.0, r_hole, flat_tol=flat_tol))
     else:
         plate_w = text_w + 2.0 * margin_mm
         plate_h = text_h + 2.0 * margin_mm
