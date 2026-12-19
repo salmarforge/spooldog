@@ -7352,6 +7352,7 @@ class NameplateTest(unittest.TestCase):
             by_id = {p["id"]: p for p in plist["printers"]}
             self.assertEqual(by_id["compact"]["bed_mm"], [160.0, 160.0])
             self.assertTrue(by_id["compact"]["bed_known"])
+            self.assertEqual(by_id["compact"]["nozzle_mm"], 0.4)
             self.assertEqual(by_id["standard"]["bed_mm"], [320.0, 320.0])
 
             base_spec = {
@@ -7374,6 +7375,10 @@ class NameplateTest(unittest.TestCase):
             self.assertEqual(res_sm["bed_mm"], [160.0, 160.0])
             sm_path = nameplate.draft_path(res_sm["key"])
             self.assertTrue(os.path.isfile(sm_path))
+            self.assertEqual(res_sm["nozzle_mm"], 0.4)
+            self.assertEqual(res_sm["bolden_mm"], 0.0)
+            self.assertFalse(res_sm["thin_strokes"])
+            self.assertIsNotNone(res_sm["stroke_mm"])
 
             # Cache hit on repeat call does not rebuild
             with mock.patch.object(nameplate, "write_batch_3mf", side_effect=AssertionError("should not rebuild")):
@@ -7381,6 +7386,16 @@ class NameplateTest(unittest.TestCase):
             self.assertEqual(st_sm2, 200)
             self.assertEqual(res_sm2["key"], res_sm["key"])
             self.assertEqual(res_sm2["plates"], res_sm["plates"])
+            self.assertEqual(res_sm2["stroke_mm"], res_sm["stroke_mm"])
+            self.assertEqual(res_sm2["nozzle_mm"], res_sm["nozzle_mm"])
+
+            # Letter boldness is part of the key, so boldened output is not a stale cache hit
+            st_bm, res_bm = nameplate.api_preview(dict(base_spec, printer="compact", bolden_mm=0.3))
+            self.assertEqual(st_bm, 200, res_bm)
+            self.assertEqual(res_bm["count"], 20)
+            self.assertEqual(res_bm["bolden_mm"], 0.3)
+            self.assertFalse(res_bm["thin_strokes"])
+            self.assertNotEqual(res_bm["key"], res_sm["key"])
 
             # Verify every object sits inside its plate's bed [5, 155] x [5, 155] with >= 3mm gap
             with zipfile.ZipFile(sm_path, "r") as zf:
@@ -7614,6 +7629,204 @@ class NameplateTest(unittest.TestCase):
         self.assertEqual(res20["count"], 20)
         self.assertLessEqual(res20["plates"], 3)
         check_3mf(p20, 20, 220.0, 220.0, res20["plates"])
+
+    def test_bolden_thickens_letters_without_breaking_the_mesh(self):
+        """Letter boldness grows strokes and plate footprint, caps at the safe maximum, stays watertight."""
+        import nameplate
+        base = {
+            "lines": [{"text": "HELLO", "size_mm": 6}],
+            "shape": "rounded",
+            "plate_mm": 2.0,
+            "text_mm": 1.0,
+            "margin_mm": 4.0,
+            "corner_mm": 3.0,
+            "hole": None,
+            "nozzle_mm": 0.4,
+        }
+        plain = nameplate.build(dict(base))
+        thick = nameplate.build(dict(base, bolden_mm=0.4))
+        capped = nameplate.build(dict(base, bolden_mm=9.0))
+        self.assertTrue(plain["ok"], plain)
+        self.assertTrue(thick["ok"], thick)
+        self.assertTrue(capped["ok"], capped)
+        self.assertEqual(plain["bolden_mm"], 0.0)
+        self.assertEqual(thick["bolden_mm"], 0.4)
+        self.assertAlmostEqual(capped["bolden_mm"], nameplate._MAX_BOLDEN_MM, delta=1e-6)
+        self.assertGreater(thick["stroke_mm"], plain["stroke_mm"])
+        self.assertGreater(thick["size_mm"][0], plain["size_mm"][0])
+        self.assertAlmostEqual(thick["size_mm"][2], plain["size_mm"][2], delta=1e-6)
+        self.assertEqual(thick["warnings"], [])
+        self.assertEqual(capped["warnings"], [])
+        self._assert_watertight(capped["bodies"]["plate"][0], capped["bodies"]["plate"][1], "capped plate")
+        self._assert_watertight(capped["bodies"]["text"][0], capped["bodies"]["text"][1], "capped text")
+
+        norm, err = nameplate._normalize_template({"lines": [{"text": "A", "size_mm": 10}], "bolden_mm": 12.0})
+        self.assertIsNone(err)
+        self.assertEqual(norm["bolden_mm"], nameplate._MAX_BOLDEN_MM)
+        self.assertEqual(
+            nameplate._normalize_template({"lines": [{"text": "A", "size_mm": 10}], "bolden_mm": -1})[1],
+            "Letter boldness must be positive.",
+        )
+
+    def test_bolden_keeps_letter_holes_open(self):
+        """Boldening shrinks counters instead of filling them in."""
+        import nameplate
+        for ch, expected_loops in (("O", 2), ("B", 3), ("8", 3)):
+            res = nameplate.build({
+                "lines": [{"text": ch, "size_mm": 16}],
+                "shape": "rounded",
+                "plate_mm": 2.0,
+                "text_mm": 1.0,
+                "margin_mm": 4.0,
+                "corner_mm": 2.0,
+                "hole": None,
+                "bolden_mm": 0.4,
+                "nozzle_mm": 0.4,
+            })
+            self.assertTrue(res["ok"], (ch, res))
+            tv, tt = res["bodies"]["text"]
+            self._assert_watertight(tv, tt, f"boldened {ch}")
+            loops = self._extract_top_loops(tv, tt, res["size_mm"][2])
+            self.assertEqual(len(loops), expected_loops, f"boldened {ch} lost a hole: {len(loops)} top loops")
+
+    def test_thin_strokes_warn_without_blocking_the_build(self):
+        """Tiny letters get a plain, non-blocking warning that follows the nozzle size."""
+        import nameplate
+        os.environ.setdefault("PRINTS_ROOT", tempfile.mkdtemp(prefix="spooldog-np-r-"))
+        os.environ.setdefault("PRINTS_DATA", tempfile.mkdtemp(prefix="spooldog-np-d-"))
+        os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-np-c-"))
+        os.environ.setdefault("PRINTS_PRINTER_URL", "")
+        tiny = {
+            "lines": [{"text": "HELLO", "size_mm": 2}],
+            "shape": "rounded",
+            "plate_mm": 2.0,
+            "text_mm": 1.0,
+            "margin_mm": 4.0,
+            "corner_mm": 3.0,
+            "hole": None,
+            "nozzle_mm": 0.4,
+        }
+        thin = nameplate.build(dict(tiny))
+        self.assertTrue(thin["ok"], thin)
+        self.assertTrue(thin["thin_strokes"])
+        self.assertIsNotNone(thin["stroke_mm"])
+        self.assertLess(thin["stroke_mm"], thin["nozzle_mm"] * nameplate._THIN_STROKE_FACTOR)
+        self.assertEqual(len(thin["warnings"]), 1, thin["warnings"])
+        self.assertTrue(thin["warnings"][0].startswith(nameplate._THIN_STROKE_PREFIX), thin["warnings"])
+        self.assertIn("Letter boldness", thin["warnings"][0])
+
+        big = nameplate.build(dict(tiny, lines=[{"text": "HELLO", "size_mm": 8}]))
+        self.assertTrue(big["ok"], big)
+        self.assertFalse(big["thin_strokes"])
+        self.assertEqual(big["warnings"], [])
+
+        coarse = nameplate.build(dict(tiny, nozzle_mm=0.2))
+        self.assertTrue(coarse["ok"], coarse)
+        self.assertFalse(coarse["thin_strokes"], coarse)
+        self.assertEqual(coarse["warnings"], [])
+
+        st_bad, err_bad = nameplate.api_preview(dict(tiny, nozzle_mm=0))
+        self.assertEqual(st_bad, 400, err_bad)
+        self.assertEqual(err_bad["error"], "Nozzle diameter must be at least 0.1.")
+
+    def test_preview_returns_stroke_fields_and_bolden_splits_the_cache(self):
+        import nameplate
+        os.environ.setdefault("PRINTS_ROOT", tempfile.mkdtemp(prefix="spooldog-np-r-"))
+        os.environ.setdefault("PRINTS_DATA", tempfile.mkdtemp(prefix="spooldog-np-d-"))
+        os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-np-c-"))
+        os.environ.setdefault("PRINTS_PRINTER_URL", "")
+        tiny = {
+            "lines": [{"text": "HELLO", "size_mm": 2}],
+            "shape": "rounded",
+            "plate_mm": 2.0,
+            "text_mm": 1.0,
+            "margin_mm": 4.0,
+            "corner_mm": 3.0,
+            "hole": None,
+            "nozzle_mm": 0.4,
+        }
+        st_thin, thin = nameplate.api_preview(dict(tiny))
+        self.assertEqual(st_thin, 200, thin)
+        self.assertTrue(thin["thin_strokes"], thin)
+        self.assertIsNotNone(thin["stroke_mm"])
+        self.assertEqual(thin["nozzle_mm"], 0.4)
+        self.assertEqual(thin["bolden_mm"], 0.0)
+
+        st_bold, bold = nameplate.api_preview(dict(tiny, bolden_mm=0.5))
+        self.assertEqual(st_bold, 200, bold)
+        self.assertFalse(bold["thin_strokes"], bold)
+        self.assertEqual(bold["bolden_mm"], 0.5)
+        self.assertNotEqual(bold["key"], thin["key"])
+
+        st_again, again = nameplate.api_preview(dict(tiny, bolden_mm=0.5))
+        self.assertEqual(st_again, 200, again)
+        self.assertEqual(again["key"], bold["key"])
+        self.assertEqual(again["bolden_mm"], 0.5)
+        self.assertEqual(again["stroke_mm"], bold["stroke_mm"])
+        self.assertEqual(again["nozzle_mm"], 0.4)
+
+        st_default, defaulted = nameplate.api_preview({
+            "lines": [{"text": "WORKSHOP", "size_mm": 14}],
+            "shape": "rounded",
+            "plate_mm": 2.0,
+            "text_mm": 1.0,
+            "margin_mm": 4.0,
+            "corner_mm": 3.0,
+            "hole": None,
+        })
+        self.assertEqual(st_default, 200, defaulted)
+        self.assertGreaterEqual(defaulted["nozzle_mm"], 0.1)
+        self.assertLessEqual(defaulted["nozzle_mm"], 2.0)
+        self.assertFalse(defaulted["thin_strokes"], defaulted)
+
+        st_bad, err_bad = nameplate.api_preview(dict(tiny, bolden_mm=-2))
+        self.assertEqual(st_bad, 400, err_bad)
+        self.assertIn("Letter boldness", err_bad["error"])
+
+    def test_batch_warns_once_for_thin_letters(self):
+        """A thin-letter batch gets one plain aggregate warning instead of one per nameplate."""
+        import nameplate
+        td = tempfile.mkdtemp(prefix="spooldog-np-thin-")
+        self.addCleanup(shutil.rmtree, td, True)
+        base_batch = {
+            "batch": True,
+            "line_sizes": [2.0, 2.0],
+            "printer": "Test 220",
+            "bed_origin": [0.0, 0.0],
+            "bed_known": True,
+            "bed_mm": [220.0, 220.0],
+            "shape": "rounded",
+            "plate_mm": 2.0,
+            "text_mm": 1.0,
+            "margin_mm": 4.0,
+            "corner_mm": 3.0,
+            "hole": None,
+            "colour_change": True,
+            "colours": {"plate": "#2B2B2E", "text": "#F0F0EA"},
+            "nozzle_mm": 0.4,
+        }
+        thin_path = os.path.join(td, "thin.3mf")
+        res = nameplate.write_batch_3mf(dict(base_batch, names=["HELLO", "HELLO", "MEMORY"]), thin_path)
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(os.path.isfile(thin_path))
+        self.assertEqual(res["thin_count"], 3)
+        self.assertTrue(res["thin_strokes"])
+        self.assertLess(res["stroke_mm"], 0.4 * nameplate._THIN_STROKE_FACTOR)
+        thin_warnings = [w for w in res["warnings"] if w.startswith(nameplate._THIN_STROKE_PREFIX)]
+        self.assertEqual(len(thin_warnings), 1, res["warnings"])
+        self.assertIn("3 of 3", thin_warnings[0])
+        self.assertIn("Letter boldness", thin_warnings[0])
+
+        bold_path = os.path.join(td, "bold.3mf")
+        res_bold = nameplate.write_batch_3mf(
+            dict(base_batch, names=["HELLO", "HELLO", "MEMORY"], bolden_mm=0.5), bold_path
+        )
+        self.assertTrue(res_bold["ok"], res_bold)
+        self.assertTrue(os.path.isfile(bold_path))
+        self.assertEqual(res_bold["bolden_mm"], 0.5)
+        self.assertEqual(res_bold["thin_count"], 0)
+        self.assertFalse(res_bold["thin_strokes"])
+        self.assertEqual([w for w in res_bold["warnings"] if w.startswith(nameplate._THIN_STROKE_PREFIX)], [])
 
 
 if __name__ == "__main__":

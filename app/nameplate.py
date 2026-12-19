@@ -32,6 +32,15 @@ _BATCH_GAP_MM = 3.0
 _BATCH_EDGE_MARGIN_MM = 5.0
 _FALLBACK_BED_MM = (220.0, 220.0)
 _DEFAULT_BATCH_LINE_SIZES = (12.0, 9.0, 7.0)
+_DEFAULT_NOZZLE_MM = 0.4
+_MIN_NOZZLE_MM = 0.1
+_MAX_NOZZLE_MM = 2.0
+_MAX_BOLDEN_MM = 0.5
+_THIN_STROKE_FACTOR = 1.1
+_THIN_STROKE_PREFIX = "Thin letters:"
+_STROKE_OPPOSITE_DOT = -0.1
+_STROKE_MIDPOINT_DEPTH = 0.45
+_MAX_MITER_RATIO = 2.0
 _DRAFT_LOCK = threading.Lock()
 
 
@@ -903,6 +912,287 @@ def _min_dist_to_contour(px: float, py: float, contour) -> float:
     return best
 
 
+def _contour_bbox(contour):
+    xs = [p[0] for p in contour]
+    ys = [p[1] for p in contour]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _bbox_gap(a, b) -> float:
+    """Gap between two bounding boxes (0.0 when they overlap)."""
+    dx = max(a[0] - b[2], b[0] - a[2])
+    dy = max(a[1] - b[3], b[1] - a[3])
+    return max(dx, dy)
+
+
+def _point_segment_closest(px: float, py: float, ax: float, ay: float, bx: float, by: float):
+    """Return (distance, source point, foot of perpendicular) from a point to a segment."""
+    dx, dy = bx - ax, by - ay
+    l2 = dx * dx + dy * dy
+    if l2 <= 1e-18:
+        return math.hypot(px - ax, py - ay), (px, py), (ax, ay)
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / l2))
+    fx, fy = ax + t * dx, ay + t * dy
+    return math.hypot(px - fx, py - fy), (px, py), (fx, fy)
+
+
+def _min_dist_to_contours_bounded(px: float, py: float, contours, bboxes, limit: float) -> float:
+    """Distance from a point to the nearest contour, skipping boxes already farther than `limit`."""
+    best = float("inf")
+    for contour, (bx0, by0, bx1, by1) in zip(contours, bboxes):
+        dx = bx0 - px if px < bx0 else (px - bx1 if px > bx1 else 0.0)
+        dy = by0 - py if py < by0 else (py - by1 if py > by1 else 0.0)
+        if dx * dx + dy * dy >= min(best, limit) ** 2:
+            continue
+        d = _min_dist_to_contour(px, py, contour)
+        if d < best:
+            best = d
+            if best <= 0.0:
+                return 0.0
+    return best
+
+
+def _group_edges(outer, holes):
+    """Edges of one glyph group as (contour_index, local_index, contour_size, points, unit, bbox)."""
+    contours = [outer] + list(holes)
+    edges = []
+    for ci, contour in enumerate(contours):
+        n = len(contour)
+        for i in range(n):
+            ax, ay = contour[i]
+            bx, by = contour[(i + 1) % n]
+            dx, dy = bx - ax, by - ay
+            ln = math.hypot(dx, dy)
+            if ln < 1e-9:
+                continue
+            edges.append((ci, i, n, ax, ay, bx, by, dx / ln, dy / ln,
+                          (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by))))
+    return contours, edges
+
+
+def _min_stroke_mm(groups) -> float | None:
+    """Estimate the thinnest printed stroke across laid-out text groups, in mm.
+
+    Only pairs of nearly opposite edges count, and the midpoint of the shortest
+    span between them must sit inside the solid (not in a counter) with room on
+    both sides, which ignores notch cusps and flattening artefacts.
+    """
+    best = float("inf")
+    for outer, holes in groups:
+        contours, edges = _group_edges(outer, holes)
+        if not contours or not edges:
+            continue
+        bboxes = [_contour_bbox(c) for c in contours]
+        n_edges = len(edges)
+        for ei in range(n_edges):
+            ci_a, i_a, n_a, ax, ay, bx, by, uax, uay, box_a = edges[ei]
+            for ej in range(ei + 1, n_edges):
+                ci_b, i_b, n_b, cx, cy, dx, dy, ubx, uby, box_b = edges[ej]
+                if ci_a == ci_b and (i_a - i_b) % n_a in (0, 1, n_a - 1):
+                    continue
+                if _bbox_gap(box_a, box_b) >= best:
+                    continue
+                if uax * ubx + uay * uby > _STROKE_OPPOSITE_DOT:
+                    continue
+                cands = (
+                    _point_segment_closest(ax, ay, cx, cy, dx, dy),
+                    _point_segment_closest(bx, by, cx, cy, dx, dy),
+                    _point_segment_closest(cx, cy, ax, ay, bx, by),
+                    _point_segment_closest(dx, dy, ax, ay, bx, by),
+                )
+                dist, src, foot = min(cands, key=lambda c: c[0])
+                if dist >= best:
+                    continue
+                mx = 0.5 * (src[0] + foot[0])
+                my = 0.5 * (src[1] + foot[1])
+                if not _point_in_polygon(mx, my, outer):
+                    continue
+                if any(_point_in_polygon(mx, my, h) for h in holes):
+                    continue
+                depth_limit = _STROKE_MIDPOINT_DEPTH * dist
+                if _min_dist_to_contours_bounded(mx, my, contours, bboxes, depth_limit) < depth_limit:
+                    continue
+                best = dist
+                if best <= 1e-6:
+                    return 0.0
+    return None if math.isinf(best) else best
+
+
+# ---------------------------------------------------------------- Boldening
+
+
+def _offset_contour(contour, dist: float):
+    """Move a closed contour `dist` outward along its own winding (negative shrinks it).
+
+    Returns None when the result self-intersects or turns inside out.
+    """
+    n = len(contour)
+    if n < 3:
+        return None
+    if dist == 0.0:
+        return list(contour)
+    limit = _MAX_MITER_RATIO * abs(dist)
+    out = []
+    for i in range(n):
+        ax, ay = contour[(i - 1) % n]
+        px, py = contour[i]
+        bx, by = contour[(i + 1) % n]
+        e1x, e1y = px - ax, py - ay
+        e2x, e2y = bx - px, by - py
+        l1, l2 = math.hypot(e1x, e1y), math.hypot(e2x, e2y)
+        if l1 < 1e-9 or l2 < 1e-9:
+            out.append((px, py))
+            continue
+        n1x, n1y = e1y / l1, -e1x / l1
+        n2x, n2y = e2y / l2, -e2x / l2
+        bis_x, bis_y = n1x + n2x, n1y + n2y
+        m2 = bis_x * bis_x + bis_y * bis_y
+        if m2 < 1e-12:
+            out.append((px + dist * n1x, py + dist * n1y))
+            continue
+        m = math.sqrt(m2)
+        step = 2.0 * dist / m
+        if abs(step) > limit:
+            step = limit if dist > 0 else -limit
+        out.append((px + (bis_x / m) * step, py + (bis_y / m) * step))
+    out = _clean_polygon(out)
+    if len(out) < 3:
+        return None
+    return out
+
+
+def _contour_is_simple(contour) -> bool:
+    n = len(contour)
+    for i in range(n):
+        ax, ay = contour[i]
+        bx, by = contour[(i + 1) % n]
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            cx, cy = contour[j]
+            dx, dy = contour[(j + 1) % n]
+            if _segments_intersect_proper(ax, ay, bx, by, cx, cy, dx, dy):
+                return False
+    return True
+
+
+def _contours_cross(a, b) -> bool:
+    for i in range(len(a)):
+        ax, ay = a[i]
+        bx, by = a[(i + 1) % len(a)]
+        for j in range(len(b)):
+            cx, cy = b[j]
+            dx, dy = b[(j + 1) % len(b)]
+            if _segments_intersect_proper(ax, ay, bx, by, cx, cy, dx, dy):
+                return True
+    return False
+
+
+def _offset_group(group, dist: float):
+    """Bolden one glyph group: outer contours grow, counters shrink back by the same amount."""
+    outer, holes = group
+    grow = dist if _signed_area(outer) > 0.0 else -dist
+    new_outer = _offset_contour(outer, grow)
+    if new_outer is None or abs(_signed_area(new_outer)) <= abs(_signed_area(outer)):
+        return None
+    if not _contour_is_simple(new_outer):
+        return None
+    new_holes = []
+    for hole in holes:
+        shrink = -dist if _signed_area(hole) > 0.0 else dist
+        shrunk = _offset_contour(hole, shrink)
+        if shrunk is None or abs(_signed_area(shrunk)) >= abs(_signed_area(hole)):
+            return None
+        if not _contour_is_simple(shrunk):
+            return None
+        if not all(_point_in_polygon(x, y, new_outer) for x, y in shrunk):
+            return None
+        if _contours_cross(new_outer, shrunk):
+            return None
+        new_holes.append(shrunk)
+    return (new_outer, new_holes)
+
+
+def _groups_collide(a, b) -> bool:
+    if _bbox_gap(_contour_bbox(a[0]), _contour_bbox(b[0])) > 0.0:
+        return False
+    a_contours = [a[0]] + list(a[1])
+    b_contours = [b[0]] + list(b[1])
+    for ca in a_contours:
+        for cb in b_contours:
+            if _contours_cross(ca, cb):
+                return True
+    return False
+
+
+def _bolden_groups(groups, bolden_mm: float):
+    """Thicken every glyph by `bolden_mm`, backing off where that would break a glyph,
+    pinch a stroke thinner than it started, or merge neighbouring glyphs.
+    Returns (groups, mm actually applied)."""
+    if bolden_mm <= 0.0 or not groups:
+        return groups, 0.0
+
+    def fit(group, want: float):
+        base = _min_stroke_mm([group])
+        for attempt in range(4):
+            dist = want * (0.5 ** attempt)
+            if dist <= 0.0:
+                break
+            cand = _offset_group(group, dist)
+            if cand is None:
+                continue
+            if base is not None:
+                after = _min_stroke_mm([cand])
+                # Small slack absorbs measurement noise; a real pinch is rejected.
+                if after is None or after < base * 0.97 - 0.01:
+                    continue
+            return cand, dist
+        return group, 0.0
+
+    built = []
+    for group in groups:
+        result, dist = fit(group, bolden_mm)
+        built.append([group, result, dist])
+
+    def back_off(entry):
+        entry[1], entry[2] = fit(entry[0], entry[2] * 0.5)
+
+    def drop(entry):
+        entry[1], entry[2] = entry[0], 0.0
+
+    def clash_pair():
+        for i in range(len(built)):
+            for j in range(i + 1, len(built)):
+                if built[i][2] == 0.0 and built[j][2] == 0.0:
+                    continue
+                if _groups_collide(built[i][1], built[j][1]):
+                    return i, j
+        return None
+
+    for _ in range(3):
+        clash = clash_pair()
+        if not clash:
+            break
+        i, j = clash
+        if built[i][2] > built[j][2]:
+            back_off(built[i])
+        elif built[j][2] > built[i][2]:
+            back_off(built[j])
+        else:
+            back_off(built[i])
+            back_off(built[j])
+
+    while True:
+        clash = clash_pair()
+        if not clash:
+            break
+        i, j = clash
+        drop(built[i] if built[i][2] >= built[j][2] else built[j])
+
+    applied = max((entry[2] for entry in built), default=0.0)
+    return [entry[1] for entry in built], applied
+
+
 # ---------------------------------------------------------------- Text layout & build
 
 def _normalize_colour(value, fallback: str) -> str:
@@ -1032,6 +1322,65 @@ def _shift_groups(groups, dx: float, dy: float):
     ]
 
 
+def _recenter_groups(groups):
+    """Recentre laid-out groups (after boldening) and return (groups, bbox)."""
+    xs = [x for outer, _ in groups for (x, _y) in outer]
+    ys = [y for outer, _ in groups for (_x, y) in outer]
+    if not xs or not ys:
+        return groups, None
+    xmin, xmax = min(xs), max(xs)
+    ymin, ymax = min(ys), max(ys)
+    shifted = _shift_groups(groups, -0.5 * (xmin + xmax), -0.5 * (ymin + ymax))
+    return shifted, (
+        -0.5 * (xmax - xmin), 0.5 * (xmax - xmin),
+        -0.5 * (ymax - ymin), 0.5 * (ymax - ymin),
+    )
+
+
+def _bolden_mm_from_spec(value) -> float:
+    """Read spec['bolden_mm'], capped at the safe maximum instead of rejected."""
+    if value is None or isinstance(value, bool):
+        return 0.0
+    try:
+        val = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(val) or val <= 0.0:
+        return 0.0
+    return min(val, _MAX_BOLDEN_MM)
+
+
+def _nozzle_mm_from_spec(value):
+    """Read spec['nozzle_mm'] when given, else None so callers can use a printer profile."""
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        val = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(val):
+        return None
+    return max(_MIN_NOZZLE_MM, min(val, _MAX_NOZZLE_MM))
+
+
+def _thin_stroke_warning(stroke_mm: float, nozzle_mm: float) -> str:
+    return (
+        f"{_THIN_STROKE_PREFIX} the thinnest letter stroke is {stroke_mm:.2f} mm, "
+        f"below what a {nozzle_mm:.2f} mm nozzle prints cleanly. Use larger text or raise Letter boldness."
+    )
+
+
+def _stroke_fields(groups, nozzle_mm: float) -> dict:
+    """Stroke estimate + thin-stroke flag for laid-out text groups."""
+    stroke_mm = _min_stroke_mm(groups)
+    thin = stroke_mm is not None and stroke_mm < nozzle_mm * _THIN_STROKE_FACTOR
+    return {
+        "stroke_mm": round(stroke_mm, 4) if stroke_mm is not None else None,
+        "nozzle_mm": round(nozzle_mm, 4),
+        "thin_strokes": bool(thin),
+    }
+
+
 def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     """Build a two-colour nameplate from spec.
 
@@ -1061,6 +1410,9 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     if plate_mm <= 0 or text_mm <= 0 or margin_mm < 0 or corner_mm < 0:
         return {"ok": False, "error": "Plate and text dimensions must be positive.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
 
+    bolden_mm = _bolden_mm_from_spec(spec.get("bolden_mm"))
+    nozzle_mm = _nozzle_mm_from_spec(spec.get("nozzle_mm")) or _DEFAULT_NOZZLE_MM
+
     hole_spec = spec.get("hole")
     hole_d = 0.0
     hole_wall = 0.0
@@ -1082,6 +1434,13 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
             "bodies": {},
             "warnings": warnings,
         }
+
+    if bolden_mm > 0.0:
+        boldened, applied_mm = _bolden_groups(text_groups, bolden_mm)
+        if applied_mm > 0.0:
+            recentered, new_bbox = _recenter_groups(boldened)
+            if new_bbox is not None:
+                text_groups, bbox = recentered, new_bbox
 
     txmin, txmax, tymin, tymax = bbox
     text_w = txmax - txmin
@@ -1193,6 +1552,10 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
 
     text_groups = _shift_groups(text_groups, text_dx, 0.0)
 
+    stroke_info = _stroke_fields(text_groups, nozzle_mm)
+    if stroke_info["thin_strokes"]:
+        warnings.append(_thin_stroke_warning(stroke_info["stroke_mm"], nozzle_mm))
+
     # Extrude plate [0, plate_mm] and text [plate_mm, plate_mm + text_mm]
     plate_verts, plate_tris = _extrude_groups([(plate_outer, plate_holes)], 0.0, plate_mm)
     text_verts, text_tris = _extrude_groups(text_groups, plate_mm, plate_mm + text_mm)
@@ -1215,6 +1578,10 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
             "text": (text_verts, text_tris),
         },
         "warnings": warnings,
+        "stroke_mm": stroke_info["stroke_mm"],
+        "nozzle_mm": stroke_info["nozzle_mm"],
+        "thin_strokes": stroke_info["thin_strokes"],
+        "bolden_mm": round(bolden_mm, 4),
     }
 
 
@@ -1385,14 +1752,30 @@ def _resolve_printer_bed(printer_id=None) -> tuple[dict | None, str | None]:
         bx0, by0 = 0.0, 0.0
         bed_known = False
 
+    nozzle_mm = _nozzle_mm_from_spec(selected.get("nozzle")) or _nozzle_mm_from_spec(
+        convert3mf._parse_nozzle(selected.get("base_config") or {}, selected.get("printer"))
+    )
+
     return {
         "id": selected["id"],
         "printer": selected["printer"],
         "bed_mm": [bed_w, bed_d],
         "bed_origin": [bx0, by0],
         "bed_known": bed_known,
+        "nozzle_mm": nozzle_mm,
         "base_config": selected.get("base_config"),
     }, None
+
+
+def _default_printer_nozzle_mm() -> float:
+    """Nozzle diameter of the app's default printer profile, for specs that do not say."""
+    try:
+        bed_info, err = _resolve_printer_bed(None)
+    except Exception:
+        return _DEFAULT_NOZZLE_MM
+    if err is not None or not bed_info:
+        return _DEFAULT_NOZZLE_MM
+    return _nozzle_mm_from_spec(bed_info.get("nozzle_mm")) or _DEFAULT_NOZZLE_MM
 
 
 def api_printers() -> tuple[int, dict]:
@@ -1414,6 +1797,9 @@ def api_printers() -> tuple[int, dict]:
             "printer": t["printer"],
             "bed_mm": bed_mm,
             "bed_known": bed_known,
+            "nozzle_mm": _nozzle_mm_from_spec(t.get("nozzle")) or _nozzle_mm_from_spec(
+                convert3mf._parse_nozzle(t.get("base_config") or {}, t.get("printer"))
+            ) or _DEFAULT_NOZZLE_MM,
             "default": bool(t.get("default")),
         })
     return 200, {"printers": out}
@@ -1714,10 +2100,14 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
     plate_col = colours["plate"]
     text_col = colours["text"]
     colour_change = bool(batch_spec["colour_change"])
+    bolden_mm = _bolden_mm_from_spec(batch_spec.get("bolden_mm"))
+    nozzle_mm = _nozzle_mm_from_spec(batch_spec.get("nozzle_mm")) or _DEFAULT_NOZZLE_MM
 
     built_items = []
     warnings = []
     seen_warnings = set()
+    thin_count = 0
+    thinnest = None
 
     if not batch_spec.get("bed_known", True):
         w_msg = f"No printer bed size found in profiles; using {bed_mm[0]:g} × {bed_mm[1]:g} mm."
@@ -1740,12 +2130,21 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
             "text_mm": batch_spec["text_mm"],
             "margin_mm": batch_spec["margin_mm"],
             "corner_mm": batch_spec["corner_mm"],
+            "bolden_mm": bolden_mm,
+            "nozzle_mm": nozzle_mm,
             "hole": batch_spec["hole"],
             "colour_change": colour_change,
             "colours": colours,
         }
         res = build(single_spec, font_path=font_path)
+        s = res.get("stroke_mm")
+        if s is not None and (thinnest is None or s < thinnest):
+            thinnest = s
+        if res.get("thin_strokes"):
+            thin_count += 1
         for w in res.get("warnings") or []:
+            if w.startswith(_THIN_STROKE_PREFIX):
+                continue
             if w not in seen_warnings:
                 seen_warnings.add(w)
                 warnings.append(w)
@@ -1776,6 +2175,13 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
             "plate_body": (pv, pt),
             "text_body": (tv, tt),
         })
+
+    if thin_count:
+        thinnest_txt = f" (the thinnest is {thinnest:.2f} mm)" if thinnest is not None else ""
+        warnings.append(
+            f"{_THIN_STROKE_PREFIX} {thin_count} of {len(rows)} nameplates have letter strokes thinner than a "
+            f"{nozzle_mm:.2f} mm nozzle prints cleanly{thinnest_txt}. Use larger text or raise Letter boldness."
+        )
 
     plates, nest_err = _nest_items(
         built_items,
@@ -1932,6 +2338,11 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
         "bed_mm": [bw, bd],
         "printer": batch_spec.get("printer") or "",
         "warnings": warnings,
+        "stroke_mm": round(thinnest, 4) if thinnest is not None else None,
+        "nozzle_mm": round(nozzle_mm, 4),
+        "thin_strokes": thin_count > 0,
+        "thin_count": thin_count,
+        "bolden_mm": round(bolden_mm, 4),
     }
 
 
@@ -1991,6 +2402,11 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
     corner_mm, err = _parse_num(spec.get("corner_mm"), 3.0, "Corner radius", 0.0, 100.0, strict_lo=False)
     if err:
         return None, err
+    # Extra thickness is capped at the safe maximum rather than refused.
+    bolden_mm, err = _parse_num(spec.get("bolden_mm"), 0.0, "Letter boldness", 0.0, 1000.0, strict_lo=False)
+    if err:
+        return None, err
+    bolden_mm = min(bolden_mm, _MAX_BOLDEN_MM)
 
     hole_spec = spec.get("hole")
     norm_hole = None
@@ -2033,6 +2449,7 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
         "text_mm": text_mm,
         "margin_mm": margin_mm,
         "corner_mm": corner_mm,
+        "bolden_mm": bolden_mm,
         "hole": norm_hole,
         "colour_change": colour_change,
         "colours": norm_cols,
@@ -2077,7 +2494,11 @@ def _normalize_spec(spec) -> tuple[dict | None, str | None]:
     tmpl, err = _normalize_template(spec)
     if err is not None:
         return None, err
-    out = {"lines": norm_lines}
+    nozzle_spec_mm, err = _parse_num(spec.get("nozzle_mm"), None, "Nozzle diameter", _MIN_NOZZLE_MM, _MAX_NOZZLE_MM)
+    if err:
+        return None, err
+    nozzle_mm = nozzle_spec_mm or _default_printer_nozzle_mm()
+    out = {"lines": norm_lines, "nozzle_mm": nozzle_mm}
     out.update(tmpl)
     return out, None
 
@@ -2129,6 +2550,10 @@ def _normalize_batch_spec(spec) -> tuple[dict | None, str | None]:
     if berr is not None:
         return None, berr
 
+    nozzle_spec_mm, err = _parse_num(spec.get("nozzle_mm"), None, "Nozzle diameter", _MIN_NOZZLE_MM, _MAX_NOZZLE_MM)
+    if err:
+        return None, err
+
     out = {
         "batch": True,
         "names": rows,
@@ -2137,6 +2562,7 @@ def _normalize_batch_spec(spec) -> tuple[dict | None, str | None]:
         "bed_mm": bed_info["bed_mm"],
         "bed_origin": bed_info["bed_origin"],
         "bed_known": bed_info["bed_known"],
+        "nozzle_mm": nozzle_spec_mm or bed_info.get("nozzle_mm") or _DEFAULT_NOZZLE_MM,
     }
     out.update(tmpl)
     return out, None
@@ -2213,7 +2639,7 @@ def _api_preview_batch(body: dict) -> tuple[int, dict]:
     with _DRAFT_LOCK:
         if os.path.isfile(p3mf) and os.path.isfile(pmeta):
             meta = _read_draft_meta(key)
-            if "plates" in meta and "count" in meta and "warnings" in meta:
+            if "plates" in meta and "count" in meta and "warnings" in meta and "stroke_mm" in meta:
                 try:
                     os.utime(p3mf, None)
                 except OSError:
@@ -2225,6 +2651,11 @@ def _api_preview_batch(body: dict) -> tuple[int, dict]:
                     "bed_mm": meta.get("bed_mm", norm["bed_mm"]),
                     "printer": meta.get("printer", norm["printer"]),
                     "warnings": meta["warnings"],
+                    "stroke_mm": meta.get("stroke_mm"),
+                    "nozzle_mm": meta.get("nozzle_mm", norm.get("nozzle_mm", _DEFAULT_NOZZLE_MM)),
+                    "thin_strokes": bool(meta.get("thin_strokes")),
+                    "thin_count": meta.get("thin_count", 0),
+                    "bolden_mm": meta.get("bolden_mm", 0.0),
                 }
 
     tmp3mf = os.path.join(ddir, f".{key}.{secrets.token_hex(4)}.3mf.tmp")
@@ -2242,6 +2673,11 @@ def _api_preview_batch(body: dict) -> tuple[int, dict]:
             "bed_mm": res["bed_mm"],
             "printer": res["printer"],
             "warnings": res["warnings"],
+            "stroke_mm": res.get("stroke_mm"),
+            "nozzle_mm": res.get("nozzle_mm"),
+            "thin_strokes": res.get("thin_strokes"),
+            "thin_count": res.get("thin_count", 0),
+            "bolden_mm": res.get("bolden_mm"),
             "first_line": default_name,
         }
         with open(tmpmeta, "w", encoding="utf-8") as f:
@@ -2259,6 +2695,11 @@ def _api_preview_batch(body: dict) -> tuple[int, dict]:
             "bed_mm": res["bed_mm"],
             "printer": res["printer"],
             "warnings": res["warnings"],
+            "stroke_mm": res.get("stroke_mm"),
+            "nozzle_mm": res.get("nozzle_mm"),
+            "thin_strokes": bool(res.get("thin_strokes")),
+            "thin_count": res.get("thin_count", 0),
+            "bolden_mm": res.get("bolden_mm"),
         }
     finally:
         for tmp in (tmp3mf, tmpmeta):
@@ -2287,7 +2728,7 @@ def api_preview(body: dict) -> tuple[int, dict]:
     with _DRAFT_LOCK:
         if os.path.isfile(p3mf) and os.path.isfile(pmeta):
             meta = _read_draft_meta(key)
-            if "size_mm" in meta and "warnings" in meta:
+            if "size_mm" in meta and "warnings" in meta and "stroke_mm" in meta:
                 try:
                     os.utime(p3mf, None)
                 except OSError:
@@ -2296,6 +2737,10 @@ def api_preview(body: dict) -> tuple[int, dict]:
                     "key": key,
                     "size_mm": meta["size_mm"],
                     "warnings": meta["warnings"],
+                    "stroke_mm": meta.get("stroke_mm"),
+                    "nozzle_mm": meta.get("nozzle_mm", _DEFAULT_NOZZLE_MM),
+                    "thin_strokes": bool(meta.get("thin_strokes")),
+                    "bolden_mm": meta.get("bolden_mm", 0.0),
                 }
 
     tmp3mf = os.path.join(ddir, f".{key}.{secrets.token_hex(4)}.3mf.tmp")
@@ -2309,6 +2754,10 @@ def api_preview(body: dict) -> tuple[int, dict]:
         meta = {
             "size_mm": res["size_mm"],
             "warnings": res["warnings"],
+            "stroke_mm": res.get("stroke_mm"),
+            "nozzle_mm": res.get("nozzle_mm"),
+            "thin_strokes": res.get("thin_strokes"),
+            "bolden_mm": res.get("bolden_mm"),
             "first_line": first_line,
         }
         with open(tmpmeta, "w", encoding="utf-8") as f:
@@ -2323,6 +2772,10 @@ def api_preview(body: dict) -> tuple[int, dict]:
             "key": key,
             "size_mm": res["size_mm"],
             "warnings": res["warnings"],
+            "stroke_mm": res.get("stroke_mm"),
+            "nozzle_mm": res.get("nozzle_mm"),
+            "thin_strokes": bool(res.get("thin_strokes")),
+            "bolden_mm": res.get("bolden_mm"),
         }
     finally:
         for tmp in (tmp3mf, tmpmeta):

@@ -4402,6 +4402,10 @@ dialog.dlg .cvt-warn[hidden] { display: none; }
 .np-steplab { flex: 1; font-size: 13px; color: var(--dim); }
 .np-step.mini { width: 44px; min-height: 44px; padding: 0; font-size: 20px; font-weight: 600; }
 .np-size { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
+.np-bolden { margin-top: 14px; }
+.np-range { display: flex; align-items: center; gap: 10px; }
+.np-range input[type="range"] { flex: 1; min-width: 120px; height: 28px; accent-color: var(--acc); }
+.np-bolden small { display: block; margin-top: 4px; color: var(--dim); font-size: 12.5px; line-height: 1.45; }
 .np-seg { display: flex; gap: 8px; }
 .np-seg .mini { flex: 1; min-height: 44px; }
 .np-card h3 + .np-seg { margin: 8px 0 4px; }
