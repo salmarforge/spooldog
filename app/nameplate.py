@@ -1546,6 +1546,18 @@ def _nest_items(
     return [pl["placements"] for pl in plates], None
 
 
+def _plate_origin(plate_index: int, plate_count: int, bed_w: float, bed_d: float) -> tuple[float, float]:
+    """Orca / Bambu Studio world origin for 0-based plate `plate_index` (PartPlateList::compute_origin).
+
+    Plates sit on a grid with `cols = ceil(sqrt(plate_count))` and a 1/5 bed gap
+    (`LOGICAL_PART_PLATE_GAP = 1/5`): origin_x = col * bed_w * 1.2, origin_y = -row * bed_d * 1.2.
+    """
+    cols = max(1, math.ceil(math.sqrt(max(1, plate_count))))
+    row = plate_index // cols
+    col = plate_index % cols
+    return col * bed_w * 1.2, -row * bed_d * 1.2
+
+
 def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
     """Build a batch of nameplates nested onto printer plates and write one Orca-family multi-plate 3MF."""
     rows = batch_spec["names"]
@@ -1636,15 +1648,24 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
     ms_objects = []
     ms_plates = []
 
+    bx0, by0 = float(bed_origin[0]), float(bed_origin[1])
+    bw, bd = float(bed_mm[0]), float(bed_mm[1])
+    plate_count = len(plates)
+
     next_id = 2
     identify_id = 1
-    for p_idx, placements in enumerate(plates, 1):
+    for p_zero, placements in enumerate(plates):
+        p_idx = p_zero + 1
+        origin_x, origin_y = _plate_origin(p_zero, plate_count, bw, bd)
         plate_instances = []
         for it, cx, cy in placements:
             plate_part_id = next_id
             text_part_id = next_id + 1
             asm_id = next_id + 2
             next_id += 3
+
+            wx = cx + origin_x
+            wy = cy + origin_y
 
             pv, pt = it["plate_body"]
             tv, tt = it["text_body"]
@@ -1669,7 +1690,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
                 "    </object>"
             )
             build_items.append(
-                f'    <item objectid="{asm_id}" transform="1 0 0 0 1 0 0 0 1 {cx:.4f} {cy:.4f} 0" />'
+                f'    <item objectid="{asm_id}" transform="1 0 0 0 1 0 0 0 1 {wx:.4f} {wy:.4f} 0" />'
             )
             ms_objects.append(
                 f'  <object id="{asm_id}">\n'
@@ -1728,8 +1749,6 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
         + "\n</config>\n"
     )
 
-    bx0, by0 = float(bed_origin[0]), float(bed_origin[1])
-    bw, bd = float(bed_mm[0]), float(bed_mm[1])
     project_cfg = {
         "from": "project",
         "filament_colour": [plate_col, text_col],

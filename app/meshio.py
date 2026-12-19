@@ -331,27 +331,13 @@ def _read_3mf(data: bytes):
 
     # filament colours and per-object/part extruders (Orca, Bambu)
     fil_colors = []
-    bed_w = None
     for cfg in ("Metadata/project_settings.config",):
         if cfg in names:
             try:
-                pcfg = json.loads(_read_zip_bounded(z, cfg, 16 * 1024 * 1024))
-                fil_colors = pcfg.get("filament_colour", []) or []
-                pa = pcfg.get("printable_area") or pcfg.get("bed_shape")
-                if isinstance(pa, str):
-                    pa = [p.strip() for p in pa.split(",") if p.strip()]
-                if isinstance(pa, list) and pa:
-                    pxs = [float(str(pt).split("x")[0]) for pt in pa if "x" in str(pt)]
-                    if pxs:
-                        bw = max(pxs) - min(pxs)
-                        if bw > 1.0:
-                            bed_w = bw
+                fil_colors = json.loads(_read_zip_bounded(z, cfg, 16 * 1024 * 1024)).get("filament_colour", []) or []
             except Exception:
                 fil_colors = []
     extruder = {}   # (object id, part id or None) -> extruder
-    plate_of_inst = {}   # (object id, instance_id) -> plater_id
-    plate_of_oid = {}    # object id -> plater_id
-    plate_order = []
     if "Metadata/model_settings.config" in names:
         try:
             ms = ET.fromstring(_read_zip_bounded(z, "Metadata/model_settings.config", 16 * 1024 * 1024))
@@ -364,33 +350,8 @@ def _read_3mf(data: bytes):
                     for md in part.findall("metadata"):
                         if md.get("key") == "extruder":
                             extruder[(oid, part.get("id"))] = int(md.get("value"))
-            for idx, pl in enumerate(ms.findall("plate"), 1):
-                pnum = idx
-                for md in pl.findall("metadata"):
-                    if md.get("key") == "plater_id" and md.get("value"):
-                        try:
-                            pnum = int(md.get("value"))
-                        except ValueError:
-                            pass
-                if pnum not in plate_order:
-                    plate_order.append(pnum)
-                for inst in pl.findall("model_instance"):
-                    i_oid, i_id = None, 0
-                    for md in inst.findall("metadata"):
-                        if md.get("key") == "object_id":
-                            i_oid = md.get("value")
-                        elif md.get("key") == "instance_id":
-                            try:
-                                i_id = int(md.get("value"))
-                            except (TypeError, ValueError):
-                                i_id = 0
-                    if i_oid:
-                        plate_of_inst[(i_oid, i_id)] = pnum
-                        plate_of_oid.setdefault(i_oid, pnum)
         except Exception:
             pass
-    plate_order.sort()
-    plate_rank = {pnum: i for i, pnum in enumerate(plate_order)} if len(plate_order) > 1 else {}
 
     objects = {}   # (file, id) -> dict(mesh=(v, f, paint_uint8) or None, comps=[(file, id, matrix)], pid, pindex)
     base_mats = {}   # (file, id) -> [displaycolor, ...]
@@ -469,19 +430,9 @@ def _read_3mf(data: bytes):
         for (cf, cid, cm) in e["comps"]:
             emit(cf, cid, cm @ mat, top_id, depth + 1)
 
-    chunk_plate = []
     if root_items:
-        inst_seen = {}
         for it in root_items:
-            oid = it.get("objectid")
-            ii = inst_seen.get(oid, 0)
-            inst_seen[oid] = ii + 1
-            pnum = plate_of_inst.get((oid, ii), plate_of_oid.get(oid))
-            pr = plate_rank.get(pnum, 0) if plate_rank else 0
-            start_len = len(out_t)
-            emit(root_model, oid, _matrix(it.get("transform")), oid)
-            if plate_rank:
-                chunk_plate.extend([pr] * (len(out_t) - start_len))
+            emit(root_model, it.get("objectid"), _matrix(it.get("transform")), it.get("objectid"))
     else:
         for (file, oid) in list(objects):
             if file == root_model:
@@ -489,37 +440,6 @@ def _read_3mf(data: bytes):
     objects.clear()
     if not out_t:
         raise MeshError("3MF has no triangles")
-    if plate_rank and len(chunk_plate) == len(out_t):
-        if bed_w is not None:
-            stride = bed_w + 20.0
-            for idx, pr in enumerate(chunk_plate):
-                if pr > 0:
-                    out_t[idx] = out_t[idx].copy()
-                    out_t[idx][:, :, 0] += pr * stride
-        else:
-            p_bounds = {}
-            for arr, pr in zip(out_t, chunk_plate):
-                lo, hi = float(arr[:, :, 0].min()), float(arr[:, :, 0].max())
-                if pr in p_bounds:
-                    p_bounds[pr] = (min(p_bounds[pr][0], lo), max(p_bounds[pr][1], hi))
-                else:
-                    p_bounds[pr] = (lo, hi)
-            p_shift = {}
-            cursor = None
-            for pr in sorted(p_bounds):
-                lo, hi = p_bounds[pr]
-                if cursor is None:
-                    p_shift[pr] = 0.0
-                    cursor = hi
-                else:
-                    dx = (cursor + 20.0) - lo
-                    p_shift[pr] = dx
-                    cursor = hi + dx
-            for idx, pr in enumerate(chunk_plate):
-                dx = p_shift.get(pr, 0.0)
-                if dx != 0.0:
-                    out_t[idx] = out_t[idx].copy()
-                    out_t[idx][:, :, 0] += dx
     tris = out_t[0] if len(out_t) == 1 else np.concatenate(out_t)
     slots = out_s[0] if len(out_s) == 1 else np.concatenate(out_s)
     del out_t, out_s

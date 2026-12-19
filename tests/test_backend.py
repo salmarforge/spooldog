@@ -7274,6 +7274,7 @@ class NameplateTest(unittest.TestCase):
 
     def test_nameplate_batch_nested_multiplate_3mf(self):
         from unittest import mock
+        import math
         import xml.etree.ElementTree as ET
         import zipfile
         import numpy as np
@@ -7424,8 +7425,13 @@ class NameplateTest(unittest.TestCase):
                 ms_plates = ms_root.findall("plate")
                 self.assertEqual(len(ms_plates), res_sm["plates"])
 
+                cols = math.ceil(math.sqrt(len(ms_plates)))
                 total_assigned = 0
-                for pl in ms_plates:
+                plate2_xs = []
+                for k, pl in enumerate(ms_plates):
+                    row, col = divmod(k, cols)
+                    ox = col * 160.0 * 1.2
+                    oy = -row * 160.0 * 1.2
                     boxes = []
                     for inst in pl.findall("model_instance"):
                         oid = next(md.get("value") for md in inst.findall("metadata") if md.get("key") == "object_id")
@@ -7433,14 +7439,16 @@ class NameplateTest(unittest.TestCase):
                         plate_cid = asm_comps[oid][0]
                         x0, x1, y0, y1 = mesh_boxes[plate_cid]
                         bx0, bx1, by0, by1 = x0 + tx, x1 + tx, y0 + ty, y1 + ty
-                        # Inside bed with 5 mm edge margin
-                        self.assertGreaterEqual(bx0, 5.0 - 1e-3)
-                        self.assertLessEqual(bx1, 155.0 + 1e-3)
-                        self.assertGreaterEqual(by0, 5.0 - 1e-3)
-                        self.assertLessEqual(by1, 155.0 + 1e-3)
+                        # Inside this plate's world bed [origin_k + margin, origin_k + bed - margin]
+                        self.assertGreaterEqual(bx0, ox + 5.0 - 1e-3)
+                        self.assertLessEqual(bx1, ox + 155.0 + 1e-3)
+                        self.assertGreaterEqual(by0, oy + 5.0 - 1e-3)
+                        self.assertLessEqual(by1, oy + 155.0 + 1e-3)
+                        if k == 1:
+                            plate2_xs.append((tx, bx0))
                         boxes.append((bx0, bx1, by0, by1))
                         total_assigned += 1
-                    # Pairwise separation >= 3.0 mm gap in X or Y
+                    # Pairwise separation >= 3.0 mm gap in X or Y within each plate
                     for i in range(len(boxes)):
                         for j in range(i + 1, len(boxes)):
                             a, b = boxes[i], boxes[j]
@@ -7448,6 +7456,11 @@ class NameplateTest(unittest.TestCase):
                             gy = max(b[2] - a[3], a[2] - b[3])
                             self.assertGreaterEqual(max(gx, gy), 3.0 - 1e-2)
                 self.assertEqual(total_assigned, 20)
+                # Plate 2 sits in column 1 (cols >= 2), so its world X is >= bed_w * 1.2
+                self.assertTrue(plate2_xs)
+                for tx, bx0 in plate2_xs:
+                    self.assertGreaterEqual(tx, 160.0 * 1.2)
+                    self.assertGreaterEqual(bx0, 160.0 * 1.2)
 
             # 2) Same 20 names on big bed (320x320): fits on fewer plates
             st_bg, res_bg = nameplate.api_preview(dict(base_spec, printer="standard"))
