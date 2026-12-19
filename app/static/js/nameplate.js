@@ -99,8 +99,8 @@ async function build() {
     $('npL0').focus();
     return null;
   }
+  // always ask the server: it reuses a draft it still has, and rebuilds one it has pruned
   const key = JSON.stringify(s);
-  if (draft && draft.spec === key) return draft;
   let res;
   try {
     res = await postJson('/api/nameplate/preview', s);

@@ -4,8 +4,8 @@ import { $, parentOf, dirHash, isTyping, cfg, loadSettings, hasPrinter } from '.
 import { openSetup, initSetup } from './js/setup.js';
 import { openWhatsNew, initWhatsNew } from './js/whatsnew.js';
 import { openApprovals, initApprovals, paintApprovalsCount } from './js/approvals.js';
-import { openHelp, initHelp } from './js/help.js';
-import { openNameplate, initNameplate } from './js/nameplate.js';           // Help: the guide and shortcuts
+import { openHelp, initHelp } from './js/help.js';           // Help: the guide and shortcuts
+import { openNameplate, initNameplate } from './js/nameplate.js'; // the Nameplate sheet
 import { initDetails } from './js/details.js';               // the details panel on wide screens
 import {
   state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot,
