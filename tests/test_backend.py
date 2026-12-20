@@ -350,13 +350,15 @@ class BackendTestSuite(unittest.TestCase):
         st, _, s = self.json_req("GET", "/api/scan")
         self.assertEqual(st, 200)
         self.assertEqual(set(s), {"state", "phase", "path", "source", "last_done", "last_took_s", "watching", "watch_note",
-                                  "since_start", "issues"})
+                                  "since_start", "started", "issues"})
         self.assertEqual((s["state"], s["phase"], s["path"]), ("idle", None, None))
         self.assertTrue(s["last_done"].endswith("Z"))
         self.assertIsInstance(s["last_took_s"], (int, float))
         self.assertIn(s["watching"], ("inotify", "polling", "off"))
         self.assertTrue(s["watch_note"])
         self.assertIn("the library was read again in", s["since_start"])
+        self.assertNotRegex(s["since_start"], r"\d:\d\d")      # no server clock time: the page shows "started"
+        self.assertRegex(s["started"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         try:
             st, _, s = self.json_req("POST", "/api/scan/pause", {})
             self.assertEqual((st, s["state"]), (200, "paused"))
