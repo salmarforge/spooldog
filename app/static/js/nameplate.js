@@ -49,6 +49,7 @@ const form = {
   icon_side: 'none',   // none | left | right
   icon_scale: 0.8,     // icon height as a fraction of the text height
   icon_logo_name: '',  // shown name for an uploaded SVG, not sent
+  qr: '',       // text or link for a QR code on the back of the plate
 };
 let draft = null;      // { key, spec: JSON string it was built from, size_mm, warnings, count, plates, stroke_mm, nozzle_mm }
 let busy = false;
@@ -57,6 +58,7 @@ let printers = null;   // GET /api/nameplate/printers, once
 let iconChoices = null; // GET /api/nameplate/icons, once
 
 const ICON_MAX_CHARS = 60000;   // the server's SVG text limit
+const QR_MAX_CHARS = 100;       // the server's QR text limit
 
 const hexOk = (h) => /^#[0-9a-f]{6}$/i.test(h || '');
 const lum = (h) => {
@@ -141,6 +143,8 @@ function spec() {
   const bolden = form.bolden > 0 ? { bolden_mm: form.bolden } : {};
   const icon = iconSpec();
   const iconPart = icon ? { icon } : {};
+  const qr = form.qr.trim();
+  const qrPart = qr ? { qr } : {};
   if (form.many) {
     return {
       names: nameRows(),
@@ -153,6 +157,7 @@ function spec() {
       colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
       ...(form.printer ? { printer: form.printer } : {}),
       ...iconPart,
+      ...qrPart,
       ...bolden,
     };
   }
@@ -165,6 +170,7 @@ function spec() {
     colour_change: form.face_down ? false : form.colour_change,
     colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
     ...iconPart,
+    ...qrPart,
     ...bolden,
   };
 }
@@ -286,10 +292,12 @@ async function preview() {
   say(d.warnings.length ? 'warn' : 'ok', [...d.warnings, sizeLine(d)]);
   if (d.warnings.length) toast(d.warnings[0], 6000);
   // the viewer's draft mode: its back button closes it and comes back here with the fields kept
-  // face-down plates show their letters on the bed face, so open the preview looking at that face
+  // face-down plates show their letters on the bed face, so open the preview looking at that face;
+  // a QR sits on the back, which is the face away from the letters (the bed face again when the plate is face up)
+  const qrOn = !!form.qr.trim();
   hooks.openViewer(plateName() + '.3mf', {
     draft: d.key,
-    view: form.face_down ? 'under' : '',
+    view: form.face_down !== qrOn ? 'under' : '',
     onClose: () => { if (!$('np').hidden) $('npPreview').focus(); },
   });
 }
@@ -669,6 +677,20 @@ async function render() {
 
   const text = textCard();
 
+  const qrInput = el('input', {
+    id: 'npQr', type: 'text', value: form.qr, maxLength: QR_MAX_CHARS, autocomplete: 'off',
+    placeholder: 'A link or a short note', enterKeyHint: 'done',
+  });
+  qrInput.oninput = () => { form.qr = qrInput.value; };
+  qrInput.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); preview(); } };
+  const qrRow = el('div', { class: 'np-line' },
+    el('label', { class: 'np-lab', htmlFor: 'npQr', textContent: 'QR on the back (optional)' }),
+    qrInput);
+  const qrHint = el('p', {
+    class: 'np-hint',
+    textContent: 'A link or a short note cut into the back of the plate. The plate gets bigger when the code needs room. Leave it empty for no code.',
+  });
+
   const plate = el('section', { class: 'np-card' }, el('h3', { textContent: 'Plate' }),
     el('div', { class: 'np-lab', textContent: 'Shape' }),
     segmented('Plate shape', [['rounded', 'Rounded corners'], ['oval', 'Oval']], () => form.shape, (v) => { form.shape = v; }),
@@ -681,7 +703,9 @@ async function render() {
       });
       seg.classList.add('np-hang');
       return el('div', {}, seg, hint);
-    })());
+    })(),
+    qrRow,
+    qrHint);
 
   const swapCb = el('input', { type: 'checkbox', id: 'npColourChange', checked: form.colour_change });
   swapCb.onchange = () => { form.colour_change = swapCb.checked; };
