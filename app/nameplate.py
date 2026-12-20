@@ -51,6 +51,17 @@ _SCREW_WALL_MM = 3.0
 _SLOT_W_MM = 14.0
 _SLOT_H_MM = 4.0
 _SLOT_WALL_MM = 3.0
+_QR_MAX_CHARS = 100
+_QR_DEPTH_MM = 0.6
+_QR_MIN_MODULE_MM = 1.2
+_QR_QUIET_MODULES = 2
+_QR_EDGE_CLEAR_MM = 1.5
+_QR_HOLE_CLEAR_MM = 1.0
+_QR_GROW_LIMIT_MM = 30.0
+_QR_TEXT_ERROR = "QR text must be a link or a short note of at most 100 characters."
+_QR_TOO_LONG_ERROR = "That QR text is too long for the back of a nameplate."
+_QR_ROOM_ERROR = "There is no room for a QR code on the back of this plate."
+_QR_THIN_ERROR = "The plate is too thin for a QR code on the back."
 _ICON_SIDES = ("none", "left", "right")
 _ICON_SCALE_MIN = 0.2
 _ICON_SCALE_MAX = 1.0
@@ -1851,6 +1862,502 @@ def _icon_preview_svg(groups) -> str:
     )
 
 
+# ---------------------------------------------------------------- QR code (byte mode, error correction M, versions 1-6)
+
+_QR_BLOCKS_M = {1: (1, 16, 10), 2: (1, 28, 16), 3: (1, 44, 26), 4: (2, 32, 18), 5: (2, 43, 24), 6: (4, 27, 16)}
+_QR_ALIGNMENT_M = {1: (), 2: (6, 18), 3: (6, 22), 4: (6, 26), 5: (6, 30), 6: (6, 34)}
+_QR_REMAINDER_BITS = {1: 0, 2: 7, 3: 7, 4: 7, 5: 7, 6: 7}
+_QR_GF_EXP = [0] * 512
+_QR_GF_LOG = [0] * 256
+
+
+def _qr_init_gf() -> None:
+    x = 1
+    for i in range(255):
+        _QR_GF_EXP[i] = x
+        _QR_GF_LOG[x] = i
+        x <<= 1
+        if x & 0x100:
+            x ^= 0x11D
+    for i in range(255, 512):
+        _QR_GF_EXP[i] = _QR_GF_EXP[i - 255]
+
+
+_qr_init_gf()
+
+
+def _qr_poly_mul(a, b):
+    out = [0] * (len(a) + len(b) - 1)
+    for i, av in enumerate(a):
+        for j, bv in enumerate(b):
+            out[i + j] ^= _QR_GF_EXP[_QR_GF_LOG[av] + _QR_GF_LOG[bv]] if av and bv else 0
+    return out
+
+
+def _qr_rs_generator(degree: int):
+    poly = [1]
+    for i in range(degree):
+        poly = _qr_poly_mul(poly, [1, _QR_GF_EXP[i]])
+    return poly
+
+
+def _qr_rs_encode(data, ec_len: int):
+    gen = _qr_rs_generator(ec_len)
+    rem = list(data) + [0] * ec_len
+    for i in range(len(data)):
+        coef = rem[i]
+        if coef == 0:
+            continue
+        lead = _QR_GF_LOG[coef]
+        for j in range(1, len(gen)):
+            if gen[j]:
+                rem[i + j] ^= _QR_GF_EXP[lead + _QR_GF_LOG[gen[j]]]
+    return rem[len(data):]
+
+
+def _qr_matrix_size(version: int) -> int:
+    return 4 * version + 17
+
+
+def _qr_pick_version(byte_len: int) -> int:
+    """Smallest version 1..6 that fits a byte-mode segment of byte_len bytes at error correction level M."""
+    for version in range(1, 7):
+        blocks, data_per, _ec_per = _QR_BLOCKS_M[version]
+        if 4 + 8 + 8 * byte_len <= blocks * data_per * 8:
+            return version
+    raise ValueError(_QR_TOO_LONG_ERROR)
+
+
+def _qr_codewords(data_bytes, version: int):
+    """Data codewords padded to the block capacity, error correction codewords, interleaved."""
+    blocks, data_per, ec_per = _QR_BLOCKS_M[version]
+    capacity = blocks * data_per * 8
+    bits = []
+
+    def emit(value: int, count: int) -> None:
+        for k in range(count - 1, -1, -1):
+            bits.append((value >> k) & 1)
+
+    emit(0b0100, 4)            # byte mode
+    emit(len(data_bytes), 8)   # versions 1..6 use an 8-bit byte-mode length
+    for byte in data_bytes:
+        emit(byte, 8)
+    emit(0, min(4, capacity - len(bits)))          # terminator
+    if len(bits) % 8:
+        emit(0, 8 - (len(bits) % 8))
+    pad = 0xEC
+    while len(bits) < capacity:
+        emit(pad, 8)
+        pad = 0xEC if pad == 0x11 else 0x11
+
+    codewords = [sum(bit << (7 - k) for k, bit in enumerate(bits[i:i + 8])) for i in range(0, capacity, 8)]
+    data_blocks = [codewords[i * data_per:(i + 1) * data_per] for i in range(blocks)]
+    ec_blocks = [_qr_rs_encode(block, ec_per) for block in data_blocks]
+    out = [block[i] for i in range(data_per) for block in data_blocks]
+    out += [block[i] for i in range(ec_per) for block in ec_blocks]
+    return out
+
+
+def _qr_reserved_cells(version: int):
+    """Cells the data and mask cannot use: finder patterns, separators, timing, alignment, format areas."""
+    size = _qr_matrix_size(version)
+    reserved = [[False] * size for _ in range(size)]
+
+    def block(r0: int, c0: int, height: int, width: int) -> None:
+        for r in range(r0, r0 + height):
+            for c in range(c0, c0 + width):
+                if 0 <= r < size and 0 <= c < size:
+                    reserved[r][c] = True
+
+    block(0, 0, 9, 9)
+    block(0, size - 8, 9, 8)
+    block(size - 8, 0, 8, 9)
+    for i in range(size):
+        reserved[6][i] = True
+        reserved[i][6] = True
+    centres = _QR_ALIGNMENT_M[version]
+    for r in centres:
+        for c in centres:
+            if (r <= 8 and c <= 8) or (r <= 8 and c >= size - 8) or (r >= size - 8 and c <= 8):
+                continue
+            block(r - 2, c - 2, 5, 5)
+    return reserved
+
+
+def _qr_place_codewords(matrix, reserved, version: int, data_bytes) -> None:
+    """Write the codeword bits up and down the two-column zigzag, skipping the reserved cells."""
+    size = len(matrix)
+    bits = []
+    for cw in _qr_codewords(data_bytes, version):
+        for k in range(7, -1, -1):
+            bits.append((cw >> k) & 1)
+    bits.extend([0] * _QR_REMAINDER_BITS[version])
+
+    index = 0
+    col = size - 1
+    upward = True
+    while col > 0:
+        if col == 6:
+            col -= 1
+        rows = range(size - 1, -1, -1) if upward else range(0, size)
+        for r in rows:
+            for c in (col, col - 1):
+                if reserved[r][c]:
+                    continue
+                matrix[r][c] = bits[index] if index < len(bits) else 0
+                index += 1
+        upward = not upward
+        col -= 2
+
+
+def _qr_function_modules(version: int):
+    """Finder patterns, separators, timing patterns, alignment patterns and the dark module."""
+    size = _qr_matrix_size(version)
+    modules = [[0] * size for _ in range(size)]
+
+    def finder(r0: int, c0: int) -> None:
+        for r in range(-1, 8):
+            for c in range(-1, 8):
+                rr, cc = r0 + r, c0 + c
+                if not (0 <= rr < size and 0 <= cc < size):
+                    continue
+                if r in (-1, 7) or c in (-1, 7):
+                    modules[rr][cc] = 0
+                elif r in (0, 6) or c in (0, 6) or (2 <= r <= 4 and 2 <= c <= 4):
+                    modules[rr][cc] = 1
+                else:
+                    modules[rr][cc] = 0
+
+    finder(0, 0)
+    finder(0, size - 7)
+    finder(size - 7, 0)
+    for i in range(8, size - 8):
+        modules[i][6] = 1 if i % 2 == 0 else 0
+        modules[6][i] = 1 if i % 2 == 0 else 0
+    centres = _QR_ALIGNMENT_M[version]
+    for r in centres:
+        for c in centres:
+            if (r <= 8 and c <= 8) or (r <= 8 and c >= size - 8) or (r >= size - 8 and c <= 8):
+                continue
+            for dr in range(-2, 3):
+                for dc in range(-2, 3):
+                    modules[r + dr][c + dc] = 1 if max(abs(dr), abs(dc)) != 1 else 0
+    modules[size - 8][8] = 1   # the dark module
+    return modules
+
+
+def _qr_format_bits(mask: int):
+    """The 15 format bits (error correction level M plus the mask) with their BCH error correction."""
+    data = (0b00 << 3) | mask
+    rem = data
+    for _ in range(10):
+        rem = ((rem << 1) ^ ((rem >> 9) * 0x537)) & 0x7FF
+    value = ((data << 10) | rem) ^ 0x5412
+    return [(value >> k) & 1 for k in range(15)]
+
+
+def _qr_format_positions(size: int):
+    """(row, column, bit) for every format bit in both copies, bit 0 being the least significant."""
+    positions = []
+    for bit in range(6):
+        positions.append((bit, 8, bit))
+    for bit in (6, 7):
+        positions.append((bit + 1, 8, bit))
+    for bit in range(8, 15):
+        positions.append((size - 15 + bit, 8, bit))
+    for bit in range(8):
+        positions.append((8, size - bit - 1, bit))
+    positions.append((8, 7, 8))
+    for bit in range(9, 15):
+        positions.append((8, 14 - bit, bit))
+    return positions
+
+
+_QR_MASK_FN = [
+    lambda r, c: (r + c) % 2 == 0,
+    lambda r, c: r % 2 == 0,
+    lambda r, c: c % 3 == 0,
+    lambda r, c: (r + c) % 3 == 0,
+    lambda r, c: ((r // 2) + (c // 3)) % 2 == 0,
+    lambda r, c: (r * c % 2) + (r * c % 3) == 0,
+    lambda r, c: ((r * c % 2) + (r * c % 3)) % 2 == 0,
+    lambda r, c: ((r * c % 3) + ((r + c) % 2)) % 2 == 0,
+]
+
+
+def _qr_mask_penalty(grid) -> int:
+    """Penalty score of a finished grid: long runs, 2x2 blocks, finder-like patterns, dark-module balance."""
+    size = len(grid)
+    score = 0
+
+    for line in (grid, [[grid[r][c] for r in range(size)] for c in range(size)]):
+        for row in line:
+            run = 1
+            for k in range(1, size):
+                if row[k] == row[k - 1]:
+                    run += 1
+                else:
+                    if run >= 5:
+                        score += 3 + (run - 5)
+                    run = 1
+            if run >= 5:
+                score += 3 + (run - 5)
+
+    for r in range(size - 1):
+        for c in range(size - 1):
+            v = grid[r][c]
+            if grid[r][c + 1] == v and grid[r + 1][c] == v and grid[r + 1][c + 1] == v:
+                score += 3
+
+    head = [1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0]
+    tail = [0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1]
+    for r in range(size):
+        for c in range(size - 10):
+            window = [grid[r][c + k] for k in range(11)]
+            if window == head or window == tail:
+                score += 40
+    for c in range(size):
+        for r in range(size - 10):
+            window = [grid[r + k][c] for k in range(11)]
+            if window == head or window == tail:
+                score += 40
+
+    dark = sum(sum(row) for row in grid)
+    total = size * size
+    score += abs(100 * dark - 50 * total) // (5 * total) * 10
+    return score
+
+
+def _qr_encode(text: str):
+    """Encode text as a QR matrix: (rows of 0/1, version). Byte mode only, error correction level M.
+
+    Versions 1..6 only, which is every code that can still be read off the back of a nameplate.
+    """
+    data = text.encode("utf-8")
+    version = _qr_pick_version(len(data))
+    size = _qr_matrix_size(version)
+    reserved = _qr_reserved_cells(version)
+
+    data_grid = [[0] * size for _ in range(size)]
+    _qr_place_codewords(data_grid, reserved, version, data)
+    function_modules = _qr_function_modules(version)
+
+    def masked(mask: int):
+        grid = [row[:] for row in data_grid]
+        for r in range(size):
+            for c in range(size):
+                if reserved[r][c]:
+                    grid[r][c] = function_modules[r][c]
+                elif _QR_MASK_FN[mask](r, c):
+                    grid[r][c] ^= 1
+        bits = _qr_format_bits(mask)
+        for r, c, bit in _qr_format_positions(size):
+            grid[r][c] = bits[bit]
+        return grid
+
+    best_grid, best_score = None, None
+    for mask in range(8):
+        grid = masked(mask)
+        score = _qr_mask_penalty(grid)
+        if best_score is None or score < best_score:
+            best_grid, best_score = grid, score
+    return best_grid, version
+
+
+# ---------------------------------------------------------------- QR code on the back of the plate
+
+def _qr_text_from_spec(value):
+    """QR text from spec["qr"] as (text, error): None when absent or blank, plain error when unusable."""
+    if value is None or value == "":
+        return None, None
+    if isinstance(value, bool) or not isinstance(value, str):
+        return None, _QR_TEXT_ERROR
+    text = value.strip()
+    if not text:
+        return None, None
+    if len(text) > _QR_MAX_CHARS:
+        return None, _QR_TEXT_ERROR
+    return text, None
+
+
+def _qr_rect_contour(x0: float, y0: float, x1: float, y1: float, cw: bool):
+    contour = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    return list(reversed(contour)) if cw else contour
+
+
+def _qr_hole_bounds(hole):
+    xs = [p[0] for p in hole]
+    ys = [p[1] for p in hole]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _qr_free_rect(plate_w: float, plate_h: float, hole_bounds):
+    """The room left inside the plate once the hanging holes are cut out of it: the part holding the biggest square."""
+    left = -plate_w * 0.5 + _QR_EDGE_CLEAR_MM
+    right = plate_w * 0.5 - _QR_EDGE_CLEAR_MM
+    bottom = -plate_h * 0.5 + _QR_EDGE_CLEAR_MM
+    top = plate_h * 0.5 - _QR_EDGE_CLEAR_MM
+
+    for x0, y0, x1, y1 in hole_bounds:
+        x0 -= _QR_HOLE_CLEAR_MM
+        x1 += _QR_HOLE_CLEAR_MM
+        y0 -= _QR_HOLE_CLEAR_MM
+        y1 += _QR_HOLE_CLEAR_MM
+        if x0 >= right or x1 <= left or y0 >= top or y1 <= bottom:
+            continue
+        around = [
+            (left, bottom, x0, top),
+            (x1, bottom, right, top),
+            (left, bottom, right, y0),
+            (left, y1, right, top),
+        ]
+        around = [r for r in around if r[2] > r[0] and r[3] > r[1]]
+        if not around:
+            return None
+        left, bottom, right, top = max(
+            around,
+            key=lambda r: (min(r[2] - r[0], r[3] - r[1]), (r[2] - r[0]) * (r[3] - r[1])),
+        )
+
+    if right - left <= 0.0 or top - bottom <= 0.0:
+        return None
+    return left, bottom, right, top
+
+
+def _qr_half_side_fits(cx: float, cy: float, half: float, plate_outer) -> bool:
+    if half <= 0.0:
+        return False
+    for px, py in ((cx - half, cy - half), (cx + half, cy - half), (cx + half, cy + half), (cx - half, cy + half)):
+        if not _point_in_polygon(px, py, plate_outer):
+            return False
+        if _min_dist_to_contour(px, py, plate_outer) < _QR_EDGE_CLEAR_MM:
+            return False
+    return True
+
+
+def _qr_fit(plate_w: float, plate_h: float, plate_outer, plate_holes, dim: int):
+    """Biggest square that holds a QR code of dim modules: (cx, cy, half, module) or None when it cannot fit.
+
+    plate_holes are the holes as they are built, so an oval plate or a mirrored face-down plate
+    keeps its holes clear of the code.
+    """
+    rect = _qr_free_rect(plate_w, plate_h, [_qr_hole_bounds(h) for h in plate_holes])
+    if rect is None:
+        return None
+    left, bottom, right, top = rect
+    cx, cy = 0.5 * (left + right), 0.5 * (bottom + top)
+
+    lo, hi = 0.0, 0.5 * min(right - left, top - bottom)
+    for _ in range(48):
+        mid = 0.5 * (lo + hi)
+        if _qr_half_side_fits(cx, cy, mid, plate_outer):
+            lo = mid
+        else:
+            hi = mid
+
+    half = lo
+    module = (2.0 * half) / (dim + 2 * _QR_QUIET_MODULES)
+    if module < _QR_MIN_MODULE_MM:
+        return None
+    return cx, cy, half, module
+
+
+def _qr_outer_contour(plate_w: float, plate_h: float, shape: str, corner_mm: float):
+    return _rounded_rect_contour(plate_w, plate_h, corner_mm) if shape == "rounded" else _oval_contour(plate_w, plate_h)
+
+
+def _qr_grown_to_fit(plate_w: float, plate_h: float, shape: str, corner_mm: float, built_holes, dim: int,
+                     mode: str = "plain"):
+    """Grow the plate outline until a readable code fits: (plate_w, plate_h, outer, placed, grew_mm, grew_word).
+
+    The outline grows around the hanging holes and the laid-out text, so a nameplate with a long link gets
+    bigger rather than a QR code too small to scan. Growth is capped at `_QR_GROW_LIMIT_MM` and at the
+    plate's longer side, so a plate grows to carry a scannable code but never out of proportion.
+
+    Only growth that keeps the hanging layout as designed is offered: a plate hung by a keyring hole or
+    screw holes only grows taller, so its holes stay at the ends; a lanyard slot plate grows on the side
+    that keeps the slot centred above the name; a plate with no hole can go either way.
+    """
+    limit = min(_QR_GROW_LIMIT_MM, max(plate_w, plate_h))
+    if mode == "ends":
+        attempts = [(True, False)]
+    elif mode == "slot":
+        attempts = [(True, False), (True, True), (False, True)]
+    elif plate_h <= plate_w:
+        attempts = [(True, False), (False, True), (True, True)]
+    else:
+        attempts = [(False, True), (True, False), (True, True)]
+
+    for grow_height, grow_width in attempts:
+        base_w, base_h = plate_w, plate_h
+        word = "taller" if grow_height and not grow_width else "wider" if grow_width else "bigger"
+
+        def placed_at(grew: float):
+            w = base_w + (grew if grow_width else 0.0)
+            h = base_h + (grew if grow_height else 0.0)
+            outer = _qr_outer_contour(w, h, shape, corner_mm)
+            placed = _qr_fit(w, h, outer, built_holes, dim)
+            return None if placed is None else (w, h, outer, placed)
+
+        if limit <= 0.0 or placed_at(limit) is None:
+            continue
+        lo, hi = 0.0, limit
+        for _ in range(24):
+            mid = 0.5 * (lo + hi)
+            if placed_at(mid) is None:
+                lo = mid
+            else:
+                hi = mid
+        grown = placed_at(round(hi * 10.0 + 0.999) / 10.0)
+        if grown is not None:
+            w, h, outer, placed = grown
+            return w, h, outer, placed, max(h - base_h, w - base_w), word
+    return None
+
+
+def _qr_light_groups(grid, cx: float, cy: float, half: float, mirror_x: bool):
+    """The light modules and the quiet zone as merged boxes that fill the recess back to the plate face.
+
+    The whole code area is cut out of the plate at the recess depth and the light modules and the
+    two-module quiet zone are put back, so the dark modules are the only parts that sink and the back
+    stays flat around them. mirror_x builds the code left-to-right reversed, which is how it has to be
+    laid down to read correctly off the face of the plate it sits on.
+    """
+    dim = len(grid)
+    cells = dim + 2 * _QR_QUIET_MODULES
+    module = (2.0 * half) / cells
+
+    solid = [[True] * cells for _ in range(cells)]
+    for r in range(dim):
+        for c in range(dim):
+            if grid[r][c]:
+                solid[r + _QR_QUIET_MODULES][c + _QR_QUIET_MODULES] = False
+
+    groups = []
+    taken = [[False] * cells for _ in range(cells)]
+    for r in range(cells):
+        for c in range(cells):
+            if not solid[r][c] or taken[r][c]:
+                continue
+            end_c = c
+            while end_c < cells and solid[r][end_c] and not taken[r][end_c]:
+                end_c += 1
+            end_r = r
+            while end_r < cells and all(solid[end_r][k] and not taken[end_r][k] for k in range(c, end_c)):
+                end_r += 1
+            for rr in range(r, end_r):
+                for cc in range(c, end_c):
+                    taken[rr][cc] = True
+
+            u0 = (c - cells * 0.5) * module
+            u1 = (end_c - cells * 0.5) * module
+            v0 = (cells * 0.5 - end_r) * module
+            v1 = (cells * 0.5 - r) * module
+            x0, x1 = (cx - u1, cx - u0) if mirror_x else (cx + u0, cx + u1)
+            groups.append((_qr_rect_contour(x0, cy + v0, x1, cy + v1, False), []))
+    return groups
+
+
 # ---------------------------------------------------------------- Text layout & build
 
 def _normalize_colour(value, fallback: str) -> str:
@@ -2306,6 +2813,10 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     nozzle_mm = _nozzle_mm_from_spec(spec.get("nozzle_mm")) or _DEFAULT_NOZZLE_MM
     face_down = bool(spec.get("face_down"))
 
+    qr_text, qr_error = _qr_text_from_spec(spec.get("qr"))
+    if qr_error is not None:
+        return {"ok": False, "error": qr_error, "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
+
     hole_spec = spec.get("hole")
     hole_d = 0.0
     hole_wall = 0.0
@@ -2603,19 +3114,73 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     # Extrude plate and text. Face down mirrors the whole layout and inlays the letters into the
     # bottom of the plate, so both colours share the bottom face and sit on the bed together.
     total_t = plate_mm + text_mm
+
+    # An optional text or link goes into the back of the plate as a shallow recessed QR code.
+    qr_info = None
+    qr_grid = None
+    code_square = None
+    light_groups = None
+    if qr_text is not None:
+        if plate_mm <= _QR_DEPTH_MM:
+            return {"ok": False, "error": _QR_THIN_ERROR, "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": warnings}
+        try:
+            qr_grid, qr_version = _qr_encode(qr_text)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc), "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": warnings}
+        built_holes = [_mirror_contour_x(h) for h in plate_holes] if face_down else plate_holes
+        placed = _qr_fit(plate_w, plate_h, plate_outer, built_holes, len(qr_grid))
+        if placed is None:
+            grown = _qr_grown_to_fit(
+                plate_w, plate_h, shape, corner_mm, built_holes, len(qr_grid),
+                mode="ends" if fixing in ("keyring", "screws") else "slot" if fixing == "slot" else "plain",
+            )
+            if grown is None:
+                return {"ok": False, "error": _QR_ROOM_ERROR, "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": warnings}
+            plate_w, plate_h, plate_outer, placed, grew_mm, grew_word = grown
+            warnings.append(f"The plate is {grew_mm:.0f} mm {grew_word} so the QR code fits on the back.")
+        qr_cx, qr_cy, qr_half, qr_module = placed
+        code_square = _qr_rect_contour(qr_cx - qr_half, qr_cy - qr_half, qr_cx + qr_half, qr_cy + qr_half, True)
+        light_groups = _qr_light_groups(qr_grid, qr_cx, qr_cy, qr_half, not face_down)
+        qr_info = {
+            "version": qr_version,
+            "chars": len(qr_text),
+            "side_mm": round(2.0 * qr_half, 4),
+            "module_mm": round(qr_module, 4),
+            "depth_mm": _QR_DEPTH_MM,
+            "center_mm": [round(qr_cx, 4), round(qr_cy, 4)],
+        }
+
     if face_down:
         raised_groups = _mirror_groups_x(content_groups)
         text_verts, text_tris = _extrude_groups(raised_groups, 0.0, text_mm)
-        plate_verts, plate_tris = _join_meshes(
-            _extrude_groups(_inlay_groups(plate_outer, plate_holes, raised_groups), 0.0, text_mm),
-            _extrude_groups(
-                [(_mirror_contour_x(plate_outer), [_mirror_contour_x(h) for h in plate_holes])],
-                text_mm,
+        first_layer = _extrude_groups(_inlay_groups(plate_outer, plate_holes, raised_groups), 0.0, text_mm)
+        plate_band = [(_mirror_contour_x(plate_outer), [_mirror_contour_x(h) for h in plate_holes])]
+        if qr_info is None:
+            plate_verts, plate_tris = _join_meshes(first_layer, _extrude_groups(plate_band, text_mm, total_t))
+        else:
+            # The back of a face-down plate is its top face, so the code area is cut down from total_t.
+            top_band = _extrude_groups(
+                [(plate_band[0][0], plate_band[0][1] + [code_square])],
+                total_t - _QR_DEPTH_MM,
                 total_t,
-            ),
-        )
-    else:
+            )
+            light_band = _extrude_groups(light_groups, total_t - _QR_DEPTH_MM, total_t)
+            plate_verts, plate_tris = _join_meshes(
+                _join_meshes(first_layer, _extrude_groups(plate_band, text_mm, total_t - _QR_DEPTH_MM)),
+                _join_meshes(top_band, light_band),
+            )
+    elif qr_info is None:
         plate_verts, plate_tris = _extrude_groups([(plate_outer, plate_holes)], 0.0, plate_mm)
+        text_verts, text_tris = _extrude_groups(content_groups, plate_mm, total_t)
+    else:
+        # The back of a face-up plate is its bottom face, so the code area is cut up from z = 0.
+        plate_verts, plate_tris = _join_meshes(
+            _join_meshes(
+                _extrude_groups([(plate_outer, plate_holes)], _QR_DEPTH_MM, plate_mm),
+                _extrude_groups([(plate_outer, plate_holes + [code_square])], 0.0, _QR_DEPTH_MM),
+            ),
+            _extrude_groups(light_groups, 0.0, _QR_DEPTH_MM),
+        )
         text_verts, text_tris = _extrude_groups(content_groups, plate_mm, total_t)
 
     if len(plate_tris) == 0 or len(text_tris) == 0:
@@ -2641,6 +3206,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
         "bolden_mm": round(bolden_mm, 4),
         "face_down": face_down,
         "icon": icon_info,
+        "qr": qr_info,
     }
 
 
@@ -3219,6 +3785,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
             "face_down": face_down,
             "colours": colours,
             "icon": batch_spec.get("icon"),
+            "qr": batch_spec.get("qr"),
         }
         res = build(single_spec, font_path=font_path)
         s = res.get("stroke_mm")
@@ -3532,6 +4099,10 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
     if icon_err is not None:
         return None, icon_err
 
+    norm_qr, qr_err = _qr_text_from_spec(spec.get("qr"))
+    if qr_err is not None:
+        return None, qr_err
+
     hole_spec = spec.get("hole")
     norm_hole = None
     if hole_spec is not None:
@@ -3597,6 +4168,7 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
         "face_down": face_down,
         "colours": norm_cols,
         "icon": norm_icon,
+        "qr": norm_qr,
     }, None
 
 

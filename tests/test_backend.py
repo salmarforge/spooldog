@@ -7752,6 +7752,42 @@ class NameplateTest(unittest.TestCase):
         self.assertEqual(err_ro2.get("error"), "read_only")
         self.assertTrue(err_ro2.get("message"))
 
+        # 9) A QR on the back is part of the spec, so it keys the draft and can be refused
+        st_q, prev_q = post("/api/nameplate/preview", dict(spec, qr="https://example.com/p/7"))
+        self.assertEqual(st_q, 200, prev_q)
+        self.assertNotEqual(prev_q["key"], key)
+        self.assertGreater(prev_q["size_mm"][1], prev1["size_mm"][1])
+        self.assertTrue(prev_q["warnings"], prev_q)
+
+        st_trim, prev_trim = post("/api/nameplate/preview", dict(spec, qr="  https://example.com/p/7  "))
+        self.assertEqual(st_trim, 200, prev_trim)
+        self.assertEqual(prev_trim["key"], prev_q["key"])
+
+        st_blank, prev_blank = post("/api/nameplate/preview", dict(spec, qr="   "))
+        self.assertEqual(st_blank, 200, prev_blank)
+        self.assertEqual(prev_blank["key"], key)
+        self.assertEqual(prev_blank["size_mm"], prev1["size_mm"])
+
+        st_other, prev_other = post("/api/nameplate/preview", dict(spec, qr="https://example.com/p/8"))
+        self.assertEqual(st_other, 200, prev_other)
+        self.assertNotEqual(prev_other["key"], prev_q["key"])
+
+        st_qm, qm_bytes, _ = get_raw(f"/api/nameplate/mesh?key={prev_q['key']}")
+        self.assertEqual(st_qm, 200)
+        self.assertEqual(qm_bytes[:4], b"PMSH")
+        qhl = int.from_bytes(qm_bytes[8:12], "little")
+        qhead = json.loads(qm_bytes[12:12 + qhl].decode("utf-8"))
+        self.assertEqual([g["hex"] for g in qhead["groups"]], ["#1E293B", "#F8FAFC"])
+
+        st_qd, qd_bytes, _ = get_raw(f"/api/nameplate/draft?key={prev_q['key']}")
+        self.assertEqual(st_qd, 200)
+        self.assertGreater(len(qd_bytes), len(raw_3mf))
+
+        for bad_qr in ("x" * 101, 7, True):
+            st_qb, err_qb = post("/api/nameplate/preview", dict(spec, qr=bad_qr))
+            self.assertEqual(st_qb, 400, (bad_qr, st_qb, err_qb))
+            self.assertEqual(err_qb.get("error"), nameplate._QR_TEXT_ERROR, bad_qr)
+
     def test_nameplate_icon_api_lists_icons(self):
         from http.server import ThreadingHTTPServer
         import urllib.error
