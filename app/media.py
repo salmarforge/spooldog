@@ -14,6 +14,7 @@ from PIL import Image
 import gcode
 import membudget
 import meshio
+import scanner
 from config import (
     AR_FACES, AR_KEY_RE, AR_SCENE_FACES, CACHE, GCODE_EXT, HERE, HEX_RE, IMAGE_EXT,
     MAX_FACES, MESH_CACHE_MB, MESH_MEM_MB, MESH_VERSION, MODEL_EXT, AppError, ModelTooBig, NotFound,
@@ -368,6 +369,8 @@ def warmer():
         pass
     while True:
         n = 0
+        scanner.wait_unpaused()
+        scanner.picture_pass(True)
         try:
             stack = [""]
             while stack:
@@ -379,6 +382,7 @@ def warmer():
                 for f in lst["folders"]:
                     stack.append(f["path"])
                 for item in lst["folders"] + lst["archives"] + lst["models"]:
+                    scanner.wait_unpaused()     # paused: no new picture starts until resumed
                     try:
                         if is_refused(item["path"]):
                             continue
@@ -389,8 +393,10 @@ def warmer():
                             time.sleep(0.05)
                     except Exception as e:
                         log("warm fail", item["path"], repr(e)[:120])
+                        scanner.picture_failed(item["path"], e)     # listed under Scan issues
         except Exception:
             traceback.print_exc()
+        scanner.picture_pass(False)
         log(f"warm pass done, {n} new thumbnails")
         time.sleep(6 * 3600)
 
