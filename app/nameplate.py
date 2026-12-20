@@ -1337,15 +1337,220 @@ def _recenter_groups(groups):
     )
 
 
+def _mirror_contour_x(contour):
+    """Mirror one contour left-to-right, keeping its winding (CCW outers stay CCW, CW holes stay CW)."""
+    return [(-x, y) for (x, y) in reversed(contour)]
+
+
 def _mirror_groups_x(groups):
     """Mirror laid-out groups left-to-right, keeping outer contours CCW and holes CW."""
-    return [
-        (
-            [(-x, y) for (x, y) in reversed(o)],
-            [[(-x, y) for (x, y) in reversed(h)] for h in hs],
-        )
-        for o, hs in groups
-    ]
+    return [(_mirror_contour_x(o), [_mirror_contour_x(h) for h in hs]) for o, hs in groups]
+
+
+def _edge_hit(ax, ay, bx, by, cx, cy, dx, dy):
+    """Where segments AB and CD cross, as (x, y, t_on_AB, t_on_CD), or None if they do not."""
+    rx, ry = bx - ax, by - ay
+    sx, sy = dx - cx, dy - cy
+    den = rx * sy - ry * sx
+    if abs(den) <= 1e-15:
+        return None
+    t = ((cx - ax) * sy - (cy - ay) * sx) / den
+    u = ((cx - ax) * ry - (cy - ay) * rx) / den
+    if not (1e-9 < t < 1.0 - 1e-9 and 1e-9 < u < 1.0 - 1e-9):
+        return None
+    return (ax + t * rx, ay + t * ry, t, u)
+
+
+def _side_probe(poly, edge, t, inside: bool):
+    """Point just past parameter t on a polygon edge, nudged a hair to one side of it."""
+    n = len(poly)
+    ax, ay = poly[edge]
+    bx, by = poly[(edge + 1) % n]
+    rx, ry = bx - ax, by - ay
+    span = math.hypot(rx, ry) or 1.0
+    dt = min(1e-3, 0.25 * (1.0 - t))
+    nx, ny = -ry / span, rx / span
+    if not inside:
+        nx, ny = -nx, -ny
+    return (ax + (t + dt) * rx + 1e-3 * nx, ay + (t + dt) * ry + 1e-3 * ny)
+
+
+def _arc_between(poly, edge_from, edge_to):
+    """Vertices of poly strictly between a point on edge_from and a point on edge_to, walking forward."""
+    n = len(poly)
+    out = []
+    k = (edge_from + 1) % n
+    for _ in range(n):
+        if k == (edge_to + 1) % n:
+            break
+        out.append(poly[k])
+        k = (k + 1) % n
+    return out
+
+
+def _union_crossing_contours(a, b):
+    """Outline of the union of two crossing CCW simple polygons, as CCW contours, or None.
+
+    Letters such as Å and Ç draw their accents as separate contours that overlap the base glyph,
+    so the plate has to be cut along the outline of the combined shape rather than along each
+    contour on its own.
+    """
+    a = list(reversed(a)) if _signed_area(a) < 0.0 else list(a)
+    b = list(reversed(b)) if _signed_area(b) < 0.0 else list(b)
+    records = []
+    na, nb = len(a), len(b)
+    for i in range(na):
+        ax, ay = a[i]
+        bx, by = a[(i + 1) % na]
+        for j in range(nb):
+            cx, cy = b[j]
+            dx, dy = b[(j + 1) % nb]
+            hit = _edge_hit(ax, ay, bx, by, cx, cy, dx, dy)
+            if hit is not None:
+                records.append({"pt": hit[:2], "ae": i, "at": hit[2], "be": j, "bt": hit[3]})
+    if not records:
+        return None
+
+    a_order = sorted(range(len(records)), key=lambda r: (records[r]["ae"], records[r]["at"]))
+    b_order = sorted(range(len(records)), key=lambda r: (records[r]["be"], records[r]["bt"]))
+    a_pos = {rec: k for k, rec in enumerate(a_order)}
+    b_pos = {rec: k for k, rec in enumerate(b_order)}
+
+    def keeps(poly, other, edge, t) -> bool:
+        """True if the polygon edge just past (edge, t) lies outside the other polygon."""
+        px, py = _side_probe(poly, edge, t, True)
+        return not _point_in_polygon(px, py, other)
+
+    def a_keeps(rec) -> bool:
+        return keeps(a, b, records[rec]["ae"], records[rec]["at"])
+
+    def b_keeps(rec) -> bool:
+        return keeps(b, a, records[rec]["be"], records[rec]["bt"])
+
+    used = set()
+    contours = []
+    for start in range(len(records)):
+        if start in used:
+            continue
+        on_a = a_keeps(start)
+        if not on_a and not b_keeps(start):
+            continue
+        loop = [records[start]["pt"]]
+        rec = start
+        steps = 0
+        while True:
+            steps += 1
+            if steps > 2 * len(records) + 4:
+                return None
+            if on_a:
+                nxt = a_order[(a_pos[rec] + 1) % len(records)]
+                loop.extend(_arc_between(a, records[rec]["ae"], records[nxt]["ae"]))
+                used.add(rec)
+            else:
+                nxt = b_order[(b_pos[rec] + 1) % len(records)]
+                loop.extend(_arc_between(b, records[rec]["be"], records[nxt]["be"]))
+                used.add(rec)
+            if nxt == start:
+                break
+            rec = nxt
+            crossing = records[rec]["pt"]
+            if on_a:
+                if a_keeps(rec):
+                    continue
+                on_a = False
+            else:
+                if b_keeps(rec):
+                    continue
+                on_a = True
+            loop.append(crossing)
+        contours.append(loop)
+
+    total = 0.0
+    for loop in contours:
+        if len(loop) < 3 or not _contour_is_simple(loop):
+            return None
+        if _signed_area(loop) < 0.0:
+            loop.reverse()
+        total += _signed_area(loop)
+    if total < max(abs(_signed_area(a)), abs(_signed_area(b))) - 1e-9:
+        return None
+    for poly in (a, b):
+        n = len(poly)
+        for i in range(n):
+            px, py = _side_probe(poly, i, 0.5, True)
+            if not any(_point_in_polygon(px, py, loop) for loop in contours):
+                return None
+            px, py = _side_probe(poly, i, 0.5, False)
+            if _point_in_polygon(px, py, a) or _point_in_polygon(px, py, b):
+                continue
+            if any(_point_in_polygon(px, py, loop) for loop in contours):
+                return None
+    return contours
+
+
+def _merge_cut_contours(cut_outlines):
+    """Cut outlines for a face-down plate (CCW), with overlapping ones merged into one outline.
+
+    Letters such as Å and Ç draw their accents as separate contours that overlap the base glyph.
+    The plate can only be cut along the outline of the combined shape, so crossing outlines are
+    replaced by their union; an outline another cut already covers is dropped.
+    """
+    merged = [list(c) if _signed_area(c) > 0.0 else list(reversed(c)) for c in cut_outlines]
+    while True:
+        pair = None
+        for i in range(len(merged)):
+            for j in range(i + 1, len(merged)):
+                if _contours_cross(merged[i], merged[j]):
+                    pair = (i, j)
+                    break
+            if pair:
+                break
+        if not pair:
+            break
+        i, j = pair
+        union = _union_crossing_contours(merged[i], merged[j])
+        if not union:
+            break
+        merged = merged[:i] + union + merged[i + 1:j] + merged[j + 1:]
+
+    kept = []
+    for contour in merged:
+        px, py = _side_probe(contour, 0, 0.5, True)
+        if any(_point_in_polygon(px, py, other) for other in merged if other is not contour):
+            continue
+        kept.append(contour)
+    return kept or merged
+
+
+def _inlay_groups(plate_outer, plate_holes, mirrored_letters):
+    """First-layer outline of a face-down plate: the plate with the letters cut out of it.
+
+    mirrored_letters are already mirrored (outer CCW, counters CW). Each letter outer is cut out of
+    the plate as a hole and each letter counter comes back as a solid island of plate, so the plate
+    and the letters fill the plate outline side by side in the same layers without overlapping.
+    A letter outer (CCW) is cut out as a CW hole; its counters (CW) come back as CCW islands.
+    """
+    holes = [_mirror_contour_x(h) for h in plate_holes]
+    islands = []
+    cut_outlines = [outer for outer, _ in mirrored_letters]
+    for _, counters in mirrored_letters:
+        islands.extend((list(reversed(counter)), []) for counter in counters)
+    holes.extend(list(reversed(c)) for c in _merge_cut_contours(cut_outlines))
+    return [(_mirror_contour_x(plate_outer), holes)] + islands
+
+
+def _join_meshes(first: tuple, second: tuple):
+    """Two watertight (verts, tris) bodies as one body, both shells kept closed."""
+    verts_a, tris_a = first
+    verts_b, tris_b = second
+    if len(verts_b) == 0:
+        return verts_a, tris_a
+    if len(verts_a) == 0:
+        return verts_b, tris_b
+    offset = len(verts_a)
+    verts = np.concatenate((verts_a, verts_b)).astype(np.float32)
+    tris = np.concatenate((tris_a, (tris_b + offset).astype(np.int32))).astype(np.int32)
+    return verts, tris
 
 
 def _bolden_mm_from_spec(value) -> float:
@@ -1399,8 +1604,10 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
       {"ok": bool, "size_mm": [w, h, t], "bodies": {"plate": (verts, tris), "text": (verts, tris)},
        "warnings": [str], ...}
 
-    With spec["face_down"] the whole nameplate is mirrored left-to-right and printed the other way
-    up: the letters occupy z 0..text_mm and the plate sits on top of them at z text_mm..text_mm+plate_mm.
+    With spec["face_down"] the whole nameplate is mirrored left-to-right and built face down: the
+    letters sit at z 0..text_mm inlaid into the plate, which fills the rest of the plate outline at
+    that height and closes over them at z text_mm..text_mm+plate_mm, so both colours share the bottom
+    face and the letter face comes out level with the plate.
     """
     if not isinstance(spec, dict):
         return {"ok": False, "error": "Spec must be an object.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
@@ -1571,15 +1778,22 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     if stroke_info["thin_strokes"]:
         warnings.append(_thin_stroke_warning(stroke_info["stroke_mm"], nozzle_mm))
 
-    # Extrude plate and text. Face down mirrors the whole layout and puts the letters
-    # on the bed under the plate, so both colours land in the first layers.
+    # Extrude plate and text. Face down mirrors the whole layout and inlays the letters into the
+    # bottom of the plate, so both colours share the bottom face and sit on the bed together.
     total_t = plate_mm + text_mm
-    plate_group = [(plate_outer, plate_holes)]
     if face_down:
-        plate_verts, plate_tris = _extrude_groups(_mirror_groups_x(plate_group), text_mm, total_t)
-        text_verts, text_tris = _extrude_groups(_mirror_groups_x(text_groups), 0.0, text_mm)
+        letters = _mirror_groups_x(text_groups)
+        text_verts, text_tris = _extrude_groups(letters, 0.0, text_mm)
+        plate_verts, plate_tris = _join_meshes(
+            _extrude_groups(_inlay_groups(plate_outer, plate_holes, letters), 0.0, text_mm),
+            _extrude_groups(
+                [(_mirror_contour_x(plate_outer), [_mirror_contour_x(h) for h in plate_holes])],
+                text_mm,
+                total_t,
+            ),
+        )
     else:
-        plate_verts, plate_tris = _extrude_groups(plate_group, 0.0, plate_mm)
+        plate_verts, plate_tris = _extrude_groups([(plate_outer, plate_holes)], 0.0, plate_mm)
         text_verts, text_tris = _extrude_groups(text_groups, plate_mm, total_t)
 
     if len(plate_tris) == 0 or len(text_tris) == 0:

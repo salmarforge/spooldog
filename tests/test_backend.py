@@ -7783,8 +7783,8 @@ class NameplateTest(unittest.TestCase):
         self.assertEqual(st_bad, 400, err_bad)
         self.assertIn("Letter boldness", err_bad["error"])
 
-    def test_face_down_flips_the_nameplate_and_keeps_it_watertight(self):
-        """Face down mirrors the plate left-to-right and prints the letters under it, clean and watertight."""
+    def test_face_down_flips_the_nameplate_and_inlays_the_letters(self):
+        """Face down mirrors the plate left-to-right and sets the letters level with it, clean and watertight."""
         import nameplate
         base = {
             "lines": [{"text": "Ada Lovelace", "size_mm": 12}, {"text": "555 0100", "size_mm": 7}],
@@ -7814,14 +7814,41 @@ class NameplateTest(unittest.TestCase):
 
         plate_mm, text_mm = base["plate_mm"], base["text_mm"]
         total = plate_mm + text_mm
-        # Letters start on the bed and the plate is built on top of them, so the first
-        # layers hold only letters and the plate only starts where the letters stop.
+        # The letters are cut into the bottom face instead of sitting on top of the plate: both
+        # colours start on the bed and the letters finish level with the top of the plate.
         self.assertAlmostEqual(float(dn_tv[:, 2].min()), 0.0, delta=1e-6)
         self.assertAlmostEqual(float(dn_tv[:, 2].max()), text_mm, delta=1e-6)
-        self.assertAlmostEqual(float(dn_pv[:, 2].min()), text_mm, delta=1e-6)
+        self.assertAlmostEqual(float(dn_pv[:, 2].min()), 0.0, delta=1e-6)
         self.assertAlmostEqual(float(dn_pv[:, 2].max()), total, delta=1e-6)
         self.assertAlmostEqual(float(up_tv[:, 2].min()), plate_mm, delta=1e-6)
         self.assertAlmostEqual(float(up_pv[:, 2].max()), plate_mm, delta=1e-6)
+
+        # Both bodies have a face on the bed, and together they cover exactly the plate outline
+        # that the far face shows, so the letters are inlaid rather than stacked on top.
+        plate_top = self._cap_area(dn_pv, dn_pt, total)
+        plate_bottom = self._cap_area(dn_pv, dn_pt, 0.0)
+        letters_bottom = self._cap_area(dn_tv, dn_tt, 0.0)
+        self.assertGreater(plate_top, 0.0)
+        self.assertGreater(plate_bottom, 0.0)
+        self.assertGreater(letters_bottom, 0.0)
+        self.assertLess(plate_bottom, plate_top)
+        self.assertAlmostEqual(plate_bottom + letters_bottom, plate_top, delta=0.02 * plate_top)
+
+        # Plate material and letter material share walls on the bed but never the same ground.
+        plate_cap = self._cap_triangles(dn_pv, dn_pt, 0.0)
+        letter_cap = self._cap_triangles(dn_tv, dn_tt, 0.0)
+        self.assertTrue(plate_cap and letter_cap)
+        shared = sum(
+            1
+            for (ax, ay), (bx, by), (cx, cy) in letter_cap
+            if self._point_covered_in_cap((ax + bx + cx) / 3.0, (ay + by + cy) / 3.0, plate_cap)
+        )
+        self.assertEqual(shared, 0, f"{shared} of {len(letter_cap)} letter face points land inside the plate")
+
+        # The letters read as plate-coloured holes from the far face: the plate outline at the top
+        # is unbroken while the bottom face is broken up by every glyph.
+        self.assertEqual(len(self._extract_top_loops(dn_pv, dn_pt, total)), 2)
+        self.assertGreater(len(self._extract_top_loops(dn_pv, dn_pt, 0.0)), 2)
 
         # Same footprint, mirrored end for end: every letter vertex is the face-up one with x negated
         up_sig = sorted(
@@ -7843,6 +7870,78 @@ class NameplateTest(unittest.TestCase):
         narrow = min(loops, key=lambda lp: max(p[0] for p in lp) - min(p[0] for p in lp))
         xs = [p[0] for p in narrow]
         return 0.5 * (min(xs) + max(xs))
+
+    @staticmethod
+    def _cap_triangles(verts, tris, z):
+        """Triangles lying in the horizontal plane z, as ((ax, ay), (bx, by), (cx, cy))."""
+        out = []
+        for tri in tris:
+            a, b, c = verts[int(tri[0])], verts[int(tri[1])], verts[int(tri[2])]
+            if max(abs(float(a[2]) - z), abs(float(b[2]) - z), abs(float(c[2]) - z)) > 1e-3:
+                continue
+            out.append(((float(a[0]), float(a[1])), (float(b[0]), float(b[1])), (float(c[0]), float(c[1]))))
+        return out
+
+    @classmethod
+    def _cap_area(cls, verts, tris, z):
+        """Area of the flat face a body has in the horizontal plane z."""
+        total = 0.0
+        for (ax, ay), (bx, by), (cx, cy) in cls._cap_triangles(verts, tris, z):
+            total += abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)) / 2.0
+        return total
+
+    @staticmethod
+    def _point_covered_in_cap(px, py, cap_tris):
+        """True if (px, py) lies inside any triangle of a flat face, whichever way it is wound."""
+        for (ax, ay), (bx, by), (cx, cy) in cap_tris:
+            c1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+            c2 = (cx - bx) * (py - by) - (cy - by) * (px - bx)
+            c3 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx)
+            if (c1 >= -1e-6 and c2 >= -1e-6 and c3 >= -1e-6) or (c1 <= 1e-6 and c2 <= 1e-6 and c3 <= 1e-6):
+                return True
+        return False
+
+    def test_face_down_cuts_one_pocket_for_letters_whose_parts_overlap(self):
+        """Å and Ç draw accents that overlap the letter itself, so the plate is cut around the combined shape."""
+        import nameplate
+        for ch in ("Å", "Ç", "ÅNGSTRÖM"):
+            spec = {
+                "lines": [{"text": ch, "size_mm": 16}],
+                "shape": "rounded",
+                "plate_mm": 2.0,
+                "text_mm": 1.0,
+                "margin_mm": 4.0,
+                "corner_mm": 2.0,
+                "hole": {"d_mm": 4.0, "wall_mm": 2.0},
+                "bolden_mm": 0.4,
+                "nozzle_mm": 0.4,
+                "face_down": True,
+            }
+            res = nameplate.build(spec)
+            self.assertTrue(res["ok"], res)
+            pv, pt = res["bodies"]["plate"]
+            tv, tt = res["bodies"]["text"]
+            self._assert_watertight(pv, pt, f"face-down plate {ch}")
+            self._assert_watertight(tv, tt, f"face-down text {ch}")
+            self.assertAlmostEqual(float(pv[:, 2].min()), 0.0, delta=1e-6)
+            self.assertAlmostEqual(float(tv[:, 2].min()), 0.0, delta=1e-6)
+            self.assertAlmostEqual(float(tv[:, 2].max()), 1.0, delta=1e-6)
+
+            plate_top = self._cap_area(pv, pt, 3.0)
+            plate_bottom = self._cap_area(pv, pt, 0.0)
+            letters_bottom = self._cap_area(tv, tt, 0.0)
+            self.assertGreater(plate_bottom, 0.0, ch)
+            self.assertGreater(letters_bottom, 0.0, ch)
+            self.assertLess(plate_bottom, plate_top, ch)
+            # Slack covers the part of an accented letter that overlaps its own accent twice.
+            self.assertAlmostEqual(plate_bottom + letters_bottom, plate_top, delta=0.03 * plate_top)
+
+            plate_cap = self._cap_triangles(pv, pt, 0.0)
+            shared = 0
+            for (ax, ay), (bx, by), (cx, cy) in self._cap_triangles(tv, tt, 0.0):
+                if self._point_covered_in_cap((ax + bx + cx) / 3.0, (ay + by + cy) / 3.0, plate_cap):
+                    shared += 1
+            self.assertEqual(shared, 0, f"{ch}: {shared} letter face points land inside the plate")
 
     def test_face_down_writes_both_colours_without_a_filament_swap(self):
         """A face-down 3MF keeps plate and letters as separate coloured objects and drops the swap pause."""
@@ -7891,7 +7990,7 @@ class NameplateTest(unittest.TestCase):
             self.assertEqual(sorted(zs), ["Plate", "Text"])
             self.assertAlmostEqual(zs["Text"][0], 0.0, delta=1e-3)
             self.assertAlmostEqual(zs["Text"][1], 1.0, delta=1e-3)
-            self.assertAlmostEqual(zs["Plate"][0], 1.0, delta=1e-3)
+            self.assertAlmostEqual(zs["Plate"][0], 0.0, delta=1e-3)
             self.assertAlmostEqual(zs["Plate"][1], 3.0, delta=1e-3)
             self.assertEqual(
                 [b.get("name") for b in root.findall("m:resources/m:basematerials/m:base", ns)],
@@ -7963,7 +8062,7 @@ class NameplateTest(unittest.TestCase):
                 self.assertAlmostEqual(lo, 0.0, delta=1e-3)
                 self.assertAlmostEqual(hi, 1.0, delta=1e-3)
             for lo, hi in plate_zs:
-                self.assertAlmostEqual(lo, 1.0, delta=1e-3)
+                self.assertAlmostEqual(lo, 0.0, delta=1e-3)
                 self.assertAlmostEqual(hi, 3.0, delta=1e-3)
             ms = ET.fromstring(zf.read("Metadata/model_settings.config"))
             extruders = sorted(md.get("value") for md in ms.iter("metadata") if md.get("key") == "extruder")
