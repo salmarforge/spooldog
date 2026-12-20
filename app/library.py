@@ -21,10 +21,11 @@ import catalogs
 import gcode
 import scanner
 import settings
+import sources
 import tags
 from config import (
     ARCH_EXT, CACHE, DATA, FILAMENT_FILE, FILER_ON, GCODE_EXT, IMAGE_EXT, MAX_MODEL_BYTES,
-    MAX_PHOTO_BYTES, MODEL_EXT, ROOT, TRASH, TRASH_DAYS, ForbiddenError,
+    MAX_PHOTO_BYTES, MODEL_EXT, ROOT, TRASH, TRASH_DAYS, AppError, ForbiddenError,
     NotFound, PayloadTooLarge, ValidationError, catalog, ext_of, filer,
     is_junk, libarchive, log, mem_mb, stem_of,
 )
@@ -41,6 +42,7 @@ def is_protected(rel):
 
 
 def assert_writable(rel, msg=None):
+    sources.assert_not_source(rel)          # an extra source is only ever read (409 read_only_source)
     lib = settings.protected_for(rel)
     if lib is not None:
         raise ForbiddenError(msg or f"Files in the {lib['label']} library cannot be changed from here.")
@@ -52,19 +54,24 @@ def resolve(rel):
     parts = [p for p in rel.split("/") if p not in ("", ".")]
     if any(p == ".." for p in parts):
         raise NotFound(rel)
-    cur = ROOT
+    base = ROOT
+    src, _rest = sources.split(rel)
+    if src is not None:                 # an extra source: its name is the first path segment
+        base = os.path.realpath(src["path"])
+        parts = parts[1:]
+    cur = base
     for i, p in enumerate(parts):
         nxt = os.path.join(cur, p)
         if p.startswith("."):
             raise NotFound(rel)
         if ext_of(p) in ARCH_EXT and os.path.isfile(nxt):
             real = os.path.realpath(nxt)
-            if not real.startswith(ROOT + os.sep):
+            if not real.startswith(base + os.sep):
                 raise NotFound(rel)
             return real, "/".join(parts[i + 1:])
         cur = nxt
     real = os.path.realpath(cur)
-    if real != ROOT and not real.startswith(ROOT + os.sep):
+    if real != base and not real.startswith(base + os.sep):
         raise NotFound(rel)
     if not os.path.exists(real):
         raise NotFound(rel)
@@ -412,6 +419,13 @@ def list_dir(rel, show_hidden=False):
             else:
                 item["kind"] = file_kind(e.name)
                 out["files"].append(item)
+        if not rel:                     # each switched-on extra source is one top-level folder
+            for src in sources.extras():
+                try:
+                    st = os.stat(src["path"])
+                except OSError:
+                    continue            # missing (a drive not mounted): its files are hidden until it is back
+                out["folders"].append({"name": src["name"], "path": src["name"], "v": int(st.st_mtime), "source": src["id"]})
         _mark(out, show_hidden)
         # A project (Category/Project) whose only child is one folder (usually "source") opens straight
         # to that folder's files; back goes to the category.
@@ -521,27 +535,35 @@ def build_index():
         _build_index(found)
 
 
-def _build_index(found):
-    """One pass over the library; what it could not read goes into found (scanner.found)."""
-    global _index
+# Index parts, one per source: the main library first, then each switched-on extra source in the order of the
+# list, read one at a time. A part keeps serving until its source is read again, so a slow source never holds
+# back the main library's changes (they are published as soon as the main library is read).
+_parts = {}                     # source id -> {"items", "recent", "notes", "stats", "found", "files"}
+_main_cat = [{}, b'{"rows": null}', {}, None]       # catalog, its JSON, search tags, the read-only lib it is of
+_publish_lock = threading.RLock()
+
+
+def _walk(base, pre, found):
+    """One source's files: library paths start with pre ("" for the main library, "<name>/" for a source)."""
     raw_items = []
     recent = []
     notes = []          # readme and licence files, for credits.scan
     stats = {}
+
     def unreadable(err):
-        rel = os.path.relpath(err.filename or ROOT, ROOT).replace(os.sep, "/")
+        rel = os.path.relpath(err.filename or base, base).replace(os.sep, "/")
         if rel not in (".", "") and not rel.startswith(".."):
             try:
                 v = str(int(os.stat(err.filename).st_mtime))
             except OSError:
                 v = ""
-            scanner.found(found, rel, "This folder can't be opened (no permission)."
+            scanner.found(found, pre + rel, "This folder can't be opened (no permission)."
                           if isinstance(err, PermissionError) else "This folder can't be read.", v)
 
-    for dirpath, dirnames, filenames in os.walk(ROOT, onerror=unreadable):
+    for dirpath, dirnames, filenames in os.walk(base, onerror=unreadable):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-        rel_dir = os.path.relpath(dirpath, ROOT).replace(os.sep, "/")
-        rel_dir = "" if rel_dir == "." else rel_dir
+        rel_dir = os.path.relpath(dirpath, base).replace(os.sep, "/")
+        rel_dir = (pre + ("" if rel_dir == "." else rel_dir)).strip("/")
         for d in dirnames:
             full_d = os.path.join(dirpath, d)
             try:
@@ -585,23 +607,12 @@ def _build_index(found):
                 why = scanner.model_problem(full_f, st.st_mtime, st.st_ctime, st.st_size)
                 if why:
                     scanner.found(found, p, why, v)
+    files = sum(1 for k, _p, _v in raw_items if k != "folder")
+    return {"items": raw_items, "recent": recent, "notes": notes, "stats": stats, "found": found, "files": files}
 
-    # Recent list (one card per project)
-    seen_dirs, keep = set(), []
-    work_re = re.compile(r"painted source|\bwork\b|_temp_", re.I)
-    for t, p, k, v in sorted(recent, reverse=True):
-        d = p.rsplit("/", 1)[0] if "/" in p else ""
-        if not is_protected(d):
-            d = "/".join(d.split("/")[:2])
-        if (d and d in seen_dirs) or work_re.search(p):
-            continue
-        if d:
-            seen_dirs.add(d)
-        keep.append({"path": p, "name": p.rsplit("/", 1)[-1], "kind": k, "v": v, "t": int(t)})
-        if len(keep) >= 40:
-            break
 
-    # Catalog of the read-only library that has one (settings)
+def _main_catalog():
+    """Catalog of the read-only library that has one (settings); built after each read of the main library."""
     cat = {}
     catalog_json = b'{"rows": null}'
     tags = {}
@@ -624,6 +635,90 @@ def _build_index(found):
             log(f"catalog: {len(rows)} items")
         except Exception:
             traceback.print_exc()
+    _main_cat[:] = [cat, catalog_json, tags, cat_lib]
+
+
+def _build_index(found):
+    """One pass: the main library, then each switched-on extra source, never two at once. What could not be
+    read goes into found (scanner.found)."""
+    order = [("main", ROOT, "")] + [(s["id"], s["path"], s["name"] + "/") for s in sources.extras()]
+    sources.pass_begin([sid for sid, _b, _p in order])
+    try:
+        for i, (sid, base, pre) in enumerate(order):
+            if sid != "main" and not _still(sid, pre):
+                continue            # removed, switched off or renamed meanwhile: the next pass has it
+            sources.reading(sid)
+            if sid != "main" and not sources.reachable(base):
+                with _publish_lock:         # missing (a drive not mounted): hidden now, tried again next pass
+                    _parts.pop(sid, None)
+                sources.read_done(sid, None)
+                continue
+            part = _walk(os.path.realpath(base), pre, {})
+            if sid == "main":
+                _main_catalog()
+            with _publish_lock:
+                if sid == "main" or _still(sid, pre):
+                    _parts[sid] = part
+            sources.read_done(sid, part["files"])
+            if sid == "main" and len(order) > 1:
+                _publish()          # the main library's changes show before the extra sources are read
+        sources.pass_end()
+        _publish(found)
+    finally:
+        sources.pass_end()
+
+
+def _still(sid, pre):
+    cur = sources.get(sid)
+    return bool(cur and cur["on"] and cur["name"] + "/" == pre)
+
+
+def _publish(found=None):
+    """Swap in a snapshot made of every part; found (after a full pass) also settles issues, tags and credits."""
+    global _index
+    with _publish_lock:
+        ids = ["main"] + [s["id"] for s in sources.extras()]
+        parts = [_parts[i] for i in ids if i in _parts]
+        for gone in [k for k in _parts if k not in ids]:
+            del _parts[gone]
+        cat, catalog_json, tags, cat_lib = _main_cat
+        raw_items, recent, notes, stats = [], [], [], {}
+        for part in parts:
+            raw_items += part["items"]
+            recent += part["recent"]
+            notes += part["notes"]
+            stats.update(part["stats"])
+            if found is not None:
+                found.update(part["found"])
+        _index = _snapshot(raw_items, recent, stats, cat, catalog_json, tags, cat_lib)
+    rss, peak = mem_mb()
+    log(f"index: {len(_index.entries)} entries, memory {rss} MB (peak {peak} MB)")
+    if found is None:
+        return
+    entries = _index.entries
+    scanner.index_done(found, {e[1]: e[5] for e in entries})
+    _sweep_tags(entries)
+    try:        # what the files themselves say about creator and licence (cached per file version)
+        credits.scan(entries, notes, archive_tree, read_member, root=sources.disk_of)
+    except Exception:
+        traceback.print_exc()
+
+
+def _snapshot(raw_items, recent, stats, cat, catalog_json, tags, cat_lib):
+    # Recent list (one card per project)
+    seen_dirs, keep = set(), []
+    work_re = re.compile(r"painted source|\bwork\b|_temp_", re.I)
+    for t, p, k, v in sorted(recent, reverse=True):
+        d = p.rsplit("/", 1)[0] if "/" in p else ""
+        if not is_protected(d):
+            d = "/".join(d.split("/")[:2])
+        if (d and d in seen_dirs) or work_re.search(p):
+            continue
+        if d:
+            seen_dirs.add(d)
+        keep.append({"path": p, "name": p.rsplit("/", 1)[-1], "kind": k, "v": v, "t": int(t)})
+        if len(keep) >= 40:
+            break
 
     catalogs.build(raw_items, cat, cat_lib if catalog is not None else None)
 
@@ -636,8 +731,13 @@ def _build_index(found):
         haystack = f"{lp} {t_str}" if t_str else lp
         own = (f"{name.lower()} {t_str}" if t_str else name.lower()) if kind == "folder" else None
         entries.append((kind, p, name, name.lower(), haystack, v, own))
+    # a source's own top folder is in the library like any other folder
+    for src in sources.extras():
+        if src["id"] in _parts:
+            n = src["name"]
+            entries.append(("folder", n, n, n.lower(), n.lower(), "", n.lower()))
 
-    _index = IndexSnapshot(
+    return IndexSnapshot(
         entries=tuple(entries),
         recent=keep,
         built=time.time(),
@@ -645,14 +745,58 @@ def _build_index(found):
         catalog_json=catalog_json,
         stats=stats,
     )
-    rss, peak = mem_mb()
-    log(f"index: {len(entries)} entries, memory {rss} MB (peak {peak} MB)")
-    scanner.index_done(found, {e[1]: e[5] for e in entries})
-    _sweep_tags(entries)
-    try:        # what the files themselves say about creator and licence (cached per file version)
-        credits.scan(entries, notes, archive_tree, read_member)
-    except Exception:
-        traceback.print_exc()
+
+
+# ------------------------------------------------------------------ Extra sources switched off, removed, renamed
+def sources_changed():
+    """sources.py changed the list: hide what is gone at once, and read what is new."""
+    _publish()
+    INDEX_WAKE.set()
+
+
+def source_dropped(sid, name, forget=False):
+    """A source switched off or removed: its entries leave the index now. forget also clears its cached pictures.
+    -> how many files it had."""
+    with _publish_lock:
+        part = _parts.pop(sid, None)
+    scanner.forget(name + "/")
+    if part is None:
+        return 0
+    if forget:
+        _forget_pictures(part["items"])
+    return part["files"]
+
+
+def _forget_pictures(items):
+    import media
+    n = 0
+    for kind, p, _v in items:
+        if kind == "gcode":
+            continue
+        for size in (320, 640):
+            try:
+                key = media.thumb_key(p, size)
+                os.remove(os.path.join(CACHE, "thumbs", key[:2], key + ".webp"))
+                n += 1
+            except (OSError, AppError):
+                pass
+    log(f"sources: {n} cached pictures cleared")
+
+
+def source_renamed(sid, old, new):
+    """Its index entries, tags, notes and queue paths move to the new top folder name."""
+    o, n = old + "/", new + "/"
+    fix = lambda p: n + p[len(o):] if p.startswith(o) else p      # noqa: E731
+    with _publish_lock:
+        part = _parts.get(sid)
+        if part is not None:
+            part["items"] = [(k, fix(p), v) for k, p, v in part["items"]]
+            part["recent"] = [(t, fix(p), k, v) for t, p, k, v in part["recent"]]
+            part["notes"] = [fix(p) for p in part["notes"]]
+            part["stats"] = {fix(p): st for p, st in part["stats"].items()}
+            part["found"] = {fix(p): it for p, it in part["found"].items()}
+    scanner.forget(o)
+    repath(old, new)
 
 
 def _sweep_tags(entries):
@@ -877,7 +1021,7 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
     # The path must be a folder or pack of the library
     if path and not any(e[1] == path and e[0] in ("folder", "archive") for e in snap.entries):
         if not any(e[1].startswith(pre) for e in snap.entries):
-            disk = os.path.join(ROOT, path)
+            disk = sources.disk_of(path)
             if not os.path.isdir(disk):
                 raise NotFound(path)
 
@@ -963,22 +1107,60 @@ def indexer(stop=None):
     (scanner.watch); never while scanning is paused."""
     stop = stop or threading.Event()
     threading.Thread(target=scanner.watch, args=(stop,), daemon=True).start()
-    while not stop.is_set():
-        if scanner.may_index():
-            try:
-                build_index()
-                trash_purge()
-            except Exception:
-                traceback.print_exc()
-        INDEX_WAKE.wait(scanner.SAFETY_S)
-        INDEX_WAKE.clear()
-        stop.wait(scanner.SETTLE_S)
+    watchers = {}
+    try:
+        while not stop.is_set():
+            _sync_watchers(watchers, stop)
+            if scanner.may_index():
+                try:
+                    build_index()
+                    trash_purge()
+                except Exception:
+                    traceback.print_exc()
+            _sync_watchers(watchers, stop)
+            INDEX_WAKE.wait(scanner.SAFETY_S)
+            INDEX_WAKE.clear()
+            stop.wait(scanner.SETTLE_S)
+    finally:
+        for w in watchers.values():
+            w[0].set()
+
+
+class _Either:
+    """Stops a source's watcher when the indexer stops or the source goes (switched off, removed, moved)."""
+
+    def __init__(self, a, b):
+        self.a, self.b = a, b
+
+    def is_set(self):
+        return self.a.is_set() or self.b.is_set()
+
+    def wait(self, t):
+        self.b.wait(t)
+        return self.is_set()
+
+
+def _sync_watchers(watchers, stop):
+    """One watcher per switched-on extra source that is there now; a source that came back is watched again."""
+    want = {s["id"]: os.path.realpath(s["path"]) for s in sources.extras() if sources.reachable(s["path"])}
+    for sid in list(watchers):
+        ev, path = watchers[sid]
+        if want.get(sid) != path:
+            ev.set()
+            del watchers[sid]
+    for sid, path in want.items():
+        if sid not in watchers:
+            ev = threading.Event()
+            watchers[sid] = (ev, path)
+            threading.Thread(target=scanner.watch, args=(_Either(stop, ev), path, sid), daemon=True).start()
 
 
 # ------------------------------------------------------------------ Reference photos
 def ref_dir(path):
     """Project folder whose references/ holds reference photos (<category>/<project>), or None."""
     path = (path or "").strip("/")
+    if sources.split(path)[0] is not None:
+        return None             # an extra source is only read: no project folder of ours there
     disk, _inner = resolve(path)
     rel = os.path.relpath(disk, ROOT).replace(os.sep, "/")
     lib = settings.protected_for(rel)
@@ -1016,6 +1198,7 @@ def refs_list(path):
 
 
 def refs_add(path, name, raw):
+    sources.assert_not_source(path)
     d = ref_dir(path)
     if not d or not os.access(ROOT, os.W_OK):
         raise ValidationError("This file is not in a project folder yet, so there is nowhere to keep reference photos.")
@@ -1064,6 +1247,8 @@ def refs_add(path, name, raw):
 
 
 def refs_delete(path, file):
+    sources.assert_not_source(path)
+    sources.assert_not_source(file)
     d = ref_dir(path)
     file = (file or "").strip("/")
     if not d or os.path.dirname(file) != d + "/references" or ext_of(file) not in IMAGE_EXT:
@@ -1118,6 +1303,8 @@ def no_write(verb):
 
 
 def save_upload(name, rfile, n, version_of_path="", into_dir=""):
+    sources.assert_not_source(version_of_path)
+    sources.assert_not_source(into_dir)
     if filer is None or not os.access(ROOT, os.W_OK):
         raise ValidationError(no_write("add"))
     name = os.path.basename(str(name).replace("\\", "/")).strip()
@@ -1200,6 +1387,7 @@ def _protected_tree(rel):
 def delete_folder(path):
     """Move a project folder (or subfolder inside a category) to .trash/<date>/ (kept 30 days)."""
     path = posixpath.normpath(str(path or "").strip("/"))
+    sources.assert_not_source(path)
     disk, inner = resolve(path)
     rel = os.path.relpath(disk, ROOT).replace(os.sep, "/")
     if inner is not None or not os.path.isdir(disk):
@@ -1241,6 +1429,7 @@ def delete_folder(path):
 def delete_file(path):
     """Move a model, picture or project folder to .trash/<date>/ (kept 30 days). Never touches a read-only library."""
     path = (path or "").strip("/")
+    sources.assert_not_source(path)
     disk, inner = resolve(path)
     if inner is None and os.path.isdir(disk):
         return delete_folder(path)
@@ -1273,6 +1462,7 @@ def delete_file(path):
 
 
 def undelete_file(trash, was):
+    sources.assert_not_source(was)
     src = os.path.realpath(os.path.join(ROOT, (trash or "").strip("/")))
     dst = os.path.realpath(os.path.join(ROOT, (was or "").strip("/")))
     troot = os.path.realpath(os.path.join(ROOT, TRASH))
@@ -1348,6 +1538,7 @@ def repath(old, new):
 def rename_project(path, name):
     """Rename a project folder (<category>/<project>). Queue items, collections, and filer logs follow."""
     path = posixpath.normpath(str(path or "").strip("/"))
+    sources.assert_not_source(path)
     parts = path.split("/")
     full = os.path.realpath(os.path.join(ROOT, path))
     if (
@@ -1529,6 +1720,9 @@ def upload_file(body):
     if filer is None or not os.access(ROOT, os.W_OK):
         raise ValidationError(no_write("move"))
     category = str(body.get("category", ""))
+    sources.assert_not_source(category)
+    sources.assert_not_source(str(body.get("path", "")))
+    sources.assert_not_source(str(body.get("into", "")))
     rid = str(body.get("rule") or "")      # a learned rule accepted by hand counts toward its "filed N"
     rule = next((r["id"] for r in filer.learned(DATA) if r["id"] == rid and r["to"] == category), None)
     path, into = str(body.get("path", "")), str(body.get("into", "")) or None

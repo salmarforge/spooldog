@@ -18,6 +18,7 @@ import config
 import meshio
 import profiles
 import settings
+import sources
 import spoolman
 import headspool
 import spoolmatch
@@ -1395,13 +1396,14 @@ def send_plan(item):
         profile, preset = "minis02", preset + " 0.2 nozzle"
 
     disk, _inner = resolve(path)
-    rel_disk = os.path.relpath(disk, ROOT).replace(os.sep, "/")
+    src = sources.split(path)[0]        # an extra source is only read: like a read-only library, a category gets it
+    rel_disk = path.strip("/") if src else os.path.relpath(disk, ROOT).replace(os.sep, "/")
     pdir = rel_disk.rsplit("/", 1)[0] if "/" in rel_disk else ""
     parts = pdir.split("/")
     if "source" in parts:
         pdir = "/".join(parts[:parts.index("source")])
     title = re.sub(r'[\\/:*?"<>|]', "", item.get("title") or stem_of(path)).strip().lstrip(".")[:60] or "Print"
-    lib = settings.protected_for(pdir)
+    lib = {"path": src["name"], "label": src["name"]} if src else settings.protected_for(pdir)
     if lib is not None:      # made from a read-only library: the project goes to a category instead
         if title.lower() == lib["label"].lower():
             title = "Print"

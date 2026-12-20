@@ -62,6 +62,7 @@ import profiles
 import proposals
 import scanner
 import settings
+import sources
 import spoolman
 import spoolmatch
 import tags
@@ -275,6 +276,8 @@ class Handler(BaseHTTPRequestHandler):
             return fn()
         except AppError as e:
             self._close_if_body()
+            if hasattr(e, "payload"):       # e.g. read_only_source: {"error": code, "message": ...}
+                return self.send_json(e.payload(), e.status)
             return self.send_json({"error": str(e)[:300], "code": e.code}, e.status)
         except meshio.MeshTooLarge as e:
             self._close_if_body()
@@ -392,7 +395,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/mcp":
                 return self.mcp_post()
             ag = self.allow("POST", u.path)
-            r = scanner.route("POST", u.path, self.body_json)      # status, pause, rescan, scan issues
+            r = scanner.route("POST", u.path, self.body_json) or sources.route("POST", u.path, self.body_json)
             if r:
                 return self.send_json(r[1], r[0])
             m = _RE_PROPOSAL.match(u.path)
@@ -542,6 +545,9 @@ class Handler(BaseHTTPRequestHandler):
         def go():
             _write_limiter.check(ip)
             ag = self.allow("PATCH", u.path)
+            r = sources.route("PATCH", u.path, self.body_json)
+            if r:
+                return self.send_json(r[1], r[0])
             m = _RE_PRESET_ID.match(u.path)
             if m:
                 return self.send_json(settings.save_preset(self.body_json(), pid=m.group(1)))
@@ -582,6 +588,9 @@ class Handler(BaseHTTPRequestHandler):
         def go():
             _write_limiter.check(ip)
             self.allow("DELETE", u.path)
+            r = sources.route("DELETE", u.path)
+            if r:
+                return self.send_json(r[1], r[0])
             m = _RE_HEAD_SPOOL.match(u.path)
             if m:
                 return self.send_json(headspool.clear(self._printer_heads(), int(m.group(1)), spool_rows()[0]))
@@ -613,7 +622,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_bytes(b"", "application/json", status=405, extra={"Allow": "POST"})
             self.agent()        # a token the site does not know is refused, also for reading
             show_hidden = q("hidden") == "1"
-            r = scanner.route("GET", u.path)
+            r = scanner.route("GET", u.path) or sources.route("GET", u.path)
             if r:
                 return self.send_json(r[1], r[0])
             if u.path == "/api/list":

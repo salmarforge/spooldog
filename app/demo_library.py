@@ -15,7 +15,7 @@ import zipfile
 import zlib
 
 # Raise when what build() writes changes: a demo install rebuilds its library on the next start.
-DEMO_VERSION = 7
+DEMO_VERSION = 8
 
 # The model the welcome opens in the viewer: several colours, so it shows off colours from your spools.
 SHOWCASE = "Toys & Games/Rainbow Stacker/source/stacker.3mf"
@@ -403,7 +403,8 @@ def _projects():
     }
 
 
-def build(folder):
+def build(folder, final=None):
+    """final: where folder will be moved once built (the demo's sources.json names the second folder by it)."""
     root, data = os.path.join(folder, "root"), os.path.join(folder, "data")
     os.makedirs(data, exist_ok=True)
     stats = {"models": 0}
@@ -568,7 +569,30 @@ def build(folder):
              "files": ["Home & Office/Pen Cup/source/pen_cup.stl", "Home & Office/Phone Stand/source/phone_stand.stl",
                        "Home & Office/Cable Comb/source/cable_comb.stl"]},
         ], "packs": {}, "fixes": {}, "dismissed": {}}, f, indent=1)
+    _second_drive(folder, final or folder)
     return root, data
+
+
+def _second_drive(folder, final):
+    """A second made-up folder beside the library, listed as the extra source "Second drive" (read only)."""
+    second = os.path.join(folder, "second")
+
+    def put(rel, content):
+        p = os.path.join(second, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(content)
+    S = "source/"
+    put("Garden/Plant Label/" + S + "plant_label.stl", stl_bytes(merge([box(20, 3, 60), move(box(50, 3, 25), dz=60)])))
+    put("Garden/Seed Tray/" + S + "seed_tray.stl", stl_bytes(tray(120, 80, 30, 6)))
+    put("Garden/Hose Hook/" + S + "hose_hook.stl", stl_bytes(hook(60, 30)))
+    put("Workshop/Drill Stand/" + S + "drill_stand.stl", stl_bytes(stand(80)))
+    put("Workshop/Bits Box.zip", _zip([("bits_box.stl", stl_bytes(tray(90, 50, 20, 8))),
+                                       ("bits_lid.stl", stl_bytes(box(90, 50, 3)))]))
+    put("Workshop/Old Pack.zip", b"PK this pack was cut off while copying")      # listed under Scan issues
+    with open(os.path.join(folder, "data", "sources.json"), "w") as f:
+        json.dump({"sources": [{"id": "s1", "name": "Second drive", "path": os.path.join(final, "second"), "on": True}]},
+                  f, indent=1)
 
 
 if __name__ == "__main__":

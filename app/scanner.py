@@ -18,6 +18,7 @@ import time
 import zipfile
 from functools import lru_cache
 
+import sources
 from config import DATA, ROOT, ModelTooBig, NotFound, log
 
 # Timings (seconds); the tests shorten them.
@@ -33,7 +34,8 @@ _started = time.time()
 _phases = set()                 # "index", "pictures"
 _status = {"path": None, "last_done": None, "last_took_s": None, "first_took_s": None, "last_start": 0.0}
 _rescan = {"path": None}        # the folder the next pass was asked for
-_watch = {"mode": "off"}
+_watch = {"mode": "off"}        # the main library's watcher
+_watch_src = {}                 # extra source id -> "inotify" | "polling" | "off"
 _paused = None                  # read from scan_state.json on first use
 _resume = threading.Event()
 _issues = {}                    # path -> {"reason", "seen", "v", "kind": "index"|"picture"}
@@ -138,6 +140,13 @@ def indexing():
                 _status["last_done"], _status["last_took_s"] = time.time(), took
                 if _status["first_took_s"] is None:
                     _status["first_took_s"] = took
+
+
+def forget(prefix):
+    """Issues under a folder that left the library (an extra source switched off, removed or renamed)."""
+    with _lock:
+        for p in [p for p in _issues if p.startswith(prefix)]:
+            del _issues[p]
 
 
 def found(out, path, reason, v=""):
@@ -307,6 +316,7 @@ def status():
         "state": "paused" if is_paused else "scanning" if phase else "idle",
         "phase": phase,
         "path": st["path"],
+        "source": sources.current_name() if phase == "index" else None,
         "last_done": _iso(st["last_done"]),
         "last_took_s": st["last_took_s"],
         "watching": mode,
@@ -468,22 +478,35 @@ def _folder_times(root):
     return out
 
 
-def watch(stop=None, root=None):
-    """Runs beside the indexer: a change seen wakes it QUIET_S after the last one, at most once per MIN_GAP_S."""
+def watch_mode(sid=None):
+    """How the main library (sid None) or an extra source is watched: inotify, polling or off."""
+    return _watch["mode"] if sid is None else _watch_src.get(sid, "off")
+
+
+def watch(stop=None, root=None, sid=None):
+    """Runs beside the indexer: a change seen wakes it QUIET_S after the last one, at most once per MIN_GAP_S.
+    sid: the extra source this one watches (None: the main library); each source has its own watcher."""
     root = root or ROOT
     stop = stop or threading.Event()
     ino = None
+    label = "the library" if sid is None else root
+
+    def mode(m):
+        if sid is None:
+            _watch["mode"] = m
+        else:
+            _watch_src[sid] = m
     if WATCH == "off":
         return
     if WATCH != "poll":
         try:
             ino = _Inotify(root)
-            _watch["mode"] = "inotify"
-            log(f"scan: watching {len(ino.wds)} folders for changes")
+            mode("inotify")
+            log(f"scan: watching {len(ino.wds)} folders of {label} for changes")
         except (_NoWatch, OSError, AttributeError) as e:
-            log("scan: no inotify here, checking folders every", POLL_S, "s:", str(e)[:120])
+            log(f"scan: no inotify for {label}, checking folders every", POLL_S, "s:", str(e)[:120])
     if ino is None:
-        _watch["mode"] = "polling"
+        mode("polling")
     times = _folder_times(root) if ino is None else None
     last_seen = None
     next_poll = time.time() + POLL_S
@@ -496,7 +519,7 @@ def watch(stop=None, root=None):
                     log("scan: inotify stopped,", str(e)[:120], "- checking folders instead")
                     ino.close()
                     ino = None
-                    _watch["mode"] = "polling"
+                    mode("polling")
                     times = _folder_times(root)
                     next_poll = time.time() + POLL_S
                     hit = True
@@ -520,3 +543,5 @@ def watch(stop=None, root=None):
     finally:
         if ino is not None:
             ino.close()
+        if sid is not None:
+            _watch_src.pop(sid, None)

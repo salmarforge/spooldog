@@ -77,6 +77,13 @@ Line up models with scale, copies and colours, and see how long the list will ta
 Categories, search, tags and collections over the folders you already have. New uploads can be filed by
 rules you set, packs open without unpacking, and a big collection can be marked read-only.
 
+**More than one folder.** A library spread over drives can be one library. Mount the other folder into the
+container (read-only is best), for example `- /path/on/host:/mnt/second:ro` under `volumes:` in your Compose
+file, then add it on Setup with a name and the path inside the container (`/mnt/second`). It shows as one
+top-level folder named after it. Spooldog only reads an extra source, never writes to it, and reads the folders
+one at a time, so a slow drive is not hammered. A drive that is not mounted is shown as missing and read again
+when it is back.
+
 ## Optional extras
 
 Everything above works with just the container and your folder. These need a little more:
