@@ -45,11 +45,18 @@ const form = {
   names: '',      // the list as typed or read from a file
   printer: '',    // printer id for the plate size in "Many names"; '' = the app's default
   bolden: 0,      // extra letter thickness in mm, 0..MAX_BOLDEN
+  icon: null,     // { kind: 'builtin', name } or { kind: 'svg', svg }
+  icon_side: 'none',   // none | left | right
+  icon_scale: 0.8,     // icon height as a fraction of the text height
+  icon_logo_name: '',  // shown name for an uploaded SVG, not sent
 };
 let draft = null;      // { key, spec: JSON string it was built from, size_mm, warnings, count, plates, stroke_mm, nozzle_mm }
 let busy = false;
 let built = false;
 let printers = null;   // GET /api/nameplate/printers, once
+let iconChoices = null; // GET /api/nameplate/icons, once
+
+const ICON_MAX_CHARS = 60000;   // the server's SVG text limit
 
 const hexOk = (h) => /^#[0-9a-f]{6}$/i.test(h || '');
 const lum = (h) => {
@@ -122,8 +129,18 @@ function namesProblem(rows) {
   return '';
 }
 
+function iconSpec() {
+  if (form.icon_side === 'none' || !form.icon) return null;
+  const base = { side: form.icon_side, scale: form.icon_scale };
+  if (form.icon.kind === 'builtin') return { kind: 'builtin', name: form.icon.name, ...base };
+  if (form.icon.kind === 'svg' && form.icon.svg) return { kind: 'svg', svg: form.icon.svg, ...base };
+  return null;
+}
+
 function spec() {
   const bolden = form.bolden > 0 ? { bolden_mm: form.bolden } : {};
+  const icon = iconSpec();
+  const iconPart = icon ? { icon } : {};
   if (form.many) {
     return {
       names: nameRows(),
@@ -135,6 +152,7 @@ function spec() {
       colour_change: form.face_down ? false : form.colour_change,
       colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
       ...(form.printer ? { printer: form.printer } : {}),
+      ...iconPart,
       ...bolden,
     };
   }
@@ -146,6 +164,7 @@ function spec() {
     face_down: form.face_down,
     colour_change: form.face_down ? false : form.colour_change,
     colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
+    ...iconPart,
     ...bolden,
   };
 }
@@ -382,6 +401,23 @@ async function loadPrinters() {
   return printers;
 }
 
+async function loadIconChoices() {
+  if (iconChoices) return iconChoices;
+  try {
+    const r = await fetch('/api/nameplate/icons');
+    const j = await r.json();
+    iconChoices = Array.isArray(j.icons) ? j.icons : [];
+  } catch {
+    return [];   // try again next time the picker is shown
+  }
+  return iconChoices;
+}
+
+const iconLabel = (name) => {
+  const c = (iconChoices || []).find((x) => x.name === name);
+  return (c && c.label) || String(name || '').replace(/_/g, ' ') || 'Icon';
+};
+
 // The printer the plates are laid out for: a picker when there are several, its name when there is one.
 function printerRow() {
   const wrap = el('div', { class: 'np-printer' });
@@ -524,9 +560,104 @@ function colourRow(id, label, which, options) {
   return el('div', { class: 'np-colour' }, el('div', { class: 'np-lab', textContent: label }), name, row);
 }
 
+function iconCard() {
+  const card = el('section', { class: 'np-card' });
+  const fill = () => {
+    card.innerHTML = '';
+    const hint = el('p', { class: 'np-hint', textContent: 'Add a small icon beside the name, or upload a simple SVG logo with filled shapes.' });
+    const sideSeg = segmented('Icon side', [['none', 'No icon'], ['left', 'Left'], ['right', 'Right']], () => form.icon_side, (v) => {
+      form.icon_side = v;
+      if (v !== 'none' && !form.icon && iconChoices && iconChoices.length) form.icon = { kind: 'builtin', name: iconChoices[0].name };
+      fill();
+    });
+
+    const logoName = el('div', { class: 'np-logo' });
+    const builtinRow = el('div', { class: 'np-icons', role: 'radiogroup', 'aria-label': 'Built-in icon' });
+    for (const c of iconChoices || []) {
+      const b = el('button', { type: 'button', class: 'mini np-icon', role: 'radio', title: c.label, 'aria-label': c.label });
+      if (c.svg) b.innerHTML = c.svg;
+      else b.textContent = c.label;
+      b.dataset.v = 'builtin:' + c.name;
+      b.onclick = () => {
+        form.icon = { kind: 'builtin', name: c.name };
+        form.icon_logo_name = '';
+        if (form.icon_side === 'none') form.icon_side = 'right';
+        fill();
+      };
+      builtinRow.append(b);
+    }
+
+    const size = el('input', {
+      type: 'range', id: 'npIconSize', min: '20', max: '100', step: '5',
+      value: String(Math.round(form.icon_scale * 100)), 'aria-describedby': 'npIconSizeNote',
+    });
+    const sizeOut = el('output', { class: 'np-size', textContent: `${Math.round(form.icon_scale * 100)}%` });
+    size.oninput = () => {
+      form.icon_scale = Number(size.value) / 100;
+      sizeOut.textContent = `${Math.round(form.icon_scale * 100)}%`;
+    };
+    const sizeRow = el('div', { class: 'np-range' }, size, sizeOut);
+    const sizeNote = el('small', { id: 'npIconSizeNote', textContent: 'Icon height as a share of the letter height.' });
+
+    const file = el('input', { type: 'file', id: 'npSvg', accept: '.svg,image/svg+xml,text/plain', hidden: true });
+    file.onchange = async () => {
+      const f = file.files && file.files[0];
+      file.value = '';
+      if (!f) return;
+      if (f.size > 256 * 1024) { say('bad', `${f.name} is too big for a nameplate logo.`); return; }
+      let text;
+      try { text = await f.text(); } catch { say('bad', `${f.name} could not be read.`); return; }
+      const clean = text.replace(/^\ufeff/, '').trim();
+      if (clean.length > ICON_MAX_CHARS) {
+        say('bad', `${f.name} has too much detail. Save it as a simpler SVG and try again.`);
+        return;
+      }
+      if (!/<svg\b/i.test(clean.slice(0, 8000))) {
+        say('bad', `${f.name} is not an SVG logo.`);
+        return;
+      }
+      form.icon = { kind: 'svg', svg: clean };
+      form.icon_logo_name = f.name;
+      if (form.icon_side === 'none') form.icon_side = 'right';
+      say('', `${f.name} is ready. Preview to check it stands up.`);
+      fill();
+    };
+    const pick = el('button', { type: 'button', class: 'mini np-file', textContent: 'Choose SVG logo' });
+    pick.onclick = () => file.click();
+
+    card.append(
+      el('h3', { textContent: 'Icon' }),
+      hint,
+      sideSeg,
+      logoName,
+      builtinRow,
+      sizeRow,
+      sizeNote,
+      el('div', { class: 'np-filerow' }, pick, file),
+    );
+
+    const hasSide = form.icon_side !== 'none';
+    const hasIcon = hasSide && !!form.icon;
+    builtinRow.hidden = !hasSide;
+    sizeRow.hidden = !hasSide;
+    sizeNote.hidden = !hasSide;
+    pick.hidden = !hasSide;
+    logoName.textContent = hasIcon
+      ? (form.icon.kind === 'svg' ? (form.icon_logo_name || 'SVG logo') : iconLabel(form.icon.name))
+      : (hasSide ? 'Pick an icon or choose an SVG logo.' : '');
+    for (const b of builtinRow.querySelectorAll('.np-icon')) {
+      const on = hasIcon && form.icon.kind === 'builtin' && b.dataset.v === 'builtin:' + form.icon.name;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    }
+  };
+  fill();
+  return card;
+}
+
 async function render() {
   const body = $('npBody');
-  const data = await loadFilaments();
+  const [data] = await Promise.all([loadFilaments(), loadIconChoices()]);
   if ($('np').hidden) return;
   const spools = ((data && data.filaments) || []).filter(usable).filter((f) => hexOk(f.hex));
   const options = spools.length ? spools : PLAIN;
@@ -582,7 +713,7 @@ async function render() {
     swapNote);
 
   body.innerHTML = '';
-  body.append(el('div', { class: 'np-grid' }, text, el('div', { class: 'np-side' }, plate, colours)));
+  body.append(el('div', { class: 'np-grid' }, text, el('div', { class: 'np-side' }, plate, iconCard(), colours)));
   built = true;
 }
 

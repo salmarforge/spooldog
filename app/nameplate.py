@@ -15,6 +15,7 @@ import secrets
 import shutil
 import struct
 import threading
+from xml.etree import ElementTree as _ET
 from xml.sax.saxutils import escape as _xml_escape
 import zipfile
 
@@ -50,6 +51,32 @@ _SCREW_WALL_MM = 3.0
 _SLOT_W_MM = 14.0
 _SLOT_H_MM = 4.0
 _SLOT_WALL_MM = 3.0
+_ICON_SIDES = ("none", "left", "right")
+_ICON_SCALE_MIN = 0.2
+_ICON_SCALE_MAX = 1.0
+_ICON_GAP_FACTOR = 0.5
+_ICON_FLAT_TOL = 0.004
+_ICON_LABELS = {
+    "star": "Star",
+    "heart": "Heart",
+    "paw": "Paw print",
+    "wrench": "Wrench",
+    "gear": "Gear",
+    "home": "House",
+    "smile": "Smiley",
+    "trophy": "Trophy",
+}
+_MAX_SVG_CHARS = 60_000
+_MAX_SVG_CONTOURS = 80
+_MAX_SVG_POINTS = 3000
+_SVG_SHAPE_ERROR = (
+    "This SVG has no closed shapes to build. A logo needs filled paths, rectangles, circles, "
+    "ellipses or polygons."
+)
+_SVG_UNSUPPORTED_ERROR = (
+    "This SVG uses shapes we cannot build. Keep it to paths made of straight lines and simple curves, "
+    "rectangles, circles and polygons."
+)
 
 
 # ---------------------------------------------------------------- TrueType glyf reader
@@ -1218,6 +1245,612 @@ def _bolden_groups(groups, bolden_mm: float):
     return [entry[1] for entry in built], applied
 
 
+# ---------------------------------------------------------------- Icons & SVG logos
+
+
+def _orient_group(outer, holes):
+    """One solid as (outer_ccw, [hole_cw, ...]), whatever winding the input used."""
+    o = _clean_polygon(list(outer))
+    if _signed_area(o) < 0.0:
+        o.reverse()
+    out_holes = []
+    for h in holes:
+        c = _clean_polygon(list(h))
+        if _signed_area(c) > 0.0:
+            c.reverse()
+        out_holes.append(c)
+    return (o, out_holes)
+
+
+def _shift_contour(contour, dx: float, dy: float):
+    return [(x + dx, y + dy) for (x, y) in contour]
+
+
+def _fit_groups_unit(groups):
+    """Centred at the origin, with the longer side of the whole icon measuring 1.0."""
+    contours = [c for outer, holes in groups for c in [outer] + list(holes)]
+    xs = [x for c in contours for (x, _y) in c]
+    ys = [y for c in contours for (_x, y) in c]
+    xmin, xmax = min(xs), max(xs)
+    ymin, ymax = min(ys), max(ys)
+    span = max(xmax - xmin, ymax - ymin)
+    if span <= 0.0:
+        return groups
+    scale = 1.0 / span
+    cx = 0.5 * (xmin + xmax)
+    cy = 0.5 * (ymin + ymax)
+    return [
+        _orient_group(
+            [((x - cx) * scale, (y - cy) * scale) for (x, y) in outer],
+            [[((x - cx) * scale, (y - cy) * scale) for (x, y) in h] for h in holes],
+        )
+        for outer, holes in groups
+    ]
+
+
+def _icon_star():
+    pts = []
+    for k in range(5):
+        a_out = math.pi / 2.0 + k * (2.0 * math.pi / 5.0)
+        a_in = a_out + math.pi / 5.0
+        pts.append((0.5 * math.cos(a_out), 0.5 * math.sin(a_out)))
+        pts.append((0.21 * math.cos(a_in), 0.21 * math.sin(a_in)))
+    return [_orient_group(pts, [])]
+
+
+def _icon_heart():
+    pts = []
+    steps = 96
+    for i in range(steps):
+        t = 2.0 * math.pi * i / steps
+        pts.append((
+            16.0 * math.sin(t) ** 3,
+            13.0 * math.cos(t) - 5.0 * math.cos(2.0 * t) - 2.0 * math.cos(3.0 * t) - math.cos(4.0 * t),
+        ))
+    return [_orient_group(pts, [])]
+
+
+def _icon_paw():
+    pad = _shift_contour(_oval_contour(0.64, 0.50, _ICON_FLAT_TOL), 0.0, -0.22)
+    toes = [
+        _shift_contour(_circle_hole_contour(0.0, 0.0, 0.130, _ICON_FLAT_TOL), -0.38, 0.19),
+        _shift_contour(_circle_hole_contour(0.0, 0.0, 0.135, _ICON_FLAT_TOL), -0.16, 0.37),
+        _shift_contour(_circle_hole_contour(0.0, 0.0, 0.135, _ICON_FLAT_TOL), 0.16, 0.37),
+        _shift_contour(_circle_hole_contour(0.0, 0.0, 0.130, _ICON_FLAT_TOL), 0.38, 0.19),
+    ]
+    return [_orient_group(c, []) for c in [pad] + toes]
+
+
+def _icon_wrench():
+    outer = [
+        (-0.09, -0.50), (0.09, -0.50), (0.09, 0.052), (0.12, 0.052), (0.24, 0.26),
+        (0.12, 0.468), (-0.12, 0.468), (-0.24, 0.26), (-0.12, 0.052), (-0.09, 0.052),
+    ]
+    hole = _circle_hole_contour(0.0, 0.26, 0.115, _ICON_FLAT_TOL)
+    return [_orient_group(outer, [hole])]
+
+
+def _icon_gear():
+    pts = []
+    for k in range(8):
+        base = k * (math.pi / 4.0)
+        for r, a in ((0.36, base - 0.24), (0.50, base - 0.145), (0.50, base + 0.145), (0.36, base + 0.24)):
+            pts.append((r * math.cos(a), r * math.sin(a)))
+    hole = _circle_hole_contour(0.0, 0.0, 0.17, _ICON_FLAT_TOL)
+    return [_orient_group(pts, [hole])]
+
+
+def _icon_home():
+    outer = [
+        (-0.34, -0.50), (-0.34, 0.02), (-0.50, 0.02), (0.0, 0.50),
+        (0.50, 0.02), (0.34, 0.02), (0.34, -0.50),
+    ]
+    return [_orient_group(outer, [])]
+
+
+def _icon_smile():
+    mouth = []
+    for i in range(13):
+        a = math.pi + (math.pi * i / 12.0)
+        mouth.append((0.36 * math.cos(a), 0.10 + 0.36 * math.sin(a)))
+    for i in range(13):
+        a = 2.0 * math.pi - (math.pi * i / 12.0)
+        mouth.append((0.24 * math.cos(a), 0.10 + 0.24 * math.sin(a)))
+    eyes = [
+        _circle_hole_contour(-0.19, 0.16, 0.085, _ICON_FLAT_TOL),
+        _circle_hole_contour(0.19, 0.16, 0.085, _ICON_FLAT_TOL),
+    ]
+    return [_orient_group(_circle_hole_contour(0.0, 0.0, 0.50, _ICON_FLAT_TOL), [mouth] + eyes)]
+
+
+def _icon_trophy():
+    outer = [
+        (-0.40, 0.50), (0.40, 0.50), (0.30, 0.05), (0.10, -0.10), (0.05, -0.13), (0.07, -0.32),
+        (0.30, -0.35), (0.30, -0.50), (-0.30, -0.50), (-0.30, -0.35), (-0.07, -0.32),
+        (-0.05, -0.13), (-0.10, -0.10), (-0.30, 0.05),
+    ]
+    return [_orient_group(outer, [])]
+
+
+_SVG_TOKEN_RE = re.compile(r"([A-Za-z])|([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)")
+_SVG_FUNC_RE = re.compile(r"([A-Za-z]+)\s*\(([^()]*)\)")
+_SVG_UNSUPPORTED_TRANSFORM = "This SVG uses a transform we cannot apply."
+
+
+def _svg_numbers(text: str):
+    return [float(m[1]) for m in _SVG_TOKEN_RE.findall(text) if m[1]]
+
+
+def _svg_attr(elem, *names):
+    for name in names:
+        value = elem.get(name)
+        if value is None:
+            continue
+        if value.strip() == "":
+            continue
+        return value
+    return None
+
+
+def _svg_len(value, default: float = 0.0) -> float:
+    """A user-unit length, with the few units SVG lets a logo author write."""
+    s = str(value).strip().lower()
+    if s.endswith("px") or s.endswith("pt"):
+        s = s[:-2]
+    elif s.endswith("em"):
+        return 16.0 * _svg_len(s[:-2], default)
+    try:
+        return float(s)
+    except ValueError:
+        return default
+
+
+def _mat_apply(m, x: float, y: float):
+    a, b, c, d, e, f = m
+    return (a * x + c * y + e, b * x + d * y + f)
+
+
+def _mat_mul(m1, m2):
+    a1, b1, c1, d1, e1, f1 = m1
+    a2, b2, c2, d2, e2, f2 = m2
+    return (
+        a1 * a2 + c1 * b2, b1 * a2 + d1 * b2,
+        a1 * c2 + c1 * d2, b1 * c2 + d1 * d2,
+        a1 * e2 + c1 * f2 + e1, b1 * e2 + d1 * f2 + f1,
+    )
+
+
+def _parse_svg_transform(value: str):
+    """The whole transform list as one matrix, or None if it uses something we do not apply."""
+    mat = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    for name, arg_text in _SVG_FUNC_RE.findall(value):
+        args = _svg_numbers(arg_text)
+        kind = name.lower()
+        if kind == "translate":
+            tx = args[0] if args else 0.0
+            ty = args[1] if len(args) > 1 else 0.0
+            part = (1.0, 0.0, 0.0, 1.0, tx, ty)
+        elif kind == "scale":
+            sx = args[0] if args else 1.0
+            sy = args[1] if len(args) > 1 else sx
+            part = (sx, 0.0, 0.0, sy, 0.0, 0.0)
+        elif kind == "rotate":
+            angle = math.radians(args[0]) if args else 0.0
+            cx = args[1] if len(args) > 2 else 0.0
+            cy = args[2] if len(args) > 2 else 0.0
+            ca, sa = math.cos(angle), math.sin(angle)
+            part = (ca, sa, -sa, ca, cx - ca * cx + sa * cy, cy - sa * cx - ca * cy)
+        elif kind in ("skewx", "skewy") and not args:
+            raise ValueError(_SVG_UNSUPPORTED_TRANSFORM)
+        elif kind == "skewx":
+            part = (1.0, 0.0, math.tan(math.radians(args[0])), 1.0, 0.0, 0.0)
+        elif kind == "skewy":
+            part = (1.0, math.tan(math.radians(args[0])), 0.0, 1.0, 0.0, 0.0)
+        elif kind == "matrix" and len(args) == 6:
+            part = tuple(args)
+        else:
+            raise ValueError(_SVG_UNSUPPORTED_TRANSFORM)
+        mat = _mat_mul(mat, part)   # SVG lists apply right to left, so each part goes on the right
+    return mat
+
+
+def _cubic_is_flat(p0, p1, p2, p3, tol) -> bool:
+    """True when both control points sit on the chord p0-p3 within tol."""
+    dx, dy = p3[0] - p0[0], p3[1] - p0[1]
+    span = dx * dx + dy * dy
+    if span <= 1e-12:
+        return max(
+            math.hypot(p1[0] - p0[0], p1[1] - p0[1]),
+            math.hypot(p2[0] - p0[0], p2[1] - p0[1]),
+        ) <= tol
+    for p in (p1, p2):
+        t = ((p[0] - p0[0]) * dx + (p[1] - p0[1]) * dy) / span
+        if t < -0.05 or t > 1.05:
+            return False
+        if math.hypot(p[0] - (p0[0] + t * dx), p[1] - (p0[1] + t * dy)) > tol:
+            return False
+    return True
+
+
+def _flatten_cubic(p0, p1, p2, p3, tol, out, depth: int = 0):
+    """Flatten a cubic Bezier into `out` (excluding p0, including p3)."""
+    if depth >= 12 or _cubic_is_flat(p0, p1, p2, p3, tol):
+        out.append(p3)
+        return
+    m01 = tuple(0.5 * (a + b) for a, b in zip(p0, p1))
+    m12 = tuple(0.5 * (a + b) for a, b in zip(p1, p2))
+    m23 = tuple(0.5 * (a + b) for a, b in zip(p2, p3))
+    m012 = tuple(0.5 * (a + b) for a, b in zip(m01, m12))
+    m123 = tuple(0.5 * (a + b) for a, b in zip(m12, m23))
+    mid = tuple(0.5 * (a + b) for a, b in zip(m012, m123))
+    _flatten_cubic(p0, m01, m012, mid, tol, out, depth + 1)
+    _flatten_cubic(mid, m123, m23, p3, tol, out, depth + 1)
+
+
+def _svg_path_contours(d: str, tol: float):
+    """Closed contours from an SVG path, straight lines and simple curves only."""
+    tokens = _SVG_TOKEN_RE.findall(d)
+    contours = []
+    poly = []
+    cur = [0.0, 0.0]
+    start = [0.0, 0.0]
+    ctrl = None
+    cmd = None
+    i = 0
+
+    def take() -> float:
+        nonlocal i
+        if i >= len(tokens) or tokens[i][1] == "":
+            raise ValueError(_SVG_SHAPE_ERROR)
+        value = float(tokens[i][1])
+        i += 1
+        return value
+
+    def move_to(x: float, y: float):
+        cur[0], cur[1] = x, y
+
+    while i < len(tokens):
+        letter, number = tokens[i]
+        if number != "":
+            if cmd is None:
+                raise ValueError(_SVG_SHAPE_ERROR)
+            if cmd in "Mm":
+                cmd = "l" if cmd == "m" else "L"
+        else:
+            cmd = letter
+            i += 1
+        upper = cmd.upper()
+        rel = cmd.islower()
+        if upper == "Z":
+            if len(poly) >= 3:
+                poly.append((start[0], start[1]))
+                contours.append(poly)
+            poly = []
+            move_to(start[0], start[1])
+            ctrl = None
+            continue
+        if upper not in "MLHVQC":
+            raise ValueError(_SVG_UNSUPPORTED_ERROR)
+        if upper == "M":
+            if len(poly) >= 3:
+                contours.append(poly)
+            x, y = take(), take()
+            if rel:
+                x += cur[0]
+                y += cur[1]
+            move_to(x, y)
+            start = [cur[0], cur[1]]
+            poly = [(cur[0], cur[1])]
+            ctrl = None
+        elif upper in "LVH":
+            if upper == "H":
+                x, y = take(), cur[1]
+            elif upper == "V":
+                x, y = cur[0], take()
+            else:
+                x, y = take(), take()
+            if rel:
+                x += cur[0]
+                y += cur[1]
+            move_to(x, y)
+            poly.append((x, y))
+            ctrl = None
+        elif upper == "Q":
+            x1, y1 = take(), take()
+            x, y = take(), take()
+            if rel:
+                x1 += cur[0]
+                y1 += cur[1]
+                x += cur[0]
+                y += cur[1]
+            _flatten_quad((cur[0], cur[1]), (x1, y1), (x, y), tol, poly)
+            move_to(x, y)
+            ctrl = (x1, y1)
+        else:
+            x1, y1, x2, y2 = take(), take(), take(), take()
+            x, y = take(), take()
+            if rel:
+                x1 += cur[0]
+                y1 += cur[1]
+                x2 += cur[0]
+                y2 += cur[1]
+                x += cur[0]
+                y += cur[1]
+            _flatten_cubic((cur[0], cur[1]), (x1, y1), (x2, y2), (x, y), tol, poly)
+            move_to(x, y)
+            ctrl = (x2, y2)
+
+    if len(poly) >= 3:
+        contours.append(poly)
+    return contours
+
+
+_SVG_SKIP_TAGS = {"title", "desc", "metadata", "defs", "style", "clippath", "mask", "pattern", "text", "tspan", "image"}
+_SVG_REJECT_TAGS = {"use", "line", "polyline", "textpath", "filter", "foreignobject"}
+
+
+def _svg_shape_contours(elem, tol: float):
+    """Raw (unflipped, user-unit) contours of one shape element; empty for anything not solid."""
+    tag = _svg_local_name(elem.tag)
+    if tag in _SVG_SKIP_TAGS:
+        return []
+    if tag in _SVG_REJECT_TAGS:
+        raise ValueError(_SVG_UNSUPPORTED_ERROR)
+    if tag not in ("path", "rect", "circle", "ellipse", "polygon"):
+        return []
+    if tag == "path":
+        d = _svg_attr(elem, "d")
+        if not d:
+            return []
+        return _svg_path_contours(d, tol)
+    if tag == "rect":
+        x = _svg_len(_svg_attr(elem, "x") or "0")
+        y = _svg_len(_svg_attr(elem, "y") or "0")
+        w = _svg_len(_svg_attr(elem, "width") or "0")
+        h = _svg_len(_svg_attr(elem, "height") or "0")
+        if w <= 0.0 or h <= 0.0:
+            return []
+        rx = _svg_len(_svg_attr(elem, "rx") or "0")
+        if rx <= 0.0:
+            ry = _svg_len(_svg_attr(elem, "ry") or "0")
+            rx = ry
+        rx = min(rx, w * 0.5, h * 0.5)
+        contour = _rounded_rect_contour(w, h, rx, tol)   # centred; plain corners when rx is 0
+        return [_shift_contour(contour, x + 0.5 * w, y + 0.5 * h)]
+    if tag == "circle":
+        cx = _svg_len(_svg_attr(elem, "cx") or "0")
+        cy = _svg_len(_svg_attr(elem, "cy") or "0")
+        r = _svg_len(_svg_attr(elem, "r") or "0")
+        if r <= 0.0:
+            return []
+        return [_circle_hole_contour(cx, cy, r, tol)]
+    if tag == "ellipse":
+        cx = _svg_len(_svg_attr(elem, "cx") or "0")
+        cy = _svg_len(_svg_attr(elem, "cy") or "0")
+        rx = _svg_len(_svg_attr(elem, "rx") or "0")
+        ry = _svg_len(_svg_attr(elem, "ry") or "0")
+        if rx <= 0.0 or ry <= 0.0:
+            return []
+        return [_shift_contour(_oval_contour(2.0 * rx, 2.0 * ry, tol), cx, cy)]
+    points = _svg_numbers(_svg_attr(elem, "points") or "")
+    if len(points) < 6:
+        return []
+    return [[(points[k], points[k + 1]) for k in range(0, len(points) - 1, 2)]]
+
+
+def _svg_local_name(tag) -> str:
+    return str(tag).rsplit("}", 1)[-1].lower()
+
+
+def _svg_walk(elem, mat, tol, even_odd, out, fill_none: bool = False):
+    """Collect every solid shape in the tree, applying each element's transform."""
+    local_mat = mat
+    transform = _svg_attr(elem, "transform")
+    if transform:
+        local_mat = _mat_mul(mat, _parse_svg_transform(transform))
+    fill = _svg_attr(elem, "fill")
+    if fill is not None:
+        fill_none = fill.strip().lower() in ("none", "transparent")
+    if (_svg_attr(elem, "fill-rule") or "").strip().lower() == "evenodd":
+        even_odd = True
+    if not fill_none:
+        for contour in _svg_shape_contours(elem, tol):
+            out.append([_mat_apply(local_mat, x, y) for (x, y) in contour])
+    for child in elem:
+        even_odd = _svg_walk(child, local_mat, tol, even_odd, out, fill_none)
+    return even_odd
+
+
+def _svg_contours(text: str):
+    """Closed contours of every solid shape in an SVG string, in user units, plus its fill rule."""
+    head = text.upper()
+    if "<!DOCTYPE" in head or "<!ENTITY" in head:
+        raise ValueError("This SVG uses features we cannot read. Save it as a plain SVG and try again.")
+    try:
+        root = _ET.fromstring(text)
+    except _ET.ParseError:
+        raise ValueError("This SVG is not valid, so it cannot be read.")
+    if _svg_local_name(root.tag) != "svg":
+        raise ValueError("This does not look like an SVG logo.")
+    view = _svg_attr(root, "viewBox")
+    numbers = _svg_numbers(view) if view else []
+    vb_w = abs(numbers[2]) if len(numbers) == 4 else _svg_len(_svg_attr(root, "width") or "0")
+    vb_h = abs(numbers[3]) if len(numbers) == 4 else _svg_len(_svg_attr(root, "height") or "0")
+    tol = 0.5 * _ICON_FLAT_TOL * max(vb_w, vb_h, 100.0)
+    contours = []
+    even_odd = _svg_walk(root, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), tol, False, contours)
+    kept = []
+    total_points = 0
+    for contour in contours:
+        contour = _clean_polygon(contour)
+        if len(contour) < 3 or abs(_signed_area(contour)) < 1e-9:
+            continue
+        total_points += len(contour)
+        kept.append(contour)
+    if len(kept) > _MAX_SVG_CONTOURS or total_points > _MAX_SVG_POINTS:
+        raise ValueError("This SVG has too many shapes to build. Save it as a simpler logo and try again.")
+    return kept, even_odd
+
+
+def _classify_contours_by_depth(contours):
+    """Outer/hole by nesting depth, which is how an even-odd filled SVG counts its shapes."""
+    areas = [abs(_signed_area(c)) for c in contours]
+    order = sorted(range(len(contours)), key=lambda i: areas[i], reverse=True)
+    parent = [-1] * len(contours)
+    for pos, i in enumerate(order):
+        px, py = contours[i][0]
+        best, best_area = -1, float("inf")
+        for j in order[:pos]:
+            if areas[j] <= areas[i] or areas[j] >= best_area:
+                continue
+            if _point_in_polygon(px, py, contours[j]):
+                best, best_area = j, areas[j]
+        parent[i] = best
+    groups = []
+    outer_slot = {}
+    for i in range(len(contours)):
+        depth = 0
+        p = parent[i]
+        while p != -1:
+            depth += 1
+            p = parent[p]
+        contour = list(contours[i])
+        if depth % 2 == 0:
+            outer_slot[i] = len(groups)
+            groups.append([contour, []])
+        else:
+            p = parent[i]
+            while p != -1 and p not in outer_slot:
+                p = parent[p]
+            if p in outer_slot:
+                groups[outer_slot[p]][1].append(contour)
+    return [_orient_group(outer, holes) for outer, holes in groups]
+
+
+def _merge_icon_groups(groups):
+    """Icon shapes that overlap become one solid, so the icon body cannot self-intersect."""
+    merged = [[list(outer), [list(h) for h in holes]] for outer, holes in groups]
+    while len(merged) > 1:
+        pair = None
+        for i in range(len(merged)):
+            for j in range(i + 1, len(merged)):
+                if _contours_cross(merged[i][0], merged[j][0]):
+                    pair = (i, j)
+                    break
+            if pair:
+                break
+        if not pair:
+            break
+        i, j = pair
+        union = _union_crossing_contours(merged[i][0], merged[j][0])
+        if not union or len(union) != 1:
+            break
+        outer = union[0]
+        holes = [
+            h for h in merged[i][1] + merged[j][1]
+            if _point_in_polygon(h[0][0], h[0][1], outer) and not _contours_cross(h, outer)
+        ]
+        merged = merged[:i] + [[outer, holes]] + merged[i + 1:j] + merged[j + 1:]
+    return [(outer, holes) for outer, holes in merged if len(outer) >= 3]
+
+
+ICONS = {
+    name: _fit_groups_unit(_merge_icon_groups(builder()))
+    for name, builder in (
+        ("star", _icon_star),
+        ("heart", _icon_heart),
+        ("paw", _icon_paw),
+        ("wrench", _icon_wrench),
+        ("gear", _icon_gear),
+        ("home", _icon_home),
+        ("smile", _icon_smile),
+        ("trophy", _icon_trophy),
+    )
+}
+
+
+def _icon_groups_from_spec(icon):
+    """Icon solids in unit space (outer CCW, holes CW), ready to scale into place. Raises ValueError."""
+    if icon.get("kind") == "builtin":
+        built_in = ICONS.get(str(icon.get("name") or "").strip().lower())
+        if not built_in:
+            raise ValueError("Pick one of the built-in icons, or upload an SVG logo.")
+        return [(list(outer), [list(h) for h in holes]) for outer, holes in built_in]
+
+    raw = icon.get("svg")
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError("The SVG logo is empty. Upload an SVG file with filled shapes.")
+    if len(raw) > _MAX_SVG_CHARS:
+        raise ValueError("This SVG logo is too large. Save it as a simpler SVG and try again.")
+
+    contours, even_odd = _svg_contours(raw)
+    if not contours:
+        raise ValueError(_SVG_SHAPE_ERROR)
+    # An SVG draws with y pointing down, so a screen-clockwise outline has to be flipped to stand upright.
+    largest = max(contours, key=lambda c: abs(_signed_area(c)))
+    if _signed_area(largest) > 0.0:
+        contours = [[(x, -y) for (x, y) in c] for c in contours]
+    groups = _classify_contours_by_depth(contours) if even_odd else _classify_contours(contours)
+    groups = [g for g in groups if len(g[0]) >= 3]
+    if not groups:
+        raise ValueError(_SVG_SHAPE_ERROR)
+    return _fit_groups_unit(_merge_icon_groups(groups))
+
+
+def _place_icon(groups, text_bbox, text_h: float, side: str, scale: float, gap: float):
+    """Icon solids placed beside the text, scaled to the letters, centred on the text block."""
+    contours = [c for outer, holes in groups for c in [outer] + list(holes)]
+    xs = [x for c in contours for (x, _y) in c]
+    ys = [y for c in contours for (_x, y) in c]
+    nat_w = max(xs) - min(xs)
+    nat_h = max(ys) - min(ys)
+    if nat_w <= 0.0 or nat_h <= 0.0:
+        return [], None
+    target_h = max(0.5, text_h * scale)
+    size = target_h / nat_h
+    if size > 1e6 or nat_w * size > 1e4:
+        raise ValueError("This logo does not fit the plate at that size. Try a smaller icon scale.")
+    w = nat_w * size
+    txmin, txmax, _tymin, _tymax = text_bbox
+    if side == "left":
+        cx = txmin - gap - 0.5 * w
+    else:
+        cx = txmax + gap + 0.5 * w
+    placed = []
+    for outer, holes in groups:
+        placed.append((
+            [(x * size + cx, y * size) for (x, y) in outer],
+            [[(x * size + cx, y * size) for (x, y) in h] for h in holes],
+        ))
+    return placed, (cx - 0.5 * w, cx + 0.5 * w, -0.5 * target_h, 0.5 * target_h)
+
+
+def _icon_preview_svg(groups) -> str:
+    """Small 24×24 SVG preview for an icon group list (holes stay holes under even-odd fill)."""
+    contours = [c for outer, holes in groups for c in [outer] + list(holes)]
+    pts = [(x, y) for c in contours for (x, y) in c]
+    if not pts:
+        return ""
+    xs = [x for x, _ in pts]
+    ys = [y for _, y in pts]
+    min_x, max_x, min_y, max_y = min(xs), max(xs), min(ys), max(ys)
+    w = max_x - min_x
+    h = max_y - min_y
+    if w <= 0.0 or h <= 0.0:
+        return ""
+    scale = 20.0 / max(w, h)
+    cx = 12.0 - 0.5 * (min_x + max_x) * scale
+    cy = 12.0 + 0.5 * (min_y + max_y) * scale
+    parts = []
+    for c in contours:
+        points = [f"{x * scale + cx:.2f},{-y * scale + cy:.2f}" for (x, y) in c]
+        parts.append("M" + "L".join(points) + "Z")
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true">'
+        f'<path fill-rule="evenodd" d="{"".join(parts)}" /></svg>'
+    )
+
+
 # ---------------------------------------------------------------- Text layout & build
 
 def _normalize_colour(value, fallback: str) -> str:
@@ -1591,6 +2224,19 @@ def _bolden_mm_from_spec(value) -> float:
     return min(val, _MAX_BOLDEN_MM)
 
 
+def _icon_scale_from_spec(value) -> float:
+    """Read icon scale as a fraction of text height, clamped to printable bounds."""
+    if value is None or isinstance(value, bool):
+        return 1.0
+    try:
+        val = float(value)
+    except (TypeError, ValueError):
+        return 1.0
+    if not math.isfinite(val):
+        return 1.0
+    return min(max(val, _ICON_SCALE_MIN), _ICON_SCALE_MAX)
+
+
 def _nozzle_mm_from_spec(value):
     """Read spec['nozzle_mm'] when given, else None so callers can use a printer profile."""
     if value is None or value == "" or isinstance(value, bool):
@@ -1701,6 +2347,47 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     text_w = txmax - txmin
     text_h = tymax - tymin
 
+    # A built-in icon or an SVG logo stands beside the text, scaled to the letters and built in the text colour.
+    content_groups = list(text_groups)
+    icon_spec = spec.get("icon")
+    icon_info = None
+    if icon_spec is not None:
+        if not isinstance(icon_spec, dict):
+            return {"ok": False, "error": "Icon must be an object or null.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
+        icon_side = str(icon_spec.get("side") or "right").strip().lower()
+        if icon_side not in _ICON_SIDES:
+            return {"ok": False, "error": "Unknown icon side; use left, right or none.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
+        icon_scale = _icon_scale_from_spec(icon_spec.get("scale"))
+        if icon_side != "none":
+            try:
+                icon_groups, icon_bbox = _place_icon(
+                    _icon_groups_from_spec(icon_spec),
+                    bbox,
+                    text_h,
+                    icon_side,
+                    icon_scale,
+                    max(1.0, _ICON_GAP_FACTOR * margin_mm),
+                )
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc), "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
+            if icon_groups:
+                content_groups = text_groups + icon_groups
+                txmin = min(txmin, icon_bbox[0])
+                txmax = max(txmax, icon_bbox[1])
+                tymin = min(tymin, icon_bbox[2])
+                tymax = max(tymax, icon_bbox[3])
+                text_w = txmax - txmin
+                text_h = max(text_h, tymax - tymin)
+                icon_kind = str(icon_spec.get("kind") or "").strip().lower()
+                icon_info = {
+                    "kind": icon_kind,
+                    "side": icon_side,
+                    "scale": icon_scale,
+                    "size_mm": [round(icon_bbox[1] - icon_bbox[0], 4), round(icon_bbox[3] - icon_bbox[2], 4)],
+                }
+                if icon_kind == "builtin":
+                    icon_info["name"] = str(icon_spec.get("name") or "").strip().lower()
+
     # Compute plate size, text offset, and the chosen hanging (keyring hole, screw holes, lanyard slot)
     plate_holes = []
     text_dx = 0.0
@@ -1750,7 +2437,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
                 ea = max(a - margin_mm, 0.5)
                 eb = max(b - margin_mm, 0.5)
                 max_u = 0.0
-                for o, _ in text_groups:
+                for o, _ in content_groups:
                     for x, y in o:
                         sx = x + text_dx
                         u = math.hypot(sx / ea, y / eb)
@@ -1815,7 +2502,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
                 ea = max(a - margin_mm, 0.5)
                 eb = max(b - margin_mm, 0.5)
                 max_u = 0.0
-                for o, _ in text_groups:
+                for o, _ in content_groups:
                     for x, y in o:
                         u = math.hypot(x / ea, y / eb)
                         if u > max_u:
@@ -1872,7 +2559,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
                 ea = max(plate_w * 0.5 - margin_mm, 0.5)
                 eb = max(plate_h * 0.5 - margin_mm, 0.5)
                 max_u = 0.0
-                for o, _ in text_groups:
+                for o, _ in content_groups:
                     for x, y in o:
                         u = math.hypot(x / ea, (y + text_dy) / eb)
                         if u > max_u:
@@ -1895,7 +2582,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
             ea = max(a - margin_mm, 0.5)
             eb = max(b - margin_mm, 0.5)
             max_u = 0.0
-            for o, _ in text_groups:
+            for o, _ in content_groups:
                 for x, y in o:
                     u = math.hypot(x / ea, y / eb)
                     if u > max_u:
@@ -1906,6 +2593,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
             plate_w, plate_h = 2.0 * a, 2.0 * b
             plate_outer = _oval_contour(plate_w, plate_h)
 
+    content_groups = _shift_groups(content_groups, text_dx, text_dy)
     text_groups = _shift_groups(text_groups, text_dx, text_dy)
 
     stroke_info = _stroke_fields(text_groups, nozzle_mm)
@@ -1916,10 +2604,10 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     # bottom of the plate, so both colours share the bottom face and sit on the bed together.
     total_t = plate_mm + text_mm
     if face_down:
-        letters = _mirror_groups_x(text_groups)
-        text_verts, text_tris = _extrude_groups(letters, 0.0, text_mm)
+        raised_groups = _mirror_groups_x(content_groups)
+        text_verts, text_tris = _extrude_groups(raised_groups, 0.0, text_mm)
         plate_verts, plate_tris = _join_meshes(
-            _extrude_groups(_inlay_groups(plate_outer, plate_holes, letters), 0.0, text_mm),
+            _extrude_groups(_inlay_groups(plate_outer, plate_holes, raised_groups), 0.0, text_mm),
             _extrude_groups(
                 [(_mirror_contour_x(plate_outer), [_mirror_contour_x(h) for h in plate_holes])],
                 text_mm,
@@ -1928,7 +2616,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
         )
     else:
         plate_verts, plate_tris = _extrude_groups([(plate_outer, plate_holes)], 0.0, plate_mm)
-        text_verts, text_tris = _extrude_groups(text_groups, plate_mm, total_t)
+        text_verts, text_tris = _extrude_groups(content_groups, plate_mm, total_t)
 
     if len(plate_tris) == 0 or len(text_tris) == 0:
         return {
@@ -1952,6 +2640,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
         "thin_strokes": stroke_info["thin_strokes"],
         "bolden_mm": round(bolden_mm, 4),
         "face_down": face_down,
+        "icon": icon_info,
     }
 
 
@@ -2177,6 +2866,21 @@ def api_printers() -> tuple[int, dict]:
             "default": bool(t.get("default")),
         })
     return 200, {"printers": out}
+
+
+def api_nameplate_icons() -> tuple[int, dict]:
+    """Handle GET /api/nameplate/icons (built-in icon choices for the picker)."""
+    out = []
+    for name in ("star", "heart", "paw", "wrench", "gear", "home", "smile", "trophy"):
+        groups = ICONS.get(name)
+        if not groups:
+            continue
+        out.append({
+            "name": name,
+            "label": _ICON_LABELS.get(name, name.title()),
+            "svg": _icon_preview_svg(groups),
+        })
+    return 200, {"icons": out}
 
 
 def parse_batch_names(raw_names) -> tuple[list[list[str]] | None, str | None]:
@@ -2514,6 +3218,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
             "colour_change": colour_change,
             "face_down": face_down,
             "colours": colours,
+            "icon": batch_spec.get("icon"),
         }
         res = build(single_spec, font_path=font_path)
         s = res.get("stroke_mm")
@@ -2763,6 +3468,42 @@ def _parse_num(value, default: float, label: str, lo: float, hi: float, strict_l
     return round(v, 4), None
 
 
+def _normalize_icon_spec(raw) -> tuple[dict | None, str | None]:
+    """Validate and canonicalize the optional icon beside the text."""
+    if raw is None:
+        return None, None
+    if not isinstance(raw, dict):
+        return None, "Icon must be an object or null."
+
+    kind = str(raw.get("kind") or "").strip().lower()
+    if kind not in ("builtin", "svg"):
+        return None, "Unknown icon kind; use a built-in icon or an SVG logo."
+
+    side = str(raw.get("side") or "right").strip().lower()
+    if side not in _ICON_SIDES:
+        return None, "Unknown icon side; use left, right or none."
+
+    scale = _icon_scale_from_spec(raw.get("scale"))
+    if side == "none":
+        return None, None
+
+    if kind == "builtin":
+        name = str(raw.get("name") or "").strip().lower()
+        if name not in ICONS:
+            return None, "Pick one of the built-in icons."
+        return {"kind": "builtin", "name": name, "side": side, "scale": scale}, None
+
+    svg = raw.get("svg")
+    if not isinstance(svg, str):
+        return None, "Upload an SVG logo or pick a built-in icon."
+    svg = svg.strip()
+    if not svg:
+        return None, "The SVG logo is empty. Upload an SVG file with filled shapes."
+    if len(svg) > _MAX_SVG_CHARS:
+        return None, "This SVG logo is too large. Save it as a simpler SVG and try again."
+    return {"kind": "svg", "svg": svg, "side": side, "scale": scale}, None
+
+
 def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
     """Validate and canonicalize template fields shared by single-plate and batch specs."""
     shape = str(spec.get("shape") or "rounded").strip().lower()
@@ -2786,6 +3527,10 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
     if err:
         return None, err
     bolden_mm = min(bolden_mm, _MAX_BOLDEN_MM)
+
+    norm_icon, icon_err = _normalize_icon_spec(spec.get("icon"))
+    if icon_err is not None:
+        return None, icon_err
 
     hole_spec = spec.get("hole")
     norm_hole = None
@@ -2851,6 +3596,7 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
         "colour_change": colour_change,
         "face_down": face_down,
         "colours": norm_cols,
+        "icon": norm_icon,
     }, None
 
 
