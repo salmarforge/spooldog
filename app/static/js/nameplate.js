@@ -26,6 +26,7 @@ const form = {
   shape: 'rounded',
   hole: false,
   colour_change: true,
+  face_down: false,   // letters on the bed, plate printed on top of them
   plate: null,   // { hex, colour, ... }
   text: null,
   many: false,    // "Many names" mode
@@ -117,7 +118,8 @@ function spec() {
       lines: form.lines.map((l) => ({ size_mm: l.size })),
       shape: form.shape,
       hole: form.hole ? { ...HOLE } : null,
-      colour_change: form.colour_change,
+      face_down: form.face_down,
+      colour_change: form.face_down ? false : form.colour_change,
       colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
       ...(form.printer ? { printer: form.printer } : {}),
       ...bolden,
@@ -127,7 +129,8 @@ function spec() {
     lines: form.lines.filter((l) => l.text.trim()).map((l) => ({ text: l.text.trim(), size_mm: l.size })),
     shape: form.shape,
     hole: form.hole ? { ...HOLE } : null,
-    colour_change: form.colour_change,
+    face_down: form.face_down,
+    colour_change: form.face_down ? false : form.colour_change,
     colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
     ...bolden,
   };
@@ -529,17 +532,34 @@ async function render() {
         el('span', {}, el('b', { textContent: 'Keyring hole' }), el('small', { textContent: 'A small loop on the left end' })));
     })());
 
+  const swapCb = el('input', { type: 'checkbox', id: 'npColourChange', checked: form.colour_change });
+  swapCb.onchange = () => { form.colour_change = swapCb.checked; };
+  const swapLabel = el('label', { class: 'np-check', htmlFor: 'npColourChange' }, swapCb,
+    el('span', {}, el('b', { textContent: 'Swap filament where the letters start (one-head printers)' })));
+  const swapNote = el('p', { class: 'np-hint', textContent: 'Face down prints both colours in the first layers, so there is no filament swap to make.' });
+  swapLabel.hidden = form.face_down;
+  swapNote.hidden = !form.face_down;
+
+  const flush = (() => {
+    const cb = el('input', { type: 'checkbox', id: 'npFaceDown', checked: form.face_down });
+    cb.onchange = () => {
+      form.face_down = cb.checked;
+      swapLabel.hidden = cb.checked;
+      swapNote.hidden = !cb.checked;
+    };
+    return el('label', { class: 'np-check', htmlFor: 'npFaceDown' }, cb,
+      el('span', {}, el('b', { textContent: 'Flush letters (print face down)' }),
+        el('small', { textContent: 'The letters sit on the bed under the plate, so they come out flat and level' })));
+  })();
+
   const colours = el('section', { class: 'np-card' }, el('h3', { textContent: 'Colours' }),
     spools.length ? null : el('p', { class: 'np-hint' }, 'No spools set up yet, so here are two plain colours. ',
       el('a', { href: '#f', textContent: 'Add your spools under Filaments' }), ' to pick from what you own.'),
     colourRow('npPlateCol', 'Plate colour', 'plate', options),
     colourRow('npTextCol', 'Letter colour', 'text', options),
-    (() => {
-      const cb = el('input', { type: 'checkbox', id: 'npColourChange', checked: form.colour_change });
-      cb.onchange = () => { form.colour_change = cb.checked; };
-      return el('label', { class: 'np-check', htmlFor: 'npColourChange' }, cb,
-        el('span', {}, el('b', { textContent: 'Swap filament where the letters start (one-head printers)' })));
-    })());
+    flush,
+    swapLabel,
+    swapNote);
 
   body.innerHTML = '';
   body.append(el('div', { class: 'np-grid' }, text, el('div', { class: 'np-side' }, plate, colours)));

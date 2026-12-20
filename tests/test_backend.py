@@ -7783,6 +7783,199 @@ class NameplateTest(unittest.TestCase):
         self.assertEqual(st_bad, 400, err_bad)
         self.assertIn("Letter boldness", err_bad["error"])
 
+    def test_face_down_flips_the_nameplate_and_keeps_it_watertight(self):
+        """Face down mirrors the plate left-to-right and prints the letters under it, clean and watertight."""
+        import nameplate
+        base = {
+            "lines": [{"text": "Ada Lovelace", "size_mm": 12}, {"text": "555 0100", "size_mm": 7}],
+            "shape": "rounded",
+            "plate_mm": 2.0,
+            "text_mm": 1.0,
+            "margin_mm": 4.0,
+            "corner_mm": 3.0,
+            "hole": {"d_mm": 5.0, "wall_mm": 2.0},
+            "nozzle_mm": 0.4,
+        }
+        up = nameplate.build(dict(base))
+        down = nameplate.build(dict(base, face_down=True))
+        self.assertTrue(up["ok"], up)
+        self.assertTrue(down["ok"], down)
+        self.assertFalse(up["face_down"])
+        self.assertTrue(down["face_down"])
+        self.assertEqual(down["size_mm"], up["size_mm"])
+        self.assertEqual(down["warnings"], up["warnings"])
+
+        up_pv, up_pt = up["bodies"]["plate"]
+        up_tv, up_tt = up["bodies"]["text"]
+        dn_pv, dn_pt = down["bodies"]["plate"]
+        dn_tv, dn_tt = down["bodies"]["text"]
+        self._assert_watertight(dn_pv, dn_pt, "face-down plate")
+        self._assert_watertight(dn_tv, dn_tt, "face-down text")
+
+        plate_mm, text_mm = base["plate_mm"], base["text_mm"]
+        total = plate_mm + text_mm
+        # Letters start on the bed and the plate is built on top of them, so the first
+        # layers hold only letters and the plate only starts where the letters stop.
+        self.assertAlmostEqual(float(dn_tv[:, 2].min()), 0.0, delta=1e-6)
+        self.assertAlmostEqual(float(dn_tv[:, 2].max()), text_mm, delta=1e-6)
+        self.assertAlmostEqual(float(dn_pv[:, 2].min()), text_mm, delta=1e-6)
+        self.assertAlmostEqual(float(dn_pv[:, 2].max()), total, delta=1e-6)
+        self.assertAlmostEqual(float(up_tv[:, 2].min()), plate_mm, delta=1e-6)
+        self.assertAlmostEqual(float(up_pv[:, 2].max()), plate_mm, delta=1e-6)
+
+        # Same footprint, mirrored end for end: every letter vertex is the face-up one with x negated
+        up_sig = sorted(
+            (-round(float(x), 5), round(float(y), 5), round(float(z) - plate_mm, 5)) for x, y, z in up_tv
+        )
+        dn_sig = sorted((round(float(x), 5), round(float(y), 5), round(float(z), 5)) for x, y, z in dn_tv)
+        self.assertEqual(up_sig, dn_sig)
+
+        # The keyring loop lands on the other end, so the plate reads the same way after the flip
+        up_hole = self._hole_centre_x(self._extract_top_loops(up_pv, up_pt, plate_mm))
+        dn_hole = self._hole_centre_x(self._extract_top_loops(dn_pv, dn_pt, total))
+        self.assertLess(up_hole, 0.0)
+        self.assertGreater(dn_hole, 0.0)
+        self.assertAlmostEqual(up_hole, -dn_hole, delta=0.1)
+
+    @staticmethod
+    def _hole_centre_x(loops):
+        """Centre x of the narrowest top loop, which is the keyring hole rather than the plate outline."""
+        narrow = min(loops, key=lambda lp: max(p[0] for p in lp) - min(p[0] for p in lp))
+        xs = [p[0] for p in narrow]
+        return 0.5 * (min(xs) + max(xs))
+
+    def test_face_down_writes_both_colours_without_a_filament_swap(self):
+        """A face-down 3MF keeps plate and letters as separate coloured objects and drops the swap pause."""
+        import nameplate
+        import xml.etree.ElementTree as ET
+        os.environ.setdefault("PRINTS_ROOT", tempfile.mkdtemp(prefix="spooldog-np-r-"))
+        os.environ.setdefault("PRINTS_DATA", tempfile.mkdtemp(prefix="spooldog-np-d-"))
+        os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-np-c-"))
+        os.environ.setdefault("PRINTS_PRINTER_URL", "")
+        td = tempfile.mkdtemp(prefix="spooldog-np-facedown-")
+        self.addCleanup(shutil.rmtree, td, True)
+        base = {
+            "lines": [{"text": "Ada Lovelace", "size_mm": 12}, {"text": "555 0100", "size_mm": 7}],
+            "shape": "rounded",
+            "plate_mm": 2.0,
+            "text_mm": 1.0,
+            "margin_mm": 4.0,
+            "corner_mm": 3.0,
+            "hole": {"d_mm": 5.0, "wall_mm": 2.0},
+            "colour_change": True,
+            "colours": {"plate": "#2B2B2E", "text": "#F0F0EA"},
+            "nozzle_mm": 0.4,
+        }
+        up_path = os.path.join(td, "face-up.3mf")
+        down_path = os.path.join(td, "face-down.3mf")
+        res_up = nameplate.write_3mf(dict(base), up_path)
+        res_down = nameplate.write_3mf(dict(base, face_down=True), down_path)
+        self.assertTrue(res_up["ok"], res_up)
+        self.assertTrue(res_down["ok"], res_down)
+        self.assertTrue(res_down["face_down"])
+
+        with zipfile.ZipFile(up_path) as zf:
+            self.assertIn("Metadata/custom_gcode_per_layer.xml", zf.namelist())
+
+        ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+        with zipfile.ZipFile(down_path) as zf:
+            self.assertNotIn("Metadata/custom_gcode_per_layer.xml", zf.namelist())
+            root = ET.fromstring(zf.read("3D/3dmodel.model"))
+            zs = {}
+            for ob in root.findall("m:resources/m:object", ns):
+                mesh = ob.find("m:mesh", ns)
+                if mesh is None:
+                    continue
+                zvals = [float(v.get("z")) for v in mesh.findall("m:vertices/m:vertex", ns)]
+                zs[ob.get("name")] = (min(zvals), max(zvals))
+            self.assertEqual(sorted(zs), ["Plate", "Text"])
+            self.assertAlmostEqual(zs["Text"][0], 0.0, delta=1e-3)
+            self.assertAlmostEqual(zs["Text"][1], 1.0, delta=1e-3)
+            self.assertAlmostEqual(zs["Plate"][0], 1.0, delta=1e-3)
+            self.assertAlmostEqual(zs["Plate"][1], 3.0, delta=1e-3)
+            self.assertEqual(
+                [b.get("name") for b in root.findall("m:resources/m:basematerials/m:base", ns)],
+                ["Plate", "Text"],
+            )
+
+        # face_down splits the draft cache and is validated like the other switches
+        st_up, prev_up = nameplate.api_preview(dict(base))
+        st_dn, prev_dn = nameplate.api_preview(dict(base, face_down=True))
+        self.assertEqual(st_up, 200, prev_up)
+        self.assertEqual(st_dn, 200, prev_dn)
+        self.assertNotEqual(prev_dn["key"], prev_up["key"])
+        st_again, again = nameplate.api_preview(dict(base, face_down=True))
+        self.assertEqual(st_again, 200, again)
+        self.assertEqual(again["key"], prev_dn["key"])
+        st_bad, err_bad = nameplate.api_preview(dict(base, face_down="yes"))
+        self.assertEqual(st_bad, 400, err_bad)
+        self.assertEqual(err_bad["error"], "face_down must be true or false.")
+
+        norm, err = nameplate._normalize_template({"lines": [{"text": "A", "size_mm": 10}], "face_down": True})
+        self.assertIsNone(err)
+        self.assertTrue(norm["face_down"])
+        self.assertFalse(norm["colour_change"])
+        self.assertFalse(nameplate._normalize_template({"lines": [{"text": "A", "size_mm": 10}]})[0]["face_down"])
+
+    def test_face_down_batch_prints_flush_without_a_swap(self):
+        """Every nameplate in a face-down batch is built flush on the bed, with no mid-print pause."""
+        import nameplate
+        import xml.etree.ElementTree as ET
+        td = tempfile.mkdtemp(prefix="spooldog-np-facedown-batch-")
+        self.addCleanup(shutil.rmtree, td, True)
+        names = ["Ada Lovelace, 555 0100", "Grace Hopper, 555 0111", "Ada Lovelace, 555 0100"]
+        base_batch = {
+            "batch": True,
+            "line_sizes": [12.0, 7.0],
+            "printer": "Test 220",
+            "bed_origin": [0.0, 0.0],
+            "bed_known": True,
+            "bed_mm": [220.0, 220.0],
+            "shape": "rounded",
+            "plate_mm": 2.0,
+            "text_mm": 1.0,
+            "margin_mm": 4.0,
+            "corner_mm": 3.0,
+            "hole": {"d_mm": 5.0, "wall_mm": 2.0},
+            "colour_change": True,
+            "colours": {"plate": "#2B2B2E", "text": "#F0F0EA"},
+            "nozzle_mm": 0.4,
+        }
+        down_path = os.path.join(td, "batch-face-down.3mf")
+        res = nameplate.write_batch_3mf(dict(base_batch, names=names, face_down=True), down_path)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["count"], 3)
+
+        ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+        with zipfile.ZipFile(down_path) as zf:
+            self.assertNotIn("Metadata/custom_gcode_per_layer.xml", zf.namelist())
+            root = ET.fromstring(zf.read("3D/3dmodel.model"))
+            text_zs, plate_zs = [], []
+            for ob in root.findall("m:resources/m:object", ns):
+                mesh = ob.find("m:mesh", ns)
+                if mesh is None:
+                    continue
+                zvals = [float(v.get("z")) for v in mesh.findall("m:vertices/m:vertex", ns)]
+                (text_zs if ob.get("name") == "Text" else plate_zs).append((min(zvals), max(zvals)))
+            self.assertEqual(len(text_zs), 3)
+            self.assertEqual(len(plate_zs), 3)
+            for lo, hi in text_zs:
+                self.assertAlmostEqual(lo, 0.0, delta=1e-3)
+                self.assertAlmostEqual(hi, 1.0, delta=1e-3)
+            for lo, hi in plate_zs:
+                self.assertAlmostEqual(lo, 1.0, delta=1e-3)
+                self.assertAlmostEqual(hi, 3.0, delta=1e-3)
+            ms = ET.fromstring(zf.read("Metadata/model_settings.config"))
+            extruders = sorted(md.get("value") for md in ms.iter("metadata") if md.get("key") == "extruder")
+            self.assertIn("1", extruders)
+            self.assertIn("2", extruders)
+
+        up_path = os.path.join(td, "batch-face-up.3mf")
+        res_up = nameplate.write_batch_3mf(dict(base_batch, names=names), up_path)
+        self.assertTrue(res_up["ok"], res_up)
+        with zipfile.ZipFile(up_path) as zf:
+            self.assertIn("Metadata/custom_gcode_per_layer.xml", zf.namelist())
+
     def test_batch_warns_once_for_thin_letters(self):
         """A thin-letter batch gets one plain aggregate warning instead of one per nameplate."""
         import nameplate

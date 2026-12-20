@@ -1337,6 +1337,17 @@ def _recenter_groups(groups):
     )
 
 
+def _mirror_groups_x(groups):
+    """Mirror laid-out groups left-to-right, keeping outer contours CCW and holes CW."""
+    return [
+        (
+            [(-x, y) for (x, y) in reversed(o)],
+            [[(-x, y) for (x, y) in reversed(h)] for h in hs],
+        )
+        for o, hs in groups
+    ]
+
+
 def _bolden_mm_from_spec(value) -> float:
     """Read spec['bolden_mm'], capped at the safe maximum instead of rejected."""
     if value is None or isinstance(value, bool):
@@ -1387,6 +1398,9 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     Returns:
       {"ok": bool, "size_mm": [w, h, t], "bodies": {"plate": (verts, tris), "text": (verts, tris)},
        "warnings": [str], ...}
+
+    With spec["face_down"] the whole nameplate is mirrored left-to-right and printed the other way
+    up: the letters occupy z 0..text_mm and the plate sits on top of them at z text_mm..text_mm+plate_mm.
     """
     if not isinstance(spec, dict):
         return {"ok": False, "error": "Spec must be an object.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
@@ -1412,6 +1426,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
 
     bolden_mm = _bolden_mm_from_spec(spec.get("bolden_mm"))
     nozzle_mm = _nozzle_mm_from_spec(spec.get("nozzle_mm")) or _DEFAULT_NOZZLE_MM
+    face_down = bool(spec.get("face_down"))
 
     hole_spec = spec.get("hole")
     hole_d = 0.0
@@ -1556,9 +1571,16 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     if stroke_info["thin_strokes"]:
         warnings.append(_thin_stroke_warning(stroke_info["stroke_mm"], nozzle_mm))
 
-    # Extrude plate [0, plate_mm] and text [plate_mm, plate_mm + text_mm]
-    plate_verts, plate_tris = _extrude_groups([(plate_outer, plate_holes)], 0.0, plate_mm)
-    text_verts, text_tris = _extrude_groups(text_groups, plate_mm, plate_mm + text_mm)
+    # Extrude plate and text. Face down mirrors the whole layout and puts the letters
+    # on the bed under the plate, so both colours land in the first layers.
+    total_t = plate_mm + text_mm
+    plate_group = [(plate_outer, plate_holes)]
+    if face_down:
+        plate_verts, plate_tris = _extrude_groups(_mirror_groups_x(plate_group), text_mm, total_t)
+        text_verts, text_tris = _extrude_groups(_mirror_groups_x(text_groups), 0.0, text_mm)
+    else:
+        plate_verts, plate_tris = _extrude_groups(plate_group, 0.0, plate_mm)
+        text_verts, text_tris = _extrude_groups(text_groups, plate_mm, total_t)
 
     if len(plate_tris) == 0 or len(text_tris) == 0:
         return {
@@ -1569,7 +1591,6 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
             "warnings": warnings,
         }
 
-    total_t = plate_mm + text_mm
     return {
         "ok": True,
         "size_mm": [round(float(plate_w), 4), round(float(plate_h), 4), round(float(total_t), 4)],
@@ -1582,6 +1603,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
         "nozzle_mm": stroke_info["nozzle_mm"],
         "thin_strokes": stroke_info["thin_strokes"],
         "bolden_mm": round(bolden_mm, 4),
+        "face_down": face_down,
     }
 
 
@@ -1637,6 +1659,7 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
 
     When spec['colour_change'] is true (the default), also writes Orca-family
     Metadata/custom_gcode_per_layer.xml so the swap happens before the first layer above plate_mm.
+    Face-down nameplates (spec['face_down']) get no such pause: both colours are printed in the first layers.
     Returns the same dict as build(spec) without the 'bodies' key.
     """
     res = build(spec, font_path=font_path)
@@ -1650,6 +1673,9 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
     plate_mm = float(spec.get("plate_mm") if spec.get("plate_mm") is not None else 2.0)
     raw_cc = spec.get("colour_change")
     colour_change = True if raw_cc is None else bool(raw_cc)
+    if res.get("face_down"):
+        # Both colours land in the first layers, so there is no mid-print swap to ask for.
+        colour_change = False
 
     plate_verts, plate_tris = res["bodies"]["plate"]
     text_verts, text_tris = res["bodies"]["text"]
@@ -2100,6 +2126,9 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
     plate_col = colours["plate"]
     text_col = colours["text"]
     colour_change = bool(batch_spec["colour_change"])
+    face_down = bool(batch_spec.get("face_down"))
+    if face_down:
+        colour_change = False
     bolden_mm = _bolden_mm_from_spec(batch_spec.get("bolden_mm"))
     nozzle_mm = _nozzle_mm_from_spec(batch_spec.get("nozzle_mm")) or _DEFAULT_NOZZLE_MM
 
@@ -2134,6 +2163,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
             "nozzle_mm": nozzle_mm,
             "hole": batch_spec["hole"],
             "colour_change": colour_change,
+            "face_down": face_down,
             "colours": colours,
         }
         res = build(single_spec, font_path=font_path)
@@ -2443,6 +2473,17 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
     else:
         return None, "colour_change must be true or false."
 
+    raw_fd = spec.get("face_down")
+    if raw_fd is None:
+        face_down = False
+    elif isinstance(raw_fd, bool):
+        face_down = raw_fd
+    else:
+        return None, "face_down must be true or false."
+    if face_down:
+        # A face-down plate swaps colours inside the first layers, so there is nothing to swap mid-print.
+        colour_change = False
+
     return {
         "shape": shape,
         "plate_mm": plate_mm,
@@ -2452,6 +2493,7 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
         "bolden_mm": bolden_mm,
         "hole": norm_hole,
         "colour_change": colour_change,
+        "face_down": face_down,
         "colours": norm_cols,
     }, None
 

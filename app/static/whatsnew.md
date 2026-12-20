@@ -1,5 +1,8 @@
 # What's new
 
+## 2026-12-20
+- Flush letters on the Nameplate page: tick "Flush letters (print face down)" and the nameplate is built the other way round — the letters sit flat on the bed with the plate printed on top of them — so the letters come out level with the plate instead of standing proud of it. Both colours are printed in the first layers, so there is no filament swap to wait for, and it works for Many names too.
+
 ## 2026-12-19
 - Thicker letters when you need them: the Nameplate page has a Letter boldness slider (Off up to +0.5 mm). When the letters come out thinner than your printer's nozzle can print cleanly, Preview says so and suggests bigger text or more boldness — the plate still builds, and a long list says how many nameplates are affected.
 - Nameplates for a whole list: on the Nameplate page switch to Many names, paste one name per line or choose a CSV file (a comma starts the next line on the same plate), pick the printer, and Preview lays them all out on as many plates as its bed needs, in one file, and says how many plates it takes. Save and queue it like any model.
