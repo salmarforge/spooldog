@@ -60,6 +60,7 @@ import meshio
 import nameplate
 import profiles
 import proposals
+import scanner
 import settings
 import spoolman
 import spoolmatch
@@ -391,6 +392,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/mcp":
                 return self.mcp_post()
             ag = self.allow("POST", u.path)
+            r = scanner.route("POST", u.path, self.body_json)      # status, pause, rescan, scan issues
+            if r:
+                return self.send_json(r[1], r[0])
             m = _RE_PROPOSAL.match(u.path)
             if m:           # a person only: allow() has refused every agent token already (no route for agents)
                 self.body_json()        # read it, or a kept-alive connection takes it as its next request
@@ -609,6 +613,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_bytes(b"", "application/json", status=405, extra={"Allow": "POST"})
             self.agent()        # a token the site does not know is refused, also for reading
             show_hidden = q("hidden") == "1"
+            r = scanner.route("GET", u.path)
+            if r:
+                return self.send_json(r[1], r[0])
             if u.path == "/api/list":
                 return self.send_json(list_dir(q("path"), show_hidden))
             if u.path == "/api/library/grid":      # the library toolbar's listing: flat or a folder, sorted, filtered, paged

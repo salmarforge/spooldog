@@ -19,6 +19,7 @@ from PIL import Image, ImageOps
 import credits
 import catalogs
 import gcode
+import scanner
 import settings
 import tags
 from config import (
@@ -516,12 +517,28 @@ def get_index():
 
 
 def build_index():
+    with scanner.indexing() as found:
+        _build_index(found)
+
+
+def _build_index(found):
+    """One pass over the library; what it could not read goes into found (scanner.found)."""
     global _index
     raw_items = []
     recent = []
     notes = []          # readme and licence files, for credits.scan
     stats = {}
-    for dirpath, dirnames, filenames in os.walk(ROOT):
+    def unreadable(err):
+        rel = os.path.relpath(err.filename or ROOT, ROOT).replace(os.sep, "/")
+        if rel not in (".", "") and not rel.startswith(".."):
+            try:
+                v = str(int(os.stat(err.filename).st_mtime))
+            except OSError:
+                v = ""
+            scanner.found(found, rel, "This folder can't be opened (no permission)."
+                          if isinstance(err, PermissionError) else "This folder can't be read.", v)
+
+    for dirpath, dirnames, filenames in os.walk(ROOT, onerror=unreadable):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
         rel_dir = os.path.relpath(dirpath, ROOT).replace(os.sep, "/")
         rel_dir = "" if rel_dir == "." else rel_dir
@@ -561,10 +578,13 @@ def build_index():
                                 mp = f"{p}/{d}/{name}".replace("//", "/")
                                 raw_items.append((k, mp, v))
                                 stats[mp] = (size, int(st.st_mtime), int(st.st_ctime))
-                except Exception:
-                    pass
+                except Exception as e:
+                    scanner.found(found, p, scanner.pack_reason(fn, e), v)
             else:
                 raw_items.append(("gcode" if x in GCODE_EXT else "model", p, v))
+                why = scanner.model_problem(full_f, st.st_mtime, st.st_ctime, st.st_size)
+                if why:
+                    scanner.found(found, p, why, v)
 
     # Recent list (one card per project)
     seen_dirs, keep = set(), []
@@ -627,6 +647,7 @@ def build_index():
     )
     rss, peak = mem_mb()
     log(f"index: {len(entries)} entries, memory {rss} MB (peak {peak} MB)")
+    scanner.index_done(found, {e[1]: e[5] for e in entries})
     _sweep_tags(entries)
     try:        # what the files themselves say about creator and licence (cached per file version)
         credits.scan(entries, notes, archive_tree, read_member)
@@ -937,16 +958,21 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
             "items": items, "folders": out_folders, "next": nxt if nxt < total else None}
 
 
-def indexer():
-    while True:
-        try:
-            build_index()
-            trash_purge()
-        except Exception:
-            traceback.print_exc()
-        INDEX_WAKE.wait(300)
+def indexer(stop=None):
+    """Read the index again every few minutes, when the app changed a file, or when the watcher saw a change
+    (scanner.watch); never while scanning is paused."""
+    stop = stop or threading.Event()
+    threading.Thread(target=scanner.watch, args=(stop,), daemon=True).start()
+    while not stop.is_set():
+        if scanner.may_index():
+            try:
+                build_index()
+                trash_purge()
+            except Exception:
+                traceback.print_exc()
+        INDEX_WAKE.wait(scanner.SAFETY_S)
         INDEX_WAKE.clear()
-        time.sleep(5)
+        stop.wait(scanner.SETTLE_S)
 
 
 # ------------------------------------------------------------------ Reference photos

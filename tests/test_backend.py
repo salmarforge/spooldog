@@ -281,6 +281,154 @@ class BackendTestSuite(unittest.TestCase):
         status, hdrs, raw = self.req(method, path, body, headers)
         return status, hdrs, json.loads(raw.decode("utf-8"))
 
+    def test_scan_issues_broken_pack_ignore_and_changed(self):
+        """A pack that will not open is listed with its reason, Ignore all hides it, a changed file is listed again."""
+        import scanner
+        bad = os.path.join(self.root, "Scan Shelf/broken.zip")
+        bad3 = os.path.join(self.root, "Scan Shelf/broken.3mf")
+        os.makedirs(os.path.dirname(bad), exist_ok=True)
+        with open(bad, "wb") as f:
+            f.write(b"this is no zip")
+        with open(bad3, "wb") as f:
+            f.write(b"PK nor is this")
+        try:
+            self.library.build_index()
+            st, _, r = self.json_req("GET", "/api/scan/issues")
+            self.assertEqual(st, 200)
+            by = {i["path"]: i for i in r["items"]}
+            self.assertEqual(by["Scan Shelf/broken.zip"]["reason"], "The zip is damaged and can't be opened.")
+            self.assertEqual(by["Scan Shelf/broken.3mf"]["reason"], "The 3MF is damaged and can't be opened.")
+            self.assertTrue(by["Scan Shelf/broken.zip"]["seen"].endswith("Z"))
+            self.assertNotIn("Figures & Minis/Big Collection/Knights/02_Infantry/Spearmen.zip", by)   # a good pack
+            self.assertEqual(self.json_req("GET", "/api/scan")[2]["issues"], len(r["items"]))
+
+            # one by path, then all; the list is empty and the count says how many are ignored
+            st, _, r = self.json_req("POST", "/api/scan/issues/ignore", {"paths": ["Scan Shelf/broken.3mf"]})
+            self.assertEqual((st, r), (200, {"ignored": 1}))
+            st, _, r = self.json_req("POST", "/api/scan/issues/ignore", {"all": True})
+            self.assertEqual(st, 200)
+            self.assertGreaterEqual(r["ignored"], 2)
+            r = self.json_req("GET", "/api/scan/issues")[2]
+            self.assertEqual(r["items"], [])
+            self.assertEqual(self.json_req("GET", "/api/scan")[2]["issues"], 0)
+            with open(os.path.join(self.data, "scan_issues.json"), encoding="utf-8") as f:
+                self.assertIn("Scan Shelf/broken.zip", json.load(f)["ignored"])
+            self.assertEqual(self.json_req("POST", "/api/scan/issues/ignore", {"paths": "x"})[0], 400)
+
+            # still ignored after another pass; a changed file is listed again, the unchanged one is not
+            self.library.build_index()
+            self.assertEqual(self.json_req("GET", "/api/scan/issues")[2]["items"], [])
+            with open(bad, "wb") as f:
+                f.write(b"still no zip, but a different one")
+            os.utime(bad, (time.time() + 5, time.time() + 5))
+            self.library.build_index()
+            r = self.json_req("GET", "/api/scan/issues")[2]
+            self.assertEqual([i["path"] for i in r["items"]], ["Scan Shelf/broken.zip"])
+
+            # a picture that could not be made is listed; it stays while the file is unchanged
+            scanner.picture_failed("Home & Office/Test Bracket/bracket.stl", ValueError("bad facets"))
+            r = self.json_req("GET", "/api/scan/issues")[2]
+            self.assertEqual(r["items"][0]["path"], "Home & Office/Test Bracket/bracket.stl")
+            self.assertEqual(r["items"][0]["reason"], "A picture could not be made: bad facets")
+            self.library.build_index()
+            self.assertIn("Home & Office/Test Bracket/bracket.stl",
+                          [i["path"] for i in self.json_req("GET", "/api/scan/issues")[2]["items"]])
+        finally:
+            shutil.rmtree(os.path.dirname(bad), ignore_errors=True)
+            with scanner._lock:
+                scanner._issues.pop("Home & Office/Test Bracket/bracket.stl", None)
+            self.library.build_index()
+        # fixed or removed: gone at the next scan, and so is its ignore
+        r = self.json_req("GET", "/api/scan/issues")[2]
+        self.assertEqual((r["items"], r["ignored"]), ([], 0))
+        self.assertEqual(scanner._ignored_map(), {})
+
+    def test_scan_status_pause_rescan(self):
+        """GET /api/scan after a scan; pause survives a reload and makes rescan answer 409; rescan checks the folder."""
+        import scanner
+        self.library.build_index()
+        st, _, s = self.json_req("GET", "/api/scan")
+        self.assertEqual(st, 200)
+        self.assertEqual(set(s), {"state", "phase", "path", "last_done", "last_took_s", "watching", "watch_note",
+                                  "since_start", "issues"})
+        self.assertEqual((s["state"], s["phase"], s["path"]), ("idle", None, None))
+        self.assertTrue(s["last_done"].endswith("Z"))
+        self.assertIsInstance(s["last_took_s"], (int, float))
+        self.assertIn(s["watching"], ("inotify", "polling", "off"))
+        self.assertTrue(s["watch_note"])
+        self.assertIn("the library was read again in", s["since_start"])
+        try:
+            st, _, s = self.json_req("POST", "/api/scan/pause", {})
+            self.assertEqual((st, s["state"]), (200, "paused"))
+            self.assertIn("paused", s["watch_note"])
+            with scanner._lock:             # as after a restart: read again from the data folder
+                scanner._paused = None
+            self.assertTrue(scanner.paused())
+            self.assertFalse(scanner.may_index())
+            st, _, r = self.json_req("POST", "/api/scan/rescan", {"path": ""})
+            self.assertEqual((st, r), (409, {"error": "paused", "message": "Scanning is paused. Resume it on Setup first."}))
+            st, _, s = self.json_req("POST", "/api/scan/resume", {})
+            self.assertEqual((st, s["state"]), (200, "idle"))
+            with scanner._lock:
+                scanner._paused = None
+            self.assertFalse(scanner.paused())
+        finally:
+            scanner.set_paused(False)
+        self.library.INDEX_WAKE.clear()
+        st, _, r = self.json_req("POST", "/api/scan/rescan", {"path": "Home & Office"})
+        self.assertEqual((st, r), (202, {"queued": True, "path": "Home & Office"}))
+        self.assertTrue(self.library.INDEX_WAKE.is_set())
+        with scanner.indexing():            # the pass the indexer runs next shows that folder while it reads
+            s = self.json_req("GET", "/api/scan")[2]
+            self.assertEqual((s["state"], s["phase"], s["path"]), ("scanning", "index", "Home & Office"))
+        self.assertIsNone(self.json_req("GET", "/api/scan")[2]["path"])
+        for bad in ("Nope", "Home & Office/Test Bracket/bracket.stl", "../etc",
+                    "Figures & Minis/Big Collection/Knights/02_Infantry/Spearmen.zip"):
+            st, _, r = self.json_req("POST", "/api/scan/rescan", {"path": bad})
+            self.assertEqual((st, r), (404, {"error": "not_found", "message": "That folder is not in the library."}), bad)
+        self.assertEqual(self.json_req("POST", "/api/scan/rescan", {})[0], 202)
+        self.library.INDEX_WAKE.clear()
+
+    def test_scan_watch_finds_new_file(self):
+        """A file copied into the library shows in the grid by itself: the watcher wakes the indexer."""
+        import scanner
+        saved = {k: getattr(scanner, k) for k in ("SAFETY_S", "SETTLE_S", "QUIET_S", "MIN_GAP_S", "POLL_S", "WATCH")}
+        found = lambda name: self.json_req(  # noqa: E731
+            "GET", "/api/library/grid?flat=1&q=" + urllib.parse.quote(name))[2]["total"] > 0
+        for mode in ("poll", "auto"):
+            name = f"watched_{mode}"
+            stop = threading.Event()
+            scanner.SAFETY_S, scanner.SETTLE_S, scanner.QUIET_S, scanner.MIN_GAP_S = 3600, 0, 0.2, 0
+            scanner.POLL_S, scanner.WATCH = 0.3, mode
+            scanner._watch["mode"] = "off"
+            built = self.library.get_index().built
+            t = threading.Thread(target=self.library.indexer, args=(stop,), daemon=True)
+            t.start()
+            try:
+                deadline = time.time() + 10
+                while self.library.get_index().built == built or scanner._watch["mode"] == "off":
+                    self.assertLess(time.time(), deadline)
+                    time.sleep(0.05)
+                time.sleep(0.5)     # the first pass is over and the indexer waits
+                self.assertFalse(found(name))
+                if mode == "poll":
+                    self.assertEqual(scanner.status()["watching"], "polling")
+                _make_box_stl(os.path.join(self.root, f"Watch Shelf/{mode}/source/{name}.stl"), 10, 10, 10)
+                deadline = time.time() + 10
+                while not found(name):
+                    self.assertLess(time.time(), deadline, f"{mode}: the new file never showed")
+                    time.sleep(0.1)
+            finally:
+                stop.set()
+                self.library.INDEX_WAKE.set()
+                t.join(5)
+                time.sleep(1.2)     # the watcher sees stop within a second
+                for k, v in saved.items():
+                    setattr(scanner, k, v)
+        shutil.rmtree(os.path.join(self.root, "Watch Shelf"), ignore_errors=True)
+        self.library.INDEX_WAKE.clear()
+        self.library.build_index()
+
     def test_library_grid_listing(self):
         """The toolbar's listing: a folder or flat, each sort, printed from the queue, filters, hidden, pages."""
         top = "Grid Shelf"
