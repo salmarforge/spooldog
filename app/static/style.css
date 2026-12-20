@@ -4466,3 +4466,34 @@ dialog.dlg .cvt-warn[hidden] { display: none; }
   .np-bar { padding: 12px 24px; }
   .np-acts .mini { flex: 0 0 auto; min-width: 180px; }
 }
+
+/* ---------- Library scanning card and Scan issues sheet */
+.sc-state { display: flex; align-items: center; gap: 8px; font-weight: 600; margin: 0 0 6px; }
+.sc-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--dim); }
+.sc-dot.idle { background: var(--ok); }
+.sc-dot.scanning { background: var(--acc); animation: sc-pulse 1.2s ease-in-out infinite; }
+.sc-dot.paused { background: #e3a54a; }
+@keyframes sc-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.sc-note { margin: 0 0 4px; color: var(--text); }
+.sc-since { margin: 0; }
+.sc-issbtn { border-color: rgba(227, 165, 74, .5); color: #e8b04b; }
+dialog.dlg.sc-dlg { width: min(560px, calc(100vw - 24px)); }
+.sc-intro { margin: 0 0 12px; font-size: 13px; color: var(--dim); line-height: 1.45; }
+.sc-list {
+  display: flex; flex-direction: column; gap: 8px;
+  max-height: min(54vh, 420px); overflow: auto;
+  margin-bottom: 14px;
+}
+.sc-empty { margin: 8px 0; font-size: 14px; color: var(--dim); }
+.sc-row {
+  display: flex; flex-direction: column; gap: 3px; text-align: left; width: 100%;
+  padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: var(--r-sm);
+  background: var(--surface-1); color: inherit; font: inherit; cursor: pointer;
+}
+.sc-row:hover { border-color: var(--acc); background: var(--surface-2); }
+.sc-name { font-size: 14.5px; overflow-wrap: anywhere; }
+.sc-dir { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+.sc-reason { font-size: 13px; color: #e8b04b; line-height: 1.4; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  dialog.dlg.sc-dlg { width: calc(100vw - 16px); }
+}

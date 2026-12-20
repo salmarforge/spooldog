@@ -10,6 +10,7 @@ import { TEXT, setShowHidden } from './filters.js';
 import { showDir, runSearch, canDeleteFolder, deleteFolder } from './browse.js';
 import { openCollections, moveColl, openSaveTo } from './sheets.js';
 import { downloadFileList } from './backup.js';
+import { rescanFolder } from './scan.js';
 import { CTEXT, openCreditEditor, initCredits } from './credits.js';
 import { addToCatalog, takeOut, canTakeOut, queuePicked, onCatalogPage } from './catalogs.js';
 
@@ -184,7 +185,10 @@ function openMenu(el, x, y) {
     const queued = itemsFor(it.path);
     if (queued.length) menu.append(menuItem('Mark print outcome…', 'check', () => pickOutcome(queued)));
   }
-  if (it.path && el.dataset.kind === 'dir') menu.append(menuItem('File list (CSV)', 'down', () => downloadFileList(it.path)));
+  if (it.path && el.dataset.kind === 'dir') {
+    menu.append(menuItem('Rescan this folder', 'refresh', () => rescanFolder(it.path)));
+    menu.append(menuItem('File list (CSV)', 'down', () => downloadFileList(it.path)));
+  }
   if (it.path && canTakeOut(el)) menu.append(menuItem('Take out of this catalog', 'close', () => takeOut([it.path])));
   else if (it.path && /^(model|picture)$/.test(el.dataset.kind || '') && !IN_PACK.test(it.path)) menu.append(menuItem('Add to catalog…', 'layers', () => addToCatalog([it])));
   if (it.path && el.dataset.kind === 'model') {     // as the viewer's star and Queue, without opening the model

@@ -1,6 +1,7 @@
 # What's new
 
 ## 2026-12-20
+- **Library scanning on Setup.** See when the library was last read, pause it, rescan one folder from its menu, and see which files could not be read and why.
 - **New files show up by themselves.** A model copied into the library appears within about a minute; files the scan could not read (a damaged zip or 3MF, a file it may not open, a model whose picture could not be made) are kept in a list with the reason.
 - Flush letters on the Nameplate page: tick "Flush letters (print face down)" and the nameplate is built the other way round — the letters are set into the bottom face of the plate, side by side with the plate itself, instead of standing on top of it — so the letters come out level with the plate. Both colours are printed in the first layers, so there is no filament swap to wait for, and it works for Many names too.
 
