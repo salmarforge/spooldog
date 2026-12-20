@@ -128,12 +128,13 @@ export function crumbs(path) {
 
 let rootEmpty = false;
 
-export async function showDir(path) {
-  if (path && tbGridOn(false)) return showGrid(path);
+export async function showDir(path, opts = {}) {
+  const silent = opts.silent === true;        // a live refresh: keep what is on screen until the new listing is ready
+  if (path && tbGridOn(false)) return showGrid(path, opts);
   if (state.current !== null) state.scrollPos.set(state.current, window.scrollY);
   const main = $('list');
   const t = ++listToken;
-  const skelT = setTimeout(() => {
+  const skelT = silent ? 0 : setTimeout(() => {
     if (t === listToken) {
       main.innerHTML = '';
       main.append(skeletonGrid(8));
@@ -934,11 +935,11 @@ function noMatch(main, redo) {
   }));
 }
 
-async function showGrid(path) {
+async function showGrid(path, opts = {}) {
   if (state.current !== null) state.scrollPos.set(state.current, window.scrollY);
   const main = $('list');
   const t = ++listToken;
-  const skelT = setTimeout(() => {
+  const skelT = opts.silent === true ? 0 : setTimeout(() => {
     if (t === listToken) { main.innerHTML = ''; main.append(skeletonGrid(8)); }
   }, 120);
   const urlAt = (offset) => tbQuery({ path, offset });
