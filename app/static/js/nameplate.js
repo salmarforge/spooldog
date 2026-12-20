@@ -12,6 +12,8 @@ import { groupBy } from './sheets.js';
 const MIN_MM = 4;
 const MAX_MM = 40;
 const MAX_NAMES = 200;   // the server's limit per batch
+const MAX_BOLDEN = 0.5;  // the server's cap on extra letter thickness
+const THIN_PREFIX = 'Thin letters:';   // the server's warning we phrase ourselves
 const HOLE = { d_mm: 4, wall_mm: 3 };
 // Used when no spools are set up: the server's own two plain colours.
 const PLAIN = [
@@ -29,8 +31,9 @@ const form = {
   many: false,    // "Many names" mode
   names: '',      // the list as typed or read from a file
   printer: '',    // printer id for the plate size in "Many names"; '' = the app's default
+  bolden: 0,      // extra letter thickness in mm, 0..MAX_BOLDEN
 };
-let draft = null;      // { key, spec: JSON string it was built from, size_mm, warnings, count, plates }
+let draft = null;      // { key, spec: JSON string it was built from, size_mm, warnings, count, plates, stroke_mm, nozzle_mm }
 let busy = false;
 let built = false;
 let printers = null;   // GET /api/nameplate/printers, once
@@ -107,6 +110,7 @@ function namesProblem(rows) {
 }
 
 function spec() {
+  const bolden = form.bolden > 0 ? { bolden_mm: form.bolden } : {};
   if (form.many) {
     return {
       names: nameRows(),
@@ -116,6 +120,7 @@ function spec() {
       colour_change: form.colour_change,
       colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
       ...(form.printer ? { printer: form.printer } : {}),
+      ...bolden,
     };
   }
   return {
@@ -124,6 +129,7 @@ function spec() {
     hole: form.hole ? { ...HOLE } : null,
     colour_change: form.colour_change,
     colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
+    ...bolden,
   };
 }
 
@@ -137,6 +143,7 @@ function plainWarnings(list) {
   for (const w of list || []) {
     const m = /^Skipped unsupported character '(.+)'$/.exec(w);
     if (m) { if (!skipped.includes(m[1])) skipped.push(m[1]); continue; }
+    if (w.startsWith(THIN_PREFIX)) continue;   // phrased below from the measured numbers
     const bed = /^No printer bed size found in profiles; using (.+)\.$/.exec(w);
     other.push(bed ? `The printer's bed size is not known, so the plates are laid out for ${bed[1]}.` : w);
   }
@@ -145,6 +152,21 @@ function plainWarnings(list) {
     out.push(`${skipped.length === 1 ? 'This letter is' : 'These letters are'} not in the lettering and ${skipped.length === 1 ? 'was' : 'were'} left out: ${skipped.join(' ')}`);
   }
   return out.concat(other);
+}
+
+// Thin lettering measured against the nozzle: a sentence of our own, from the numbers the server sends.
+function thinLine(d) {
+  if (!d || !d.thin_strokes) return '';
+  const mm = (v) => (Number.isFinite(Number(v)) ? `${Number(v).toFixed(2)} mm` : '');
+  const stroke = mm(d.stroke_mm);
+  const nozzle = mm(d.nozzle_mm);
+  const tooThin = nozzle ? `thinner than a ${nozzle} nozzle prints cleanly` : 'thinner than your nozzle prints cleanly';
+  if (form.many && d.thin_count) {
+    const total = d.count || d.thin_count;
+    const thinnest = stroke ? `; the thinnest is ${stroke}` : '';
+    return `${d.thin_count} of ${total} nameplates have letter strokes ${tooThin}${thinnest}. Make the text bigger, or raise Letter boldness.`;
+  }
+  return `The thinnest letter stroke is ${stroke || 'very thin'}, ${tooThin}. Make the text bigger, or raise Letter boldness.`;
 }
 
 function say(kind, lines) {
@@ -197,7 +219,14 @@ async function build() {
     say('bad', j.message || j.error || `The plate could not be made (${r.status}).`);
     return null;
   }
-  draft = { key: j.key, spec: key, size_mm: j.size_mm, warnings: plainWarnings(j.warnings), count: j.count, plates: j.plates };
+  draft = {
+    key: j.key, spec: key, size_mm: j.size_mm, warnings: plainWarnings(j.warnings),
+    count: j.count, plates: j.plates,
+    stroke_mm: j.stroke_mm, nozzle_mm: j.nozzle_mm, thin_strokes: !!j.thin_strokes, thin_count: j.thin_count || 0,
+    bolden_mm: j.bolden_mm || 0,
+  };
+  const thin = thinLine(draft);
+  if (thin) draft.warnings.push(thin);
   return draft;
 }
 
@@ -290,6 +319,22 @@ function lineRow(i) {
     stepper(i));
 }
 
+// Thicker letters, in whole tenths up to the 0.5 mm the server allows.
+const boldenText = (v) => (v > 0 ? `+${v.toFixed(1)} mm` : 'Off');
+
+function boldenRow() {
+  const val = el('output', { class: 'np-size', textContent: boldenText(form.bolden) });
+  const rng = el('input', {
+    type: 'range', id: 'npBolden', min: '0', max: String(Math.round(MAX_BOLDEN * 10)), step: '1',
+    value: String(Math.round(form.bolden * 10)), 'aria-describedby': 'npBoldenNote',
+  });
+  rng.oninput = () => { form.bolden = Number(rng.value) / 10; val.textContent = boldenText(form.bolden); };
+  return el('div', { class: 'np-bolden' },
+    el('label', { class: 'np-lab', htmlFor: 'npBolden', textContent: 'Letter boldness' }),
+    el('div', { class: 'np-range' }, rng, val),
+    el('small', { id: 'npBoldenNote', textContent: 'Thicker letters, for small text or a fine nozzle. Off keeps the letters as drawn.' }));
+}
+
 // "12 names", or what is wrong with the list, under the box as it is typed
 function countLine(out) {
   const rows = nameRows();
@@ -300,8 +345,10 @@ function countLine(out) {
 }
 
 function printerLabel(p) {
-  const bed = p.bed_known && p.bed_mm ? ` (bed ${Math.round(p.bed_mm[0])} × ${Math.round(p.bed_mm[1])} mm)` : '';
-  return (p.printer || p.id) + bed;
+  const bits = [];
+  if (p.bed_known && p.bed_mm) bits.push(`bed ${Math.round(p.bed_mm[0])} × ${Math.round(p.bed_mm[1])} mm`);
+  if (Number.isFinite(Number(p.nozzle_mm))) bits.push(`nozzle ${Number(p.nozzle_mm)} mm`);
+  return (p.printer || p.id) + (bits.length ? ` (${bits.join(', ')})` : '');
 }
 
 async function loadPrinters() {
@@ -387,7 +434,8 @@ function textCard() {
         if (first) first.focus();
       }),
       ...(form.many ? [namesBlock()]
-        : [el('p', { class: 'np-hint np-hint-top', textContent: 'Up to three lines. Empty lines are left out.' }), lineRow(0), lineRow(1), lineRow(2)]));
+        : [el('p', { class: 'np-hint np-hint-top', textContent: 'Up to three lines. Empty lines are left out.' }), lineRow(0), lineRow(1), lineRow(2)]),
+      boldenRow());
   };
   fill();
   return card;
