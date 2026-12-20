@@ -64,6 +64,34 @@ export async function loadSettings() {
 const under = (p, dir) => p === dir || p.startsWith(dir + '/');
 // inside a folder the site never changes
 export const inLib = (p) => cfg.protected.some((l) => under(p || '', l.path));
+// switched-on extra sources (Setup > Sources): always read-only; first path segment is the source name
+let extraSources = new Set();
+export function setExtraSources(list) {
+  extraSources = new Set(
+    (Array.isArray(list) ? list : [])
+      .filter((s) => s && !s.main && s.on !== false && s.name)
+      .map((s) => s.name),
+  );
+}
+export function noteHomeSources(folders) {
+  if (!Array.isArray(folders)) return;
+  for (const f of folders) {
+    if (f && f.source && f.name) extraSources.add(f.name);
+  }
+}
+export async function loadExtraSources() {
+  try {
+    const r = await fetch('/api/sources');
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d && Array.isArray(d.sources)) setExtraSources(d.sources);
+  } catch { /* older server or offline */ }
+}
+export function inSource(p) {
+  if (!p) return false;
+  const first = String(p).replace(/^\/+/, '').split('/')[0];
+  return !!first && extraSources.has(first);
+}
 // a category for figures: fine profile, grey by default
 export const isMinis = (p) => { const c = cfg.categories.find((x) => x.name === (p || '').split('/')[0]); return !!(c && c.minis); };
 // the folder that has a catalog, or ''

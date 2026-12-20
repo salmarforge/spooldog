@@ -3410,6 +3410,7 @@ dialog.dlg input, dialog.dlg textarea {
 .smsg.ok { color: var(--ok); }
 .smsg.warn { color: #e3a54a; }
 .demotag { flex: none; margin-inline: 6px; padding: 2px 8px; border: 1px solid var(--border-subtle); border-radius: 999px; font-size: 11px; color: var(--dim); }
+.rotag { flex: none; white-space: nowrap; padding: 2px 8px; border: 1px solid var(--border-subtle); border-radius: 999px; font-size: 11px; color: var(--dim); }
 
 /* ---------- Card menu, multi-select and the tag editor */
 a.card[data-path], .chead[data-coll] { -webkit-touch-callout: none; }
