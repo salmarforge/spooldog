@@ -1388,7 +1388,9 @@ def _discover_targets() -> tuple[list[dict], dict[str, dict]]:
 def _check_writable(rel: str, disk_path: str) -> tuple[bool, str]:
     import library
     import settings
+    import sources
 
+    sources.assert_not_source(rel)      # inside an extra source: 409 read_only_source
     lib = settings.protected_for(rel)
     if lib is not None:
         return False, f"Files in the {lib['label']} library cannot be changed from here."

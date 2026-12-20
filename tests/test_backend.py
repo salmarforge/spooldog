@@ -349,7 +349,7 @@ class BackendTestSuite(unittest.TestCase):
         self.library.build_index()
         st, _, s = self.json_req("GET", "/api/scan")
         self.assertEqual(st, 200)
-        self.assertEqual(set(s), {"state", "phase", "path", "last_done", "last_took_s", "watching", "watch_note",
+        self.assertEqual(set(s), {"state", "phase", "path", "source", "last_done", "last_took_s", "watching", "watch_note",
                                   "since_start", "issues"})
         self.assertEqual((s["state"], s["phase"], s["path"]), ("idle", None, None))
         self.assertTrue(s["last_done"].endswith("Z"))
@@ -388,6 +388,198 @@ class BackendTestSuite(unittest.TestCase):
             self.assertEqual((st, r), (404, {"error": "not_found", "message": "That folder is not in the library."}), bad)
         self.assertEqual(self.json_req("POST", "/api/scan/rescan", {})[0], 202)
         self.library.INDEX_WAKE.clear()
+
+    # ------------------------------------------------------------------ Extra sources
+    def _source_dirs(self):
+        base = tempfile.mkdtemp(prefix="spooldog-src-")
+        self.addCleanup(shutil.rmtree, base, True)
+        a, b = os.path.join(base, "drive-a"), os.path.join(base, "drive-b")
+        _make_box_stl(os.path.join(a, "Shelf/Lamp Base/source/lamp_base_src.stl"), 10, 10, 10)
+        with open(os.path.join(a, "Shelf/broken_src.zip"), "wb") as f:
+            f.write(b"PK not a zip at all")
+        _make_box_stl(os.path.join(b, "Bins/Bin/source/bin_src.stl"), 10, 10, 10)
+        return a, b
+
+    def _src_cleanup(self):
+        import sources
+        for s in sources.extras(on_only=False):
+            self.json_req("DELETE", "/api/sources/" + s["id"])
+        self.library.INDEX_WAKE.clear()
+        self.library.build_index()
+
+    def _hits(self, q):
+        r = self.json_req("GET", "/api/library/grid?flat=1&q=" + urllib.parse.quote(q))[2]
+        return [i["path"] for i in r["items"]]
+
+    def test_sources_add_bad_off_rename_remove(self):
+        """Adding checks each bad case; an extra source is one top folder, read only, off hides it, removal forgets it."""
+        self.addCleanup(self._src_cleanup)
+        a, b = self._source_dirs()
+        top = sorted(n for n in os.listdir(self.root) if not n.startswith(".") and os.path.isdir(os.path.join(self.root, n)))[0]
+        bad = [
+            ({"name": "", "path": a}, "Give the source a name."),
+            ({"name": "x/y", "path": a}, "A source's name can't have a / in it."),
+            ({"name": ".x", "path": a}, "A source's name can't start with a dot."),
+            ({"name": "library", "path": a}, "There is already a source called library. Pick another name."),
+            ({"name": top.upper(), "path": a}, f"The main library already has a folder called {top.upper()}. Pick another name."),
+            ({"name": "D", "path": "drive-a"}, "The path has to be a full path inside the container, starting with /."),
+            ({"name": "D", "path": a + "-nope"}, f"There is no folder at {a}-nope inside the container. Mount it in your compose file first."),
+            ({"name": "D", "path": self.root}, "That folder is the main library."),
+            ({"name": "D", "path": os.path.join(self.root, top)}, "That folder is inside the main library."),
+            ({"name": "D", "path": self.tmp}, "That folder holds the main library; pick a folder beside it."),
+            ({"name": "D", "path": self.data}, "That folder is Spooldog's data folder."),
+        ]
+        for body, msg in bad:
+            st, _, r = self.json_req("POST", "/api/sources", body)
+            self.assertEqual((st, r), (400, {"error": "bad_source", "message": msg}), body)
+        st, _, r = self.json_req("POST", "/api/sources", {"name": "Drive A", "path": a})
+        self.assertEqual(st, 201)
+        sa = r["source"]
+        self.assertEqual((sa["name"], sa["main"], sa["on"]), ("Drive A", False, True))
+        for body, msg in (({"name": "drive a", "path": b}, "There is already a source called drive a. Pick another name."),
+                          ({"name": "D", "path": a}, "That folder is already the source Drive A."),
+                          ({"name": "D", "path": os.path.join(a, "Shelf")}, "That folder is inside the source Drive A."),
+                          ({"name": "D", "path": os.path.dirname(a)}, "That folder holds the source Drive A; remove that one first.")):
+            st, _, r = self.json_req("POST", "/api/sources", body)
+            self.assertEqual((st, r), (400, {"error": "bad_source", "message": msg}), body)
+        with open(os.path.join(self.data, "sources.json")) as f:
+            self.assertEqual(json.load(f), {"sources": [{"id": sa["id"], "name": "Drive A", "path": os.path.realpath(a), "on": True}]})
+
+        self.library.build_index()
+        got = self.json_req("GET", "/api/sources")[2]["sources"]
+        self.assertEqual([(x["id"], x["main"], x["state"]) for x in got], [("main", True, "ok"), (sa["id"], False, "ok")])
+        self.assertEqual(got[1]["files"], 2)
+        self.assertTrue(got[1]["last_read"].endswith("Z"))
+        p = "Drive A/Shelf/Lamp Base/source/lamp_base_src.stl"
+        self.assertEqual(self._hits("lamp_base_src"), [p])
+        listing = self.json_req("GET", "/api/list?path=")[2]
+        self.assertIn("Drive A", [f["name"] for f in listing["folders"]])
+        self.assertEqual(self.json_req("GET", "/api/list?path=" + urllib.parse.quote("Drive A/Shelf"))[0], 200)
+        self.assertEqual(self.req("GET", "/raw?path=" + urllib.parse.quote(p))[0], 200)
+        # a broken zip in an extra source is on the Scan issues list
+        issues = {i["path"]: i["reason"] for i in self.json_req("GET", "/api/scan/issues")[2]["items"]}
+        self.assertEqual(issues.get("Drive A/Shelf/broken_src.zip"), "The zip is damaged and can't be opened.")
+
+        # read only: every write answers read_only_source and leaves the file
+        ro = {"error": "read_only_source",
+              "message": "Drive A is a folder Spooldog only reads. Copy the file into the main library to change it."}
+        self.assertEqual(self.json_req("POST", "/api/delete", {"path": p})[::2], (409, ro))
+        self.assertEqual(self.json_req("POST", "/api/rename-project", {"path": "Drive A/Shelf/Lamp Base", "name": "X"})[::2], (409, ro))
+        self.assertEqual(self.json_req("POST", "/api/delete", {"undo": True, "trash": ".trash/x", "was": p})[::2], (409, ro))
+        import sources
+        for fn, args in ((self.library.delete_folder, ("Drive A/Shelf/Lamp Base",)), (self.library.refs_add, (p, "a.jpg", b"x")),
+                         (self.library.save_upload, ("n.stl", io.BytesIO(b"x"), 1, "", "Drive A/Shelf")),
+                         (self.library.upload_file, ({"path": "x.stl", "category": "Drive A"},))):
+            with self.assertRaises(sources.ReadOnlySource):
+                fn(*args)
+        self.assertTrue(os.path.exists(os.path.join(a, "Shelf/Lamp Base/source/lamp_base_src.stl")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "Drive A")))
+
+        # off hides its files at once; on reads them again
+        st, _, r = self.json_req("PATCH", "/api/sources/" + sa["id"], {"on": False})
+        self.assertEqual((st, r["source"]["state"], r["source"]["on"]), (200, "off", False))
+        self.assertEqual(self._hits("lamp_base_src"), [])
+        self.assertNotIn("Drive A", [f["name"] for f in self.json_req("GET", "/api/list?path=")[2]["folders"]])
+        self.assertNotIn("Drive A/Shelf/broken_src.zip", [i["path"] for i in self.json_req("GET", "/api/scan/issues")[2]["items"]])
+        self.assertEqual(self.json_req("PATCH", "/api/sources/" + sa["id"], {"on": True})[0], 200)
+        self.library.build_index()
+        self.assertEqual(self._hits("lamp_base_src"), [p])
+
+        # renamed: its entries and tags move to the new top folder name
+        st, _, r = self.json_req("PATCH", "/api/sources/" + sa["id"], {"name": "Drive C"})
+        self.assertEqual((st, r["source"]["name"]), (200, "Drive C"))
+        self.assertEqual(self._hits("lamp_base_src"), ["Drive C/Shelf/Lamp Base/source/lamp_base_src.stl"])
+        self.assertEqual(self.json_req("PATCH", "/api/sources/main", {"name": "x"})[0], 400)
+        self.assertEqual(self.json_req("PATCH", "/api/sources/nope", {"on": True})[0], 404)
+
+        # removed: entries forgotten, every file left on disk
+        st, _, r = self.json_req("DELETE", "/api/sources/" + sa["id"])
+        self.assertEqual((st, r), (200, {"removed": sa["id"], "files_forgotten": 2}))
+        self.assertEqual(self._hits("lamp_base_src"), [])
+        self.assertTrue(os.path.exists(os.path.join(a, "Shelf/Lamp Base/source/lamp_base_src.stl")))
+        self.assertTrue(os.path.exists(os.path.join(a, "Shelf/broken_src.zip")))
+        self.assertEqual([x["id"] for x in self.json_req("GET", "/api/sources")[2]["sources"]], ["main"])
+
+    def test_sources_one_at_a_time_and_missing(self):
+        """Two sources are read one after the other (the second waits); a missing one says so and the main library is read."""
+        self.addCleanup(self._src_cleanup)
+        a, b = self._source_dirs()
+        ida = self.json_req("POST", "/api/sources", {"name": "Drive A", "path": a})[2]["source"]["id"]
+        idb = self.json_req("POST", "/api/sources", {"name": "Drive B", "path": b})[2]["source"]["id"]
+        lib = self.library
+        real_walk, gate, inside = lib._walk, threading.Event(), threading.Event()
+
+        def slow_walk(base, pre, found):
+            if pre == "Drive A/":
+                inside.set()
+                gate.wait(10)
+            return real_walk(base, pre, found)
+        lib._walk = slow_walk
+        try:
+            t = threading.Thread(target=lib.build_index, daemon=True)
+            t.start()
+            self.assertTrue(inside.wait(10))
+            st = {x["id"]: x["state"] for x in self.json_req("GET", "/api/sources")[2]["sources"]}
+            self.assertEqual(st, {"main": "ok", ida: "reading", idb: "waiting"})
+            self.assertEqual(self.json_req("GET", "/api/scan")[2]["source"], "Drive A")
+            self.assertTrue(self._hits("bracket"))      # the main library is served while the slow source reads
+            gate.set()
+            t.join(10)
+        finally:
+            lib._walk = real_walk
+            gate.set()
+        st = {x["id"]: x["state"] for x in self.json_req("GET", "/api/sources")[2]["sources"]}
+        self.assertEqual(st, {"main": "ok", ida: "ok", idb: "ok"})
+        self.assertIsNone(self.json_req("GET", "/api/scan")[2]["source"])
+        self.assertEqual(self._hits("bin_src"), ["Drive B/Bins/Bin/source/bin_src.stl"])
+
+        # a drive not mounted: missing, its files hidden, the main library still read; back again next pass
+        os.rename(b, b + "-away")
+        try:
+            lib.build_index()
+            got = {x["id"]: x for x in self.json_req("GET", "/api/sources")[2]["sources"]}
+            self.assertEqual(got[idb]["state"], "missing")
+            self.assertEqual(got[idb]["message"], f"Can't reach {os.path.realpath(b)} right now. Check that the drive is mounted.")
+            self.assertEqual(self._hits("bin_src"), [])
+            self.assertTrue(self._hits("bracket"))
+            self.assertTrue(self._hits("lamp_base_src"))
+        finally:
+            os.rename(b + "-away", b)
+        lib.build_index()
+        self.assertEqual(self._hits("bin_src"), ["Drive B/Bins/Bin/source/bin_src.stl"])
+
+    def test_sources_watch_finds_new_file(self):
+        """A file copied into a watched extra source shows in the grid by itself."""
+        import scanner
+        self.addCleanup(self._src_cleanup)
+        a, _b = self._source_dirs()
+        sid = self.json_req("POST", "/api/sources", {"name": "Drive A", "path": a})[2]["source"]["id"]
+        saved = {k: getattr(scanner, k) for k in ("SAFETY_S", "SETTLE_S", "QUIET_S", "MIN_GAP_S", "POLL_S", "WATCH")}
+        scanner.SAFETY_S, scanner.SETTLE_S, scanner.QUIET_S, scanner.MIN_GAP_S = 3600, 0, 0.2, 0
+        scanner.POLL_S, scanner.WATCH = 0.3, "auto"
+        stop = threading.Event()
+        t = threading.Thread(target=self.library.indexer, args=(stop,), daemon=True)
+        t.start()
+        try:
+            deadline = time.time() + 10
+            while scanner.watch_mode(sid) == "off" or not self._hits("lamp_base_src"):
+                self.assertLess(time.time(), deadline)
+                time.sleep(0.05)
+            entry = next(x for x in self.json_req("GET", "/api/sources")[2]["sources"] if x["id"] == sid)
+            self.assertIn(entry["watching"], ("inotify", "polling"))
+            time.sleep(0.5)
+            _make_box_stl(os.path.join(a, "Shelf/New One/source/copied_in_src.stl"), 10, 10, 10)
+            deadline = time.time() + 10
+            while not self._hits("copied_in_src"):
+                self.assertLess(time.time(), deadline, "the new file never showed")
+                time.sleep(0.1)
+        finally:
+            stop.set()
+            self.library.INDEX_WAKE.set()
+            t.join(5)
+            time.sleep(1.2)
+            for k, v in saved.items():
+                setattr(scanner, k, v)
 
     def test_scan_watch_finds_new_file(self):
         """A file copied into the library shows in the grid by itself: the watcher wakes the indexer."""
@@ -3151,9 +3343,13 @@ class DemoModeTest(unittest.TestCase):
         demo_library.build(tmp)
         again = os.path.join(tmp, "again")
         demo_library.build(again)
-        for sub in ("root", "data"):  # the same every run
+        with open(os.path.join(tmp, "data", "sources.json")) as f:      # the second made-up folder is an extra source
+            self.assertEqual(json.load(f)["sources"][0]["path"], os.path.join(tmp, "second"))
+        for sub in ("root", "data", "second"):  # the same every run
             for d, _dirs, files in os.walk(os.path.join(tmp, sub)):
                 for n in files:
+                    if n == "sources.json":
+                        continue
                     a = os.path.join(d, n)
                     with open(a, "rb") as f1, open(os.path.join(again, os.path.relpath(a, tmp)), "rb") as f2:
                         self.assertEqual(f1.read(), f2.read(), a)

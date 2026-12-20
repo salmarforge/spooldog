@@ -147,7 +147,7 @@ def _demo_folders():
     if have != str(demo_library.DEMO_VERSION):
         tmp = base + ".new"
         shutil.rmtree(tmp, ignore_errors=True)
-        demo_library.build(tmp)
+        demo_library.build(tmp, final=base)
         with open(os.path.join(tmp, "version"), "w", encoding="utf-8") as f:
             f.write(str(demo_library.DEMO_VERSION))
         shutil.rmtree(base, ignore_errors=True)

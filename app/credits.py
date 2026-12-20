@@ -288,6 +288,11 @@ def creator_from_name(name):
 
 
 # ------------------------------------------------------------------ The index pass: read what files say, once per version
+def _on_disk(root, p):
+    """root is a folder, or a function from a library path to where it is on disk (extra sources)."""
+    return root(p) if callable(root) else os.path.join(root, p)
+
+
 def scan(entries, note_files=(), archive_tree=None, read_member=None, root=ROOT):
     """Fill the found-cache for this index: 3MF metadata and readme/licence files, read only where the version changed.
 
@@ -313,7 +318,7 @@ def scan(entries, note_files=(), archive_tree=None, read_member=None, root=ROOT)
             continue
         found = {}
         try:
-            found = _scan_pack(os.path.join(root, p), archive_tree, read_member) if archive_tree and read_member else {}
+            found = _scan_pack(_on_disk(root, p), archive_tree, read_member) if archive_tree and read_member else {}
         except Exception:
             found = {}
         new[p] = {"v": v, "via": "readme", "found": found}
@@ -326,7 +331,7 @@ def scan(entries, note_files=(), archive_tree=None, read_member=None, root=ROOT)
         sig, found = [], {}
         for p in sorted(files, key=_note_rank):
             try:
-                st = os.stat(os.path.join(root, p))
+                st = os.stat(_on_disk(root, p))
             except OSError:
                 continue
             sig.append(f"{p.rpartition('/')[2]}:{int(st.st_mtime)}-{st.st_size}")
@@ -337,7 +342,7 @@ def scan(entries, note_files=(), archive_tree=None, read_member=None, root=ROOT)
             continue
         for p in sorted(files, key=_note_rank):
             try:
-                with open(os.path.join(root, p), "rb") as f:
+                with open(_on_disk(root, p), "rb") as f:
                     got = read_note(f.read(NOTE_BYTES).decode("utf-8", "replace"))
             except OSError:
                 continue
@@ -356,14 +361,14 @@ def _note_rank(p):
 
 
 def _scan_3mf(p, packs, read_member, root):
-    disk = os.path.join(root, p)
+    disk = _on_disk(root, p)
     if os.path.isfile(disk):
         return read_3mf(disk)
     pack = next((a for a in tags.ancestors(p) if a in packs), None)       # a 3MF inside a pack
     if pack is None or read_member is None or ext_of(pack) != ".zip":
         return {}
     try:
-        with zipfile.ZipFile(os.path.join(root, pack)) as z:
+        with zipfile.ZipFile(_on_disk(root, pack)) as z:
             info = z.getinfo(p[len(pack) + 1:])
             if info.file_size > PACKED_3MF_BYTES:
                 return {}

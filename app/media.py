@@ -15,6 +15,7 @@ import gcode
 import membudget
 import meshio
 import scanner
+import sources
 from config import (
     AR_FACES, AR_KEY_RE, AR_SCENE_FACES, CACHE, GCODE_EXT, HERE, HEX_RE, IMAGE_EXT,
     MAX_FACES, MESH_CACHE_MB, MESH_MEM_MB, MESH_VERSION, MODEL_EXT, AppError, ModelTooBig, NotFound,
@@ -372,15 +373,20 @@ def warmer():
         scanner.wait_unpaused()
         scanner.picture_pass(True)
         try:
-            stack = [""]
-            while stack:
+            # the main library first, then each extra source in the order of the list, never two at once
+            tops = [""] + [s["name"] for s in sources.extras()]
+            stack = []
+            while stack or tops:
+                if not stack:
+                    stack.append(tops.pop(0))
                 rel = stack.pop()
                 try:
                     lst = list_dir(rel)
                 except Exception:
                     continue
                 for f in lst["folders"]:
-                    stack.append(f["path"])
+                    if not f.get("source"):     # an extra source is read after the main library, on its own
+                        stack.append(f["path"])
                 for item in lst["folders"] + lst["archives"] + lst["models"]:
                     scanner.wait_unpaused()     # paused: no new picture starts until resumed
                     try:
