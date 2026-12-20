@@ -36,6 +36,8 @@ let selSlotIdx = 0;
 let colourBuild = 0;
 let tQueueBusy = false;
 let draftClose = null;
+let openView = null;     // the camera preset this model opened at (null = the usual top-isometric angle)
+let gridBelow = null;    // true while the camera looks up from under the bed grid
 
 export const getActiveModel = () => (models[active] && !models[active].draft ? models[active] : null);
 export const hasOpenPanel = () => !!openPane;
@@ -49,6 +51,11 @@ const CAMERA_VIEWS = {
   5: ['Top', [0, -0.001, 1]],
   6: ['Bottom', [0, -0.001, -1]],
   7: ['Isometric', [-1, -1, 1]],
+};
+// What openViewer({view: …}) can start at. "under" is the usual angle turned upside down, for a model whose
+// interesting face is the one that sits on the bed (a face-down nameplate's flush letters).
+const OPEN_VIEWS = {
+  under: { dir: [-0.55, -1, -0.55], note: 'Looking at the underside — the face that prints against the bed' },
 };
 const CUT_AXES = ['x', 'y', 'z'];
 const XRAY_EDGES_MAX_FACES = 80000;
@@ -332,7 +339,7 @@ function resetView() {
   setMeasure(false);
   setCut(false);
   setXray(false);
-  frameAll();
+  frameAll(false, openView?.dir);
 }
 
 export function handleViewerEscape() {
@@ -446,6 +453,7 @@ export function resize() {
 function loop() {
   if (!running) return;
   controls.update();
+  syncGridFade();
   renderer.render(scene, camera);
   if (measure.a && measure.b) placeMeasureLabel();
   requestAnimationFrame(loop);
@@ -621,6 +629,7 @@ export async function openViewer(path, opts = {}) {
   const isDraft = !!draftKey;
   if (models[0] && (isDraft ? models[0].draft === draftKey : (!models[0].draft && models[0].path === path)) && !opts.queueItem) return;
   draftClose = isDraft ? (typeof opts.onClose === 'function' ? opts.onClose : true) : null;
+  openView = OPEN_VIEWS[opts.view] || null;
   pendingQueueItem = isDraft ? null : (opts.queueItem || null);
   const qLoad = !isDraft && !pendingQueueItem && !state.queueData ? loadQueue() : null;
   const token = ++loadToken;
@@ -696,7 +705,8 @@ export async function openViewer(path, opts = {}) {
   models = [md];
   scene.add(md.root);
   applyColours(md);
-  layout(true);
+  layout(true, openView);
+  if (openView && openView.note) toast(openView.note, 2600);
   $('vload').hidden = true;
   refreshPanels();
   measureReset();
@@ -718,6 +728,7 @@ export function closeViewer() {
   running = false;
   loadToken++;
   draftClose = null;
+  openView = null;
   setDraftChrome(false);
   setSpin(false);
   setCut(false);
@@ -736,7 +747,7 @@ export function closeViewer() {
 // ------------------------------------------------------------------ Layout, bed, references
 function scaledSize(md) { return md.size.clone().multiplyScalar(md.scale / 100); }
 
-function layout(reframe) {
+function layout(reframe, view) {
   if (!models.length) return;
   if (measure.a) measureReset();
   arPrefetch();
@@ -770,7 +781,11 @@ function layout(reframe) {
   if (plate) { scene.remove(plate); disposeTree(plate); }
   plate = new THREE.GridHelper(cells * step, cells, 0x5c6472, 0x303642);
   plate.rotation.x = Math.PI / 2;
-  plate.position.set((all.min.x + all.max.x) / 2, (all.min.y + all.max.y) / 2, -0.01);
+  // A hair under the lowest thing on the bed: a model with features level with the bed (flush letters) would
+  // otherwise z-fight with the grid lines across them.
+  plate.position.set((all.min.x + all.max.x) / 2, (all.min.y + all.max.y) / 2, all.min.z - Math.max(0.05, maxDim / 200));
+  for (const m of [].concat(plate.material)) m.transparent = true;
+  gridBelow = null;
   plate.visible = $('tGrid').classList.contains('on');
   scene.add(plate);
 
@@ -796,7 +811,18 @@ function layout(reframe) {
   updateInfo();
   if (xray.on) updateXray();
   else if (cut.on) updateCut();
-  if (reframe) frameAll();
+  if (reframe) frameAll(false, view && view.dir);
+  syncGridFade();
+}
+
+// Seen from under the bed, the grid lies right on top of anything level with the bed (flush letters), so it
+// fades back when the camera is down there.
+function syncGridFade() {
+  if (!plate) return;
+  const below = camera.position.z < plate.position.z;
+  if (below === gridBelow) return;
+  gridBelow = below;
+  for (const m of [].concat(plate.material)) m.opacity = below ? 0.25 : 1;
 }
 
 function frameAll(keepDir, customDir) {

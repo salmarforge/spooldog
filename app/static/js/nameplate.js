@@ -253,8 +253,10 @@ async function preview() {
   say(d.warnings.length ? 'warn' : 'ok', [...d.warnings, sizeLine(d)]);
   if (d.warnings.length) toast(d.warnings[0], 6000);
   // the viewer's draft mode: its back button closes it and comes back here with the fields kept
+  // face-down plates show their letters on the bed face, so open the preview looking at that face
   hooks.openViewer(plateName() + '.3mf', {
     draft: d.key,
+    view: form.face_down ? 'under' : '',
     onClose: () => { if (!$('np').hidden) $('npPreview').focus(); },
   });
 }
