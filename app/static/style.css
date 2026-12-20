@@ -4497,3 +4497,95 @@ dialog.dlg.sc-dlg { width: min(560px, calc(100vw - 24px)); }
 @media (max-width: 560px) {
   dialog.dlg.sc-dlg { width: calc(100vw - 16px); }
 }
+
+/* ---------- Setup → Sources (extra read-only folders) */
+.sc-sources { display: flex; flex-direction: column; gap: 8px; }
+.sc-src-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px; border: 1px solid var(--border-subtle); border-radius: var(--r-sm);
+  background: var(--surface-1);
+}
+.sc-src-row.off { opacity: .72; }
+.sc-src-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+.sc-src-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.sc-src-name { font-size: 14.5px; overflow-wrap: anywhere; }
+.sc-src-badge {
+  font-size: 11px; color: var(--dim); padding: 1px 7px;
+  border: 1px solid var(--border-subtle); border-radius: 999px;
+}
+.sc-src-count { font-size: 12.5px; color: var(--dim); }
+.sc-src-path {
+  font-size: 12px; color: var(--dim); overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.sc-src-state { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text); margin-top: 2px; line-height: 1.4; }
+.sc-src-state.missing { color: #e8b04b; }
+.sc-src-state.off { color: var(--dim); }
+.sc-dot.missing { background: #e3a54a; }
+.sc-dot.waiting { background: var(--dim); }
+.sc-dot.off { background: var(--dim); opacity: .5; }
+.sc-src-ctrl { display: flex; align-items: center; gap: 8px; flex: none; }
+
+/* Accessible thumb-friendly toggle switch */
+.sc-switch {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  min-width: 48px; min-height: 44px; cursor: pointer; flex: none;
+}
+.sc-switch input {
+  position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer;
+}
+.sc-track {
+  position: relative; width: 44px; height: 26px; border-radius: 999px;
+  background: var(--surface-2); border: 1px solid var(--border-subtle);
+  transition: background .16s ease, border-color .16s ease;
+}
+.sc-track::after {
+  content: ""; position: absolute; top: 2px; left: 2px;
+  width: 20px; height: 20px; border-radius: 50%;
+  background: var(--text); transition: transform .16s ease;
+}
+.sc-switch input:checked + .sc-track {
+  background: var(--acc); border-color: var(--acc);
+}
+.sc-switch input:checked + .sc-track::after {
+  transform: translateX(18px); background: #fff;
+}
+.sc-switch input:focus-visible + .sc-track {
+  outline: 2px solid var(--acc); outline-offset: 2px;
+}
+.sc-switch input:disabled + .sc-track { opacity: .5; }
+
+/* Source row overflow menu */
+.sc-menu-wrap { position: relative; flex: none; }
+.sc-menubtn { min-width: 40px; min-height: 40px; padding: 0 10px; font-size: 18px; line-height: 1; }
+.sc-menu {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 25;
+  min-width: 140px; padding: 4px;
+  background: var(--surface-2); border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm); box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.sc-menu[hidden] { display: none; }
+.sc-mitem {
+  display: block; width: 100%; text-align: left; padding: 10px 12px;
+  border: 0; border-radius: calc(var(--r-sm) - 2px);
+  background: transparent; color: var(--text); font: inherit; font-size: 14px; cursor: pointer;
+}
+.sc-mitem:hover, .sc-mitem:focus-visible { background: var(--surface-1); outline: none; }
+.sc-mitem.danger { color: #e0786c; }
+
+/* Add a folder form */
+.sc-add { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border-subtle); }
+.sc-subhead { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
+.sc-add-fields { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: flex-start; }
+.sc-add-fields .sfield { flex: 1 1 180px; }
+.sc-add-fields .sfield.sc-add-path { flex: 2 1 280px; }
+.sc-err { color: #e0786c; font-size: 13px; line-height: 1.45; margin: 10px 0 0; }
+.sc-err[hidden] { display: none; }
+
+@media (max-width: 560px) {
+  .sc-src-row { flex-direction: column; align-items: stretch; gap: 10px; }
+  .sc-src-ctrl { justify-content: flex-end; border-top: 1px solid var(--border-subtle); padding-top: 6px; margin-top: 2px; }
+  .sc-add-fields { flex-direction: column; }
+  .sc-add-fields .sfield, .sc-add-fields .sfield.sc-add-path { flex: 1 1 auto; width: 100%; }
+}

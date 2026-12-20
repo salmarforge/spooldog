@@ -5,7 +5,7 @@ import { state, back, qpost } from './api.js';
 import { ask, sure, toast } from './ui.js';
 import { priorityCard } from './planner.js';
 import { backupCard, fileListCard } from './backup.js';
-import { scanCard } from './scan.js';
+import { scanCard, sourcesCard } from './scan.js';
 import { openOrcaModal } from './orca-modal.js';
 import { collSelect } from './sheets.js';
 
@@ -569,7 +569,7 @@ function render() {
   const body = $('setupBody');
   const y = $('setup').scrollTop;
   body.innerHTML = '';
-  body.append(topCard(), scanCard({ el, section }), presetsCard(), categoriesCard(), librariesCard(), filingCard(), spoolmanCard(), priorityCard({ el, section, save, render }), agentsCard(), integrationsCard());
+  body.append(topCard(), scanCard({ el, section }), sourcesCard({ el, section, onChange }), presetsCard(), categoriesCard(), librariesCard(), filingCard(), spoolmanCard(), priorityCard({ el, section, save, render }), agentsCard(), integrationsCard());
   body.append(backupCard({ el, section, changed: () => { onChange(); render(); } }), fileListCard({ el, section }));
   body.append(el('p', { class: 'snote' }, `Spooldog ${cfg.version || ''}`));
   $('setup').scrollTop = y;

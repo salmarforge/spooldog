@@ -1,7 +1,7 @@
 # What's new
 
 ## 2026-12-20
-- **More than one folder.** Setup can now read more than one folder, such as a second drive; each one shows as a top-level folder of the library. Spooldog only reads them and goes through them one at a time.
+- **More than one library folder.** Mount a second drive or NAS share into the container and add it under Setup › Sources: each one shows as its own top-level folder, is only read (never written), is read one at a time, and can be switched off, renamed or removed without touching the files on disk.
 - **Library scanning on Setup.** See when the library was last read, pause it, rescan one folder from its menu, and see which files could not be read and why.
 - **New files show up by themselves.** A model copied into the library appears within about a minute; files the scan could not read (a damaged zip or 3MF, a file it may not open, a model whose picture could not be made) are kept in a list with the reason.
 - Flush letters on the Nameplate page: tick "Flush letters (print face down)" and the nameplate is built the other way round — the letters are set into the bottom face of the plate, side by side with the plate itself, instead of standing on top of it — so the letters come out level with the plate. Both colours are printed in the first layers, so there is no filament swap to wait for, and it works for Many names too.
