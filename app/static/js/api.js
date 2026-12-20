@@ -79,7 +79,7 @@ export async function qpost(url, body, method = 'POST') {
   });
   let j = {};
   try { j = await r.json(); } catch { /* non-JSON error */ }
-  if (!r.ok) throw new Error(j.error || `Request failed (${r.status})`);
+  if (!r.ok) throw new Error(j.message || j.error || `Request failed (${r.status})`);
   return j;
 }
 
@@ -97,7 +97,7 @@ export function uploadOne(file, onprog, versionOf, into) {
       let j = {};
       try { j = JSON.parse(x.responseText); } catch { /* not JSON */ }
       if (x.status < 300) res(j);
-      else rej(new Error(j.error || `Upload failed (${x.status})`));
+      else rej(new Error(j.message || j.error || `Upload failed (${x.status})`));
     };
     x.onerror = () => rej(new Error('connection lost'));
     x.send(file);
@@ -194,7 +194,7 @@ async function qget(url) {
   const r = await fetch(url);
   let j = {};
   try { j = await r.json(); } catch { /* non-JSON error */ }
-  if (!r.ok) throw new Error(j.error || `Request failed (${r.status})`);
+  if (!r.ok) throw new Error(j.message || j.error || `Request failed (${r.status})`);
   return j;
 }
 
