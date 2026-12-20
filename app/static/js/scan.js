@@ -2,7 +2,7 @@
 // (extra read-only folders), the Scan issues sheet, and "Rescan this folder" from a folder's menu.
 
 import { $, baseName, parentOf, dirHash, enc, setExtraSources } from './utils.js';
-import { state, hooks, sheetOpen, go } from './api.js';
+import { state, hooks, go } from './api.js';
 import { ask, sure, toast } from './ui.js';
 
 let refreshScanCard = null;
@@ -574,24 +574,33 @@ export async function rescanFolder(path) {
 let lastScanDone;               // undefined until the first check; string|null after
 let watchTimer = 0;
 let watchStopped = false;
-const SCAN_WATCH_MS = 15000;
+let pendingPass = false;        // a pass that finished while the page was busy with something else
+const SCAN_WATCH_MS = 10000;    // never asked more often than this, and only while a listing is open
 
-function refreshOpenFolder() {
-  if (state.current === null) return;
-  const busy = state.searchMode
-    || !$('viewer').hidden
-    || sheetOpen()
-    || ($('selbar') && !$('selbar').hidden)
-    || !!document.querySelector('dialog[open]');
-  if (busy) {
-    state.listStale = true;
-    return;
-  }
+// A listing is open when the page is showing a folder or Home (not search results, which are the person's own query).
+function listingOpen() {
+  return state.current !== null && !state.searchMode;
+}
+
+// What a silent re-render would disturb: the 3D view, any sheet (Queue, Setup, Collections…), an open picture,
+// the card menu, the details panel beside the grid, or the shortcut list. Multi-select is not one of them — the
+// selected cards are re-marked as the listing changes (tags.js watches #list).
+function listingBusy() {
+  return !$('viewer').hidden
+    || !!document.querySelector('section.sheet:not([hidden])')
+    || !!document.querySelector('dialog[open], #photo:not([hidden]), #cmenu:not([hidden]), #dpanel:not([hidden]), #libkeys:not([hidden])');
+}
+
+// Re-draw what is on screen, keeping the scroll position; the listing itself keeps its place (browse.js restores it).
+function refreshOpenListing() {
+  if (!pendingPass || !listingOpen() || listingBusy()) return false;
+  pendingPass = false;
   const here = state.current;
   const y = window.scrollY;
-  hooks.showDir(here).then(() => {
+  hooks.showDir(here, { silent: true }).then(() => {
     if (state.current === here && !state.searchMode && $('viewer').hidden) window.scrollTo(0, y);
   }).catch(() => {});
+  return true;
 }
 
 export function noteScanStatus(d) {
@@ -604,21 +613,22 @@ export function noteScanStatus(d) {
   if (done && done !== lastScanDone) {
     lastScanDone = done;
     state.recentFiles = null;
-    refreshOpenFolder();
+    pendingPass = true;
   }
+  if (pendingPass && !refreshOpenListing()) state.listStale = true;   // …or when you get back to the listing
 }
 
 export function startScanWatch() {
   if (watchTimer || watchStopped) return;
-  const tick = async () => {
+  const tick = () => {
     watchTimer = 0;
     if (watchStopped) return;
     if (!document.hidden) {
-      try {
-        const d = await scanReq('/api/scan');
-        noteScanStatus(d);
-      } catch (e) {
-        if (e && e.status === 404) { watchStopped = true; return; }
+      if (pendingPass) refreshOpenListing();          // the pass finished while something was open; try again
+      if (listingOpen() && !listingBusy()) {
+        scanReq('/api/scan').then(noteScanStatus).catch((e) => {
+          if (e && e.status === 404) watchStopped = true;
+        });
       }
     }
     watchTimer = setTimeout(tick, SCAN_WATCH_MS);
