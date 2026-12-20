@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import tempfile
@@ -6,7 +7,9 @@ from unittest import mock
 
 import numpy as np
 
-import nameplate
+os.environ.setdefault("PRINTS_CACHE", os.path.join(tempfile.gettempdir(), "spooldog-nameplate-cache"))
+
+import nameplate  # noqa: E402  (needs the temp cache path above)
 
 
 class NameplateIconTest(unittest.TestCase):
@@ -253,6 +256,481 @@ class NameplateIconTest(unittest.TestCase):
             self.assertTrue(item["label"])
             self.assertTrue(item["svg"].startswith("<svg"))
             self.assertIn("<path", item["svg"])
+
+
+class NameplateQRTest(unittest.TestCase):
+    """An optional text or link cut into the back of the plate as a shallow recessed QR code."""
+
+    def _assert_watertight(self, verts, tris, label=""):
+        self.assertGreater(len(verts), 0, f"{label}: empty vertices")
+        self.assertGreater(len(tris), 0, f"{label}: empty triangles")
+        directed = {}
+        undirected = {}
+        for tri in tris:
+            a, b, c = int(tri[0]), int(tri[1]), int(tri[2])
+            self.assertNotEqual(a, b, f"{label}: degenerate tri")
+            self.assertNotEqual(b, c, f"{label}: degenerate tri")
+            self.assertNotEqual(a, c, f"{label}: degenerate tri")
+            for u, v in ((a, b), (b, c), (c, a)):
+                directed[(u, v)] = directed.get((u, v), 0) + 1
+                k = (u, v) if u < v else (v, u)
+                undirected[k] = undirected.get(k, 0) + 1
+        bad_u = [e for e, n in undirected.items() if n != 2]
+        self.assertEqual(bad_u, [], f"{label}: edges not used twice: {bad_u[:5]}")
+        bad_d = [e for e, n in directed.items() if n != 1 or directed.get((e[1], e[0]), 0) != 1]
+        self.assertEqual(bad_d, [], f"{label}: mismatched directed half-edges: {bad_d[:5]}")
+        v = verts.astype(np.float64)[tris]
+        vol = float(np.sum(np.einsum("ij,ij->i", v[:, 0], np.cross(v[:, 1], v[:, 2]))) / 6.0)
+        self.assertGreater(vol, 0.0, f"{label}: signed volume must be positive")
+
+    def _base(self):
+        return {
+            "lines": [{"text": "TEST", "size_mm": 26}],
+            "shape": "rounded",
+            "plate_mm": 2.0,
+            "text_mm": 1.0,
+            "margin_mm": 4.0,
+            "corner_mm": 3.0,
+            "colours": {"plate": "#222222", "text": "#EEEEEE"},
+        }
+
+    def _caps_at(self, verts, tris, z):
+        """Triangles lying flat on the plane z, i.e. the faces a viewer sees looking at that face."""
+        caps = []
+        for tri in tris:
+            a, b, c = verts[int(tri[0])], verts[int(tri[1])], verts[int(tri[2])]
+            if max(abs(float(a[2]) - z), abs(float(b[2]) - z), abs(float(c[2]) - z)) < 1e-3:
+                caps.append((float(a[0]), float(a[1]), float(b[0]), float(b[1]), float(c[0]), float(c[1])))
+        return caps
+
+    @staticmethod
+    def _covered(px, py, caps):
+        for ax, ay, bx, by, cx, cy in caps:
+            c1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+            c2 = (cx - bx) * (py - by) - (cy - by) * (px - bx)
+            c3 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx)
+            if (c1 >= -1e-6 and c2 >= -1e-6 and c3 >= -1e-6) or (c1 <= 1e-6 and c2 <= 1e-6 and c3 <= 1e-6):
+                return True
+        return False
+
+    def _grid_from_caps(self, caps, q, face_down):
+        """Sample the code square off faces lying on the back plane: 1 where material is missing."""
+        cells = int(round(q["side_mm"] / q["module_mm"]))
+        cx, cy = q["center_mm"]
+        grid = []
+        for r in range(cells):
+            row = []
+            for c in range(cells):
+                ux = (c + 0.5 - cells * 0.5) * q["module_mm"]
+                vy = (cells * 0.5 - r - 0.5) * q["module_mm"]
+                px = cx + ux if face_down else cx - ux
+                row.append(0 if self._covered(px, cy + vy, caps) else 1)
+            grid.append(row)
+        return grid
+
+    def _back_matrix(self, res, face_down):
+        """The code area as read off the built plate."""
+        verts, tris = res["bodies"]["plate"]
+        z_back = res["size_mm"][2] if face_down else 0.0
+        caps = self._caps_at(verts, tris, z_back)
+        self.assertTrue(caps, "no faces on the back of the plate")
+        return self._grid_from_caps(caps, res["qr"], face_down)
+
+    def _viewer_faces(self, path):
+        """The faces of a draft 3mf as the preview viewer receives them (the draft_mesh pipeline)."""
+        import config
+        import meshio
+
+        with open(path, "rb") as f:
+            tris, slots, palette = meshio.read_mesh(f.read(), ".3mf")
+        total = len(tris)
+        tris, slots = meshio.simplify(tris, slots, config.MAX_FACES)
+        raw = meshio.encode(tris, slots, palette, total)
+        self.assertEqual(raw[:4], b"PMSH")
+        head_len = int.from_bytes(raw[8:12], "little")
+        head = json.loads(raw[12:12 + head_len].decode())
+        flat = np.frombuffer(raw[12 + head_len:], dtype="<u2").reshape(-1, 3).astype(np.float64)
+        faces = (flat * np.asarray(head["scale"]) + np.asarray(head["lo"])).reshape(-1, 3, 3)
+        self.assertEqual(len(faces), head["n"])
+        return faces
+
+    def _assert_matrix_is_the_code(self, res, text, face_down, label):
+        import nameplate
+
+        grid = self._back_matrix(res, face_down)
+        code, _version = nameplate._qr_encode(text)
+        q = nameplate._QR_QUIET_MODULES
+        cells = len(code) + 2 * q
+        self.assertEqual(len(grid), cells, label)
+        band = [v for r, row in enumerate(grid) for c, v in enumerate(row) if r < q or r >= cells - q or c < q or c >= cells - q]
+        self.assertEqual(band, [0] * len(band), f"{label}: the quiet zone is not solid")
+        inner = [row[q:-q] for row in grid[q:-q]]
+        self.assertEqual(inner, code, f"{label}: the code read off the back does not match the text")
+
+    def test_no_qr_and_blank_qr_build_the_same_plate(self):
+        import nameplate
+
+        plain = nameplate.build(self._base())
+        self.assertTrue(plain["ok"], plain)
+        self.assertIsNone(plain["qr"])
+        for blank in (None, "", "   "):
+            res = nameplate.build(dict(self._base(), qr=blank))
+            self.assertTrue(res["ok"], res)
+            self.assertIsNone(res["qr"])
+            for body in ("plate", "text"):
+                self.assertTrue(np.array_equal(plain["bodies"][body][0], res["bodies"][body][0]), body)
+                self.assertTrue(np.array_equal(plain["bodies"][body][1], res["bodies"][body][1]), body)
+
+    def test_qr_is_cut_into_the_back_of_the_plate(self):
+        import nameplate
+
+        text = "hello"
+        for face_down in (False, True):
+            tag = "face down" if face_down else "face up"
+            res = nameplate.build(dict(self._base(), qr=text, face_down=face_down))
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["warnings"], [], res)
+            self._assert_watertight(*res["bodies"]["plate"], f"{tag} plate")
+            self._assert_watertight(*res["bodies"]["text"], f"{tag} text")
+            q = res["qr"]
+            self.assertEqual(q["chars"], len(text))
+            self.assertEqual(q["depth_mm"], nameplate._QR_DEPTH_MM)
+            self.assertGreaterEqual(q["module_mm"], nameplate._QR_MIN_MODULE_MM)
+            self.assertLessEqual(q["side_mm"], res["size_mm"][1] - 2.0 * nameplate._QR_EDGE_CLEAR_MM + 1e-6, tag)
+            verts = res["bodies"]["plate"][0]
+            back = res["size_mm"][2] if face_down else 0.0
+            floor = back - nameplate._QR_DEPTH_MM if face_down else back + nameplate._QR_DEPTH_MM
+            zs = sorted({round(float(z), 3) for z in verts[:, 2]})
+            self.assertIn(round(back, 3), zs)
+            self.assertIn(round(floor, 3), zs, f"{tag}: no recess floor")
+            self._assert_matrix_is_the_code(res, text, face_down, tag)
+
+    def test_the_code_survives_the_mesh_the_preview_viewer_draws(self):
+        """What the viewer fetches is the draft 3mf pushed through meshio, so the code is checked there too."""
+        import nameplate
+
+        for text in ("hi", "https://example.com/p/42"):
+            for face_down in (False, True):
+                tag = f"{text[:18]!r} {'face down' if face_down else 'face up'}"
+                td = tempfile.mkdtemp(prefix="spooldog-nameplate-qr-mesh-")
+                self.addCleanup(shutil.rmtree, td, True)
+                path = os.path.join(td, "qr.3mf")
+                res = nameplate.write_3mf(dict(self._base(), qr=text, face_down=face_down), path)
+                self.assertTrue(res.get("ok"), res)
+
+                faces = self._viewer_faces(path)
+                z_back = res["size_mm"][2] if face_down else 0.0
+                caps = [(float(a[0]), float(a[1]), float(b[0]), float(b[1]), float(c[0]), float(c[1]))
+                        for a, b, c in faces
+                        if max(abs(float(a[2]) - z_back), abs(float(b[2]) - z_back),
+                               abs(float(c[2]) - z_back)) < 1e-3]
+                self.assertTrue(caps, f"{tag}: the viewer mesh has no faces on the back of the plate")
+
+                code, _version = nameplate._qr_encode(text)
+                quiet = nameplate._QR_QUIET_MODULES
+                grid = self._grid_from_caps(caps, res["qr"], face_down)
+                self.assertEqual(len(grid), len(code) + 2 * quiet, tag)
+                band = [v for r, row in enumerate(grid) for c, v in enumerate(row)
+                        if r < quiet or r >= len(grid) - quiet or c < quiet or c >= len(grid) - quiet]
+                self.assertEqual(band, [0] * len(band), f"{tag}: the quiet zone is not solid in the viewer mesh")
+                self.assertEqual([row[quiet:-quiet] for row in grid[quiet:-quiet]], code,
+                                 f"{tag}: the viewer mesh lost the code")
+
+    def test_qr_works_with_every_hanging_choice(self):
+        import nameplate
+
+        text = "https://example.com/p/42"
+        for fixing in ("none", "keyring", "screws", "slot"):
+            for face_down in (False, True):
+                tag = f"{fixing} {'down' if face_down else 'up'}"
+                spec = dict(self._base(), qr=text, fixing=fixing, face_down=face_down)
+                if fixing == "keyring":
+                    spec["hole"] = {"d_mm": 4.0, "wall_mm": 2.5}
+                res = nameplate.build(spec)
+                self.assertTrue(res["ok"], tag)
+                self._assert_watertight(*res["bodies"]["plate"], f"{tag} plate")
+                self._assert_watertight(*res["bodies"]["text"], f"{tag} text")
+                self.assertIsNotNone(res["qr"], tag)
+                self._assert_matrix_is_the_code(res, text, face_down, tag)
+
+    def test_longer_text_grows_the_plate_and_says_so(self):
+        import nameplate
+
+        text = "https://example.com/" + "x" * 40
+        plain = nameplate.build(self._base())
+        res = nameplate.build(dict(self._base(), qr=text))
+        self.assertTrue(res["ok"], res)
+        self._assert_watertight(*res["bodies"]["plate"], "grown plate")
+        self.assertGreater(res["qr"]["version"], 1)
+        self.assertGreater(res["size_mm"][1], plain["size_mm"][1])
+        self.assertGreaterEqual(res["qr"]["module_mm"], nameplate._QR_MIN_MODULE_MM)
+        self.assertEqual(len(res["warnings"]), 1, res["warnings"])
+        self.assertIn("QR code", res["warnings"][0])
+
+    def test_growth_keeps_the_hanging_layout_where_it_belongs(self):
+        import nameplate
+
+        long_link = "https://example.com/" + "x" * 36
+        for fixing in ("none", "keyring", "screws"):
+            spec = self._base()
+            spec["qr"] = long_link
+            spec["fixing"] = fixing
+            if fixing == "keyring":
+                spec["hole"] = {"d_mm": 4.0, "wall_mm": 2.5}
+            plain = nameplate.build({k: v for k, v in spec.items() if k != "qr"})
+            self.assertTrue(plain["ok"], fixing)
+            res = nameplate.build(spec)
+            self.assertTrue(res["ok"], (fixing, res))
+            self.assertTrue(res["warnings"], fixing)
+            self._assert_watertight(*res["bodies"]["plate"], f"{fixing} grown plate")
+            self._assert_matrix_is_the_code(res, long_link, False, fixing)
+            self.assertGreater(res["size_mm"][1], plain["size_mm"][1], f"{fixing}: grew the wrong way")
+            self.assertAlmostEqual(res["size_mm"][0], plain["size_mm"][0], places=3, msg=fixing)
+
+        slot = dict(self._base(), lines=[{"text": "I", "size_mm": 26}], qr="https://example.com/a", fixing="slot")
+        plain_slot = nameplate.build({k: v for k, v in slot.items() if k != "qr"})
+        self.assertTrue(plain_slot["ok"], plain_slot)
+        res_slot = nameplate.build(slot)
+        self.assertTrue(res_slot["ok"], res_slot)
+        self.assertTrue(res_slot["warnings"], res_slot)
+        self._assert_watertight(*res_slot["bodies"]["plate"], "slot grown plate")
+        self._assert_matrix_is_the_code(res_slot, "https://example.com/a", False, "slot")
+        self.assertGreater(max(res_slot["size_mm"][:2]), max(plain_slot["size_mm"][:2]), "slot: did not grow")
+        for axis in (0, 1):
+            self.assertGreaterEqual(res_slot["size_mm"][axis], plain_slot["size_mm"][axis], "slot: plate shrank")
+
+    def test_unusable_qr_text_is_refused_with_a_plain_message(self):
+        import nameplate
+
+        base = self._base()
+        for bad in ("x" * 101, 12, True, ["a"], {"link": "x"}):
+            res = nameplate.build(dict(base, qr=bad))
+            self.assertFalse(res["ok"], bad)
+            self.assertEqual(res["error"], nameplate._QR_TEXT_ERROR, bad)
+        res = nameplate.build(dict(base, qr="x" * 101))
+        self.assertEqual(res["error"], nameplate._QR_TEXT_ERROR)
+
+    def test_plate_that_cannot_hold_a_readable_code_is_refused(self):
+        import nameplate
+
+        thin = nameplate.build(dict(self._base(), plate_mm=0.5, qr="hello"))
+        self.assertFalse(thin["ok"], thin)
+        self.assertEqual(thin["error"], nameplate._QR_THIN_ERROR)
+
+        small = nameplate.build(dict(self._base(), lines=[{"text": "I", "size_mm": 6}], margin_mm=1.0, qr="x" * 90))
+        self.assertFalse(small["ok"], small)
+        self.assertEqual(small["error"], nameplate._QR_ROOM_ERROR)
+
+    def test_the_code_keeps_clear_of_hanging_holes_and_edges(self):
+        import nameplate
+
+        plate_w, plate_h = 90.0, 50.0
+        outer = nameplate._rounded_rect_contour(plate_w, plate_h, 3.0)
+        hx, hy = -plate_w * 0.5 + 12.0, 0.0
+        hole = [[hx + px, hy + py] for px, py in nameplate._oval_contour(8.0, 8.0)]
+        hx0, hy0, hx1, hy1 = nameplate._qr_hole_bounds(hole)
+
+        placed = nameplate._qr_fit(plate_w, plate_h, outer, [hole], 25)
+        self.assertIsNotNone(placed)
+        cx, cy, half, module = placed
+        self.assertGreaterEqual(module, nameplate._QR_MIN_MODULE_MM)
+        self.assertGreaterEqual(cx - half, -plate_w * 0.5 + nameplate._QR_EDGE_CLEAR_MM)
+        self.assertLessEqual(cx + half, plate_w * 0.5 - nameplate._QR_EDGE_CLEAR_MM)
+        self.assertGreaterEqual(cy - half, -plate_h * 0.5 + nameplate._QR_EDGE_CLEAR_MM)
+        self.assertLessEqual(cy + half, plate_h * 0.5 - nameplate._QR_EDGE_CLEAR_MM)
+
+        clear = nameplate._QR_HOLE_CLEAR_MM
+        overlaps_hole = (
+            cx + half > hx0 - clear
+            and cx - half < hx1 + clear
+            and cy + half > hy0 - clear
+            and cy - half < hy1 + clear
+        )
+        self.assertFalse(overlaps_hole, "the code square was placed on top of the hanging hole")
+
+        self.assertIsNone(nameplate._qr_fit(30.0, 22.0, nameplate._rounded_rect_contour(30.0, 22.0, 3.0), [], 41))
+
+    def test_encoder_matches_reference_vectors_for_two_short_strings(self):
+        """Whole matrices for two short strings, taken from python-qrcode 8.3.1 (byte mode, error M).
+
+        The reference library lives outside the repo; the vectors below are its output for the same
+        two strings, and the module's own encoder reproduces them exactly.
+        """
+        import nameplate
+
+        vectors = {
+            "hi": (1, 21, [
+                "111111100111101111111",
+                "100000100110101000001",
+                "101110101101101011101",
+                "101110101100101011101",
+                "101110101001101011101",
+                "100000101100101000001",
+                "111111101010101111111",
+                "000000001011100000000",
+                "101111100000101111100",
+                "011101010010100100001",
+                "001100110101010011110",
+                "111010000100000110100",
+                "111010100001010010101",
+                "000000001001111001001",
+                "111111100010101100010",
+                "100000101111111001001",
+                "101110101000100100100",
+                "101110101110100100100",
+                "101110101001010011100",
+                "100000100110000110100",
+                "111111101011010011110",
+            ]),
+            "https://example.com/p/7": (2, 25, [
+                "1111111000011100101111111",
+                "1000001001100111101000001",
+                "1011101011001010001011101",
+                "1011101010011111001011101",
+                "1011101010011100101011101",
+                "1000001010101011001000001",
+                "1111111010101010101111111",
+                "0000000011100010100000000",
+                "1011111000000100001111100",
+                "0100000101001100010100010",
+                "0010001100010111100101011",
+                "0110110000000011101100001",
+                "1011101100111111011010111",
+                "1011010001000010100101010",
+                "1000111001011001001111011",
+                "1010100011110001111110001",
+                "1001101001110100111110100",
+                "0000000010001101100011000",
+                "1111111001000110101010111",
+                "1000001011001010100011010",
+                "1011101010101101111110111",
+                "1011101011000011011011111",
+                "1011101010011111000001101",
+                "1000001000110010110111001",
+                "1111111010011000011111111",
+            ]),
+        }
+
+        for text, (version, size, rows) in vectors.items():
+            grid, got_version = nameplate._qr_encode(text)
+            self.assertEqual(got_version, version, text)
+            self.assertEqual(len(grid), size, text)
+            self.assertEqual(["".join(str(v) for v in row) for row in grid], rows, text)
+
+        codewords = nameplate._qr_codewords(b"hi", 1)
+        self.assertEqual(codewords[:4], [64, 38, 134, 144], codewords)
+        self.assertEqual(len(codewords), 26, codewords)
+
+    def test_encoder_picks_the_lowest_penalty_mask_like_the_reference(self):
+        import nameplate
+
+        for text in ("hi", "https://example.com/p/7"):
+            data = text.encode("utf-8")
+            grid, version = nameplate._qr_encode(text)
+            size = nameplate._qr_matrix_size(version)
+            reserved = nameplate._qr_reserved_cells(version)
+            fn = nameplate._qr_function_modules(version)
+
+            def masked(mask):
+                data_grid = [[0] * size for _ in range(size)]
+                nameplate._qr_place_codewords(data_grid, reserved, version, data)
+                out = [row[:] for row in data_grid]
+                for r in range(size):
+                    for c in range(size):
+                        if reserved[r][c]:
+                            out[r][c] = fn[r][c]
+                        elif nameplate._QR_MASK_FN[mask](r, c):
+                            out[r][c] ^= 1
+                bits = nameplate._qr_format_bits(mask)
+                for r, c, bit in nameplate._qr_format_positions(size):
+                    out[r][c] = bits[bit]
+                return out
+
+            scores = [nameplate._qr_mask_penalty(masked(mask)) for mask in range(8)]
+            chosen = next(mask for mask in range(8) if masked(mask) == grid)
+            self.assertEqual(chosen, min(range(8), key=lambda mask: scores[mask]), (text, scores))
+
+    def test_versions_and_matrix_sizes_follow_byte_mode_limits(self):
+        import nameplate
+
+        for byte_len, version in ((1, 1), (14, 1), (15, 2), (26, 2), (27, 3), (42, 3), (43, 4), (62, 4), (63, 5), (84, 5), (85, 6), (100, 6)):
+            self.assertEqual(nameplate._qr_pick_version(byte_len), version, byte_len)
+        self.assertEqual(len(nameplate._qr_encode("x" * 100)[0]), 41)
+        with self.assertRaises(ValueError) as ctx:
+            nameplate._qr_pick_version(107)
+        self.assertEqual(str(ctx.exception), nameplate._QR_TOO_LONG_ERROR)
+
+    def test_batch_carries_the_qr_to_every_plate(self):
+        import nameplate
+
+        td = tempfile.mkdtemp(prefix="spooldog-nameplate-qr-batch-")
+        self.addCleanup(shutil.rmtree, td, True)
+        path = os.path.join(td, "qr.3mf")
+        text = "https://example.com/p/1234"
+        base_batch = {
+            "batch": True,
+            "names": [["ALPHA"], ["BRAVO"]],
+            "line_sizes": [26.0, 7.0],
+            "printer": "Test 220",
+            "bed_origin": [0.0, 0.0],
+            "bed_known": True,
+            "bed_mm": [220.0, 220.0],
+            "shape": "rounded",
+            "plate_mm": 2.0,
+            "text_mm": 1.0,
+            "margin_mm": 4.0,
+            "corner_mm": 3.0,
+            "hole": None,
+            "colour_change": True,
+            "colours": {"plate": "#222222", "text": "#EEEEEE"},
+            "nozzle_mm": 0.4,
+            "qr": text,
+        }
+
+        seen = []
+        real_build = nameplate.build
+
+        def spy(spec, font_path=nameplate.DEFAULT_FONT):
+            seen.append(dict(spec))
+            return real_build(spec, font_path=font_path)
+
+        with mock.patch.object(nameplate, "build", spy):
+            res = nameplate.write_batch_3mf(base_batch, path)
+
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(os.path.isfile(path))
+        self.assertEqual(len(seen), 2)
+        for single in seen:
+            self.assertEqual(single.get("qr"), text)
+
+    def test_normalize_specs_keep_trimmed_qr_text(self):
+        import nameplate
+
+        norm, err = nameplate._normalize_spec(dict(self._base(), lines=[{"text": "TEST", "size_mm": 26}], qr="  https://example.com/a  "))
+        self.assertIsNone(err, err)
+        self.assertEqual(norm["qr"], "https://example.com/a")
+
+        norm, err = nameplate._normalize_spec(dict(self._base(), lines=[{"text": "TEST", "size_mm": 26}], qr="   "))
+        self.assertIsNone(err, err)
+        self.assertIsNone(norm["qr"])
+
+        _norm, err = nameplate._normalize_spec(dict(self._base(), lines=[{"text": "TEST", "size_mm": 26}], qr="x" * 101))
+        self.assertEqual(err, nameplate._QR_TEXT_ERROR)
+
+        bed = {"printer": None, "bed_mm": [220.0, 220.0], "bed_origin": [0.0, 0.0], "bed_known": False, "nozzle_mm": 0.4}
+        with mock.patch.object(nameplate, "_resolve_printer_bed", lambda _arg: (dict(bed), None)):
+            norm, err = nameplate._normalize_batch_spec({
+                "names": [["ALPHA"]],
+                "shape": "rounded",
+                "plate_mm": 2.0,
+                "qr": "https://example.com/b",
+            })
+        self.assertIsNone(err, err)
+        self.assertEqual(norm["qr"], "https://example.com/b")
+
+        with mock.patch.object(nameplate, "_resolve_printer_bed", lambda _arg: (dict(bed), None)):
+            _norm, err = nameplate._normalize_batch_spec({"names": [["ALPHA"]], "qr": 7})
+        self.assertEqual(err, nameplate._QR_TEXT_ERROR)
 
 
 if __name__ == "__main__":
