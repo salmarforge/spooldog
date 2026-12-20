@@ -285,10 +285,6 @@ def ignore(body):
 
 
 # ------------------------------------------------------------------ Status
-def _hm(t):
-    return time.strftime("%H:%M", time.localtime(t))
-
-
 def status():
     is_paused = paused()
     with _lock:
@@ -297,7 +293,7 @@ def status():
         mode = _watch["mode"]
         n = len(_listed()[0])
     first = st["first_took_s"]
-    since = f"Started {_hm(_started)} after a restart; "
+    since = "After the last restart, "
     if first is not None:
         since += f"the library was read again in {_secs(first)}"
     elif is_paused:
@@ -322,6 +318,7 @@ def status():
         "watching": mode,
         "watch_note": note,
         "since_start": since,
+        "started": _iso(_started),
         "issues": n,
     }
 
