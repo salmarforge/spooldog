@@ -517,6 +517,10 @@ export function sourcesCard({ el, section, onChange }) {
     try {
       const d = await scanReq('/api/sources');
       if (!s.isConnected) return;
+      if (!d || !Array.isArray(d.sources)) {
+        s.hidden = true;
+        return;
+      }
       s.hidden = false;
       fill(d.sources);
     } catch (e) {
