@@ -1,8 +1,8 @@
 // Library scanning: Setup's status card (pause/resume, watching note, since restart), the Sources card
 // (extra read-only folders), the Scan issues sheet, and "Rescan this folder" from a folder's menu.
 
-import { $, baseName, parentOf, dirHash, enc } from './utils.js';
-import { state, go } from './api.js';
+import { $, baseName, parentOf, dirHash, enc, setExtraSources } from './utils.js';
+import { state, hooks, sheetOpen, go } from './api.js';
 import { ask, sure, toast } from './ui.js';
 
 let refreshScanCard = null;
@@ -251,6 +251,7 @@ export function scanCard({ el, section }) {
       acts.push(iss);
     }
     body.append(el('div', { class: 'sacts' }, ...acts));
+    noteScanStatus(d);
     if (lastState === 'scanning' && st !== 'scanning' && refreshSourcesCard) {
       refreshSourcesCard();
     }
@@ -522,6 +523,7 @@ export function sourcesCard({ el, section, onChange }) {
         return;
       }
       s.hidden = false;
+      setExtraSources(d.sources);
       fill(d.sources);
     } catch (e) {
       if (!s.isConnected) return;
@@ -558,6 +560,7 @@ export async function rescanFolder(path) {
       const d = await scanReq('/api/scan');
       if (d.state === 'paused') { toast(scanStateText(d), 4500); return; }
       if (d.state === 'idle' && (d.last_done !== before || tries >= 5)) {
+        noteScanStatus(d);
         toast(scanStateText(d), 4500);
         return;
       }
@@ -565,4 +568,66 @@ export async function rescanFolder(path) {
     } catch { /* stop polling quietly */ }
   };
   setTimeout(check, 2000);
+}
+
+// ------------------------------------------------------------------ Live folder refresh after a finished scan pass
+let lastScanDone;               // undefined until the first check; string|null after
+let watchTimer = 0;
+let watchStopped = false;
+const SCAN_WATCH_MS = 15000;
+
+function refreshOpenFolder() {
+  if (state.current === null) return;
+  const busy = state.searchMode
+    || !$('viewer').hidden
+    || sheetOpen()
+    || ($('selbar') && !$('selbar').hidden)
+    || !!document.querySelector('dialog[open]');
+  if (busy) {
+    state.listStale = true;
+    return;
+  }
+  const here = state.current;
+  const y = window.scrollY;
+  hooks.showDir(here).then(() => {
+    if (state.current === here && !state.searchMode && $('viewer').hidden) window.scrollTo(0, y);
+  }).catch(() => {});
+}
+
+export function noteScanStatus(d) {
+  if (!d || typeof d !== 'object') return;
+  const done = d.last_done || null;
+  if (lastScanDone === undefined) {
+    lastScanDone = done;
+    return;
+  }
+  if (done && done !== lastScanDone) {
+    lastScanDone = done;
+    state.recentFiles = null;
+    refreshOpenFolder();
+  }
+}
+
+export function startScanWatch() {
+  if (watchTimer || watchStopped) return;
+  const tick = async () => {
+    watchTimer = 0;
+    if (watchStopped) return;
+    if (!document.hidden) {
+      try {
+        const d = await scanReq('/api/scan');
+        noteScanStatus(d);
+      } catch (e) {
+        if (e && e.status === 404) { watchStopped = true; return; }
+      }
+    }
+    watchTimer = setTimeout(tick, SCAN_WATCH_MS);
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !watchStopped) {
+      clearTimeout(watchTimer);
+      tick();
+    }
+  });
+  tick();
 }

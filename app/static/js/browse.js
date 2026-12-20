@@ -1,7 +1,7 @@
 // Directory browsing, breadcrumbs, Home rows, search, uploads & drag-and-drop.
 
 import {
-  $, enc, ROOT_NAME, cfg, inLib, catLib, inCatLib, ARCH_RE, UP_RE, parentOf, projName, baseName, stem,
+  $, enc, ROOT_NAME, cfg, inLib, inSource, noteHomeSources, catLib, inCatLib, ARCH_RE, UP_RE, parentOf, projName, baseName, stem,
   dirHash, viewHash, thumbUrl, fmtSize, fmtEst, qDescribe, printedAt,
 } from './utils.js';
 import {
@@ -36,7 +36,7 @@ export function canDeleteFolder(path) {
   if (!path || path.startsWith('@')) return false;
   const parts = path.split('/');
   if (parts.length < 2) return false;
-  if (inLib(path) || (cfg.protected || []).some((l) => l.path === path || l.path.startsWith(path + '/'))) return false;
+  if (inSource(path) || inLib(path) || (cfg.protected || []).some((l) => l.path === path || l.path.startsWith(path + '/'))) return false;
   if (parts.some((p) => ARCH_RE.test(p) || p.startsWith('.'))) return false;
   return true;
 }
@@ -116,6 +116,9 @@ export function crumbs(path) {
   parts.forEach((p, i) => add(p, parts.slice(0, i + 1).join('/')));
   requestAnimationFrame(() => { c.scrollLeft = c.scrollWidth; });
   $('back').style.visibility = path ? 'visible' : 'hidden';
+  const ro = inSource(path);
+  $('roTag').hidden = !ro;
+  $('addBtn').hidden = ro;
   const target = currentFolderTarget(path);
   $('renBtn').hidden = !(target && target.split('/').length === 2);
   $('delBtn').hidden = !target;
@@ -169,6 +172,7 @@ export async function showDir(path) {
   clearTimeout(skelT);
   if (t !== listToken) return;
   if (data.path !== path) history.replaceState(null, '', dirHash(data.path));
+  if (data.path === '') noteHomeSources(data.folders);
   state.current = data.path;
   state.lastList = data;
   crumbs(state.current);
@@ -328,7 +332,9 @@ export function renderList(data) {
     main.append(emptyState({
       icon: 'folder',
       title: 'This folder is empty',
-      text: 'Drop STL, 3MF, OBJ or zip files here, or use Add files in the top right.',
+      text: inSource(p40)
+        ? 'This folder is only read by Spooldog.'
+        : 'Drop STL, 3MF, OBJ or zip files here, or use Add files in the top right.',
     }));
   }
 }
@@ -1149,7 +1155,7 @@ export async function runSearch() {
 export function hereProject() {
   if (!$('viewer').hidden || sheetOpen() || state.searchMode || !state.current) return '';
   const parts = state.current.split('/');
-  if (parts.length < 2 || inLib(state.current) || /\.(zip|7z|rar|tar|tgz|tar\.gz)(\/|$)/i.test(state.current)) return '';
+  if (parts.length < 2 || inSource(state.current) || inLib(state.current) || /\.(zip|7z|rar|tar|tgz|tar\.gz)(\/|$)/i.test(state.current)) return '';
   return state.current;
 }
 
@@ -1262,8 +1268,15 @@ export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveView
 
   let dragDepth = 0;
   const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  const dropBlocked = () => {
+    if (!$('viewer').hidden) {
+      const md = getActiveViewerModel();
+      return !!(md && inSource(md.path));
+    }
+    return !sheetOpen() && !state.searchMode && inSource(state.current);
+  };
   window.addEventListener('dragenter', (e) => {
-    if (!hasFiles(e)) return;
+    if (!hasFiles(e) || dropBlocked()) return;
     e.preventDefault();
     dragDepth++;
     const proj = hereProject();
@@ -1274,7 +1287,7 @@ export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveView
         : 'Drop pictures to add them as reference photos, or a model file to add a new version of this project.';
     $('drop').hidden = false;
   });
-  window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('dragover', (e) => { if (hasFiles(e) && !dropBlocked()) e.preventDefault(); });
   window.addEventListener('dragleave', (e) => {
     if (!hasFiles(e)) return;
     dragDepth = Math.max(0, dragDepth - 1);
@@ -1285,6 +1298,7 @@ export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveView
     e.preventDefault();
     dragDepth = 0;
     $('drop').hidden = true;
+    if (dropBlocked()) return;
     const fs = [...e.dataTransfer.files];
     const pics = fs.filter((f) => /^image\//.test(f.type));
     if (pics.length && !$('viewer').hidden) {

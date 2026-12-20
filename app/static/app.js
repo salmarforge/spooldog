@@ -1,7 +1,8 @@
 // Entry point, hash router, global keyboard shortcuts, and bootstrap.
 
-import { $, parentOf, dirHash, isTyping, cfg, loadSettings, hasPrinter } from './js/utils.js';
+import { $, parentOf, dirHash, isTyping, cfg, loadSettings, loadExtraSources, hasPrinter } from './js/utils.js';
 import { openSetup, initSetup } from './js/setup.js';
+import { startScanWatch } from './js/scan.js';
 import { openWhatsNew, initWhatsNew } from './js/whatsnew.js';
 import { openApprovals, initApprovals, paintApprovalsCount } from './js/approvals.js';
 import { openHelp, initHelp } from './js/help.js';           // Help: the guide and shortcuts
@@ -316,12 +317,13 @@ initHelp(back);
 initNameplate();
 initSetup(() => { applySettings(); loadQueue(); });
 
-loadSettings().then(() => {
+Promise.all([loadSettings(), loadExtraSources()]).then(() => {
   applySettings();
   loadQueue();
   loadFilaments();
   loadColl();
   restoreSpot();
   route();
+  startScanWatch();
   if (hasPrinter()) pollPrinter();
 });
