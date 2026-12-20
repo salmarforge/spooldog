@@ -45,6 +45,11 @@ docker run --rm -p 8080:8080 -e SPOOLDOG_DEMO=1 ghcr.io/salmarforge/spooldog:lat
 There is also a [Compose file](docker-compose.example.yml), and
 [the first ten minutes](docs/first-run.md) walks you through the rest.
 
+To read models from a second drive or NAS share too, mount that folder read-only into the container
+(for example `-v /path/to/second:/mnt/second:ro`, or a matching line under `volumes:` in your Compose
+file) and add `/mnt/second` under **Setup › Sources**. Extra sources are always read-only and appear as
+top-level folders in the library.
+
 ## What it does
 
 No account, no cloud, no database. Your library stays a plain folder, and Spooldog never starts, pauses

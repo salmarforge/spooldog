@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from '/vendor/OrbitControls.js';
 
 import {
-  $, enc, bed, cfg, inLib, isMinis, DEFAULT_COLOUR, parentOf, baseName, stem,
+  $, enc, bed, cfg, inLib, inSource, isMinis, DEFAULT_COLOUR, parentOf, baseName, stem,
   dirHash, viewHash, srcHash, thumbUrl, fmtSize, fmtMin, fmtEst, mm, usable, swatchBg, colourWithFinish,
   hexDist, qDescribe, isPack, hasSlicer, loadSettings, slicerDocUrl, profileCatalog,
   layerBounds, defaultLayerFor, profileMath,
@@ -1147,8 +1147,9 @@ async function refsBadge() {
     $('vdlAll').href = '/api/bundle?path=' + enc(md.path);
     $('tRefs').textContent = photosLabel(md, r);
     $('vdlAll').hidden = !r.items.length;
-    $('tAddVer').hidden = !r.can_add;
-    $('tDelete').hidden = !r.can_add || /\.(zip|7z|rar)\//i.test(md.path) || inLib(md.path);
+    const ro = inSource(md.path);
+    $('tAddVer').hidden = !r.can_add || ro;
+    $('tDelete').hidden = !r.can_add || /\.(zip|7z|rar)\//i.test(md.path) || inLib(md.path) || ro;
   }
 }
 
@@ -1194,6 +1195,7 @@ async function buildRefsPane(fresh) {
   $('tRefs').textContent = photosLabel(md, r);
   $('vdlAll').hidden = !r.items.length;
   $('refsHead').textContent = r.items.length ? 'Reference photos for this project' : 'No reference photos yet';
+  const ro = inSource(md.path);
   const g = $('refsGrid');
   g.innerHTML = '';
   for (const it of r.items) {
@@ -1205,36 +1207,41 @@ async function buildRefsPane(fresh) {
     im.alt = it.name;
     im.title = it.name;
     im.onclick = () => openPhoto(it.path, refSet);
-    const x = document.createElement('button');
-    x.type = 'button';
-    x.title = 'Remove this photo';
-    x.setAttribute('aria-label', 'Remove this photo');
-    x.append(svgIcon('close', 12));
-    x.onclick = async () => {
-      if (!await sure({
-        title: 'Remove this photo?',
-        text: `“${it.name}” is deleted from this project’s reference photos.`,
-        ok: 'Remove',
-        danger: true,
-      })) return;
-      try { await qpost('/api/refs?path=' + enc(md.path) + '&file=' + enc(it.path), null, 'DELETE'); }
-      catch (e) { toast(e.message, 5000); }
-      state.refsCache.clear();
-      buildRefsPane(true);
-    };
-    w.append(im, x);
+    w.append(im);
+    if (r.can_add && !ro) {
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.title = 'Remove this photo';
+      x.setAttribute('aria-label', 'Remove this photo');
+      x.append(svgIcon('close', 12));
+      x.onclick = async () => {
+        if (!await sure({
+          title: 'Remove this photo?',
+          text: `“${it.name}” is deleted from this project’s reference photos.`,
+          ok: 'Remove',
+          danger: true,
+        })) return;
+        try { await qpost('/api/refs?path=' + enc(md.path) + '&file=' + enc(it.path), null, 'DELETE'); }
+        catch (e) { toast(e.message, 5000); }
+        state.refsCache.clear();
+        buildRefsPane(true);
+      };
+      w.append(x);
+    }
     g.append(w);
   }
-  $('refsAdd').hidden = !r.can_add;
-  $('refsHint').textContent = !r.dir
-    ? 'This file is not in a project folder yet, so photos can’t be attached to it.'
-    : `Pictures of how it should look: box art or a painted example. Every version of this model shares them${askName() ? `, and Ask ${askName()} looks at them` : ''}. You can also drop or paste pictures here. Kept in ${r.dir}.`;
+  $('refsAdd').hidden = !r.can_add || ro;
+  $('refsHint').textContent = ro
+    ? 'This folder is only read by Spooldog, so reference photos can’t be added here.'
+    : !r.dir
+      ? 'This file is not in a project folder yet, so photos can’t be attached to it.'
+      : `Pictures of how it should look: box art or a painted example. Every version of this model shares them${askName() ? `, and Ask ${askName()} looks at them` : ''}. You can also drop or paste pictures here. Kept in ${r.dir}.`;
 }
 
 export async function addRefs(files) {
   const md = models[active];
   const pics = [...files].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|heic)$/i.test(f.name));
-  if (!md || !pics.length) return;
+  if (!md || !pics.length || inSource(md.path)) return;
   let done = 0;
   const failed = [];
   for (const f of pics) {
@@ -1259,7 +1266,7 @@ export async function addRefs(files) {
 
 export async function addVersion(file) {
   const md = models[active];
-  if (!md || !file) return;
+  if (!md || !file || inSource(md.path)) return;
   try {
     const r = await uploadOne(file, (p) => toast(`Adding ${file.name}… ${Math.round(p * 100)} %`, 60000), md.path);
     if (state.current === parentOf(r.path)) hooks.showDir(state.current);
@@ -2347,7 +2354,8 @@ export function initViewer() {
   $('refsAdd').onclick = () => { $('refsIn').value = ''; $('refsIn').click(); };
   $('refsIn').onchange = () => { if ($('refsIn').files.length) addRefs($('refsIn').files); };
   window.addEventListener('paste', (e) => {
-    if ($('viewer').hidden || openPane !== 'refs' || !e.clipboardData) return;
+    const md = models[active];
+    if ($('viewer').hidden || openPane !== 'refs' || !e.clipboardData || (md && inSource(md.path))) return;
     const pics = [...e.clipboardData.files].filter((f) => /^image\//.test(f.type));
     if (pics.length) { e.preventDefault(); addRefs(pics); }
   });

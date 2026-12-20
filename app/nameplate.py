@@ -42,6 +42,14 @@ _STROKE_OPPOSITE_DOT = -0.1
 _STROKE_MIDPOINT_DEPTH = 0.45
 _MAX_MITER_RATIO = 2.0
 _DRAFT_LOCK = threading.Lock()
+_FIXINGS = ("none", "keyring", "screws", "slot")
+_KEYRING_HOLE_D_MM = 4.0
+_KEYRING_HOLE_WALL_MM = 3.0
+_SCREW_HOLE_D_MM = 4.0
+_SCREW_WALL_MM = 3.0
+_SLOT_W_MM = 14.0
+_SLOT_H_MM = 4.0
+_SLOT_WALL_MM = 3.0
 
 
 # ---------------------------------------------------------------- TrueType glyf reader
@@ -892,6 +900,23 @@ def _circle_hole_contour(cx: float, cy: float, r: float, flat_tol: float = 0.05)
     return pts
 
 
+def _slot_hole_contour(cx: float, cy: float, w: float, h: float, flat_tol: float = 0.05):
+    """CW contour of a rounded slot (two half-caps joined by straight sides) centered at (cx, cy)."""
+    r = max(0.05, min(w, h) * 0.5)
+    run = max(0.0, (w - 2.0 * r) * 0.5)  # cap centers at cx +/- run
+    cos_arg = max(-1.0, min(1.0, 1.0 - min(0.5, flat_tol / r)))
+    dtheta = 2.0 * math.acos(cos_arg) if cos_arg < 1.0 else 0.2
+    n_seg = max(8, min(64, int(math.ceil(math.pi / max(dtheta, 1e-4)))))
+    pts = []
+    for k in range(n_seg + 1):  # right cap, top -> right -> bottom
+        ang = math.pi * 0.5 - math.pi * (k / n_seg)
+        pts.append((cx + run + r * math.cos(ang), cy + r * math.sin(ang)))
+    for k in range(1, n_seg + 1):  # left cap, bottom -> left -> top
+        ang = -math.pi * 0.5 - math.pi * (k / n_seg)
+        pts.append((cx - run + r * math.cos(ang), cy + r * math.sin(ang)))
+    return pts
+
+
 def _point_to_segment_dist(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
     dx, dy = bx - ax, by - ay
     l2 = dx * dx + dy * dy
@@ -1646,6 +1671,14 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
         if hole_d <= 0 or hole_wall <= 0:
             return {"ok": False, "error": "Hole diameter and wall thickness must be positive.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
 
+    fixing = str(spec.get("fixing") or "").strip().lower()
+    if not fixing:
+        fixing = "keyring" if hole_d > 0 else "none"
+    if fixing not in _FIXINGS:
+        return {"ok": False, "error": "Unknown hanging choice; use none, keyring, screws or slot.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
+    if fixing == "keyring" and hole_d <= 0:
+        hole_d, hole_wall = _KEYRING_HOLE_D_MM, _KEYRING_HOLE_WALL_MM
+
     font = _load_font(font_path)
     text_groups, bbox, warnings = _layout_text(lines, font)
     if not text_groups or bbox is None:
@@ -1668,11 +1701,12 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     text_w = txmax - txmin
     text_h = tymax - tymin
 
-    # Compute plate size, text offset, and optional keyring hole
+    # Compute plate size, text offset, and the chosen hanging (keyring hole, screw holes, lanyard slot)
     plate_holes = []
     text_dx = 0.0
+    text_dy = 0.0
 
-    if hole_d > 0:
+    if fixing == "keyring":
         flat_tol = 0.05
         r_hole = hole_d * 0.5
         # Include 2 * flat_tol so chord error from flattening the plate outline
@@ -1749,6 +1783,106 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
                 plate_outer = _oval_contour(plate_w, plate_h, flat_tol=flat_tol)
 
         plate_holes.append(_circle_hole_contour(hole_x, 0.0, r_hole, flat_tol=flat_tol))
+    elif fixing == "screws":
+        # Two through-holes, one at each end and centered in height (a #6 or M3.5 screw into a door or a desk).
+        flat_tol = 0.05
+        r_hole = _SCREW_HOLE_D_MM * 0.5
+        hole_wall = _SCREW_WALL_MM
+        req_d = r_hole + hole_wall + 2.0 * flat_tol
+        hole_gap = max(margin_mm, hole_wall)
+        plate_h = max(text_h + 2.0 * margin_mm, 2.0 * req_d)
+        # Both ends: req_d (edge wall + hole center) + r_hole, then the gap to the text
+        plate_w = text_w + 2.0 * (req_d + r_hole + hole_gap)
+
+        if shape == "rounded":
+            plate_outer = _rounded_rect_contour(plate_w, plate_h, corner_mm, flat_tol=flat_tol)
+            for _ in range(8):
+                edge_x = plate_w * 0.5 - req_d
+                min_d = min(_min_dist_to_contour(hx, 0.0, plate_outer) for hx in (-edge_x, edge_x))
+                if min_d >= r_hole + hole_wall:
+                    break
+                extra = (req_d - min_d) + flat_tol
+                plate_h += 2.0 * extra
+                plate_outer = _rounded_rect_contour(plate_w, plate_h, corner_mm, flat_tol=flat_tol)
+        else:
+            # Oval: the curvature radius at the extremes (b^2 / a) must hold a circle of radius req_d,
+            # and the text must still sit inside the ellipse with margin_mm.
+            a = plate_w * 0.5
+            b = plate_h * 0.5
+            for _ in range(12):
+                if b * b / max(a, 1e-6) < req_d:
+                    b = math.sqrt(req_d * a)
+                ea = max(a - margin_mm, 0.5)
+                eb = max(b - margin_mm, 0.5)
+                max_u = 0.0
+                for o, _ in text_groups:
+                    for x, y in o:
+                        u = math.hypot(x / ea, y / eb)
+                        if u > max_u:
+                            max_u = u
+                if max_u > 1.001:
+                    scale_up = math.sqrt(max_u)
+                    a = max(a, ea * scale_up + margin_mm)
+                    b = max(b, eb * scale_up + margin_mm)
+                else:
+                    break
+            plate_w, plate_h = 2.0 * a, 2.0 * b
+            plate_outer = _oval_contour(plate_w, plate_h, flat_tol=flat_tol)
+            for _ in range(8):
+                edge_x = plate_w * 0.5 - req_d
+                min_d = min(_min_dist_to_contour(hx, 0.0, plate_outer) for hx in (-edge_x, edge_x))
+                if min_d >= r_hole + hole_wall:
+                    break
+                grow = (req_d - min_d) + flat_tol
+                plate_w += 2.0 * grow
+                plate_h += 2.0 * grow
+                plate_outer = _oval_contour(plate_w, plate_h, flat_tol=flat_tol)
+
+        end_x = plate_w * 0.5 - req_d
+        plate_holes = [
+            _circle_hole_contour(hx, 0.0, r_hole, flat_tol=flat_tol) for hx in (-end_x, end_x)
+        ]
+    elif fixing == "slot":
+        # One rounded slot (14 x 4 mm) centered above the text for a lanyard; the plate grows taller.
+        flat_tol = 0.05
+        half_slot_w = _SLOT_W_MM * 0.5
+        slot_wall = max(margin_mm, _SLOT_WALL_MM)
+
+        def slot_layout(wall: float):
+            top = text_h * 0.5 + wall + _SLOT_H_MM + wall
+            bottom = -(text_h * 0.5 + margin_mm)
+            w = max(text_w + 2.0 * margin_mm, _SLOT_W_MM + 2.0 * wall)
+            h = top - bottom
+            dy = -0.5 * (top + bottom)
+            cy = text_h * 0.5 + wall + _SLOT_H_MM * 0.5 + dy
+            outer = (_rounded_rect_contour(w, h, corner_mm, flat_tol=flat_tol) if shape == "rounded"
+                     else _oval_contour(w, h, flat_tol=flat_tol))
+            slot = _slot_hole_contour(0.0, cy, _SLOT_W_MM, _SLOT_H_MM, flat_tol=flat_tol)
+            return w, h, dy, outer, slot
+
+        plate_w, plate_h, text_dy, plate_outer, slot = slot_layout(slot_wall)
+        for _ in range(8):
+            wall_ok = (
+                min(_min_dist_to_contour(px, py, plate_outer) for px, py in slot) >= slot_wall
+                and all(_point_in_polygon(px, py, plate_outer) for px, py in slot)
+            )
+            if wall_ok and shape != "oval":
+                break
+            if wall_ok:
+                ea = max(plate_w * 0.5 - margin_mm, 0.5)
+                eb = max(plate_h * 0.5 - margin_mm, 0.5)
+                max_u = 0.0
+                for o, _ in text_groups:
+                    for x, y in o:
+                        u = math.hypot(x / ea, (y + text_dy) / eb)
+                        if u > max_u:
+                            max_u = u
+                if max_u <= 1.001:
+                    break
+            slot_wall += _SLOT_WALL_MM * 0.5
+            plate_w, plate_h, text_dy, plate_outer, slot = slot_layout(slot_wall)
+
+        plate_holes = [slot]
     else:
         plate_w = text_w + 2.0 * margin_mm
         plate_h = text_h + 2.0 * margin_mm
@@ -1772,7 +1906,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
             plate_w, plate_h = 2.0 * a, 2.0 * b
             plate_outer = _oval_contour(plate_w, plate_h)
 
-    text_groups = _shift_groups(text_groups, text_dx, 0.0)
+    text_groups = _shift_groups(text_groups, text_dx, text_dy)
 
     stroke_info = _stroke_fields(text_groups, nozzle_mm)
     if stroke_info["thin_strokes"]:
@@ -2376,6 +2510,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
             "bolden_mm": bolden_mm,
             "nozzle_mm": nozzle_mm,
             "hole": batch_spec["hole"],
+            "fixing": batch_spec.get("fixing") or ("keyring" if batch_spec["hole"] else "none"),
             "colour_change": colour_change,
             "face_down": face_down,
             "colours": colours,
@@ -2665,6 +2800,12 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
             return None, "Hole diameter and wall thickness must be positive."
         norm_hole = {"d_mm": hole_d, "wall_mm": hole_wall}
 
+    fixing = str(spec.get("fixing") or "").strip().lower()
+    if not fixing:
+        fixing = "keyring" if norm_hole is not None else "none"
+    if fixing not in _FIXINGS:
+        return None, "Unknown hanging choice; use none, keyring, screws or slot."
+
     raw_cols = spec.get("colours")
     if raw_cols is not None and not isinstance(raw_cols, dict):
         return None, "Colours must be an object with plate and text hex values."
@@ -2706,6 +2847,7 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
         "corner_mm": corner_mm,
         "bolden_mm": bolden_mm,
         "hole": norm_hole,
+        "fixing": fixing,
         "colour_change": colour_change,
         "face_down": face_down,
         "colours": norm_cols,
