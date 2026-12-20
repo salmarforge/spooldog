@@ -5,6 +5,7 @@
 
 ## 2026-12-19
 - Thicker letters when you need them: the Nameplate page has a Letter boldness slider (Off up to +0.5 mm). When the letters come out thinner than your printer's nozzle can print cleanly, Preview says so and suggests bigger text or more boldness — the plate still builds, and a long list says how many nameplates are affected.
+- Nameplate batches pack tighter on the print bed: the plates are nested close together, and turned 90° where that fits more, so a whole list often takes fewer plates than before.
 - Nameplates for a whole list: on the Nameplate page switch to Many names, paste one name per line or choose a CSV file (a comma starts the next line on the same plate), pick the printer, and Preview lays them all out on as many plates as its bed needs, in one file, and says how many plates it takes. Save and queue it like any model.
 - Nameplates for one-head printers: a saved nameplate now asks the slicer to swap filament where the letters start, so the plate prints in one colour and the letters in the other. Untick "Swap filament where the letters start" if your printer has more than one head.
 - Make a nameplate: tap Nameplate at the top, type up to three lines (each with its own size), pick a rounded or oval plate, a keyring hole and two colours from your filaments, then Preview to see it in the 3D view. Save to library puts it in a Nameplates folder as a two-colour 3MF that you queue like any model.
