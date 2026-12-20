@@ -7752,6 +7752,39 @@ class NameplateTest(unittest.TestCase):
         self.assertEqual(err_ro2.get("error"), "read_only")
         self.assertTrue(err_ro2.get("message"))
 
+    def test_nameplate_icon_api_lists_icons(self):
+        from http.server import ThreadingHTTPServer
+        import urllib.error
+        import urllib.request
+        os.environ.setdefault("PRINTS_ROOT", tempfile.mkdtemp(prefix="spooldog-np-r-"))
+        os.environ.setdefault("PRINTS_DATA", tempfile.mkdtemp(prefix="spooldog-np-d-"))
+        os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-np-c-"))
+        import nameplate
+        import server
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        port = httpd.server_address[1]
+        th = threading.Thread(target=httpd.serve_forever, daemon=True)
+        th.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+        def get(url_path):
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{url_path}", method="GET")
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read().decode("utf-8"))
+
+        st, out = get("/api/nameplate/icons")
+        self.assertEqual(st, 200, out)
+        self.assertEqual({item["name"] for item in out["icons"]}, set(nameplate.ICONS))
+        for item in out["icons"]:
+            self.assertTrue(item["label"])
+            self.assertTrue(item["svg"].startswith("<svg"))
+            self.assertIn("<path", item["svg"])
+
     def test_nameplate_draft_pruning(self):
         os.environ.setdefault("PRINTS_ROOT", tempfile.mkdtemp(prefix="spooldog-np-r-"))
         os.environ.setdefault("PRINTS_DATA", tempfile.mkdtemp(prefix="spooldog-np-d-"))

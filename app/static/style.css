@@ -4451,6 +4451,10 @@ dialog.dlg .cvt-warn[hidden] { display: none; }
 .np-cg { display: flex; flex-direction: column; gap: 2px; }
 .np-cgchips { display: flex; flex-wrap: wrap; gap: 4px; }
 .np-cgrp { padding-left: 4px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--dim); }
+.np-icons { display: flex; flex-wrap: wrap; gap: 6px; }
+.np-icon.mini { width: 44px; min-height: 44px; padding: 7px; display: flex; align-items: center; justify-content: center; }
+.np-icon.mini svg { width: 24px; height: 24px; fill: currentColor; }
+.np-logo { min-height: 18px; margin-top: 6px; font-size: 12.5px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .np-bar {
   position: sticky;
   bottom: 0;

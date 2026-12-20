@@ -794,6 +794,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/nameplate/printers":
                 status, out = nameplate.api_printers()
                 return self.send_json(out, status)
+            if u.path == "/api/nameplate/icons":
+                status, out = nameplate.api_nameplate_icons()
+                return self.send_json(out, status)
             if u.path == "/api/nameplate/draft":
                 p, dl_name = nameplate.draft_download(q("key"), q("name"))
                 return self.send_file(
