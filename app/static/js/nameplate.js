@@ -15,6 +15,18 @@ const MAX_NAMES = 200;   // the server's limit per batch
 const MAX_BOLDEN = 0.5;  // the server's cap on extra letter thickness
 const THIN_PREFIX = 'Thin letters:';   // the server's warning we phrase ourselves
 const HOLE = { d_mm: 4, wall_mm: 3 };
+const HANG = [
+  ['none', 'None'],
+  ['keyring', 'Keyring hole'],
+  ['screws', 'Two screw holes'],
+  ['slot', 'Lanyard slot'],
+];
+const HANG_HINT = {
+  none: 'No hole: glue it, stick it, or stand it up.',
+  keyring: 'A small loop on the left end.',
+  screws: 'Two 4 mm holes, one at each end, for screwing it onto a door or a desk.',
+  slot: 'A 14 × 4 mm slot above the name, for a lanyard or a badge strap.',
+};
 // Used when no spools are set up: the server's own two plain colours.
 const PLAIN = [
   { hex: '#2B2B2E', colour: 'Dark grey' },
@@ -24,7 +36,7 @@ const PLAIN = [
 const form = {
   lines: [{ text: '', size: 14 }, { text: '', size: 9 }, { text: '', size: 7 }],
   shape: 'rounded',
-  hole: false,
+  fixing: 'none',   // how the plate hangs: none | keyring | screws | slot
   colour_change: true,
   face_down: false,   // letters on the bed, plate printed on top of them
   plate: null,   // { hex, colour, ... }
@@ -117,7 +129,8 @@ function spec() {
       names: nameRows(),
       lines: form.lines.map((l) => ({ size_mm: l.size })),
       shape: form.shape,
-      hole: form.hole ? { ...HOLE } : null,
+      fixing: form.fixing,
+      hole: form.fixing === 'keyring' ? { ...HOLE } : null,
       face_down: form.face_down,
       colour_change: form.face_down ? false : form.colour_change,
       colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
@@ -128,7 +141,8 @@ function spec() {
   return {
     lines: form.lines.filter((l) => l.text.trim()).map((l) => ({ text: l.text.trim(), size_mm: l.size })),
     shape: form.shape,
-    hole: form.hole ? { ...HOLE } : null,
+    fixing: form.fixing,
+    hole: form.fixing === 'keyring' ? { ...HOLE } : null,
     face_down: form.face_down,
     colour_change: form.face_down ? false : form.colour_change,
     colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
@@ -525,11 +539,15 @@ async function render() {
   const plate = el('section', { class: 'np-card' }, el('h3', { textContent: 'Plate' }),
     el('div', { class: 'np-lab', textContent: 'Shape' }),
     segmented('Plate shape', [['rounded', 'Rounded corners'], ['oval', 'Oval']], () => form.shape, (v) => { form.shape = v; }),
+    el('div', { class: 'np-lab', textContent: 'Hang it with' }),
     (() => {
-      const cb = el('input', { type: 'checkbox', id: 'npHole', checked: form.hole });
-      cb.onchange = () => { form.hole = cb.checked; };
-      return el('label', { class: 'np-check', htmlFor: 'npHole' }, cb,
-        el('span', {}, el('b', { textContent: 'Keyring hole' }), el('small', { textContent: 'A small loop on the left end' })));
+      const hint = el('p', { class: 'np-hint', textContent: HANG_HINT[form.fixing] });
+      const seg = segmented('Hang it with', HANG, () => form.fixing, (v) => {
+        form.fixing = v;
+        hint.textContent = HANG_HINT[v];
+      });
+      seg.classList.add('np-hang');
+      return el('div', {}, seg, hint);
     })());
 
   const swapCb = el('input', { type: 'checkbox', id: 'npColourChange', checked: form.colour_change });
