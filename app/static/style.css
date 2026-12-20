@@ -4410,6 +4410,12 @@ dialog.dlg .cvt-warn[hidden] { display: none; }
 .np-seg { display: flex; gap: 8px; }
 .np-seg .mini { flex: 1; min-height: 44px; }
 .np-card h3 + .np-seg { margin: 8px 0 4px; }
+.np-seg.np-hang { flex-wrap: wrap; }
+.np-seg.np-hang .mini { flex: 1 1 calc(50% - 4px); }
+.np-hang + .np-hint { margin: 8px 0 0; }
+@media (min-width: 600px) {
+  .np-seg.np-hang .mini { flex: 1 1 0; }
+}
 .np-hint-top { margin-top: 10px; }
 .np-many .np-hint { margin-bottom: 8px; }
 .np-names {

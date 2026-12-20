@@ -1,6 +1,7 @@
 # What's new
 
 ## 2026-12-20
+- **Screw holes or a lanyard slot on nameplates.** Pick how a plate hangs: a keyring hole, two screw holes for a door or a lanyard slot for a badge.
 - **More than one library folder.** Mount a second drive or NAS share into the container and add it under Setup › Sources: each one shows as its own top-level folder, is only read (never written), is read one at a time, and can be switched off, renamed or removed without touching the files on disk.
 - **Library scanning on Setup.** See when the library was last read, pause it, rescan one folder from its menu, and see which files could not be read and why.
 - **New files show up by themselves.** A model copied into the library appears within about a minute; files the scan could not read (a damaged zip or 3MF, a file it may not open, a model whose picture could not be made) are kept in a list with the reason.

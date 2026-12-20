@@ -7283,6 +7283,252 @@ class NameplateTest(unittest.TestCase):
             t_min_x = float(tv[:, 0].min())
             self.assertGreaterEqual(t_min_x - hole_right, wall_mm, f"{shape}: text too close to hole")
 
+    def test_two_screw_holes_at_both_ends_keep_their_walls(self):
+        import nameplate
+        base = {"lines": [{"text": "BOB", "size_mm": 12}], "plate_mm": 2.0, "text_mm": 1.0, "margin_mm": 4.0}
+        plain_w = {
+            (shape, corner): nameplate.build(dict(base, shape=shape, corner_mm=corner))["size_mm"][0]
+            for shape, corner in (("rounded", 3.0), ("rounded", 10.0), ("oval", 3.0))
+        }
+        for shape, corner_mm in (("rounded", 3.0), ("rounded", 10.0), ("oval", 3.0)):
+            tag = f"{shape} corner={corner_mm}"
+            res = nameplate.build(dict(base, shape=shape, corner_mm=corner_mm, fixing="screws"))
+            self.assertTrue(res["ok"], (tag, res.get("error")))
+            pv, pt = res["bodies"]["plate"]
+            tv, tt = res["bodies"]["text"]
+            self._assert_watertight(pv, pt, f"{tag} plate")
+            self._assert_watertight(tv, tt, f"{tag} text")
+
+            loops = self._extract_top_loops(pv, pt, 2.0)
+            self.assertEqual(len(loops), 3, f"{tag}: expected the plate plus two screw holes")
+            outer = max(loops, key=lambda lp: abs(nameplate._signed_area(lp)))
+            holes = sorted(
+                (lp for lp in loops if lp is not outer),
+                key=lambda lp: sum(p[0] for p in lp) / len(lp),
+            )
+            self.assertEqual(len(holes), 2, tag)
+
+            ox0, ox1 = min(p[0] for p in outer), max(p[0] for p in outer)
+            oy0, oy1 = min(p[1] for p in outer), max(p[1] for p in outer)
+            for side, hole in zip(("left", "right"), holes):
+                hx0, hx1 = min(p[0] for p in hole), max(p[0] for p in hole)
+                hy0, hy1 = min(p[1] for p in hole), max(p[1] for p in hole)
+                self.assertAlmostEqual(hx1 - hx0, nameplate._SCREW_HOLE_D_MM, delta=0.05, msg=f"{tag}: {side} hole diameter")
+                self.assertAlmostEqual(hy1 - hy0, nameplate._SCREW_HOLE_D_MM, delta=0.05, msg=f"{tag}: {side} hole diameter")
+                self.assertAlmostEqual((hy0 + hy1) * 0.5, (oy0 + oy1) * 0.5, delta=0.05, msg=f"{tag}: {side} hole not centered in height")
+                self.assertGreaterEqual(hx0 - ox0, nameplate._SCREW_WALL_MM, f"{tag}: {side} hole too close to the plate edge")
+                self.assertGreaterEqual(ox1 - hx1, nameplate._SCREW_WALL_MM, f"{tag}: {side} hole too close to the plate edge")
+                wall = min(
+                    min(nameplate._min_dist_to_contour(px, py, outer) for px, py in hole),
+                    min(nameplate._min_dist_to_contour(px, py, hole) for px, py in outer),
+                )
+                self.assertGreaterEqual(wall, nameplate._SCREW_WALL_MM, f"{tag}: {side} wall {wall:.4f} mm")
+                cx = (hx0 + hx1) * 0.5
+                cy = (hy0 + hy1) * 0.5
+                self.assertFalse(self._point_covered_on_top(cx, cy, pv, pt, 2.0), f"{tag}: {side} hole filled in")
+                # Letters stay out of both holes
+                if side == "left":
+                    self.assertGreaterEqual(float(tv[:, 0].min()) - hx1, nameplate._SCREW_WALL_MM, f"{tag}: text inside the left hole")
+                else:
+                    self.assertGreaterEqual(hx0 - float(tv[:, 0].max()), nameplate._SCREW_WALL_MM, f"{tag}: text inside the right hole")
+
+            self.assertLess(sum(p[0] for p in holes[0]) / len(holes[0]), 0.0, f"{tag}: no hole at the left end")
+            self.assertGreater(sum(p[0] for p in holes[1]) / len(holes[1]), 0.0, f"{tag}: no hole at the right end")
+            self.assertGreater(res["size_mm"][0], plain_w[(shape, corner_mm)], f"{tag}: plate not widened for the holes")
+
+            plain = nameplate.build(dict(base, shape=shape, corner_mm=corner_mm))
+            ptv = plain["bodies"]["text"][0]
+            self.assertEqual(len(ptv), len(tv), f"{tag}: letter mesh changed")
+            self.assertAlmostEqual(float(ptv[:, 0].max() - ptv[:, 0].min()), float(tv[:, 0].max() - tv[:, 0].min()), delta=1e-6, msg=f"{tag}: letters resized")
+            self.assertAlmostEqual(float(ptv[:, 1].max() - ptv[:, 1].min()), float(tv[:, 1].max() - tv[:, 1].min()), delta=1e-6, msg=f"{tag}: letters resized")
+
+    def test_lanyard_slot_is_14x4_and_sits_above_the_letters(self):
+        import nameplate
+        base = {"lines": [{"text": "BOB", "size_mm": 12}], "plate_mm": 2.0, "text_mm": 1.0, "margin_mm": 4.0, "corner_mm": 3.0}
+        for shape in ("rounded", "oval"):
+            res = nameplate.build(dict(base, shape=shape, fixing="slot"))
+            self.assertTrue(res["ok"], (shape, res.get("error")))
+            pv, pt = res["bodies"]["plate"]
+            tv, tt = res["bodies"]["text"]
+            self._assert_watertight(pv, pt, f"{shape} plate with a slot")
+            self._assert_watertight(tv, tt, f"{shape} text with a slot")
+
+            loops = self._extract_top_loops(pv, pt, 2.0)
+            self.assertEqual(len(loops), 2, f"{shape}: expected the plate plus the slot")
+            outer = max(loops, key=lambda lp: abs(nameplate._signed_area(lp)))
+            slot = min(loops, key=lambda lp: abs(nameplate._signed_area(lp)))
+
+            sx0, sx1 = min(p[0] for p in slot), max(p[0] for p in slot)
+            sy0, sy1 = min(p[1] for p in slot), max(p[1] for p in slot)
+            self.assertAlmostEqual(sx1 - sx0, nameplate._SLOT_W_MM, delta=0.05, msg=f"{shape}: slot length")
+            self.assertAlmostEqual(sy1 - sy0, nameplate._SLOT_H_MM, delta=0.05, msg=f"{shape}: slot width")
+            self.assertAlmostEqual(sx0 + sx1, 0.0, delta=0.05, msg=f"{shape}: slot not centered across the plate")
+            wall = min(
+                min(nameplate._min_dist_to_contour(px, py, outer) for px, py in slot),
+                min(nameplate._min_dist_to_contour(px, py, slot) for px, py in outer),
+            )
+            self.assertGreaterEqual(wall, nameplate._SLOT_WALL_MM, f"{shape}: slot wall {wall:.4f} mm")
+            self.assertFalse(self._point_covered_on_top(0.0, (sy0 + sy1) * 0.5, pv, pt, 2.0), f"{shape}: slot filled in")
+
+            # Slot above the letters, with plate between them
+            self.assertGreaterEqual(sy0 - float(tv[:, 1].max()), nameplate._SLOT_WALL_MM, f"{shape}: slot cut into the letters")
+            oy1 = max(p[1] for p in outer)
+            self.assertGreaterEqual(oy1 - sy1, nameplate._SLOT_WALL_MM, f"{shape}: slot too close to the top edge")
+
+            plain = nameplate.build(dict(base, shape=shape, fixing="none"))
+            self.assertGreater(res["size_mm"][1], plain["size_mm"][1], f"{shape}: plate not made taller for the slot")
+            ptv = plain["bodies"]["text"][0]
+            self.assertEqual(len(ptv), len(tv), f"{shape}: letter mesh changed")
+            self.assertAlmostEqual(float(ptv[:, 1].max() - ptv[:, 1].min()), float(tv[:, 1].max() - tv[:, 1].min()), delta=1e-6, msg=f"{shape}: letters resized")
+
+    def test_hanging_choice_defaults_to_the_old_keyring_hole_and_rejects_nonsense(self):
+        import nameplate
+        base = {"lines": [{"text": "ZOE", "size_mm": 12}], "shape": "rounded", "plate_mm": 2.0, "text_mm": 1.0, "margin_mm": 4.0, "corner_mm": 3.0}
+        legacy = nameplate.build(dict(base, hole={"d_mm": 4.0, "wall_mm": 3.0}))
+        self.assertTrue(legacy["ok"], legacy.get("error"))
+        keyed = nameplate.build(dict(base, fixing="keyring", hole={"d_mm": 4.0, "wall_mm": 3.0}))
+        self.assertTrue(keyed["ok"], keyed.get("error"))
+        self.assertEqual(legacy["size_mm"], keyed["size_mm"], "naming the keyring choice changed the old size")
+        self.assertEqual(len(self._extract_top_loops(*legacy["bodies"]["plate"], 2.0)), 2)
+        self.assertEqual(len(self._extract_top_loops(*keyed["bodies"]["plate"], 2.0)), 2)
+
+        default_keyring = nameplate.build(dict(base, fixing="keyring"))
+        self.assertTrue(default_keyring["ok"], default_keyring.get("error"))
+        self.assertEqual(default_keyring["size_mm"], legacy["size_mm"], "keyring without a hole spec lost the old hole size")
+
+        plain = nameplate.build(dict(base, fixing="none"))
+        self.assertTrue(plain["ok"], plain.get("error"))
+        self.assertEqual(len(self._extract_top_loops(*plain["bodies"]["plate"], 2.0)), 1, "hanging none cut a hole anyway")
+        self.assertEqual(plain["size_mm"], nameplate.build(base)["size_mm"])
+
+        bad = nameplate.build(dict(base, fixing="carabiner"))
+        self.assertFalse(bad["ok"])
+        self.assertIn("hanging", bad["error"])
+        st_bad, err_bad = nameplate.api_preview(dict(base, fixing="carabiner"))
+        self.assertEqual(st_bad, 400, err_bad)
+        self.assertIn("hanging", err_bad["error"])
+
+        norm, err = nameplate._normalize_template({"lines": [{"text": "A", "size_mm": 10}]})
+        self.assertIsNone(err)
+        self.assertEqual(norm["fixing"], "none")
+        norm_k, err_k = nameplate._normalize_template({"lines": [{"text": "A", "size_mm": 10}], "hole": {"d_mm": 4.0, "wall_mm": 3.0}})
+        self.assertIsNone(err_k)
+        self.assertEqual(norm_k["fixing"], "keyring", "an old hole-only spec must normalize to the keyring choice")
+
+        key_screws = nameplate._spec_key(nameplate._normalize_spec(dict(base, fixing="screws"))[0])
+        key_slot = nameplate._spec_key(nameplate._normalize_spec(dict(base, fixing="slot"))[0])
+        key_none = nameplate._spec_key(nameplate._normalize_spec(dict(base, fixing="none"))[0])
+        self.assertEqual(len({key_screws, key_slot, key_none}), 3, "hanging choices share one draft")
+
+    def test_face_down_plate_cuts_screw_holes_and_a_slot_watertight(self):
+        import nameplate
+        base = {"lines": [{"text": "ADA", "size_mm": 12}], "shape": "rounded", "plate_mm": 2.0, "text_mm": 1.0, "margin_mm": 4.0, "corner_mm": 3.0}
+        for fixing in ("none", "keyring", "screws", "slot"):
+            res = nameplate.build(dict(base, fixing=fixing, face_down=True))
+            self.assertTrue(res["ok"], (fixing, res.get("error")))
+            self._assert_watertight(*res["bodies"]["plate"], f"face down plate {fixing}")
+            self._assert_watertight(*res["bodies"]["text"], f"face down text {fixing}")
+
+        for fixing, expect_loops in (("screws", 3), ("slot", 2)):
+            res = nameplate.build(dict(base, fixing=fixing))
+            top = self._extract_top_loops(*res["bodies"]["plate"], 2.0)
+            down = nameplate.build(dict(base, fixing=fixing, face_down=True))
+            down_loops = self._extract_top_loops(*down["bodies"]["plate"], 3.0)
+            self.assertEqual(len(top), expect_loops, f"{fixing}: top face loops")
+            self.assertGreaterEqual(len(down_loops), expect_loops, f"face down {fixing}: hole not carried through the plate")
+
+    def test_batch_passes_the_hanging_choice_to_every_plate(self):
+        import nameplate
+        import numpy as np
+        import xml.etree.ElementTree as ET
+        from unittest import mock
+        td = tempfile.mkdtemp(prefix="spooldog-np-hanging-batch-")
+        self.addCleanup(shutil.rmtree, td, True)
+        os.environ.setdefault("PRINTS_ROOT", tempfile.mkdtemp(prefix="spooldog-npb-r-"))
+        os.environ.setdefault("PRINTS_DATA", tempfile.mkdtemp(prefix="spooldog-npb-d-"))
+        os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-npb-c-"))
+        import config
+        self.addCleanup(shutil.rmtree, os.path.join(config.ROOT, "Nameplates"), True)
+        names = ["ALPHA", "BRAVO, 555 0100", "CHARLIE DELTA"]
+        base_batch = {
+            "batch": True,
+            "line_sizes": [12.0, 7.0],
+            "printer": "Test 220",
+            "bed_origin": [0.0, 0.0],
+            "bed_known": True,
+            "bed_mm": [220.0, 220.0],
+            "shape": "rounded",
+            "plate_mm": 2.0,
+            "text_mm": 1.0,
+            "margin_mm": 4.0,
+            "corner_mm": 3.0,
+            "hole": None,
+            "colour_change": True,
+            "colours": {"plate": "#2B2B2E", "text": "#F0F0EA"},
+            "nozzle_mm": 0.4,
+        }
+        ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+        real_build = nameplate.build
+
+        for fixing, expect_holes in (("none", 0), ("keyring", 1), ("screws", 2), ("slot", 1)):
+            seen = []
+
+            def spy(spec, font_path=nameplate.DEFAULT_FONT, _fixing=fixing):
+                seen.append(dict(spec))
+                return real_build(spec, font_path=font_path)
+
+            path = os.path.join(td, f"batch-{fixing}.3mf")
+            with mock.patch.object(nameplate, "build", spy):
+                res = nameplate.write_batch_3mf(dict(base_batch, names=names, fixing=fixing), path)
+            self.assertTrue(res["ok"], (fixing, res.get("error")))
+            self.assertEqual(res["count"], 3)
+            self.assertEqual(len(seen), 3, f"{fixing}: a plate was built without the hanging choice")
+            for single in seen:
+                self.assertEqual(single.get("fixing"), fixing, f"{fixing}: plate spec lost the hanging choice")
+
+            with zipfile.ZipFile(path) as zf:
+                root = ET.fromstring(zf.read("3D/3dmodel.model"))
+                plate_objs = [
+                    ob for ob in root.findall("m:resources/m:object", ns)
+                    if ob.find("m:mesh", ns) is not None and ob.get("name") == "Plate"
+                ]
+                self.assertEqual(len(plate_objs), 3, fixing)
+                for ob in plate_objs:
+                    mesh = ob.find("m:mesh", ns)
+                    verts = np.array(
+                        [[float(v.get("x")), float(v.get("y")), float(v.get("z"))]
+                         for v in mesh.findall("m:vertices/m:vertex", ns)],
+                        dtype=np.float64,
+                    )
+                    tris = np.array(
+                        [[int(t.get("v1")), int(t.get("v2")), int(t.get("v3"))]
+                         for t in mesh.findall("m:triangles/m:triangle", ns)],
+                        dtype=np.int32,
+                    )
+                    loops = self._extract_top_loops(verts, tris, float(verts[:, 2].max()))
+                    self.assertEqual(len(loops), 1 + expect_holes, f"{fixing}: plate top face loops")
+
+        # An old batch spec with only a hole dict keeps hanging by keyring
+        seen = []
+
+        def spy_legacy(spec, font_path=nameplate.DEFAULT_FONT):
+            seen.append(dict(spec))
+            return real_build(spec, font_path=font_path)
+
+        legacy_path = os.path.join(td, "batch-legacy-hole.3mf")
+        with mock.patch.object(nameplate, "build", spy_legacy):
+            res_legacy = nameplate.write_batch_3mf(
+                dict(base_batch, names=names, hole={"d_mm": 5.0, "wall_mm": 2.0}), legacy_path
+            )
+        self.assertTrue(res_legacy["ok"], res_legacy.get("error"))
+        self.assertEqual(len(seen), 3)
+        for single in seen:
+            self.assertEqual(single.get("fixing"), "keyring", "hole-only batch spec stopped hanging by keyring")
+
+        norm, err = nameplate._normalize_batch_spec({"names": "ALPHA\nBRAVO\nCHARLIE", "fixing": "slot"})
+        self.assertIsNone(err)
+        self.assertEqual(norm["fixing"], "slot", "batch template lost the hanging choice")
+
     def test_missing_characters_warn_and_empty_text_fails_plainly(self):
         import nameplate
         empty = nameplate.build({"lines": [{"text": "   ", "size_mm": 12}]})
