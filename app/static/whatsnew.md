@@ -21,6 +21,7 @@
 - **A read-only library hides what it can't do.** Add, rename and delete are not shown when Spooldog may only read the folder.
 
 ### Fixed
+- **A project's name shows on a phone.** The top bar ends on the project's name instead of “source”, and rename, delete, select, hidden items and nameplate are under one ⋯ button. Rename and delete also keep acting on the whole project after a reload.
 - **Update preset keeps your preset.** It deleted the saved print preset instead of updating it.
 - **Add a print preset in Setup.** The button showed program code and did nothing; it adds a preset again.
 - **Long file names.** A model with a very long name, or a long Chinese or emoji name, can be added, filed and renamed.

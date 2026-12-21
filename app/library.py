@@ -435,6 +435,11 @@ def list_dir(rel, show_hidden=False):
             inner_list = list_dir(out["folders"][0]["path"], show_hidden)
             inner_list["up"] = rel.rpartition("/")[0]
             return inner_list
+        # The same page asked for by its own address (a reload): back still goes to the category.
+        if rel.count("/") == 2 and rel.lower().endswith("/source"):
+            beside = [n for n in os.listdir(os.path.dirname(disk)) if not (n.startswith(".") or is_junk(n))]
+            if len(beside) == 1:
+                out["up"] = rel.rsplit("/", 2)[0]
         return out
 
     # Inside a pack; skip single-folder levels

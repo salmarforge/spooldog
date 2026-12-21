@@ -781,6 +781,8 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual(lst["path"], "Toys & Games/Chess Set/source")
         self.assertEqual(lst["up"], "Toys & Games")
         self.assertEqual([m["name"] for m in lst["models"]], ["pawn.stl"])
+        _, _, again = self.json_req("GET", "/api/list?path=" + urllib.parse.quote(lst["path"]))
+        self.assertEqual(again["up"], "Toys & Games")
 
     # ---------- Security & validation
     def test_security_headers_and_traversal_guards(self):
