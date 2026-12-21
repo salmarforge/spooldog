@@ -28,6 +28,7 @@ let renderer, scene, camera, controls, plate, bedBox, refObj = null, running = f
 let models = [];
 let active = 0;
 let loadToken = 0;
+let unloadedPath = '';   // the file that would not load, for Delete this file
 let refKey = 'none';
 let lastSingle = null;
 let pendingQueueItem = null;
@@ -651,6 +652,7 @@ export async function openViewer(path, opts = {}) {
   $('vdlAll').hidden = true;
   $('tAddVer').hidden = true;
   $('tDelete').hidden = true;
+  unloadedPath = '';
   if (!isDraft) {
     $('vdlAll').href = '/api/bundle?path=' + enc(path);
     const job = ((state.queueData && state.queueData.items) || []).find((it) => it.path === path && it.source);
@@ -685,6 +687,7 @@ export async function openViewer(path, opts = {}) {
       backBtn.onclick = () => $('vclose').click();
       act.append(retry, backBtn);
       act.hidden = false;
+      if (!isDraft) offerDelete(path, token);
     }
     return;
   }
@@ -1149,8 +1152,18 @@ async function refsBadge() {
     $('vdlAll').hidden = !r.items.length;
     const ro = inSource(md.path);
     $('tAddVer').hidden = !r.can_add || ro;
-    $('tDelete').hidden = !r.can_add || /\.(zip|7z|rar)\//i.test(md.path) || inLib(md.path) || ro;
+    $('tDelete').hidden = !canDelete(md.path, r);
   }
+}
+
+const canDelete = (path, r) => r.can_add && !/\.(zip|7z|rar|tar|tgz|tar\.gz)\//i.test(path) && !inLib(path) && !inSource(path);
+
+// A file that would not load can still be deleted; a missing one gets no can_add from the server.
+async function offerDelete(path, token) {
+  const r = await loadRefs({ path }, true);
+  if (token !== loadToken || !canDelete(path, r)) return;
+  unloadedPath = path;
+  $('tDelete').hidden = false;
 }
 
 // Photos taken of this exact file when it was printed (the camera's and the user's own), newest print first.
@@ -2319,21 +2332,21 @@ export function initViewer() {
 
   $('tDelete').onclick = async () => {
     setMenuOpen(false);
-    const md = models[active];
-    if (!md) return;
-    const printed = state.queueData && state.queueData.items.some((i) => i.path === md.path && i.status === 'printed');
+    const path = models[active] ? models[active].path : unloadedPath;
+    if (!path) return;
+    const printed = state.queueData && state.queueData.items.some((i) => i.path === path && i.status === 'printed');
     if (!await sure({
       title: 'Delete this file?',
-      quote: baseName(md.path),
+      quote: baseName(path),
       text: (printed ? 'You printed this version: its entry under Printed stays, but will no longer open the model. ' : '')
         + 'It stays in the library’s .trash folder for 30 days and can be brought back from there, then it is gone for good.',
       ok: 'Delete',
       danger: true,
     })) return;
     try {
-      const r = await qpost('/api/delete', { path: md.path });
-      const dir = parentOf(md.path);
-      forget(md.path);
+      const r = await qpost('/api/delete', { path });
+      const dir = parentOf(path);
+      forget(path);
       history.replaceState(null, '', dirHash(dir));
       closeViewer();
       state.current = null;
