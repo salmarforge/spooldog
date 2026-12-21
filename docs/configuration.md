@@ -39,21 +39,35 @@ cd app && PRINTS_ROOT=/path/to/models PRINTS_DATA=/tmp/sp-data PRINTS_CACHE=/tmp
 | `PRINTS_ROOT` | the print library folder (default `/models`) |
 | `PRINTS_DATA` | queue, collections, print photos and settings (default `/data`); keep this |
 | `PRINTS_CACHE` | thumbnails and converted meshes (default `/cache`); safe to delete |
+| `SPOOLDOG_WATCH` | how the site notices new and changed files in the library: `auto` (default: watch for changes, checking the folders every minute where that is not possible), `poll` (check the folders every minute) or `off` (no watching) |
 | `PRINTS_PORT` | default `8080` |
-| `SPOOLDOG_DEMO` | `1` to serve a made-up demo library built in the cache folder; your real folders are never read or written |
+| `PRINTS_LOG_LEVEL` | how much the server logs: `DEBUG`, `INFO` (default), `WARNING` or `ERROR` |
+| `SPOOLDOG_DEMO` | `1` to serve a made-up demo library built in the cache folder; your real folders are never read or written (default off) |
 | `PRINTS_SITE_NAME` | the name in the page title and menu (default `Spooldog`) |
-| `PRINTS_FILER` | `1` to file new uploads automatically |
+| `PRINTS_FILER` | `1` to file new uploads automatically (default off) |
 | `PRINTS_PRINTER_URL` | the printer's address, e.g. `http://printer.lan:7125`. Empty: no printer features |
 | `PRINTS_PRINTER_KIND` | `moonraker` (default), `octoprint`, `prusalink` or `bambu` |
-| `PRINTS_PRINTER_KEY` | API key (OctoPrint, PrusaLink; optional for Moonraker) or the access code (Bambu) |
-| `PRINTS_PRINTER_SERIAL` | the printer's serial number (Bambu only) |
+| `PRINTS_PRINTER_KEY` | API key (OctoPrint, PrusaLink; optional for Moonraker) or the access code (Bambu). Default none |
+| `PRINTS_PRINTER_SERIAL` | the printer's serial number (Bambu only). Default none |
 | `PRINTS_CAMERA_URL` | any address that gives one picture or an MJPEG stream. Empty: the printer's own camera |
-| `PRINTS_BED` | build space in mm for the fit check, e.g. `256x256x256` (default `270x270x270`) |
-| `PRINTS_PRINTER_NAME` | a name for the printer, shown in Setup |
+| `PRINTS_BED` | build space in mm for the fit check, e.g. `256x256x256`, or one number for a cube (default `270x270x270`) |
+| `PRINTS_PRINTER_NAME` | a name for the printer, shown in Setup. Default none |
 | `PRINTS_SEND` | `0` turns Send to printer off even when the slicer helper could send, e.g. on a test copy of the site (default on). `dry` makes Send a trial: the job is sliced and the queue shows its head, layout, grams and time, but nothing is uploaded to the printer and no project is saved |
-| `PRINTS_ESTIMATE` | folder shared with the OrcaSlicer helper (`orca/prints-estimate.py`) for estimates and Send to printer |
-| `PRINTS_FILAMENTS` | name of the filament list in the library (default `Filaments.md`) |
-| `PRINTS_FILAMENTS_LINK` | optional link to where that list can be edited by hand |
+| `PRINTS_ESTIMATE` | folder shared with the OrcaSlicer helper (`orca/prints-estimate.py`) for estimates and Send to printer (default `/estimate`) |
+| `PRINTS_FILAMENTS` | name of the filament list in the library (default `Filaments.md`, or `.spooldog/Filaments.md` in demo mode) |
+| `PRINTS_FILAMENTS_LINK` | optional link to where that list can be edited by hand. Default none |
+| `PRINTS_SPOOLMAN_URL` | the Spoolman address to start with, until one is saved on the Setup page. Empty: off |
+| `PRINTS_MAX_MODEL_MB` | the biggest model upload, in MB (default `400`) |
+| `PRINTS_MAX_READ_FACES` | the most triangles a model file may have to open in the viewer (default `8000000`) |
+| `PRINTS_MAX_XML_MB` | the biggest 3MF XML may be, in MB (default `400`) |
+| `PRINTS_MAX_FACES` | the most triangles a preview mesh may have (default `1500000`) |
+| `PRINTS_AR_FACES` | the most triangles the AR view of one model may have (default `250000`) |
+| `PRINTS_AR_SCENE_FACES` | the most triangles an AR scene of several models may have (default `400000`) |
+| `PRINTS_MESH_CACHE_MB` | how much the converted meshes in the cache folder may take, in MB; the oldest go when it is over (default `4000`) |
+| `PRINTS_MESH_MEM_MB` | the memory a preview (viewer mesh, thumbnail, AR) of a big model may use (default `1200`) |
+| `PRINTS_HEAVY_MB` | the memory estimates and Send to printer share while they read a whole model (default `1400`) |
+| `PRINTS_WARM` | default `1`: covers and thumbnails are pre-rendered in the background after the site starts; `0` turns that off |
+| `SPOOLDOG_VERSION` | this install's version, set when the image is built (default `dev`); shown in Setup and saved with backups |
 
 ## Setup page
 
@@ -62,10 +76,18 @@ A new install starts with nothing set: every top-level folder counts as a catego
 
 | Section | What you set |
 |---|---|
+| This install | what the site is set up with (printer, build space, OrcaSlicer helper) and a button to start catalog rules from your folder names |
+| Library scanning | pause or resume scanning, the quick shape check for big 3MF projects, and buttons to the Duplicates page and to files the scan could not read |
+| Sources | the folders Spooldog reads models from: add extra read-only folders (a name and a path inside the container), switch one off, rename or remove it |
+| Print presets (OrcaSlicer) | saved named presets (nozzle, layer, walls, infill, supports, notes); All settings… opens every OrcaSlicer option for one preset |
 | Categories | folder, short label, whether it holds figures |
-| Print presets | saved dynamic slicer presets (nozzle, layer, walls, infill, supports, notes) |
-| Read-only libraries | folder, inbox for matching uploads, where its prints become projects, catalog page on or off |
-| Filing rules | ordered "goes to X when the name has these words" |
-| Agents | name, permissions, token |
+| Read-only libraries | folder, name, inbox for matching uploads, where its prints become projects, catalog page on or off; whether videos inside packs play on the site |
+| Filing | file by itself when sure or always ask; rules learned from your choices; a box to try a file name; typed pattern rules under Advanced |
+| Spoolman | its address (empty = off and your filament list is used); whether your printer already tells Spoolman what it used; a Test button |
+| Queue priorities | your own names for the four queue priorities |
+| Agents | name, permissions, token; whether its changes wait for you (Ask me first / Trusted) and which folders it can see |
+| Integrations | paste an agent token and copy the setting that connects Claude Code, Codex or another MCP client to the site's /mcp address |
+| Backups | a schedule (off, every day, every week), how many to keep and whether they include print photos; back up now; restore from a file; download, restore or delete a saved one |
+| File list | a spreadsheet (CSV) of every file, or of one folder |
 
 The catalog's own rules live next to it in `<PRINTS_DATA>/catalog.json`.
