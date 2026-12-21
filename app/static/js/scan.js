@@ -1,7 +1,7 @@
 // Library scanning: Setup's status card (pause/resume, watching note, since restart), the Sources card
 // (extra read-only folders), the Scan issues sheet, and "Rescan this folder" from a folder's menu.
 
-import { $, baseName, parentOf, dirHash, enc, setExtraSources } from './utils.js';
+import { $, cfg, baseName, parentOf, dirHash, enc, setExtraSources } from './utils.js';
 import { state, hooks, go } from './api.js';
 import { ask, sure, toast } from './ui.js';
 
@@ -192,11 +192,24 @@ export function openScanIssues(onChanged = () => {}) {
 }
 
 // ------------------------------------------------------------------ Setup card
-export function scanCard({ el, section }) {
+export function scanCard({ el, section, save }) {
   const s = section('Library scanning',
     'How the site keeps up with new and changed files in your library.');
   const body = el('div', {}, el('p', { class: 'sline' }, 'Loading…'));
   s.append(body);
+
+  if (typeof save === 'function') {
+    const fastShape = el('input', { type: 'checkbox', checked: cfg.dupes_fast_shape !== false });
+    fastShape.onchange = async () => {
+      const on = fastShape.checked;
+      await save(
+        { dupes_fast_shape: on },
+        on ? 'Quick shape check for big 3MF projects is on' : 'Quick shape check for big 3MF projects is off',
+      );
+      if (typeof cfg.dupes_fast_shape === 'boolean') fastShape.checked = cfg.dupes_fast_shape;
+    };
+    s.append(el('label', { class: 'scheck sc-dupes-opt' }, fastShape, 'Quick shape check for big 3MF projects'));
+  }
 
   let pollTimer = 0;
   let lastState = '';
