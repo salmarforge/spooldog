@@ -125,11 +125,12 @@ export function crumbs(path) {
   requestAnimationFrame(showLastCrumb);
   $('back').style.visibility = path ? 'visible' : 'hidden';
   const ro = inSource(path);
+  const locked = state.write === 'readonly';
   $('roTag').hidden = !ro;
-  $('addBtn').hidden = ro;
+  $('addBtn').hidden = ro || locked;
   const target = currentFolderTarget(path);
-  $('renBtn').hidden = !(target && target.split('/').length === 2);
-  $('delBtn').hidden = !target;
+  $('renBtn').hidden = locked || !(target && target.split('/').length === 2);
+  $('delBtn').hidden = locked || !target;
   $('delBtn').title = target ? `Delete folder “${baseName(target)}”` : 'Delete this folder';
   $('delBtn').setAttribute('aria-label', $('delBtn').title);
 }
@@ -196,7 +197,7 @@ export function renderList(data) {
   const p40 = data.path || '';
   if (p40 !== '') {
     const { count } = libToolbar(main, false);
-    fillCount(count, tbQuery({ limit: 1 }), false);
+    fillCount(count, tbQuery({ path: p40, limit: 1 }), false, true);
   }
   if (p40 === '') {
     const top = document.createElement('div');
@@ -292,6 +293,7 @@ export function renderList(data) {
       badge: 'GCODE',
       icon: 'model',
       onclick: () => openGcode(g),
+      gcode: g.path,
       tagged: g.tagged,
       hidden: g.hidden,
     }))),
@@ -332,7 +334,7 @@ export function renderList(data) {
       icon: 'folder',
       title: 'No models yet',
       text: 'Add a few model files to get started, or point Spooldog at a folder of them in Setup.',
-      actionLabel: 'Add models',
+      actionLabel: state.write === 'readonly' ? '' : 'Add models',
       onAction: () => $('addBtn').click(),
       secondLabel: 'Open Setup',
       onSecond: () => go('#s'),
@@ -848,11 +850,16 @@ function libToolbar(main, search) {
 }
 
 let libCount = null;          // the whole library's numbers, drawn at once while they are fetched again
-function fillCount(el, url, narrowed) {
-  if (!narrowed && libCount) counterText(el, libCount.models, libCount.bytes, false);
+const folderSum = (d, k) => (d.folders || []).reduce((s, f) => s + (f[k] || 0), 0);
+function fillCount(el, url, narrowed, folder) {
+  if (!narrowed && !folder && libCount) counterText(el, libCount.models, libCount.bytes, false);
   fetch(url).then((r) => (r.ok ? r.json() : Promise.reject())).then((d) => {
     libCount = d.library;
-    if (el.isConnected) counterText(el, narrowed ? d.total : d.library.models, narrowed ? d.bytes : d.library.bytes, narrowed);
+    if (el.isConnected) {
+      const m = folder ? d.total + folderSum(d, 'models') : narrowed ? d.total : d.library.models;
+      const b = folder ? d.bytes + folderSum(d, 'bytes') : narrowed ? d.bytes : d.library.bytes;
+      counterText(el, m, b, narrowed, folder);
+    }
   }).catch(() => { if (el.isConnected && !libCount) el.textContent = ''; });
 }
 
@@ -874,7 +881,7 @@ function loadSources() {
 function gridCard(m) {
   const sub = `${m.format.toUpperCase()} · ${fmtSize(m.size)}`;
   const c = m.format === 'gcode'
-    ? card({ thumb: m.thumb, name: m.name, sub, badge: 'GCODE', icon: 'model', onclick: () => openGcode({ path: m.path, name: baseName(m.path), size: m.size }), tagged: m.tags, hidden: m.hidden })
+    ? card({ thumb: m.thumb, name: m.name, sub, badge: 'GCODE', icon: 'model', gcode: m.path, onclick: () => openGcode({ path: m.path, name: baseName(m.path), size: m.size }), tagged: m.tags, hidden: m.hidden })
     : card({ href: viewHash(m.path), thumb: m.thumb, name: m.name, sub, icon: 'model', path: m.path, kind: 'model', tagged: m.tags, hidden: m.hidden });
   c.title = m.path;
   if (m.printed === 'failed') c.classList.add('pfail');
@@ -998,7 +1005,7 @@ async function showGrid(path, opts = {}) {
   main.innerHTML = '';
   const { count } = libToolbar(main, false);
   const narrowed = tbNarrowed(false) || tb.flat;
-  counterText(count, narrowed ? data.total : data.library.models, narrowed ? data.bytes : data.library.bytes, narrowed);
+  counterText(count, data.total + folderSum(data, 'models'), data.bytes + folderSum(data, 'bytes'), narrowed, !narrowed);
   libCount = data.library;
   const fs = section('Folders', data.folders.map((f) => card({
     href: dirHash(f.path),
@@ -1117,7 +1124,7 @@ export async function runSearch() {
       icon: 'search',
       title: 'Nothing to search yet',
       text: 'Add some models and they will show up here.',
-      actionLabel: 'Add models',
+      actionLabel: state.write === 'readonly' ? '' : 'Add models',
       onAction: () => $('addBtn').click(),
     }));
     return;

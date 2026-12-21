@@ -838,7 +838,8 @@ def default_out_path(path: str, target: dict) -> str:
     """Default output path beside the original: `<name> (for <printer>).3mf`."""
     target = target if isinstance(target, dict) else {}
     printer = _strip_nozzle(target.get("printer") or target.get("printer_profile") or "converted")
-    safe_printer = _SAFE_NAME_RE.sub("", printer).strip().lstrip(".") or "converted"
+    printer = _SAFE_NAME_RE.sub("", printer).replace("(", " ").replace(")", " ")
+    safe_printer = " ".join(printer.split()).lstrip(".") or "converted"
     folder = os.path.dirname(os.path.abspath(path))
     stem, ext = os.path.splitext(os.path.basename(path))
     ext = ext or ".3mf"

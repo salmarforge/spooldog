@@ -2,6 +2,7 @@
 // bottom, the tag editor, and Hide with Undo. Cards are found by their data-path (files, folders, packs, files in
 // a pack); a collection's heading carries data-coll.
 
+import { showLayers } from './gcodesheet.js';
 import { $, dirHash, baseName } from './utils.js';
 import { itemsFor, pickOutcome } from './planner.js';
 import { state, sheetOpen, tagsOf, allTags, changeTags, setHidden, hiddenList, loadColl, qpost, loadQueue, go } from './api.js';
@@ -14,7 +15,7 @@ import { rescanFolder } from './scan.js';
 import { CTEXT, openCreditEditor, initCredits } from './credits.js';
 import { addToCatalog, takeOut, canTakeOut, queuePicked, onCatalogPage } from './catalogs.js';
 
-const CARD_SEL = 'a.card[data-path], [data-coll]';
+const CARD_SEL = 'a.card[data-path], a.card[data-gcode], [data-coll]';
 const LONG_MS = 480;
 
 // ------------------------------------------------------------------ What a card stands for
@@ -175,6 +176,7 @@ function openMenu(el, x, y) {
   h.className = 'cm-name';
   h.textContent = it.name;
   menu.append(h);
+  if (el.dataset.gcode) menu.append(menuItem('Layers', 'layers', () => showLayers({ path: el.dataset.gcode, name: it.name })));
   if (it.path) {
     menu.append(menuItem('Tags…', 'tag', () => openTagEditor([it])));
     menu.append(menuItem(CTEXT.menu, 'licence', () => openCreditEditor([it], { onChange: refresh })));
@@ -197,7 +199,7 @@ function openMenu(el, x, y) {
     menu.append(open ? menuItem('Open in the queue', 'queue', () => go('#q/' + open.id)) : menuItem('Add to the queue', 'queue', () => queueOne(it)));
   }
   if (it.coll && it.coll !== 'fav') menu.append(menuItem('Move into…', 'folder', () => moveColl(it.coll)));
-  if (el.dataset.hidden) menu.append(menuItem(TEXT.unhide, 'eye', () => unhide([it])));
+  if (el.dataset.gcode) { /* Layers only */ } else if (el.dataset.hidden) menu.append(menuItem(TEXT.unhide, 'eye', () => unhide([it])));
   else menu.append(menuItem(it.coll ? 'Hide this collection' : 'Hide', 'hide', () => hide([it])));
   if (it.path && el.dataset.kind === 'dir' && canDeleteFolder(it.path)) {
     menu.append(menuItem('Delete folder…', 'trash', () => deleteFolder(it.path), 'danger-item'));

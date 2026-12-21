@@ -164,7 +164,7 @@ function fmtBytes(n) {
 }
 
 // "85,293 models · 2.1 TB"; the word "models" folds away on a narrow phone.
-export function counterText(el, models, bytes, narrowed) {
+export function counterText(el, models, bytes, narrowed, folder) {
   el.innerHTML = '';
   const n = document.createElement('b');
   n.textContent = Number(models || 0).toLocaleString('en-US');
@@ -172,7 +172,8 @@ export function counterText(el, models, bytes, narrowed) {
   w.className = 'lt-w';
   w.textContent = models === 1 ? ' model' : ' models';
   el.append(n, w, ` · ${fmtBytes(bytes)}`);
-  el.title = narrowed ? 'Models that match the filters, and their size' : 'Models in the library, and their size';
+  el.title = narrowed ? 'Models that match the filters, and their size'
+    : folder ? 'Models in this folder, and their size' : 'Models in the library, and their size';
 }
 
 const ICONS = {
