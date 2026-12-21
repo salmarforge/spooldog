@@ -7792,7 +7792,7 @@ class NameplateTest(unittest.TestCase):
         self.assertEqual(qm_bytes[:4], b"PMSH")
         qhl = int.from_bytes(qm_bytes[8:12], "little")
         qhead = json.loads(qm_bytes[12:12 + qhl].decode("utf-8"))
-        self.assertEqual([g["hex"] for g in qhead["groups"]], ["#1E293B", "#F8FAFC"])
+        self.assertEqual([g["hex"] for g in qhead["groups"]], ["#1E293B", "#F8FAFC", "#F4F4F4"])      # the third colour paints the QR code, preview only
 
         st_qd, qd_bytes, _ = get_raw(f"/api/nameplate/draft?key={prev_q['key']}")
         self.assertEqual(st_qd, 200)

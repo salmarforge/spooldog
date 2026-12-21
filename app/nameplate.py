@@ -2358,6 +2358,36 @@ def _qr_light_groups(grid, cx: float, cy: float, half: float, mirror_x: bool):
     return groups
 
 
+def _qr_preview_rects(grid, cx: float, cy: float, half: float, mirror_x: bool, z: float, plate_colour: str):
+    """Flat [x0, y0, x1, y1, z] patches that make the code readable in the 3D preview; never written to a file.
+
+    A light plate gets its dark modules painted dark, any other plate gets the light field painted light, so
+    the code is always dark on light whatever the filament.
+    """
+    r, g, b = (int(plate_colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    lin = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in (r, g, b)]
+    light_plate = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2] >= 0.4
+    if light_plate:
+        cells = len(grid) + 2 * _QR_QUIET_MODULES
+        module = 2.0 * half / cells
+        boxes = []
+        for row, line in enumerate(grid):
+            for col, dark in enumerate(line):
+                if dark:
+                    u = (col + _QR_QUIET_MODULES - cells * 0.5) * module
+                    v = (cells * 0.5 - row - _QR_QUIET_MODULES - 1) * module
+                    x0 = cx - u - module if mirror_x else cx + u
+                    boxes.append([x0, cy + v, x0 + module, cy + v + module])
+    else:
+        boxes = []
+        for outer, _holes in _qr_light_groups(grid, cx, cy, half, mirror_x):
+            xs = [p[0] for p in outer]
+            ys = [p[1] for p in outer]
+            boxes.append([min(xs), min(ys), max(xs), max(ys)])
+    paint = "#101010" if light_plate else "#F4F4F4"
+    return paint, [[round(float(v), 4) for v in box] + [round(float(z), 4)] for box in boxes]
+
+
 # ---------------------------------------------------------------- Text layout & build
 
 def _normalize_colour(value, fallback: str) -> str:
@@ -3200,8 +3230,19 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
             "warnings": warnings,
         }
 
+    overlay = None
+    if qr_info is not None:
+        colours = spec.get("colours") if isinstance(spec.get("colours"), dict) else {}
+        paint, rects = _qr_preview_rects(
+            qr_grid, qr_cx, qr_cy, qr_half, not face_down,
+            total_t + 0.02 if face_down else -0.02,
+            _normalize_colour(colours.get("plate"), _DEFAULT_COLOURS["plate"]),
+        )
+        overlay = {"colour": paint, "rects": rects, "up": face_down}
+
     return {
         "ok": True,
+        "overlay": overlay,
         "size_mm": [round(float(plate_w), 4), round(float(plate_h), 4), round(float(total_t), 4)],
         "bodies": {
             "plate": (plate_verts, plate_tris),
@@ -3833,6 +3874,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
             "h": h_mm,
             "plate_body": (pv, pt),
             "text_body": (tv, tt),
+            "overlay": res.get("overlay"),
         })
 
     if thin_count:
@@ -3864,6 +3906,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
 
     next_id = 2
     identify_id = 1
+    overlay = None
     for p_zero, placements in enumerate(plates):
         p_idx = p_zero + 1
         origin_x, origin_y = _plate_origin(p_zero, plate_count, bw, bd)
@@ -3879,6 +3922,14 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
 
             pv, pt = it["plate_body"]
             tv, tt = it["text_body"]
+            ov = it["overlay"]
+            if ov:
+                if overlay is None:
+                    overlay = {"colour": ov["colour"], "rects": [], "up": ov["up"]}
+                for x0, y0, x1, y1, z in ov["rects"]:
+                    if rotated:
+                        x0, y0, x1, y1 = -y1, x0, -y0, x1
+                    overlay["rects"].append([x0 + wx, y0 + wy, x1 + wx, y1 + wy, z])
             esc_name = _xml_escape(it["obj_name"], {'"': "&quot;", "'": "&apos;"})
 
             obj_xml_parts.append(
@@ -3992,6 +4043,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
 
     return {
         "ok": True,
+        "overlay": overlay,
         "plates": len(plates),
         "count": len(built_items),
         "bed_mm": [bw, bd],
@@ -4363,7 +4415,7 @@ def _api_preview_batch(body: dict) -> tuple[int, dict]:
     with _DRAFT_LOCK:
         if os.path.isfile(p3mf) and os.path.isfile(pmeta):
             meta = _read_draft_meta(key)
-            if "plates" in meta and "count" in meta and "warnings" in meta and "stroke_mm" in meta:
+            if "plates" in meta and "count" in meta and "warnings" in meta and "stroke_mm" in meta and "overlay" in meta:
                 try:
                     os.utime(p3mf, None)
                 except OSError:
@@ -4403,6 +4455,7 @@ def _api_preview_batch(body: dict) -> tuple[int, dict]:
             "thin_count": res.get("thin_count", 0),
             "bolden_mm": res.get("bolden_mm"),
             "first_line": default_name,
+            "overlay": res.get("overlay"),
         }
         with open(tmpmeta, "w", encoding="utf-8") as f:
             json.dump(meta, f, ensure_ascii=False)
@@ -4452,7 +4505,7 @@ def api_preview(body: dict) -> tuple[int, dict]:
     with _DRAFT_LOCK:
         if os.path.isfile(p3mf) and os.path.isfile(pmeta):
             meta = _read_draft_meta(key)
-            if "size_mm" in meta and "warnings" in meta and "stroke_mm" in meta:
+            if "size_mm" in meta and "warnings" in meta and "stroke_mm" in meta and "overlay" in meta:
                 try:
                     os.utime(p3mf, None)
                 except OSError:
@@ -4483,6 +4536,7 @@ def api_preview(body: dict) -> tuple[int, dict]:
             "thin_strokes": res.get("thin_strokes"),
             "bolden_mm": res.get("bolden_mm"),
             "first_line": first_line,
+            "overlay": res.get("overlay"),
         }
         with open(tmpmeta, "w", encoding="utf-8") as f:
             json.dump(meta, f, ensure_ascii=False)
@@ -4528,7 +4582,27 @@ def draft_mesh(key: str, max_faces=None) -> bytes:
     tris, slots, palette = meshio.read_mesh(data, ".3mf")
     total = len(tris)
     tris, slots = meshio.simplify(tris, slots, mf)
+    overlay = _read_draft_meta(key).get("overlay")
+    if overlay and overlay["rects"]:
+        tris, slots, palette = _add_overlay(tris, slots, palette, overlay)
     return meshio.encode(tris, slots, palette, total)
+
+
+def _add_overlay(tris, slots, palette, overlay):
+    """The preview mesh with the QR patches added as one more colour."""
+    quads = []
+    for x0, y0, x1, y1, z in overlay["rects"]:
+        a, b, c, d = (x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)
+        if overlay["up"]:
+            quads += [(a, b, c), (a, c, d)]
+        else:
+            quads += [(a, c, b), (a, d, c)]
+    extra = np.asarray(quads, dtype=tris.dtype)
+    palette = list(palette or []) + [overlay["colour"]]
+    if slots is None:
+        slots = np.zeros(len(tris), dtype=np.uint8)
+    slots = np.concatenate([slots, np.full(len(extra), len(palette), dtype=slots.dtype)])
+    return np.concatenate([tris, extra]), slots, palette
 
 
 def draft_download(key: str, name: str = "") -> tuple[str, str]:

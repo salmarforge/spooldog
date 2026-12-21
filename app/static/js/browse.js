@@ -17,8 +17,9 @@ import {
 } from './credits.js';
 import {
   ask, sure, toast, toastAction, card, fileCard, resultCard, section,
-  svgIcon, emptyState, errorState, skeletonGrid, openPhoto, applyBadges, logPhotos, badgeState,
+  svgIcon, emptyState, errorState, skeletonGrid, openPhoto, dropPhoto, photoCount, dismissPhoto, applyBadges, logPhotos, badgeState,
 } from './ui.js';
+import { askDelete, trashFile, offerUndo } from './filedelete.js';
 import { showWelcome } from './welcome.js';
 import { gcodeLine, openGcode } from './gcodesheet.js';
 import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './catalogs.js';
@@ -48,6 +49,29 @@ function currentFolderTarget(path = state.current) {
   const up = state.lastList && state.lastList.path === p ? state.lastList.up : undefined;
   if (parts.length === 3 && up === parts[0]) return `${parts[0]}/${parts[1]}`;
   return p;
+}
+
+// The same limits as the 3D view; anything else the server refuses with its own reason.
+const canDeletePicture = (p) => !inSource(p) && !inLib(p) && !p.split('/').slice(0, -1).some((s) => ARCH_RE.test(s));
+
+let deletingPicture = false;
+
+async function deletePicture(path, goNext) {
+  if (deletingPicture) return;
+  deletingPicture = true;
+  try {
+    if (!await askDelete(path)) return;
+    const r = await trashFile(path);
+    if (!r) return;
+    const putBack = dropPhoto(path);
+    if (!goNext || !photoCount()) dismissPhoto();
+    const refresh = async () => {
+      if (state.searchMode) runSearch();
+      else if (state.current === parentOf(path)) await showDir(state.current, { silent: true });
+    };
+    await refresh();
+    offerUndo(r, async () => { putBack(); await refresh(); });
+  } finally { deletingPicture = false; }
 }
 
 export async function deleteFolder(path) {
@@ -304,7 +328,8 @@ export function renderList(data) {
       thumb: thumbUrl(p.path, p.v),
       name: p.name,
       icon: 'image',
-      onclick: () => openPhoto(p.path, data.pictures.map((x) => ({ p: x.path, note: x.name }))),
+      onclick: () => openPhoto(p.path, data.pictures.map((x) => ({ p: x.path, note: x.name })),
+        canDeletePicture(p.path) ? deletePicture : null),
       path: p.path,
       kind: 'picture',
       tagged: p.tagged,

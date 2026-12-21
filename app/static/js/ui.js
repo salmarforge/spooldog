@@ -166,7 +166,7 @@ export function toastAction(text, label, fn, ms = 5500) {
 
 // ------------------------------------------------------------------ Photo lightbox
 let photoPushed = false;
-const gal = { list: [], i: 0 };
+const gal = { list: [], i: 0, remove: null };
 
 // The photos in a print's log as a set the lightbox can page through.
 export const logPhotos = (it) => (it.log || []).filter((l) => l.photo)
@@ -180,6 +180,7 @@ function showPhoto() {
   $('pprev').hidden = $('pnext').hidden = n < 2;
   $('pprev').disabled = gal.i === 0;
   $('pnext').disabled = gal.i === n - 1;
+  $('pacts').hidden = !gal.remove;
   const cap = [n > 1 ? `${gal.i + 1} of ${n}` : '', x.t, x.note].filter(Boolean).join(' · ');
   $('pcap').textContent = cap;
   $('pcap').hidden = !cap;
@@ -193,9 +194,10 @@ export function stepPhoto(d) {
 }
 
 // Open one picture full size. With `list` (items of { p, note, t }) the arrows, the arrow keys and a swipe
-// page through the whole set.
-export function openPhoto(p, list) {
-  gal.list = list && list.length ? list : [{ p }];
+// page through the whole set. `remove(path, goNext)` puts the Delete buttons on it.
+export function openPhoto(p, list, remove = null) {
+  gal.remove = remove;
+  gal.list = list && list.length ? [...list] : [{ p }];
   gal.i = Math.max(0, gal.list.findIndex((x) => x.p === p));
   showPhoto();
   $('photo').hidden = false;
@@ -204,6 +206,29 @@ export function openPhoto(p, list) {
     photoPushed = true;
   }
 }
+
+// Take a deleted picture out of the set and show the one after it (the one before when it was the last).
+// Returns a function that puts it back without changing what is on screen.
+export function dropPhoto(p) {
+  const list = gal.list;
+  const at = list.findIndex((x) => x.p === p);
+  if (at < 0) return () => {};
+  const [x] = list.splice(at, 1);
+  if (list.length) {
+    gal.i = Math.min(at, list.length - 1);
+    showPhoto();
+  }
+  return () => {
+    const shown = gal.list === list && list[gal.i];
+    list.splice(at, 0, x);
+    if (shown) {
+      gal.i = list.indexOf(shown);
+      showPhoto();
+    }
+  };
+}
+
+export const photoCount = () => gal.list.length;
 
 export function closePhoto() {
   $('photo').hidden = true;
@@ -223,6 +248,9 @@ export function initPhotoLightbox() {
     }
   });
   $('pclose').onclick = dismissPhoto;
+  const remove = (goNext) => { if (gal.remove) gal.remove(gal.list[gal.i].p, goNext); };
+  $('pdel').onclick = () => remove(false);
+  $('pdelnext').onclick = () => remove(true);
   $('photo').onclick = (e) => { if (e.target === $('photo')) dismissPhoto(); };
   $('pprev').onclick = () => stepPhoto(-1);
   $('pnext').onclick = () => stepPhoto(1);
