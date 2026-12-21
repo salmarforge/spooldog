@@ -75,6 +75,18 @@ body:has(#viewer:not([hidden]) #vpills:not([hidden])) #toast {
   line-height: 1.4;
   text-align: center;
 }
+#pacts { position: absolute; top: calc(var(--safe-t) + 8px); left: 10px; display: flex; gap: 8px; }
+#pacts[hidden] { display: none; }
+#pacts button {
+  padding: 9px 14px;
+  border-radius: var(--r-pill);
+  background: rgba(29, 33, 42, 0.8);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+}
+#pacts button:hover { background: var(--surface-3); border-color: var(--border-strong); }
+
 #pclose {
   position: absolute;
   top: calc(var(--safe-t) + 8px);

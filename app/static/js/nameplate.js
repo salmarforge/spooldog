@@ -304,11 +304,11 @@ async function preview() {
   if (d.warnings.length) toast(d.warnings[0], 6000);
   // the viewer's draft mode: its back button closes it and comes back here with the fields kept
   // face-down plates show their letters on the bed face, so open the preview looking at that face;
-  // a QR sits on the back, which is the face away from the letters (the bed face again when the plate is face up)
+  // with a QR code, look straight at the back instead (the top when face down, the bed face when face up)
   const qrOn = !!form.qr.trim();
   hooks.openViewer(plateName() + '.3mf', {
     draft: d.key,
-    view: form.face_down !== qrOn ? 'under' : '',
+    view: qrOn ? (form.face_down ? 'codeTop' : 'codeUnder') : form.face_down ? 'under' : '',
     onClose: () => { if (!$('np').hidden) $('npPreview').focus(); },
   });
 }
