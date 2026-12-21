@@ -3571,6 +3571,7 @@ dialog.gsheet h3 { overflow-wrap: anywhere; }
 .gs-fil i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-3); flex: none; }
 .dbtns a.gs-dl { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px; border-radius: var(--r-sm); text-decoration: none; font-weight: 700; font-size: 14px; }
 @media (max-width: 560px) { .dbtns a.gs-dl { min-height: 46px; } }
+.dbtns a.gs-dl { border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
 
 /* ---------- Tag filter chips, card tags, the eye for hidden items */
 .tagrow {
