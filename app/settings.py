@@ -26,6 +26,8 @@ hand and there is no agent.
   spoolmanUrl  the address of a Spoolman (spool tracker) to read the spools from; "" = off. Until it is saved
                once, PRINTS_SPOOLMAN_URL presets it (spoolman.py).
   spoolmanTracksPrints  true: the printer tells Spoolman what it used, so the site takes nothing off.
+  dupes_fast_shape  false: the duplicate finder signs large 3MF projects from all their triangles (slower);
+                    on (the default, nothing stored) it uses part of them.
 """
 import hashlib
 import hmac
@@ -80,6 +82,8 @@ def load():
                 out["spoolmanUrl"] = d["spoolmanUrl"]
             if d.get("spoolmanTracksPrints") is True:
                 out["spoolmanTracksPrints"] = True
+            if d.get("dupes_fast_shape") is False:
+                out["dupes_fast_shape"] = False
             if d.get("filing_mode") in FILING_MODES:
                 out["filing_mode"] = d["filing_mode"]
             if isinstance(d.get("priorityNames"), dict):
@@ -101,6 +105,11 @@ def priorities():
 def pack_videos():
     """Whether videos inside packs play on the site (Setup; off by default: they can be large)."""
     return bool(load().get("pack_videos"))
+
+
+def dupes_fast_shape():
+    """Whether the duplicate finder compares large 3MF projects the fast way (Setup; on by default)."""
+    return load().get("dupes_fast_shape") is not False
 
 
 def _save(d):
@@ -440,6 +449,7 @@ def public():
         "spoolmanUrl": spoolman()["url"],
         "spoolmanTracksPrints": spoolman()["tracks"],
         "pack_videos": pack_videos(),
+        "dupes_fast_shape": dupes_fast_shape(),
     }
 
 
@@ -538,6 +548,11 @@ def update(body):
                 d["pack_videos"] = True
             else:
                 d.pop("pack_videos", None)
+        if "dupes_fast_shape" in body:
+            if body["dupes_fast_shape"] is False:
+                d["dupes_fast_shape"] = False
+            else:
+                d.pop("dupes_fast_shape", None)
         if "catalogAll" in body:
             if body["catalogAll"] is True:
                 d["catalogAll"] = True

@@ -1,7 +1,8 @@
 """Checks for app/dupes.py: the size cut, byte-identical copies (loose and inside a zip pack),
 identical meshes across STL (binary and text) and OBJ, a near miss that must not match, and files that
 cannot be read landing in "skipped" - including a pack member locked with a password or holding damaged
-packed data, which must not stop the scan. A throwaway library under a temp folder; no server."""
+packed data, which must not stop the scan - and the Likely tiers (moved, shape) of dupeshape.py. A throwaway
+library under a temp folder; no server."""
 import io
 import os
 import shutil
@@ -214,8 +215,11 @@ class DupesTest(unittest.TestCase):
         group = next(g for g in self._result()["groups"] if g["tier"] == "mesh")
         self.assertGreater(group["bytes"], 0)
 
-    def test_a_near_miss_is_never_a_group(self):
-        self.assertEqual(self._match(self._tier(), self.MISS), [])
+    def test_a_near_miss_is_never_a_certain_group(self):
+        result = self._result()
+        self.assertEqual(self._match(self._tier(result, "exact") + self._tier(result, "mesh"), self.MISS), [])
+        # one corner half a millimetre out is the same shape at most: a likely group, never a sure one
+        self.assertEqual({g["tier"] for g in result["groups"] if self.MISS in g["files"]} - {"shape"}, set())
         self.assertNotIn(self.MISS, [s["file"] for s in self._result()["skipped"]])
         self.assertEqual(os.path.getsize(os.path.join(self.root, self.MISS)), len(self.binary))
 
@@ -288,6 +292,123 @@ class DupesTest(unittest.TestCase):
         self.assertEqual(lost["groups"], [])
         self.assertEqual(lost["skipped"][0]["file"], "Widgets/nothing_here.stl")
 
+
+class LikelyTest(unittest.TestCase):
+    """The Likely tiers: the same triangles moved (a slicer project re-centres its model), and the same shape
+    turned, rescaled or re-meshed; a model that only looks alike is never matched."""
+    HOOK, HOOK_TURNED = "Hooks/hook.stl", "Hooks/hook turned.stl"
+    STAND, STAND_BIG = "Stands/stand.stl", "Stands/stand big.stl"
+    HOLDER, HOLDER_PLATE = "Holders/holder.stl", "Holders/holder plate.3mf"
+    CYL, CYL_FINE = "Rods/rod.stl", "Rods/rod fine.stl"
+    ROUND, HEX = "Coasters/round.stl", "Coasters/hex.stl"
+    COMB, COMB_WIDE = "Combs/comb.stl", "Combs/comb wide.stl"
+    TRAY, TRAY_OBJ, TRAY_TURNED = "Trays/tray.stl", "Trays/tray.obj", "Trays/tray turned.stl"
+
+    @classmethod
+    def setUpClass(cls):
+        import demo_library as d
+        cls.tmp = tempfile.mkdtemp(prefix="spooldog-dupes-likely-")
+        cls.root = os.path.join(cls.tmp, "root")
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, ignore_errors=True)
+        old = 1765000000.0
+        tray = d.merge([d.box(40, 30, 3), d.box(40, 3, 12, y=13.5), d.box(3, 30, 20, x=18.5)])
+        holder = d.merge([d.box(80, 30, 8), *[d.move(d.cylinder(5.5, 24), dx=-30 + i * 10, dz=8) for i in range(7)]])
+        for rel, data, first in [
+            (cls.HOOK, d.stl_bytes(d.hook()), True), (cls.HOOK_TURNED, d.stl_bytes(d.turn(d.hook(), 90)), False),
+            (cls.STAND, d.stl_bytes(d.stand()), True), (cls.STAND_BIG, d.stl_bytes(d.scale(d.stand(), 2)), False),
+            (cls.HOLDER, d.stl_bytes(holder), True),
+            (cls.HOLDER_PLATE, d.threemf_bytes([(d.move(holder, 128, 128), 1)], ["#E8A33D"]), False),
+            (cls.CYL, d.stl_bytes(d.cylinder(20, 40, 128)), True), (cls.CYL_FINE, d.stl_bytes(d.cylinder(20, 40, 64)), False),
+            # alike at a glance, the same size, but another shape: a round and a hexagonal coaster
+            (cls.ROUND, d.stl_bytes(d.cylinder(45, 4)), True), (cls.HEX, d.stl_bytes(d.star_prism([45], 4, 6)), False),
+            # and a comb made a little wider in one direction only
+            (cls.COMB, d.stl_bytes(d.comb()), True), (cls.COMB_WIDE, d.stl_bytes(d.comb(6, 62)), False),
+            (cls.TRAY, d.stl_bytes(tray), True), (cls.TRAY_OBJ, d.obj_bytes(tray), False),
+            (cls.TRAY_TURNED, d.stl_bytes(d.turn(tray, 90)), False),
+        ]:
+            _put(cls.root, rel, data)
+            when = old if first else old + 3600
+            os.utime(os.path.join(cls.root, rel), (when, when))
+        cls.result = dupes.find_duplicates(cls.root)
+
+    def _with(self, *paths):
+        found = [g for g in self.result["groups"] if set(paths) <= set(g["files"])]
+        self.assertEqual(len(found), 1, f"want one group with {paths}, got {found}")
+        return found[0]
+
+    def test_a_turned_copy_is_the_same_shape(self):
+        g = self._with(self.HOOK, self.HOOK_TURNED)
+        self.assertEqual((g["tier"], g["how"]), ("shape", "Turned 90°"))
+        self.assertGreaterEqual(g["score"], 0.99)
+        self.assertLessEqual(g["score"], 1.0)
+
+    def test_a_copy_at_twice_the_size_is_the_same_shape(self):
+        g = self._with(self.STAND, self.STAND_BIG)
+        self.assertEqual((g["tier"], g["how"]), ("shape", "Scaled to 200%"))
+
+    def test_a_remeshed_copy_is_the_same_shape(self):
+        g = self._with(self.CYL, self.CYL_FINE)
+        self.assertEqual((g["tier"], g["how"]), ("shape", "Fewer triangles"))
+        self.assertLess(g["score"], 1.0)
+
+    def test_a_recentred_slicer_project_is_the_same_triangles_moved(self):
+        g = self._with(self.HOLDER, self.HOLDER_PLATE)
+        self.assertEqual(g["tier"], "moved")
+        self.assertEqual(g["files"], [self.HOLDER_PLATE, self.HOLDER])
+        self.assertEqual(g["how"], "Moved 181 mm")      # 128 mm across and 128 mm back on the bed
+
+    def test_a_model_that_only_looks_alike_is_not_matched(self):
+        for a, b in ((self.ROUND, self.HEX), (self.COMB, self.COMB_WIDE)):
+            self.assertEqual([g for g in self.result["groups"] if a in g["files"] and b in g["files"]], [], (a, b))
+
+    def test_a_pair_already_grouped_is_not_reported_again(self):
+        mesh = self._with(self.TRAY, self.TRAY_OBJ)
+        self.assertEqual(mesh["tier"], "mesh")
+        g = self._with(self.TRAY_TURNED)
+        self.assertEqual((g["tier"], g["files"]), ("shape", [self.TRAY_TURNED, self.TRAY]))
+        self.assertEqual(g["how"], "Turned 90°")
+
+    def test_a_rescan_reads_only_what_changed(self):
+        import json
+        memo = {}
+        first = dupes.find_duplicates(self.root, memo=memo)
+        self.assertIn(self.HOOK_TURNED, memo)
+        memo = json.loads(json.dumps(memo))            # as dupesjob keeps it on disk
+        read = []
+        real = dupes._bytes_of
+        dupes._bytes_of = lambda f: read.append(f.rel) or real(f)
+        try:
+            again = dupes.find_duplicates(self.root, memo=memo)
+            self.assertEqual(read, [])
+            self.assertEqual(again["groups"], first["groups"])
+            path = os.path.join(self.root, self.HOOK_TURNED)
+            os.utime(path, (1765000000.0 + 7200, 1765000000.0 + 7200))
+            third = dupes.find_duplicates(self.root, memo=memo)
+            self.assertEqual(read, [self.HOOK_TURNED])
+            self.assertEqual(third["groups"], first["groups"])
+        finally:
+            dupes._bytes_of = real
+            os.utime(path, (1765000000.0 + 3600, 1765000000.0 + 3600))
+
+    def test_the_fast_comparison_of_a_large_project_still_matches(self):
+        import demo_library as d
+        import dupeshape
+        v, t = d.hook()
+        tris = np.array([[v[i] for i in f] for f in t], dtype=np.float64)
+        fine = tris
+        for _ in range(6):              # each triangle in four, six times: 4096 times the triangles
+            a, b, c = fine[:, 0], fine[:, 1], fine[:, 2]
+            ab, bc, ca = (a + b) / 2, (b + c) / 2, (c + a) / 2
+            fine = np.concatenate([np.stack(x, 1) for x in ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca))])
+        old = dupeshape.FAST_FACES
+        dupeshape.FAST_FACES = 100_000
+        try:
+            fast = dupeshape.signature(fine, fast=True)
+            self.assertEqual(dupeshape.signature(tris, fast=True), dupeshape.signature(tris))   # small: all of it
+        finally:
+            dupeshape.FAST_FACES = old
+        self.assertEqual(fast["faces"], len(fine))
+        self.assertGreaterEqual(dupeshape.compare(dupeshape.signature(tris), fast), dupeshape.SHAPE_MIN)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

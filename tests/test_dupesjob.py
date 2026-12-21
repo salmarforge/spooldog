@@ -92,11 +92,13 @@ QUEUED = "Gadgets/Queued model/source/queued.stl"
 QUEUED_COPY = "Spares/Queue Spare/source/queued.stl"
 PRINTED = "Gadgets/Printed model/source/printed.stl"
 PRINTED_COPY = "Spares/Printed Spare/source/printed.stl"
+TRAY_TURNED = "Spares/Tray Turned/source/tray turned.stl"
 BROKEN_PACK = "Spares/broken pack.zip"
 FILLER = 4000
 ISO = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 FILE_KEYS = {"path", "bytes", "mtime", "in_pack", "deletable", "why_not"}
-GROUP_KEYS = {"id", "tier", "label", "bytes", "files", "keep", "why"}
+GROUP_KEYS = {"id", "tier", "label", "certain", "bytes", "files", "keep", "why"}
+LIKELY_KEYS = {"moved": GROUP_KEYS | {"how"}, "shape": GROUP_KEYS | {"how", "score"}}
 
 
 class DupesJobTest(unittest.TestCase):
@@ -149,6 +151,7 @@ class DupesJobTest(unittest.TestCase):
         put(TRAY, tray, OLD_T)
         put(TRAY_COPY, tray, NEW_T)
         put(TRAY_OBJ, _obj(*_box(21, 22, 23)), NEW_T)
+        put(TRAY_TURNED, model(22, 21, 23), NEW_T)          # the tray turned a quarter: only the same shape
         put("Widgets/Tray/tray pack.zip", _zip([("tray.stl", tray)]))
         # two loose copies: the older one is the copy to keep
         put(CUP, cup, NEW_T)
@@ -221,7 +224,7 @@ class DupesJobTest(unittest.TestCase):
         self.assertEqual((st, body), (202, {"state": "running"}))
         return body
 
-    def finish(self, timeout=60):
+    def finish(self, timeout=300):      # a first scan signs every model (the shape tiers); a busy machine is slow
         end = time.time() + timeout
         while time.time() < end:
             body = self.get()
@@ -237,7 +240,7 @@ class DupesJobTest(unittest.TestCase):
         self.analyze()
         out = self.finish()
         for g in out["groups"]:
-            self.assertEqual(set(g), GROUP_KEYS)
+            self.assertEqual(set(g), LIKELY_KEYS.get(g["tier"], GROUP_KEYS))
             self.assertRegex(g["id"], r"^[0-9a-f]{12}$")
             for f in g["files"]:
                 self.assertEqual(set(f), FILE_KEYS)
@@ -245,8 +248,8 @@ class DupesJobTest(unittest.TestCase):
         return out
 
     def group(self, out, *paths):
-        """The one group holding all of these paths."""
-        found = [g for g in out["groups"] if set(paths) <= {f["path"] for f in g["files"]}]
+        """The one certain group holding all of these paths."""
+        found = [g for g in out["groups"] if g["certain"] and set(paths) <= {f["path"] for f in g["files"]}]
         self.assertEqual(len(found), 1, "want one group with " + ", ".join(paths) + ", got " + str(len(found)))
         return found[0]
 
@@ -264,7 +267,7 @@ class DupesJobTest(unittest.TestCase):
         self.assertIsNone(out["message"])
         self.assertEqual(out["dismissed"], 0)
         self.assertTrue(out["groups"])
-        self.assertEqual({g["tier"] for g in out["groups"]}, {"exact", "mesh"})
+        self.assertLessEqual({"exact", "mesh"}, {g["tier"] for g in out["groups"]})
 
     def test_the_same_copies_are_reported_as_a_group_of_their_own_tier(self):
         out = self.scan()
@@ -303,6 +306,18 @@ class DupesJobTest(unittest.TestCase):
         g = self.group(out, SHELF_B, SHELF_B_COPY)
         self.assertIsNone(g["keep"])
         self.assertEqual(g["why"], "Nothing here can be moved to the trash")
+
+    def test_a_likely_group_is_not_certain_and_has_no_copy_to_keep(self):
+        out = self.scan()
+        found = [g for g in out["groups"] if TRAY_TURNED in {f["path"] for f in g["files"]}]
+        self.assertEqual(len(found), 1)
+        g = found[0]
+        self.assertEqual((g["tier"], g["label"], g["certain"], g["keep"], g["why"]),
+                         ("shape", "Same shape", False, None, None))
+        self.assertEqual(g["how"], "Turned 90°")
+        self.assertEqual({f["path"] for f in g["files"]}, {TRAY, TRAY_TURNED})     # the tray's copies stand as one
+        self.assertTrue(all(f["deletable"] for f in g["files"]))
+        self.assertTrue(all(x["certain"] for x in out["groups"] if x["tier"] in ("exact", "mesh")))
 
     def test_a_file_that_cannot_be_moved_to_the_trash_is_shown_as_such(self):
         out = self.scan()
@@ -411,7 +426,8 @@ class DupesJobTest(unittest.TestCase):
         body = self.get()
         self.assertEqual(body["dismissed"], 1)
         self.assertNotIn(gid, {g["id"] for g in body["groups"]})
-        self.assertNotIn(a, {f["path"] for g in body["groups"] for f in g["files"]})
+        # (the box may still look like another one in a "same shape" group: hiding these copies says nothing of that)
+        self.assertNotIn(a, {f["path"] for g in body["groups"] if g["certain"] for f in g["files"]})
         out = self.scan()                       # a re-scan of the same copies keeps it hidden
         self.assertEqual(out["dismissed"], 1)
         self.assertNotIn(gid, {g["id"] for g in out["groups"]})
@@ -452,8 +468,9 @@ class DupesJobTest(unittest.TestCase):
                             {"path": x, "mtime": self.file(two, x)["mtime"]})
         self.assertEqual(st, 200)
         out = self.get()
-        paths = {f["path"] for g in out["groups"] for f in g["files"]}
-        self.assertNotIn(a, paths)                                  # what was deleted is no longer listed
+        self.assertNotIn(a, {f["path"] for g in out["groups"] for f in g["files"]})     # deleted: listed nowhere
+        # (a box can still look like another box in a "same shape" group: that is not this pair any more)
+        paths = {f["path"] for g in out["groups"] if g["certain"] for f in g["files"]}
         self.assertEqual({f["path"] for f in self.group(out, b, c)["files"]}, {b, c})
         self.assertNotIn(y, paths)                                  # a group with one file left is gone
         self.assertTrue(os.path.isfile(os.path.join(self.root, y)))
