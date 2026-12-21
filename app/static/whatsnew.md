@@ -31,6 +31,7 @@
 - **What's new is easier to read.** Titles are bold instead of showing stars, and each day is grouped.
 - **Plainer messages.** A model that is gone, a nameplate with letters the lettering lacks, and a wrong file added as a new version each say what is the matter.
 - **Converted file names.** No more brackets inside brackets when the printer's name has its own.
+- **A damaged model can be deleted.** A file that will not load now still offers Delete in its menu.
 
 ## 2026-12-20
 - **A QR code on the back of a nameplate.** Type a link or a short note and it is printed into the back of the plate.
