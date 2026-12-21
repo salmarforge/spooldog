@@ -3419,7 +3419,7 @@ a.card[data-path] img { -webkit-user-drag: none; }
 .card.gone { opacity: 0; transform: scale(0.94); transition: opacity 0.18s var(--ease), transform 0.18s var(--ease); }
 #selBtn[aria-pressed="true"] { color: var(--acc); background: var(--acc-soft); }
 
-#cmenu {
+#cmenu, #hmenu {
   position: fixed;
   z-index: 45;
   min-width: 200px;
@@ -3435,7 +3435,7 @@ a.card[data-path] img { -webkit-user-drag: none; }
   box-shadow: var(--shadow-lg);
   animation: dlgin 0.12s var(--ease);
 }
-#cmenu .cm-name {
+#cmenu .cm-name, #hmenu .cm-name {
   padding: 7px 12px 6px;
   font-size: 12px;
   color: var(--dim);
@@ -3445,7 +3445,7 @@ a.card[data-path] img { -webkit-user-drag: none; }
   border-bottom: 1px solid var(--border-subtle);
   margin-bottom: 3px;
 }
-#cmenu > button {
+#cmenu > button, #hmenu > button {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -3457,12 +3457,20 @@ a.card[data-path] img { -webkit-user-drag: none; }
   color: var(--text);
   text-align: left;
 }
-#cmenu > button:hover, #cmenu > button:focus-visible { background: var(--surface-3); outline: none; }
-#cmenu i { display: grid; place-items: center; width: 20px; color: var(--dim); flex: none; }
-#cmenu .danger-item { color: var(--danger); }
-#cmenu .danger-item i { color: var(--danger); }
-#cmenu .danger-item:hover, #cmenu .danger-item:focus-visible { background: var(--danger-soft); }
+#cmenu > button:hover, #cmenu > button:focus-visible, #hmenu > button:hover, #hmenu > button:focus-visible { background: var(--surface-3); outline: none; }
+#cmenu i, #hmenu i { display: grid; place-items: center; width: 20px; color: var(--dim); flex: none; }
+#cmenu .danger-item, #hmenu .danger-item { color: var(--danger); }
+#cmenu .danger-item i, #hmenu .danger-item i { color: var(--danger); }
+#cmenu .danger-item:hover, #cmenu .danger-item:focus-visible, #hmenu .danger-item:hover, #hmenu .danger-item:focus-visible { background: var(--danger-soft); }
 #delBtn:hover, #delBtn:focus-visible { color: var(--danger); background: var(--danger-soft); }
+#hmenu { right: 8px; }
+#hmenu[hidden] { display: none; }
+#moreBtn { display: none; }
+body.showhid #moreBtn { color: var(--acc); background: var(--acc-soft); }
+@media (max-width: 639px) {
+  #moreBtn { display: inline-grid; }
+  #renBtn, #delBtn, #selBtn, #eyeBtn, #plateBtn { display: none; }
+}
 
 body.selecting a.card[data-path]::after {
   content: '';

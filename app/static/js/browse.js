@@ -96,10 +96,18 @@ export async function deleteFolder(path) {
   } catch (e) { toast(e.message, 7000); }
 }
 
+// Show the end of the path, but never cut off the start of the last name.
+function showLastCrumb() {
+  const c = $('crumbs');
+  if (c.lastChild) c.scrollLeft = c.lastChild.offsetLeft - c.offsetLeft;
+}
+
 export function crumbs(path) {
   const c = $('crumbs');
   c.innerHTML = '';
   const parts = path ? path.split('/') : [];
+  // A project's `source` folder is the project to the reader: end the path on its name.
+  if (parts.length > 2 && /^source$/i.test(parts[parts.length - 1])) parts.pop();
   const add = (label, p) => {
     if (c.childNodes.length) {
       const s = document.createElement('span');
@@ -114,7 +122,7 @@ export function crumbs(path) {
   };
   add(parts.length ? 'Home' : ROOT_NAME, '');
   parts.forEach((p, i) => add(p, parts.slice(0, i + 1).join('/')));
-  requestAnimationFrame(() => { c.scrollLeft = c.scrollWidth; });
+  requestAnimationFrame(showLastCrumb);
   $('back').style.visibility = path ? 'visible' : 'hidden';
   const ro = inSource(path);
   $('roTag').hidden = !ro;
@@ -964,6 +972,11 @@ async function showGrid(path, opts = {}) {
       path = f0.path;
       data = await get();
       if (t === listToken) history.replaceState(null, '', dirHash(path));
+    } else if (!tb.flat && /^[^/]+\/[^/]+\/source$/i.test(path)) {
+      // Reached by its own address (reload, refresh): still the project's page if `source` is all the project holds.
+      const r = await fetch(tbQuery({ path: parentOf(path), offset: 0 }));
+      const d = r.ok ? await r.json() : null;
+      if (d && !d.items.length && d.folders.length === 1) up = parentOf(parentOf(path));
     }
   } catch (e) {
     clearTimeout(skelT);
@@ -998,7 +1011,10 @@ async function showGrid(path, opts = {}) {
   })));
   if (fs) main.append(fs);
   pagedModels(main, data, urlAt, tb.flat ? 'Every model in this folder' : 'Models', path);
-  if (up !== undefined) state.lastList.up = up;
+  if (up !== undefined) {
+    state.lastList.up = up;
+    crumbs(path);      // the header's rename and delete act on the project, not on `source`
+  }
   if (!data.total && !data.folders.length) {
     if (tbNarrowed(false)) noMatch(main, () => showDir(path));
     else main.append(emptyState({ icon: 'folder', title: 'No models here', text: 'There are no model files under this folder.' }));
@@ -1215,6 +1231,7 @@ export async function uploadFiles(files) {
 }
 
 export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveViewerModel }) {
+  new ResizeObserver(showLastCrumb).observe($('crumbs'));     // the Demo and Only read tags narrow it later
   $('renBtn').onclick = async () => {
     const path = currentFolderTarget();
     if (!path) return;

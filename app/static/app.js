@@ -12,7 +12,7 @@ import { initDetails } from './js/details.js';               // the details pane
 import {
   state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot,
 } from './js/api.js';
-import { toast, closePhoto, dismissPhoto, stepPhoto, initPhotoLightbox, applyBadges, qBadge } from './js/ui.js';
+import { toast, closePhoto, dismissPhoto, stepPhoto, initPhotoLightbox, initHeadMenu, applyBadges, qBadge } from './js/ui.js';
 import { openQueue, nowTick } from './js/queue.js';
 import {
   openFilaments, openHistory, openCollections, openPrinter, renderPrinter,
@@ -292,6 +292,7 @@ window.addEventListener('hashchange', route);
 
 // ------------------------------------------------------------------ Bootstrap
 initPhotoLightbox();
+initHeadMenu();
 initSheets();
 initViewer();
 initBrowse({
