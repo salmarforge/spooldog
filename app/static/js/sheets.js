@@ -15,6 +15,7 @@ import {
 } from './ui.js';
 import { addPhoto, printPhotos } from './queue.js';
 import { renderDays } from './planner.js';
+import { printAgain } from './again.js';
 import { suggestCatalog, libraryHasFolders } from './setup.js';
 import { colorPicker } from './colorpick.js';
 import { spoolPrints } from './spoolprints.js';
@@ -916,14 +917,7 @@ export async function openHistory(keep) {
     again.className = 'mini';
     again.append(svgIcon('refresh', 14));
     again.append(document.createTextNode('Print again'));
-    again.onclick = async () => {
-      try {
-        const n = await qpost('/api/queue/' + it.id + '/reprint');
-        toast(n.status === 'uploaded'
-          ? 'Queued again. The job is still on the printer, so you can start it there.'
-          : 'Queued again. Open the queue and tap Send to printer.', 4500);
-      } catch (e) { toast(e.message, 5000); }
-    };
+    again.onclick = () => printAgain(it.id);
     c.append(again);
     body.append(c);
   }
