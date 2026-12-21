@@ -29,6 +29,7 @@ from config import (
     NotFound, PayloadTooLarge, ValidationError, catalog, ext_of, filer,
     is_junk, libarchive, log, mem_mb, stem_of,
 )
+from names import clip_name
 from store import COLL_STORE, QUEUE_STORE
 
 fs_lock = threading.Lock()
@@ -434,6 +435,11 @@ def list_dir(rel, show_hidden=False):
             inner_list = list_dir(out["folders"][0]["path"], show_hidden)
             inner_list["up"] = rel.rpartition("/")[0]
             return inner_list
+        # The same page asked for by its own address (a reload): back still goes to the category.
+        if rel.count("/") == 2 and rel.lower().endswith("/source"):
+            beside = [n for n in os.listdir(os.path.dirname(disk)) if not (n.startswith(".") or is_junk(n))]
+            if len(beside) == 1:
+                out["up"] = rel.rsplit("/", 2)[0]
         return out
 
     # Inside a pack; skip single-folder levels
@@ -1004,7 +1010,8 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
     """Models of a folder (or of everything under it with flat), filtered, sorted and in pages, from the index.
 
     printed_of: {path: "printed" | "failed"} from the queue's history. Answers the toolbar's listing contract:
-    total/bytes of the filtered set, library for the whole library (no hidden, no Archive), items, folders, next."""
+    total/bytes of the filtered set, library for the whole library (no hidden, no Archive), items, folders
+    (their models and bytes), next."""
     snap = _index
     path = (path or "").strip("/")
     if sort not in GRID_SORTS:
@@ -1068,8 +1075,9 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
             sub = rest.split("/", 1)[0]
             f = folders.get(sub)
             if f is None:
-                folders[sub] = f = [0]
+                folders[sub] = f = [0, 0]
             f[0] += 1
+            f[1] += size
             continue
         picked.append((p, size, pr, h, e[5]))
 
@@ -1096,7 +1104,7 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
             "project": proj, "hidden": h,
         })
     out_folders = [] if flat else [
-        {"path": pre + n, "name": n, "models": c[0]} for n, c in sorted(folders.items(), key=lambda kv: kv[0].lower())]
+        {"path": pre + n, "name": n, "models": c[0], "bytes": c[1]} for n, c in sorted(folders.items(), key=lambda kv: kv[0].lower())]
     nxt = offset + limit
     return {"total": total, "bytes": nbytes, "library": {"models": lib_n, "bytes": lib_b},
             "items": items, "folders": out_folders, "next": nxt if nxt < total else None}
@@ -1220,7 +1228,8 @@ def refs_add(path, name, raw):
     if not full.startswith(ROOT + os.sep):
         raise ForbiddenError("Invalid reference folder.")
 
-    base = re.sub(r'[\x00-\x1f\\/:*?"<>|]', "", os.path.splitext(os.path.basename(str(name)))[0]).strip(". ")[:80] or "reference"
+    base = re.sub(r'[\x00-\x1f\\/:*?"<>|]', "", os.path.splitext(os.path.basename(str(name)))[0]).strip(". ")
+    base = clip_name(base, 80) or "reference"
     with fs_lock:
         old_umask = os.umask(0)
         try:
@@ -1308,17 +1317,18 @@ def save_upload(name, rfile, n, version_of_path="", into_dir=""):
     if filer is None or not os.access(ROOT, os.W_OK):
         raise ValidationError(no_write("add"))
     name = os.path.basename(str(name).replace("\\", "/")).strip()
-    name = re.sub(r'[\x00-\x1f:*?"<>|]', "", name)[:150].lstrip(".").strip()
-    if not name or ext_of(name) not in filer.UPLOAD_EXT:
-        raise ValidationError("Only STL, 3MF, OBJ, AMF, ZIP, 7Z, RAR and TAR files can be added.")
+    name = re.sub(r'[\x00-\x1f:*?"<>|]', "", name).lstrip(".").strip()
+    name = clip_name(name[:len(name) - len(ext_of(name))], 150).strip() + ext_of(name)      # a long name keeps its ending
     into = ""
     if version_of_path:
+        if not name or ext_of(name) not in MODEL_EXT:
+            raise ValidationError("A new version has to be an STL, 3MF, OBJ or AMF file.")
         into = ref_dir(version_of_path)
         if not into:
             raise ValidationError("That model is not in a project folder, so a version can't be added to it.")
         assert_writable(into)
-        if ext_of(name) not in MODEL_EXT:
-            raise ValidationError("A new version has to be an STL, 3MF, OBJ or AMF file.")
+    elif not name or ext_of(name) not in filer.UPLOAD_EXT:
+        raise ValidationError("Only STL, 3MF, OBJ, AMF, ZIP, 7Z, RAR and TAR files can be added.")
     elif into_dir:
         into = posixpath.normpath(into_dir.strip("/"))
         if into.startswith("..") or is_protected(into) or not ref_dir(into) or not os.path.isdir(os.path.join(ROOT, into)):
@@ -1602,7 +1612,8 @@ def rename_project(path, name):
         raise ValidationError("Only a project folder (one level inside a category) can be renamed here.")
     if not os.access(ROOT, os.W_OK):
         raise ValidationError(no_write("change"))
-    clean_name = re.sub(r'[\x00-\x1f\\/:*?"<>|]', "", str(name or "")).strip(" .")[:80]
+    clean_name = re.sub(r'[\x00-\x1f\\/:*?"<>|]', "", str(name or "")).strip(" .")
+    clean_name = clip_name(clean_name, 80).strip(" .")
     if not clean_name:
         raise ValidationError("Type a name for the folder.")
     new = f"{parts[0]}/{clean_name}"

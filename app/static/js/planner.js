@@ -5,6 +5,7 @@ import { $, cfg, thumbUrl, fmtMin } from './utils.js';
 import {
   state, loadQueue, setOutcome, setPriority, setWontPrint, loadHistory, historyCsvUrl, listCsvUrl,
 } from './api.js';
+import { printAgain } from './again.js';
 import { toast, toastAction, svgIcon, emptyState, skeletonRows, openPhoto, errorState } from './ui.js';
 
 // ---------- Priorities: urgent, high, normal, low; their names can be changed in Setup
@@ -263,7 +264,14 @@ function dayRow(r, set) {
   const b = document.createElement('span');
   b.className = 'qout o-' + r.outcome;
   b.textContent = OUTCOME_TEXT[r.outcome] || r.outcome;
-  row.append(pic, mid, b);
+  const again = document.createElement('button');
+  again.type = 'button';
+  again.className = 'mini hdagain';
+  again.append(svgIcon('refresh', 16));
+  again.title = 'Print again';
+  again.setAttribute('aria-label', `Print ${r.title} again`);
+  again.onclick = () => printAgain(r.id);
+  row.append(pic, mid, b, again);
   return row;
 }
 

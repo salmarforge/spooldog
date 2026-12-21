@@ -400,6 +400,15 @@ class NameplateQRTest(unittest.TestCase):
         inner = [row[q:-q] for row in grid[q:-q]]
         self.assertEqual(inner, code, f"{label}: the code read off the back does not match the text")
 
+    def test_preview_paints_the_code_and_leaves_the_file_alone(self):
+        for plate, paint in (("#FFFFFF", "#101010"), ("#000000", "#F4F4F4"), ("#C62828", "#F4F4F4")):
+            spec = dict(self._base(), qr="https://example.org/a", colours={"plate": plate, "text": "#888888"})
+            res = nameplate.build(spec)
+            self.assertEqual(res["overlay"]["colour"], paint)
+            self.assertTrue(res["overlay"]["rects"])
+            self.assertEqual({r[4] for r in res["overlay"]["rects"]}, {-0.02})
+        self.assertIsNone(nameplate.build(self._base())["overlay"])
+
     def test_no_qr_and_blank_qr_build_the_same_plate(self):
         import nameplate
 

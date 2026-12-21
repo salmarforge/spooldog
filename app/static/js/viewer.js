@@ -18,16 +18,19 @@ import {
   ask, sure, toast, toastAction, card, section, svgIcon, emptyState, openPhoto, logPhotos,
 } from './ui.js';
 import { PREP_HELP, askHelp, askName, sendBox, askBox, logView, printPhotos, stockLine } from './queue.js';
-import { headName, groupBy, openSaveTo, updateStar } from './sheets.js';
+import { openSaveTo, updateStar } from './sheets.js';
+import { headName, groupBy } from './filaments.js';
 import { openOrcaModal, aiPresetTipText } from './orca-modal.js';
 import { ORCA_FIELDS } from './orca-schema.js';
 import { openConvertSheet } from './convert.js';
+import { askDelete, trashFile, offerUndo } from './filedelete.js';
 
 const canvas = $('c');
 let renderer, scene, camera, controls, plate, bedBox, refObj = null, running = false;
 let models = [];
 let active = 0;
 let loadToken = 0;
+let unloadedPath = '';   // the file that would not load, for Delete this file
 let refKey = 'none';
 let lastSingle = null;
 let pendingQueueItem = null;
@@ -56,6 +59,9 @@ const CAMERA_VIEWS = {
 // interesting face is the one that sits on the bed (a face-down nameplate's flush letters).
 const OPEN_VIEWS = {
   under: { dir: [-0.55, -1, -0.55], note: 'Looking at the underside — the face that prints against the bed' },
+  // straight at a QR code on the back of a nameplate, without grid lines across it
+  codeUnder: { dir: [0, -0.001, -1], note: 'Looking straight at the back', noGrid: true },
+  codeTop: { dir: [0, -0.001, 1], note: 'Looking straight at the back', noGrid: true },
 };
 const CUT_AXES = ['x', 'y', 'z'];
 const XRAY_EDGES_MAX_FACES = 80000;
@@ -492,8 +498,11 @@ async function fetchWithProgress(url, token) {
   const r = await fetch(url);
   if (!r.ok) {
     let m = r.status;
-    try { m = (await r.json()).error; } catch { /* ignore */ }
-    throw new Error(m);
+    let code = '';
+    try { const j = await r.json(); m = j.error; code = j.code || ''; } catch { /* ignore */ }
+    const err = new Error(m);
+    err.code = code;
+    throw err;
   }
   const len = +r.headers.get('content-length') || 0;
   const reader = r.body.getReader();
@@ -610,7 +619,7 @@ function setDraftChrome(isDraft) {
     if (el) el.hidden = isDraft;
   }
   if (isDraft) {
-    for (const id of ['vdlAll', 'tOrig', 'tAddVer', 'tDelete', 'tOutcome', 'convertBtn', 'vprev', 'vnext', 'vcredit']) {
+    for (const id of ['vdlAll', 'tOrig', 'tAddVer', 'tDelete', 'tDeleteNext', 'tOutcome', 'convertBtn', 'vprev', 'vnext', 'vcredit']) {
       const el = $(id);
       if (el) el.hidden = true;
     }
@@ -650,7 +659,8 @@ export async function openViewer(path, opts = {}) {
   $('vdl').setAttribute('download', dlName);
   $('vdlAll').hidden = true;
   $('tAddVer').hidden = true;
-  $('tDelete').hidden = true;
+  $('tDelete').hidden = $('tDeleteNext').hidden = true;
+  unloadedPath = '';
   if (!isDraft) {
     $('vdlAll').href = '/api/bundle?path=' + enc(path);
     const job = ((state.queueData && state.queueData.items) || []).find((it) => it.path === path && it.source);
@@ -667,10 +677,13 @@ export async function openViewer(path, opts = {}) {
   try {
     md = await loadModel(path, token, draftKey);
   } catch (e) {
-    if (!isDraft && /not found/i.test(e.message)) forget(path);
+    const gone = e.code === 'not_found' || /not found/i.test(e.message);
+    if (!isDraft && gone) forget(path);
     if (token === loadToken) {
       $('vbar').hidden = true;
-      $('vmsg').textContent = 'Could not load this model: ' + e.message;
+      $('vmsg').textContent = !isDraft && gone
+        ? 'This file is not there any more. It may have been moved or renamed.'
+        : 'Could not load this model: ' + e.message;
       const act = $('vloadAct');
       act.innerHTML = '';
       const retry = document.createElement('button');
@@ -685,6 +698,7 @@ export async function openViewer(path, opts = {}) {
       backBtn.onclick = () => $('vclose').click();
       act.append(retry, backBtn);
       act.hidden = false;
+      if (!isDraft) offerDelete(path, token);
     }
     return;
   }
@@ -786,7 +800,7 @@ function layout(reframe, view) {
   plate.position.set((all.min.x + all.max.x) / 2, (all.min.y + all.max.y) / 2, all.min.z - Math.max(0.05, maxDim / 200));
   for (const m of [].concat(plate.material)) m.transparent = true;
   gridBelow = null;
-  plate.visible = $('tGrid').classList.contains('on');
+  plate.visible = !openView?.noGrid && $('tGrid').classList.contains('on');
   scene.add(plate);
 
   if (bedBox) { scene.remove(bedBox); disposeTree(bedBox); }
@@ -1149,8 +1163,18 @@ async function refsBadge() {
     $('vdlAll').hidden = !r.items.length;
     const ro = inSource(md.path);
     $('tAddVer').hidden = !r.can_add || ro;
-    $('tDelete').hidden = !r.can_add || /\.(zip|7z|rar)\//i.test(md.path) || inLib(md.path) || ro;
+    $('tDelete').hidden = $('tDeleteNext').hidden = !canDelete(md.path, r);
   }
+}
+
+const canDelete = (path, r) => r.can_add && !/\.(zip|7z|rar|tar|tgz|tar\.gz)\//i.test(path) && !inLib(path) && !inSource(path);
+
+// A file that would not load can still be deleted; a missing one gets no can_add from the server.
+async function offerDelete(path, token) {
+  const r = await loadRefs({ path }, true);
+  if (token !== loadToken || !canDelete(path, r)) return;
+  unloadedPath = path;
+  $('tDelete').hidden = $('tDeleteNext').hidden = false;
 }
 
 // Photos taken of this exact file when it was printed (the camera's and the user's own), newest print first.
@@ -2036,6 +2060,64 @@ function buildQueuePane() {
   buildHistory(md);
 }
 
+// ------------------------------------------------------------------ Delete
+let deleting = false;
+
+async function deleteShown(goNext) {
+  setMenuOpen(false);
+  const path = models[active] ? models[active].path : unloadedPath;
+  if (!path || deleting) return;
+  deleting = true;
+  try {
+    const printed = state.queueData && state.queueData.items.some((i) => i.path === path && i.status === 'printed');
+    if (!await askDelete(path, printed ? 'You printed this version: its entry under Printed stays, but will no longer open the model. ' : '')) return;
+    const dir = parentOf(path);
+    if (goNext && !siblings().includes(path)) await listFolder(dir);
+    const r = await trashFile(path);
+    if (!r) return;
+    forget(path);
+    const list = state.lastList;
+    const at = list && list.models ? list.models.findIndex((m) => m.path === path) : -1;
+    const entry = at >= 0 ? list.models.splice(at, 1)[0] : null;
+    const next = goNext && entry ? (list.models[at] || list.models[at - 1]) : null;
+    if (next) {
+      // the grid behind still shows the file: have it read again on the way back
+      if (state.searchMode) showCard(path, false);
+      else state.current = null;
+      history.replaceState(null, '', viewHash(next.path));
+      openViewer(next.path);
+    } else {
+      history.replaceState(null, '', dirHash(dir));
+      closeViewer();
+      state.current = null;
+      hooks.route();
+    }
+    offerUndo(r, () => {
+      if (entry) {
+        list.models.splice(at, 0, entry);
+        if (!$('viewer').hidden && models[0] && !models[0].draft) updatePrevNext(models[0].path);
+      }
+      showCard(path, true);
+      if ($('viewer').hidden) {
+        if (state.current === dir) return hooks.showDir(dir);
+      } else if (!state.searchMode) state.current = null;
+    });
+  } finally { deleting = false; }
+}
+
+function showCard(path, on) {
+  const card = document.querySelector(`#list [data-path="${CSS.escape(path)}"]`);
+  if (card) card.style.display = on ? '' : 'none';
+}
+
+// Opened from a link or the queue, the arrows have no list: read the file's own folder.
+async function listFolder(dir) {
+  try {
+    const r = await fetch('/api/list?path=' + enc(dir));
+    if (r.ok) state.lastList = await r.json();
+  } catch { /* the delete still works, the view just closes */ }
+}
+
 // ------------------------------------------------------------------ Prev/next & mesh prefetch
 function siblings() { return (state.lastList && state.lastList.models) ? state.lastList.models.map((m) => m.path) : []; }
 
@@ -2317,36 +2399,8 @@ export function initViewer() {
     if (plate) plate.visible = on;
   };
 
-  $('tDelete').onclick = async () => {
-    setMenuOpen(false);
-    const md = models[active];
-    if (!md) return;
-    const printed = state.queueData && state.queueData.items.some((i) => i.path === md.path && i.status === 'printed');
-    if (!await sure({
-      title: 'Delete this file?',
-      quote: baseName(md.path),
-      text: (printed ? 'You printed this version: its entry under Printed stays, but will no longer open the model. ' : '')
-        + 'It stays in the library’s .trash folder for 30 days and can be brought back from there, then it is gone for good.',
-      ok: 'Delete',
-      danger: true,
-    })) return;
-    try {
-      const r = await qpost('/api/delete', { path: md.path });
-      const dir = parentOf(md.path);
-      forget(md.path);
-      history.replaceState(null, '', dirHash(dir));
-      closeViewer();
-      state.current = null;
-      hooks.route();
-      toastAction('Deleted.', 'Undo', async () => {
-        try {
-          await qpost('/api/delete', { undo: true, trash: r.trash, was: r.was });
-          toast('Put back.');
-          if (state.current === dir) hooks.showDir(dir);
-        } catch (e) { toast(e.message, 6000); }
-      }, 10000);
-    } catch (e) { toast(e.message, 7000); }
-  };
+  $('tDelete').onclick = () => deleteShown(false);
+  $('tDeleteNext').onclick = () => deleteShown(true);
 
   $('tOrig').onclick = () => setMenuOpen(false);
   $('tAddVer').onclick = () => { setMenuOpen(false); $('verIn').value = ''; $('verIn').click(); };

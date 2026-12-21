@@ -1,5 +1,5 @@
 // The "What's new" view: shows /whatsnew.md (`## <date>` headings, then `- ` lines, newest first).
-// Plain text only; the person's last seen date is kept in localStorage.
+// `### New`, `### Improved` and `### Fixed` group a day's lines; **bold** is the only mark read. The person's last seen date is kept in localStorage.
 
 import { $ } from './utils.js';
 
@@ -10,12 +10,15 @@ let sessionSeen = ''; // remembered date when localStorage refuses (private mode
 export function parseWhatsNew(text) {
   const out = [];
   let cur = null;
+  let group = '';
   for (const raw of String(text || '').split(/\r?\n/)) {
     const line = raw.trim();
     const h = /^##\s+(.+)$/.exec(line);
-    if (h) { cur = { date: h[1].trim(), items: [] }; out.push(cur); continue; }
+    if (h) { cur = { date: h[1].trim(), items: [] }; out.push(cur); group = ''; continue; }
+    const g = /^###\s+(.+)$/.exec(line);
+    if (g && cur) { group = g[1].trim(); continue; }
     const li = /^[-*]\s+(.+)$/.exec(line);
-    if (li && cur) cur.items.push(li[1].trim());
+    if (li && cur) cur.items.push({ group, text: li[1].trim() });
   }
   return out.filter((e) => e.items.length);
 }
@@ -62,9 +65,24 @@ function render() {
     sec.className = 'newday';
     const h = document.createElement('h2');
     h.textContent = e.date;
-    const ul = document.createElement('ul');
-    for (const t of e.items) { const li = document.createElement('li'); li.textContent = t; ul.append(li); }
-    sec.append(h, ul);
+    sec.append(h);
+    let ul = null;
+    let group = null;
+    for (const it of e.items) {
+      if (!ul || it.group !== group) {
+        group = it.group;
+        if (group) { const h3 = document.createElement('h3'); h3.textContent = group; sec.append(h3); }
+        ul = document.createElement('ul');
+        sec.append(ul);
+      }
+      const li = document.createElement('li');
+      it.text.split('**').forEach((s, i) => {
+        const b = document.createElement(i % 2 ? 'b' : 'span');
+        b.textContent = s;
+        if (s) li.append(b);
+      });
+      ul.append(li);
+    }
     body.append(sec);
   }
 }

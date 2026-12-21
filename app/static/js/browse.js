@@ -17,8 +17,9 @@ import {
 } from './credits.js';
 import {
   ask, sure, toast, toastAction, card, fileCard, resultCard, section,
-  svgIcon, emptyState, errorState, skeletonGrid, openPhoto, applyBadges, logPhotos, badgeState,
+  svgIcon, emptyState, errorState, skeletonGrid, openPhoto, dropPhoto, photoCount, dismissPhoto, applyBadges, logPhotos, badgeState,
 } from './ui.js';
+import { askDelete, trashFile, offerUndo } from './filedelete.js';
 import { showWelcome } from './welcome.js';
 import { gcodeLine, openGcode } from './gcodesheet.js';
 import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './catalogs.js';
@@ -48,6 +49,29 @@ function currentFolderTarget(path = state.current) {
   const up = state.lastList && state.lastList.path === p ? state.lastList.up : undefined;
   if (parts.length === 3 && up === parts[0]) return `${parts[0]}/${parts[1]}`;
   return p;
+}
+
+// The same limits as the 3D view; anything else the server refuses with its own reason.
+const canDeletePicture = (p) => state.write !== 'readonly' && !inSource(p) && !inLib(p) && !p.split('/').slice(0, -1).some((s) => ARCH_RE.test(s));
+
+let deletingPicture = false;
+
+async function deletePicture(path, goNext) {
+  if (deletingPicture) return;
+  deletingPicture = true;
+  try {
+    if (!await askDelete(path)) return;
+    const r = await trashFile(path);
+    if (!r) return;
+    const putBack = dropPhoto(path);
+    if (!goNext || !photoCount()) dismissPhoto();
+    const refresh = async () => {
+      if (state.searchMode) runSearch();
+      else if (state.current === parentOf(path)) await showDir(state.current, { silent: true });
+    };
+    await refresh();
+    offerUndo(r, async () => { putBack(); await refresh(); });
+  } finally { deletingPicture = false; }
 }
 
 export async function deleteFolder(path) {
@@ -96,10 +120,18 @@ export async function deleteFolder(path) {
   } catch (e) { toast(e.message, 7000); }
 }
 
+// Show the end of the path, but never cut off the start of the last name.
+function showLastCrumb() {
+  const c = $('crumbs');
+  if (c.lastChild) c.scrollLeft = c.lastChild.offsetLeft - c.offsetLeft;
+}
+
 export function crumbs(path) {
   const c = $('crumbs');
   c.innerHTML = '';
   const parts = path ? path.split('/') : [];
+  // A project's `source` folder is the project to the reader: end the path on its name.
+  if (parts.length > 2 && /^source$/i.test(parts[parts.length - 1])) parts.pop();
   const add = (label, p) => {
     if (c.childNodes.length) {
       const s = document.createElement('span');
@@ -114,14 +146,15 @@ export function crumbs(path) {
   };
   add(parts.length ? 'Home' : ROOT_NAME, '');
   parts.forEach((p, i) => add(p, parts.slice(0, i + 1).join('/')));
-  requestAnimationFrame(() => { c.scrollLeft = c.scrollWidth; });
+  requestAnimationFrame(showLastCrumb);
   $('back').style.visibility = path ? 'visible' : 'hidden';
   const ro = inSource(path);
+  const locked = state.write === 'readonly';
   $('roTag').hidden = !ro;
-  $('addBtn').hidden = ro;
+  $('addBtn').hidden = ro || locked;
   const target = currentFolderTarget(path);
-  $('renBtn').hidden = !(target && target.split('/').length === 2);
-  $('delBtn').hidden = !target;
+  $('renBtn').hidden = locked || !(target && target.split('/').length === 2);
+  $('delBtn').hidden = locked || !target;
   $('delBtn').title = target ? `Delete folder “${baseName(target)}”` : 'Delete this folder';
   $('delBtn').setAttribute('aria-label', $('delBtn').title);
 }
@@ -188,7 +221,7 @@ export function renderList(data) {
   const p40 = data.path || '';
   if (p40 !== '') {
     const { count } = libToolbar(main, false);
-    fillCount(count, tbQuery({ limit: 1 }), false);
+    fillCount(count, tbQuery({ path: p40, limit: 1 }), false, true);
   }
   if (p40 === '') {
     const top = document.createElement('div');
@@ -284,6 +317,7 @@ export function renderList(data) {
       badge: 'GCODE',
       icon: 'model',
       onclick: () => openGcode(g),
+      gcode: g.path,
       tagged: g.tagged,
       hidden: g.hidden,
     }))),
@@ -303,7 +337,8 @@ export function renderList(data) {
       thumb: thumbUrl(p.path, p.v),
       name: p.name,
       icon: 'image',
-      onclick: () => openPhoto(p.path, data.pictures.map((x) => ({ p: x.path, note: x.name }))),
+      onclick: () => openPhoto(p.path, data.pictures.map((x) => ({ p: x.path, note: x.name })),
+        canDeletePicture(p.path) ? deletePicture : null),
       path: p.path,
       kind: 'picture',
       tagged: p.tagged,
@@ -324,7 +359,7 @@ export function renderList(data) {
       icon: 'folder',
       title: 'No models yet',
       text: 'Add a few model files to get started, or point Spooldog at a folder of them in Setup.',
-      actionLabel: 'Add models',
+      actionLabel: state.write === 'readonly' ? '' : 'Add models',
       onAction: () => $('addBtn').click(),
       secondLabel: 'Open Setup',
       onSecond: () => go('#s'),
@@ -840,11 +875,16 @@ function libToolbar(main, search) {
 }
 
 let libCount = null;          // the whole library's numbers, drawn at once while they are fetched again
-function fillCount(el, url, narrowed) {
-  if (!narrowed && libCount) counterText(el, libCount.models, libCount.bytes, false);
+const folderSum = (d, k) => (d.folders || []).reduce((s, f) => s + (f[k] || 0), 0);
+function fillCount(el, url, narrowed, folder) {
+  if (!narrowed && !folder && libCount) counterText(el, libCount.models, libCount.bytes, false);
   fetch(url).then((r) => (r.ok ? r.json() : Promise.reject())).then((d) => {
     libCount = d.library;
-    if (el.isConnected) counterText(el, narrowed ? d.total : d.library.models, narrowed ? d.bytes : d.library.bytes, narrowed);
+    if (el.isConnected) {
+      const m = folder ? d.total + folderSum(d, 'models') : narrowed ? d.total : d.library.models;
+      const b = folder ? d.bytes + folderSum(d, 'bytes') : narrowed ? d.bytes : d.library.bytes;
+      counterText(el, m, b, narrowed, folder);
+    }
   }).catch(() => { if (el.isConnected && !libCount) el.textContent = ''; });
 }
 
@@ -866,7 +906,7 @@ function loadSources() {
 function gridCard(m) {
   const sub = `${m.format.toUpperCase()} · ${fmtSize(m.size)}`;
   const c = m.format === 'gcode'
-    ? card({ thumb: m.thumb, name: m.name, sub, badge: 'GCODE', icon: 'model', onclick: () => openGcode({ path: m.path, name: baseName(m.path), size: m.size }), tagged: m.tags, hidden: m.hidden })
+    ? card({ thumb: m.thumb, name: m.name, sub, badge: 'GCODE', icon: 'model', gcode: m.path, onclick: () => openGcode({ path: m.path, name: baseName(m.path), size: m.size }), tagged: m.tags, hidden: m.hidden })
     : card({ href: viewHash(m.path), thumb: m.thumb, name: m.name, sub, icon: 'model', path: m.path, kind: 'model', tagged: m.tags, hidden: m.hidden });
   c.title = m.path;
   if (m.printed === 'failed') c.classList.add('pfail');
@@ -964,6 +1004,11 @@ async function showGrid(path, opts = {}) {
       path = f0.path;
       data = await get();
       if (t === listToken) history.replaceState(null, '', dirHash(path));
+    } else if (!tb.flat && /^[^/]+\/[^/]+\/source$/i.test(path)) {
+      // Reached by its own address (reload, refresh): still the project's page if `source` is all the project holds.
+      const r = await fetch(tbQuery({ path: parentOf(path), offset: 0 }));
+      const d = r.ok ? await r.json() : null;
+      if (d && !d.items.length && d.folders.length === 1) up = parentOf(parentOf(path));
     }
   } catch (e) {
     clearTimeout(skelT);
@@ -985,7 +1030,7 @@ async function showGrid(path, opts = {}) {
   main.innerHTML = '';
   const { count } = libToolbar(main, false);
   const narrowed = tbNarrowed(false) || tb.flat;
-  counterText(count, narrowed ? data.total : data.library.models, narrowed ? data.bytes : data.library.bytes, narrowed);
+  counterText(count, data.total + folderSum(data, 'models'), data.bytes + folderSum(data, 'bytes'), narrowed, !narrowed);
   libCount = data.library;
   const fs = section('Folders', data.folders.map((f) => card({
     href: dirHash(f.path),
@@ -998,7 +1043,10 @@ async function showGrid(path, opts = {}) {
   })));
   if (fs) main.append(fs);
   pagedModels(main, data, urlAt, tb.flat ? 'Every model in this folder' : 'Models', path);
-  if (up !== undefined) state.lastList.up = up;
+  if (up !== undefined) {
+    state.lastList.up = up;
+    crumbs(path);      // the header's rename and delete act on the project, not on `source`
+  }
   if (!data.total && !data.folders.length) {
     if (tbNarrowed(false)) noMatch(main, () => showDir(path));
     else main.append(emptyState({ icon: 'folder', title: 'No models here', text: 'There are no model files under this folder.' }));
@@ -1101,7 +1149,7 @@ export async function runSearch() {
       icon: 'search',
       title: 'Nothing to search yet',
       text: 'Add some models and they will show up here.',
-      actionLabel: 'Add models',
+      actionLabel: state.write === 'readonly' ? '' : 'Add models',
       onAction: () => $('addBtn').click(),
     }));
     return;
@@ -1215,6 +1263,7 @@ export async function uploadFiles(files) {
 }
 
 export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveViewerModel }) {
+  new ResizeObserver(showLastCrumb).observe($('crumbs'));     // the Demo and Only read tags narrow it later
   $('renBtn').onclick = async () => {
     const path = currentFolderTarget();
     if (!path) return;
