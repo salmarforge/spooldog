@@ -269,7 +269,7 @@ class Handler(BaseHTTPRequestHandler):
         return obj
 
     def _close_if_body(self):
-        if self.command in ("POST", "PATCH", "DELETE"):
+        if self.command in ("POST", "PUT", "PATCH", "DELETE"):
             self.close_connection = True
 
     def guarded(self, fn):
@@ -425,9 +425,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(q_add(self.body_json()))
             if u.path == "/api/queue/lists":
                 return self.send_json(l_add(self.body_json()))
-            m = _RE_PRESET_ID.match(u.path)
-            if m:
-                return self.send_json(settings.delete_preset(m.group(1)))
             m = _RE_Q_LIST.match(u.path)
             if m:
                 return self.send_json(l_change(m.group(1), self.body_json()))

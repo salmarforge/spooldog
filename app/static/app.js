@@ -50,7 +50,8 @@ hooks.showSearch = () => { $('searchBar').hidden = false; state.searchMode = tru
 function parseHash() {
   const raw = location.hash.slice(1);
   if (raw === 'k' || raw.startsWith('k?')) return { cat: new URLSearchParams(raw.slice(2)) };
-  const h = decodeURIComponent(raw);
+  let h = raw;
+  try { h = decodeURIComponent(raw); } catch { /* a bare % in a typed or cut-off address: read it as it stands */ }
   if (h.startsWith('m/')) return { view: h.slice(2) };
   if (h.startsWith('q/')) return { qitem: h.slice(2) };
   if (h.startsWith('g/')) return { catp: h.slice(2) };

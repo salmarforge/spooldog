@@ -281,6 +281,32 @@ class BackendTestSuite(unittest.TestCase):
         status, hdrs, raw = self.req(method, path, body, headers)
         return status, hdrs, json.loads(raw.decode("utf-8"))
 
+    def test_updating_a_preset_keeps_it(self):
+        """The page's Update preset POSTs to the preset's own address; that once deleted it."""
+        st, _, made = self.json_req("POST", "/api/presets", {"name": "Tough", "infill": 20})
+        self.assertEqual(st, 200)
+        pid = made["preset"]["id"]
+        st, _, r = self.json_req("POST", f"/api/presets/{pid}", {"infill": 35})
+        self.assertEqual((st, r["preset"]["infill"]), (200, 35))
+        st, _, got = self.json_req("GET", "/api/presets")
+        self.assertIn(pid, [p["id"] for p in got["presets"]])
+        self.assertEqual(self.req("DELETE", f"/api/presets/{pid}")[0], 200)
+
+    def test_long_names_fit_on_disk(self):
+        """Upload, filing and rename cut a long name to what a disk takes (bytes, not letters) and keep its ending."""
+        quote = urllib.parse.quote
+        for name in ("long name " * 22 + ".stl", "\u6a21\u578b" * 60 + ".stl"):
+            st, _, r = self.json_req("POST", "/api/upload?name=" + quote(name), b"solid x\nendsolid x\n")
+            self.assertEqual(st, 200, r)
+            full = os.path.join(self.root, r["name"])
+            self.assertTrue(full.endswith(".stl") and os.path.isfile(full), r)
+            os.remove(full)
+        os.makedirs(os.path.join(self.root, "Long Shelf/Dragon/source"))
+        self.addCleanup(shutil.rmtree, os.path.join(self.root, "Long Shelf"), True)
+        st, _, r = self.json_req("POST", "/api/rename-project", {"path": "Long Shelf/Dragon", "name": "\U0001f409" * 75})
+        self.assertEqual(st, 200, r)
+        self.assertTrue(os.path.isdir(os.path.join(self.root, r["path"])))
+
     def test_scan_issues_broken_pack_ignore_and_changed(self):
         """A pack that will not open is listed with its reason, Ignore all hides it, a changed file is listed again."""
         import scanner

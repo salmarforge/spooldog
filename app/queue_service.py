@@ -697,7 +697,7 @@ def q_change(qid, body, agent=None):
         items = q["items"]
         idx = next((i for i, it in enumerate(items) if it["id"] == qid), None)
         if idx is None:
-            raise NotFound(qid)
+            raise NotFound("That is not there any more. Reload the page.")
         item = items[idx]
         if body.get("list") and body["list"] != item["list"]:   # to another list: at its end
             item["list"] = _check_list(q, str(body["list"]))
@@ -730,7 +730,7 @@ def q_delete(qid):
         q = QUEUE_STORE.load()
         gone = [it for it in q["items"] if it["id"] == qid]
         if not gone:
-            raise NotFound(qid)
+            raise NotFound("That is not there any more. Reload the page.")
         q["items"] = [it for it in q["items"] if it["id"] != qid]
         QUEUE_STORE.save(q)
     for entry in gone[0].get("log", []):
@@ -744,7 +744,7 @@ def q_delete(qid):
 def q_reprint(qid):
     src = next((x for x in QUEUE_STORE.load()["items"] if x["id"] == qid), None)
     if src is None:
-        raise NotFound(qid)
+        raise NotFound("That is not there any more. Reload the page.")
     resolve(src["path"])
     now_str = time.strftime("%Y-%m-%d %H:%M")
     item = {
@@ -783,7 +783,7 @@ def q_ask(qid, body):
         q = QUEUE_STORE.load()
         item = next((x for x in q["items"] if x["id"] == qid), None)
         if item is None:
-            raise NotFound(qid)
+            raise NotFound("That is not there any more. Reload the page.")
         if body.get("cancel"):
             if (item.get("ask") or {}).get("state") == "waiting":
                 item.pop("ask")
@@ -832,7 +832,7 @@ def q_photo(qid, raw, note=""):
             q = QUEUE_STORE.load()
             item = next((it for it in q["items"] if it["id"] == qid), None)
             if item is None:
-                raise NotFound(qid)
+                raise NotFound("That is not there any more. Reload the page.")
             item.setdefault("log", []).append({"t": time.strftime("%Y-%m-%d %H:%M"), "photo": name, "note": note[:500]})
             QUEUE_STORE.save(q)
             return item
@@ -1090,7 +1090,7 @@ def c_change(cid, body):
         else:
             col = next((x for x in cols if x["id"] == cid), None)
             if col is None:
-                raise NotFound(cid)
+                raise NotFound("That collection is not there any more. Reload the page.")
             if "parent" in body:
                 _set_parent(cols, col, body["parent"])
             if "smart" in body:
@@ -1449,7 +1449,7 @@ def _q_send(qid):
         raise ValidationError("The slicer helper is not answering right now. Check that it is running, then try again." + _ask_hint())
     item = next((x for x in QUEUE_STORE.load()["items"] if x["id"] == qid), None)
     if item is None:
-        raise NotFound(qid)
+        raise NotFound("That is not there any more. Reload the page.")
     if item.get("status") == "printed":
         raise ValidationError("This one is already printed. Queue it again to reprint it.")
     sd = item.get("sending")
