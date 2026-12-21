@@ -462,6 +462,16 @@ def _rel(s):
     return "/".join(_clean_name(x, 80) for x in parts if _clean_name(x, 80))
 
 
+def _as_list(v, what):
+    """The list the Setup page (or a script) sent for one of the settings' list fields: a plain 400 when it
+    is not a list, so odd bodies never reach the loops below as characters or crash them."""
+    if v is None:
+        return []
+    if not isinstance(v, list):
+        raise ValidationError(f"{what} must be a list.")
+    return v
+
+
 def update(body):
     """Change settings from the Setup page. Returns public(), plus "token" once when an agent is made."""
     out = {}
@@ -469,7 +479,7 @@ def update(body):
         d = json.loads(json.dumps(load()))
         if "categories" in body:
             cats, seen = [], set()
-            for c in list(body["categories"] or [])[:40]:
+            for c in _as_list(body.get("categories"), "Categories")[:40]:
                 name = _clean_name((c or {}).get("name"))
                 if not name or name.lower() in seen or "/" in name:
                     continue
@@ -486,7 +496,7 @@ def update(body):
             d["categories"] = cats
         if "protected" in body:
             libs = []
-            for p in list(body["protected"] or [])[:10]:
+            for p in _as_list(body.get("protected"), "Protected folders")[:10]:
                 path = _rel((p or {}).get("path"))
                 if not path:
                     continue
@@ -503,7 +513,7 @@ def update(body):
             d["protected"] = libs
         if "filing" in body:
             rules = []
-            for r in list(body["filing"] or [])[:60]:
+            for r in _as_list(body.get("filing"), "Filing rules")[:60]:
                 to, rx = _clean_name((r or {}).get("to")), str((r or {}).get("match", "")).strip()[:2000]
                 if not to or not rx:
                     continue
@@ -560,7 +570,7 @@ def update(body):
                 d.pop("catalogAll", None)
         if "presets" in body:
             saved, seen = [], set()
-            for raw in list(body["presets"] or [])[:40]:
+            for raw in _as_list(body.get("presets"), "Presets")[:40]:
                 c = profiles.clean_preset(raw)
                 if not c:
                     continue
@@ -613,7 +623,7 @@ def update(body):
                     cur["perms"] = perms
                 if "folders" in a:
                     folders = []
-                    for f in list(a.get("folders") or [])[:20]:
+                    for f in _as_list(a.get("folders"), "Folders")[:20]:
                         f = _rel(f)
                         if not f or f in folders:
                             continue
