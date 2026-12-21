@@ -15,7 +15,7 @@ import zipfile
 import zlib
 
 # Raise when what build() writes changes: a demo install rebuilds its library on the next start.
-DEMO_VERSION = 8
+DEMO_VERSION = 9
 
 # The model the welcome opens in the viewer: several colours, so it shows off colours from your spools.
 SHOWCASE = "Toys & Games/Rainbow Stacker/source/stacker.3mf"
@@ -256,6 +256,15 @@ def stl_bytes(mesh, name=b"spooldog demo"):
             out.write(struct.pack("<3f", *pt))
         out.write(struct.pack("<H", 0))
     return out.getvalue()
+
+
+def obj_bytes(mesh, name="spooldog demo"):
+    """The same model as a Wavefront OBJ. Here a model lies flat on Z; an OBJ stands it up on Y, so its Y is
+    this model's -Z and its Z is this model's Y - the same model, as another program would write it."""
+    v, t = mesh
+    lines = ["o " + name] + ["v %.3f %.3f %.3f" % (x, z, -y) for x, y, z in v] \
+        + ["f %d %d %d" % (a + 1, b + 1, c + 1) for a, b, c in t]
+    return ("\n".join(lines) + "\n").encode()
 
 
 def _zip(entries):
@@ -569,6 +578,22 @@ def build(folder, final=None):
              "files": ["Home & Office/Pen Cup/source/pen_cup.stl", "Home & Office/Phone Stand/source/phone_stand.stl",
                        "Home & Office/Cable Comb/source/cable_comb.stl"]},
         ], "packs": {}, "fixes": {}, "dismissed": {}}, f, indent=1)
+    # filed twice on purpose, so the duplicate finder has every case it tells apart to show: the same model in
+    # two projects, a copy inside a pack, a copy of a model waiting in the print queue, a copy of a model from
+    # the read-only library, one re-exported as OBJ, and a similar model that is not a copy
+    def same(rel):
+        with open(os.path.join(root, rel), "rb") as f:
+            return f.read()
+    bin_small = same("Workshop/Storage Bins/source/bin_small.stl")
+    put("Workshop/Spare Parts/source/spare_bin.stl", bin_small)
+    put("Workshop/Spare Parts/Spare Parts.zip", _zip([("bin_small.stl", bin_small),
+                                                      ("spare_clip.stl", same("Kitchen/Bag Clip/source/bag_clip.stl"))]))
+    put("Garden/Feeder Spare/source/feeder_roof.stl", same("Garden/Bird Feeder/source/feeder_roof.stl"))
+    put("Toys & Games/Tabletop Terrain/source/pine_tree.stl", same("Tabletop Minis/Warband Library/Scenery/Trees/pine_tree.stl"))
+    put("Home & Office/Cable Comb/source/cable_comb.obj", obj_bytes(comb()))
+    put("Home & Office/Cable Comb/source/cable_comb_wide.stl", stl_bytes(comb(6, 62)))
+    stats["models"] += 6
+
     _second_drive(folder, final or folder)
     return root, data
 

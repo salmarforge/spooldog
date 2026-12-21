@@ -538,10 +538,6 @@ def camera_frame():
     return d.camera()
 
 
-def has_camera():
-    return bool(CAMERA_URL or PRINTER_URL)
-
-
 def label():
     d = KINDS.get((PRINTER_KIND or "moonraker").strip().lower())
     return d.label if d and PRINTER_URL else ""

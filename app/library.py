@@ -1426,6 +1426,43 @@ def delete_folder(path):
     return {"ok": True, "trash": os.path.relpath(dst, ROOT).replace(os.sep, "/"), "was": rel, "folder": True}
 
 
+def in_print_queue(path):
+    """Is this path waiting in the print queue right now (a queue item that has not been printed)."""
+    with QUEUE_STORE.lock:
+        return any(it.get("path") == path and it.get("status") != "printed" for it in QUEUE_STORE.load()["items"])
+
+
+def why_not_deletable(path):
+    """Why this path could not be moved to the trash right now, in plain words, or None when delete_file
+    would take it. A listing greys a file out with this before anyone clicks; delete_file still decides in
+    the end, and asks the same questions here, so the two never disagree about the rules."""
+    path = (path or "").strip("/")
+    try:
+        sources.assert_not_source(path)
+    except AppError:
+        return "This library is only read"
+    try:
+        disk, inner = resolve(path)
+    except AppError:
+        return "There is no such file here."
+    if inner not in (None, ""):
+        return "Inside a pack"
+    if not os.path.isfile(disk):
+        return "There is no such file here."
+    rel = os.path.relpath(disk, ROOT).replace(os.sep, "/")
+    try:
+        assert_writable(rel)
+    except AppError:
+        return "This library is only read"
+    if not ref_dir(path) or ext_of(rel) not in MODEL_EXT | IMAGE_EXT:
+        return "Only models and pictures inside a project folder can be moved to the trash here."
+    if not os.access(ROOT, os.W_OK):
+        return "This library is only read"
+    if in_print_queue(path):
+        return "In the print queue"
+    return None
+
+
 def delete_file(path):
     """Move a model, picture or project folder to .trash/<date>/ (kept 30 days). Never touches a read-only library."""
     path = (path or "").strip("/")
@@ -1441,9 +1478,8 @@ def delete_file(path):
         raise ValidationError("Only models and pictures inside a project folder can be deleted here.")
     if not os.access(ROOT, os.W_OK):
         raise ValidationError(no_write("change"))
-    with QUEUE_STORE.lock:
-        if any(it.get("path") == path and it.get("status") != "printed" for it in QUEUE_STORE.load()["items"]):
-            raise ValidationError("This file is in the print queue. Remove it from the queue first.")
+    if in_print_queue(path):
+        raise ValidationError("This file is in the print queue. Remove it from the queue first.")
     with fs_lock:
         dst = os.path.join(ROOT, TRASH, time.strftime("%Y-%m-%d"), rel)
         old_umask = os.umask(0)

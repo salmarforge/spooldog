@@ -77,10 +77,6 @@ def _ask_hint():
     return f" Use Ask {a[0]['name']}." if a else ""
 
 
-def ask_alive():
-    return any(a["alive"] for a in ask_agents())
-
-
 # ------------------------------------------------------------------ Queue helpers & CRUD
 def _clean_colours(cs):
     out = []
