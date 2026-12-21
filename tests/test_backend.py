@@ -7214,6 +7214,14 @@ class NameplateTest(unittest.TestCase):
         self.assertAlmostEqual(float((p_max[0] - p_min[0]) - (t_max[0] - t_min[0])), 8.0, delta=0.1)
         self.assertAlmostEqual(float((p_max[1] - p_min[1]) - (t_max[1] - t_min[1])), 8.0, delta=0.1)
 
+    def test_single_plate_bigger_than_the_bed_is_warned_not_refused(self):
+        import nameplate
+        for text, big in (("Sam", False), ("W" * 60, True)):
+            status, out = nameplate.api_preview({"lines": [{"text": text, "size_mm": 14}]})
+            self.assertEqual(status, 200, out)
+            self.assertEqual(bool(out["too_big"]), big, out)
+            self.assertEqual(nameplate.api_preview({"lines": [{"text": text, "size_mm": 14}]})[1]["too_big"], out["too_big"])
+
     def test_letters_O_B_8_keep_their_holes(self):
         import nameplate
         for ch, expected_holes in (("O", 1), ("B", 2), ("8", 2)):

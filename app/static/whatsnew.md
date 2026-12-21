@@ -22,6 +22,7 @@
 - **A read-only library hides what it can't do.** Add, rename and delete are not shown when Spooldog may only read the folder.
 
 ### Fixed
+- **A nameplate too big for the printer says so.** One plate now warns on Preview and Save when the plate will not fit the printer's bed, and says how to shrink it.
 - **The nameplate's QR code can be scanned in the preview.** It opens looking straight at the back, without grid lines, with the code drawn dark on light. The file to print is unchanged.
 - **A project's name shows on a phone.** The top bar ends on the project's name instead of “source”, and rename, delete, select, hidden items and nameplate are under one ⋯ button. Rename and delete also keep acting on the whole project after a reload.
 - **Update preset keeps your preset.** It deleted the saved print preset instead of updating it.
