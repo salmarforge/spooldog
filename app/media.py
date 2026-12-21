@@ -163,6 +163,10 @@ def child_job(req):
     if job == "ar":
         _ar_files(req["spec"], req["key"])
         return {}
+    if job == "timelapse":
+        import timelapse
+        timelapse.encode(req["frames"], req["out"])
+        return {}
     raise ValueError("unknown preview job " + str(job))
 
 

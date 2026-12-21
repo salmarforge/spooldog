@@ -58,6 +58,7 @@ import headspool
 import catalogs
 import mcp
 import meshio
+import mover
 import nameplate
 import profiles
 import proposals
@@ -67,6 +68,7 @@ import sources
 import spoolman
 import spoolmatch
 import tags
+import timelapse
 from store import COLL_STORE, FILAMENT_STORE
 
 # Compiled route regexes
@@ -93,7 +95,7 @@ _AGENT_ROUTES = [(re.compile(rx), p) for rx, p in (
     (r"^/api/queue/[0-9a-f]{8}/send$", "send"),
     (r"^/api/queue(/|$)", "queue"),
     (r"^/api/delete$", "delete"),
-    (r"^/api/(refs|upload|rename-project|uploads/file|uploads/undo|filing/learned)$", "files"),
+    (r"^/api/(refs|upload|rename-project|move|uploads/file|uploads/undo|filing/learned)$", "files"),
     (r"^/api/(filaments|collections|presets)(/|$)", "lists"),
     (r"^/api/(tags|hidden|credits)$", "lists"),
     (r"^/api/catalogs(/|$)", "lists"),
@@ -419,6 +421,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(out)
             if u.path.startswith("/api/backup") and backup.handle_post(self, u.path, lambda: _heavy_limiter.check(ip)):
                 return None
+            if timelapse.handle_post(self, u.path):
+                return None
             if u.path == "/api/firstrun/dismiss":
                 self.body_json()        # read it, or a kept-alive connection takes the body as its next request
                 settings.update({"firstrunDismissed": True})
@@ -438,6 +442,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/rename-project":
                 b = self.body_json()
                 return self.send_json(rename_project(b.get("path", ""), b.get("name", "")))
+            if u.path == "/api/move":
+                return self.send_json(mover.move(self.body_json()))
             if u.path == "/api/delete":
                 b = self.body_json()
                 if b.get("undo"):
@@ -716,12 +722,16 @@ class Handler(BaseHTTPRequestHandler):
                 if q("resolve"):
                     cat["resolved"] = profiles.resolve(q("resolve"), saved_presets=settings.presets())
                 return self.send_json(cat)
+            if u.path == "/api/move/targets":
+                return self.send_json(mover.targets(q("q"), q("for")))
             if u.path == "/api/uploads":
                 return self.send_json(uploads())
             if u.path == "/api/filing/learned":
                 return self.send_json(learned_rules())
             if u.path.startswith(("/api/backup", "/api/files.csv")) and backup.handle_get(
                     self, u.path, q, SECURITY_HEADERS, lambda: _heavy_limiter.check(self._client_ip())):
+                return None
+            if timelapse.handle_get(self, u.path, lambda: _heavy_limiter.check(self._client_ip())):
                 return None
             if u.path == "/api/recent":
                 return self.send_json({"items": recent(show_hidden)})

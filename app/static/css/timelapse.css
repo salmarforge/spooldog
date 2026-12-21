@@ -1,0 +1,25 @@
+/* Time-lapses: tiles and the player */
+.tltile { position: relative; padding: 0; border: 1px solid var(--border-subtle); background: var(--surface-thumb); overflow: hidden; border-radius: var(--r-sm); color: #fff; }
+.tltile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.hpics > .tltile { width: 224px; }
+.hpics .tltile img { height: 100%; width: 100%; max-width: none; border: 0; cursor: pointer; }
+.tltile i { position: absolute; inset: 0; display: grid; place-items: center; filter: drop-shadow(0 1px 4px #000); }
+.tltile span { position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 10.5px; font-weight: 650; background: rgba(12, 14, 18, 0.78); color: var(--text); padding: 2px 7px; border-radius: var(--r-xs); }
+.tlpanel:empty { display: none; }
+.tlpanel { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.tlpanel h2 { margin: 0; }
+.tlgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; width: 100%; }
+.tlgrid .tltile { aspect-ratio: 4 / 3; }
+dialog.dlg.tl-sheet { width: min(760px, calc(100vw - 16px)); }
+dialog.dlg.tl-sheet form { padding: 14px; }
+dialog.dlg.tl-sheet h3 { overflow-wrap: anywhere; }
+.tlscreen { aspect-ratio: 4 / 3; max-height: 62vh; width: 100%; background: #090b0e; border-radius: var(--r-sm); overflow: hidden; cursor: pointer; }
+.tlscreen img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.tlbar { display: flex; align-items: center; gap: 10px; }
+.tlplay { flex: none; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border-radius: var(--r-pill); border: 1px solid var(--border-strong); background: var(--surface-1); color: var(--text); }
+.tlbar input[type=range] { flex: 1; min-width: 0; height: 32px; padding: 0; accent-color: var(--acc); }
+.tlbar output { flex: none; min-width: 5.5em; text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
+.tlacts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.tlacts .scheck { margin-right: auto; }
+dialog.dlg .tlacts .scheck input { width: 18px; margin: 0; padding: 0; }
+.tlacts .mini { margin: 0; }

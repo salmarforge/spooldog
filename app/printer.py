@@ -11,6 +11,7 @@ import time
 import traceback
 
 import printers
+import timelapse
 from config import PRINTER_URL, STATIC, log
 from store import QUEUE_STORE
 
@@ -301,6 +302,7 @@ def finish_cam(on_photo):
                     printers.JOBLOG.observe(st)
                 except Exception:
                     traceback.print_exc()
+            timelapse.RECORDER.observe(st, lambda f: item_for_gcode(QUEUE_STORE.load()["items"], f))
             state, fname = st.get("state"), st.get("file") or ""
             z = st.get("z")
             prog = st.get("progress") or 0

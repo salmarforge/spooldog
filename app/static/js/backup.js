@@ -111,14 +111,16 @@ export function backupCard({ el, section, changed }) {
       .map(([v, t]) => el('option', { value: v, textContent: t, selected: v === sch.every })));
     const keep = el('input', { type: 'number', min: String(d.keep_range[0]), max: String(d.keep_range[1]), step: '1', value: String(sch.keep), inputMode: 'numeric' });
     const pics = el('input', { type: 'checkbox', checked: !!sch.pictures });
+    const lapses = el('input', { type: 'checkbox', checked: !!sch.timelapses });
     const saveB = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save' });
     saveB.onclick = () => run(saveB, async () => {
-      fill(Object.assign(d, await qpost('/api/backup', { every: every.value, keep: Number(keep.value), pictures: pics.checked })));
+      fill(Object.assign(d, await qpost('/api/backup', { every: every.value, keep: Number(keep.value), pictures: pics.checked, timelapses: lapses.checked })));
       toast(every.value === 'off' ? 'Saved. No backups are made on their own.' : 'Backup schedule saved');
     });
     const field = (label, input) => el('label', { class: 'sfield' }, el('span', {}, label), input);
     body.append(el('div', { class: 'srow bkrow' }, field('Make a backup on its own', every), field('How many to keep', keep),
-      el('label', { class: 'scheck' }, pics, 'With print photos'), saveB));
+      el('label', { class: 'scheck' }, pics, 'With print photos'),
+      el('label', { class: 'scheck' }, lapses, 'With time-lapses'), saveB));
     let line = 'Backups are kept in the “backups” folder of the data folder. When there are more than you keep, the oldest go.';
     if (sch.every !== 'off' && d.next_ts) {
       const due = new Date(d.next_ts * 1000);

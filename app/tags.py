@@ -13,6 +13,7 @@ import threading
 import time
 
 from config import DATA, ValidationError
+from names import path_fixer
 from store import JsonStore
 
 TAGS_FILE = os.path.join(DATA, "tags.json")
@@ -259,9 +260,9 @@ def hidden_public(d=None):
             "orphaned": d.get("orphaned", [])}
 
 
-def repath(old, new):
+def repath(old, new=None):
     """A folder or file moved from old to new: its tags and hidden entries (and those below it) follow."""
-    fix = lambda p: new + p[len(old):] if p == old or p.startswith(old + "/") else p  # noqa: E731
+    fix = path_fixer(old, new)
 
     def ft(d):
         m = d.get("paths", {})

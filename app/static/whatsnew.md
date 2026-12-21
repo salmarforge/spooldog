@@ -11,6 +11,7 @@
 - **Nameplate icons sit on the plate.** An icon or logo beside the name is now centred with the name instead of hanging over one edge of the plate and leaving a wide empty gap on the other.
 
 ### New
+- **A time-lapse of every print.** While a print runs, the camera takes a picture a minute. Play it on the Printed page, in the History or on the Printer page, save it as a file, and choose in Setup how many to keep.
 - **Delete and go to next.** In the 3D view's menu, delete a file and carry straight on to the next one in the folder; the question can be switched off for the visit. Pictures can be deleted from their preview the same way.
 - **Weigh a spool, and a shelf for used-up ones.** Tap Weigh on a spool, type what the scale reads and see what is left and how far the count was off. Used-up spools fold away under Used up with how long each lasted, and Buy this again fills in a new one.
 - **See a sliced file layer by layer.** A G-code file now has a Layers view (from its sheet or its card menu): slide through the print, supports in bright pink, a one-tap first-layer check, and colours by line type or by filament.
@@ -23,6 +24,7 @@
 - **A read-only library hides what it can't do.** Add, rename and delete are not shown when Spooldog may only read the folder.
 
 ### Fixed
+- **A nameplate too big for the printer says so.** One plate now warns on Preview and Save when the plate will not fit the printer's bed, and says how to shrink it.
 - **The nameplate's QR code can be scanned in the preview.** It opens looking straight at the back, without grid lines, with the code drawn dark on light. The file to print is unchanged.
 - **A project's name shows on a phone.** The top bar ends on the project's name instead of “source”, and rename, delete, select, hidden items and nameplate are under one ⋯ button. Rename and delete also keep acting on the whole project after a reload.
 - **Update preset keeps your preset.** It deleted the saved print preset instead of updating it.
@@ -32,6 +34,7 @@
 - **What's new is easier to read.** Titles are bold instead of showing stars, and each day is grouped.
 - **Plainer messages.** A model that is gone, a nameplate with letters the lettering lacks, and a wrong file added as a new version each say what is the matter.
 - **Converted file names.** No more brackets inside brackets when the printer's name has its own.
+- **A damaged model can be deleted.** A file that will not load now still offers Delete in its menu.
 
 ## 2026-12-20
 - **A QR code on the back of a nameplate.** Type a link or a short note and it is printed into the back of the plate.

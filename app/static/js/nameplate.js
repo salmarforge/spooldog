@@ -276,8 +276,9 @@ async function build() {
     key: j.key, spec: key, size_mm: j.size_mm, warnings: plainWarnings(j.warnings),
     count: j.count, plates: j.plates,
     stroke_mm: j.stroke_mm, nozzle_mm: j.nozzle_mm, thin_strokes: !!j.thin_strokes, thin_count: j.thin_count || 0,
-    bolden_mm: j.bolden_mm || 0,
+    bolden_mm: j.bolden_mm || 0, too_big: j.too_big || '',
   };
+  if (draft.too_big) draft.warnings.unshift(draft.too_big);
   const thin = thinLine(draft);
   if (thin) draft.warnings.push(thin);
   return draft;
@@ -334,8 +335,9 @@ async function save() {
     say('bad', j.message || (j.error && j.error !== 'read_only' ? j.error : '') || `The plate could not be saved (${r.status}).`);
     return;
   }
-  say('ok', `Saved as ${j.path}.`);
-  toast(form.many ? 'Nameplates saved to the library' : 'Nameplate saved to the library');
+  say(d.too_big ? 'warn' : 'ok', [d.too_big, `Saved as ${j.path}.`]);
+  if (d.too_big) toast(`Saved. ${d.too_big}`, 8000);
+  else toast(form.many ? 'Nameplates saved to the library' : 'Nameplate saved to the library');
   go(viewHash(j.path));
 }
 

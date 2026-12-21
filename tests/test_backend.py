@@ -4135,12 +4135,12 @@ class BackupRestoreExportTest(unittest.TestCase):
         self._seed()
         b = self.backup
         st, out = self.jreq("GET", "/api/backup")
-        self.assertEqual((st, out["schedule"], out["backups"], out["next_ts"]), (200, {"every": "off", "keep": 7, "pictures": True}, [], None))
+        self.assertEqual((st, out["schedule"], out["backups"], out["next_ts"]), (200, {"every": "off", "keep": 7, "pictures": True, "timelapses": False}, [], None))
         self.assertIsNone(b.tick())                                     # off: nothing happens
         for body in ({"every": "hourly"}, {"keep": 0}, {"keep": 500}, {"keep": "many"}):
             self.assertEqual(self.jreq("POST", "/api/backup", body)[0], 400, body)
-        st, out = self.jreq("POST", "/api/backup", {"every": "daily", "keep": 3, "pictures": False})
-        self.assertEqual((st, out["schedule"]), (200, {"every": "daily", "keep": 3, "pictures": False}))
+        st, out = self.jreq("POST", "/api/backup", {"every": "daily", "keep": 3, "pictures": False, "timelapses": False})
+        self.assertEqual((st, out["schedule"]), (200, {"every": "daily", "keep": 3, "pictures": False, "timelapses": False}))
         first = b.tick()
         self.assertEqual((first["reason"], first["pictures"]), ("scheduled", False))
         with zipfile.ZipFile(b.backup_path(first["name"])) as z:
@@ -7494,6 +7494,14 @@ class NameplateTest(unittest.TestCase):
         # Margin around text on rounded rectangle
         self.assertAlmostEqual(float((p_max[0] - p_min[0]) - (t_max[0] - t_min[0])), 8.0, delta=0.1)
         self.assertAlmostEqual(float((p_max[1] - p_min[1]) - (t_max[1] - t_min[1])), 8.0, delta=0.1)
+
+    def test_single_plate_bigger_than_the_bed_is_warned_not_refused(self):
+        import nameplate
+        for text, big in (("Sam", False), ("W" * 60, True)):
+            status, out = nameplate.api_preview({"lines": [{"text": text, "size_mm": 14}]})
+            self.assertEqual(status, 200, out)
+            self.assertEqual(bool(out["too_big"]), big, out)
+            self.assertEqual(nameplate.api_preview({"lines": [{"text": text, "size_mm": 14}]})[1]["too_big"], out["too_big"])
 
     def test_letters_O_B_8_keep_their_holes(self):
         import nameplate

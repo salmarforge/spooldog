@@ -10,6 +10,7 @@ import {
   skeletonRows, openPhoto, logPhotos, applyBadges, qBadge, badgeState,
 } from './ui.js';
 import { addPhoto, printPhotos } from './queue.js';
+import { loadTimelapses, timelapseTile, timelapsePanel } from './timelapse.js';
 import { renderDays } from './planner.js';
 import { printAgain } from './again.js';
 import { suggestCatalog, libraryHasFolders } from './setup.js';
@@ -60,7 +61,7 @@ export async function openHistory(keep) {
   if (body.dataset.mode === 'days') body.innerHTML = '';
   body.dataset.mode = 'models';
   if (!state.queueData) { body.innerHTML = ''; body.append(skeletonRows(3)); }
-  const data = await loadQueue();
+  const [data, lapses] = await Promise.all([loadQueue(), loadTimelapses()]);
   if (location.hash !== '#h') return;
   const all = data.items
     .filter((i) => i.status === 'printed')
@@ -116,6 +117,8 @@ export async function openHistory(keep) {
       im.onclick = () => openPhoto('/photo/' + l.photo, set);
       pics.append(im);
     }
+
+    for (const l of lapses.filter((x) => x.queue_id === it.id)) pics.append(timelapseTile(l));
 
     const add = document.createElement('button');
     add.type = 'button';
@@ -839,6 +842,7 @@ export function openPrinter() {
   renderPrinter();
   pollPrinter();
   loadPrinterHist();
+  loadTimelapses().then(() => { if (!$('printer').hidden) renderPrinter(); });
 }
 
 const cam = { box: null, img: null, note: null, live: null, url: '', busy: false, fails: 0, last: 0, size: 0 };
@@ -994,7 +998,7 @@ export function renderPrinter() {
     }
     info.append(b, sm);
   }
-  left.append(info);
+  left.append(info, timelapsePanel(busyPrinter(d) ? d.file : ''));
 
   const p = document.createElement('p');
   p.className = 'fnote';
