@@ -76,6 +76,9 @@ const spoolRef = (f) => (f.spoolman_id != null
   ? { spoolman_id: f.spoolman_id }
   : { line: f.line, was: { colour: f.colour, hex: f.hex } });
 
+// Weighing needs a server that knows the empty spool's weight; an older one leaves it out of its rows.
+const canWeigh = () => ((state.filaments && state.filaments.filaments) || []).some((x) => 'empty_hint' in x);
+
 const rowOf = (f) => ({
   colour: f.colour, hex: f.hex, hex2: f.hex2 || '', material: f.material, finish: f.finish, brand: f.brand,
   spool: f.spool, status: f.status, notes: f.notes, left_g: f.left_g ?? '',
@@ -474,7 +477,10 @@ export async function openFilaments(cached) {
         const weigh = f.left_g === 0
           ? rowButton('fweigh', 'Mark as used up', () => markUsedUp(f))
           : rowButton('fweigh', 'Weigh', async () => { if (await weighSpool(f)) await showList(); });
-        if (f.left_g !== 0) weigh.setAttribute('aria-label', `Weigh ${f.colour}`);
+        if (f.left_g !== 0) {
+          weigh.setAttribute('aria-label', `Weigh ${f.colour}`);
+          weigh.hidden = !canWeigh();
+        }
         if (f.readonly) {
           // A Spoolman spool: changed in Spoolman, not here.
           const ro = document.createElement('small');
@@ -851,7 +857,7 @@ export function filForm(f, preset, undo) {
   emptyG.placeholder = f && f.empty_hint ? `${f.empty_hint.g}, usual for this maker` : 'not known';
   emptyG.value = String((f ? f.empty_g : p0.empty_g) ?? '');
   let emptyWas = f ? emptyG.value : '';
-  if (f) {
+  if (f && canWeigh()) {
     const b = rowButton('mini fweighbtn', 'Weigh it', async () => {
       const res = await weighSpool(f);
       const now = res && (res.filaments || []).find((x) => sameSpool(x, f));
@@ -863,7 +869,7 @@ export function filForm(f, preset, undo) {
     });
     form.append(b);
   }
-  field('Empty spool weighs, g (optional)', emptyG);
+  if (canWeigh()) field('Empty spool weighs, g (optional)', emptyG);
   const notes = text('Notes', f && f.notes, '');
 
   // The maker's own named colours for this line, when the table has them: one tap sets name and colour.

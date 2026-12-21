@@ -12,7 +12,7 @@ import {
 import { addPhoto, printPhotos } from './queue.js';
 import { renderDays } from './planner.js';
 import { suggestCatalog, libraryHasFolders } from './setup.js';
-import { rowCard, collectionCard, isCatId } from './catalogs.js';
+import { rowCard, collectionCard, isCatId, TEXT as CAT } from './catalogs.js';
 
 // ================================================================== Printed history
 // A sideways strip of pictures gets ‹ › buttons when not all of it fits, so a mouse can page through it
