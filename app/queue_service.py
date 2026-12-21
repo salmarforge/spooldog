@@ -79,8 +79,12 @@ def _ask_hint():
 
 # ------------------------------------------------------------------ Queue helpers & CRUD
 def _clean_colours(cs):
+    if cs is None:
+        cs = []
+    if not isinstance(cs, list):
+        raise ValidationError("Colours must be a list.")
     out = []
-    for c in (cs or [])[:16]:
+    for c in cs[:16]:
         if not isinstance(c, dict):
             continue
         hx = str(c.get("hex", ""))
@@ -221,12 +225,12 @@ def _apply_fields(item, body, agent=None, new_fils=None):
     if "copies" in body:
         try:
             item["copies"] = max(1, min(int(body["copies"]), 100))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise ValidationError("Copies must be a whole number between 1 and 100.")
     if "copies_done" in body or "done" in body:     # copies printed so far: set, or +1 / -1 by hand
         try:
             n = int(body["copies_done"]) if "copies_done" in body else int(item.get("copies_done", 0)) + int(body["done"])
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise ValidationError("Copies done must be a whole number.")
         item["copies_done"] = n
     if "copies" in body or "copies_done" in body or "done" in body:
