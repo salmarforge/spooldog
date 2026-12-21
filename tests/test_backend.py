@@ -281,6 +281,32 @@ class BackendTestSuite(unittest.TestCase):
         status, hdrs, raw = self.req(method, path, body, headers)
         return status, hdrs, json.loads(raw.decode("utf-8"))
 
+    def test_updating_a_preset_keeps_it(self):
+        """The page's Update preset POSTs to the preset's own address; that once deleted it."""
+        st, _, made = self.json_req("POST", "/api/presets", {"name": "Tough", "infill": 20})
+        self.assertEqual(st, 200)
+        pid = made["preset"]["id"]
+        st, _, r = self.json_req("POST", f"/api/presets/{pid}", {"infill": 35})
+        self.assertEqual((st, r["preset"]["infill"]), (200, 35))
+        st, _, got = self.json_req("GET", "/api/presets")
+        self.assertIn(pid, [p["id"] for p in got["presets"]])
+        self.assertEqual(self.req("DELETE", f"/api/presets/{pid}")[0], 200)
+
+    def test_long_names_fit_on_disk(self):
+        """Upload, filing and rename cut a long name to what a disk takes (bytes, not letters) and keep its ending."""
+        quote = urllib.parse.quote
+        for name in ("long name " * 22 + ".stl", "\u6a21\u578b" * 60 + ".stl"):
+            st, _, r = self.json_req("POST", "/api/upload?name=" + quote(name), b"solid x\nendsolid x\n")
+            self.assertEqual(st, 200, r)
+            full = os.path.join(self.root, r["name"])
+            self.assertTrue(full.endswith(".stl") and os.path.isfile(full), r)
+            os.remove(full)
+        os.makedirs(os.path.join(self.root, "Long Shelf/Dragon/source"))
+        self.addCleanup(shutil.rmtree, os.path.join(self.root, "Long Shelf"), True)
+        st, _, r = self.json_req("POST", "/api/rename-project", {"path": "Long Shelf/Dragon", "name": "\U0001f409" * 75})
+        self.assertEqual(st, 200, r)
+        self.assertTrue(os.path.isdir(os.path.join(self.root, r["path"])))
+
     def test_scan_issues_broken_pack_ignore_and_changed(self):
         """A pack that will not open is listed with its reason, Ignore all hides it, a changed file is listed again."""
         import scanner
@@ -644,11 +670,13 @@ class BackendTestSuite(unittest.TestCase):
             g = lambda qs: self.json_req("GET", "/api/library/grid?path=" + urllib.parse.quote(top) + "&" + qs)[2]  # noqa: E731
             P = lambda r: f"{top}/{r}"  # noqa: E731
 
-            # this folder only: its own model, and its subfolders with their model counts
+            # this folder only: its own model, and its subfolders with their model counts and sizes
             r = g("")
             self.assertEqual([i["path"] for i in r["items"]], [P("loose_cube.gcode")])
-            self.assertEqual(r["folders"], [{"path": P("Bowls"), "name": "Bowls", "models": 1},
-                                            {"path": P("Rings"), "name": "Rings", "models": 3}])
+            fb = lambda *rels: sum(os.path.getsize(os.path.join(root, x)) for x in rels)  # noqa: E731
+            self.assertEqual(r["folders"], [{"path": P("Bowls"), "name": "Bowls", "models": 1, "bytes": fb("Bowls/bowl.stl")},
+                                            {"path": P("Rings"), "name": "Rings", "models": 3,
+                                             "bytes": fb("Rings/ring_a.stl", "Rings/ring_b.3mf", "Rings/deep/ring_c.stl")}])
             self.assertEqual((r["total"], r["next"]), (1, None))
             self.assertGreaterEqual(r["library"]["models"], 5 + 4)
             it = r["items"][0]
@@ -753,6 +781,8 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual(lst["path"], "Toys & Games/Chess Set/source")
         self.assertEqual(lst["up"], "Toys & Games")
         self.assertEqual([m["name"] for m in lst["models"]], ["pawn.stl"])
+        _, _, again = self.json_req("GET", "/api/list?path=" + urllib.parse.quote(lst["path"]))
+        self.assertEqual(again["up"], "Toys & Games")
 
     # ---------- Security & validation
     def test_security_headers_and_traversal_guards(self):
@@ -789,6 +819,11 @@ class BackendTestSuite(unittest.TestCase):
         )
         self.assertEqual(st, 400, err)
 
+    def test_version_upload_rejects_the_version_case_first(self):
+        with self.assertRaises(self.library.ValidationError) as cm:
+            self.library.save_upload("notes.txt", io.BytesIO(b"x"), 1, "Home & Office/Test Bracket/bracket.stl")
+        self.assertEqual(str(cm.exception), "A new version has to be an STL, 3MF, OBJ or AMF file.")
+
     def test_bad_json_and_content_length_validation(self):
         st, _, err = self.json_req("POST", "/api/queue", "{not valid json", {"Content-Type": "application/json"})
         self.assertEqual(st, 400)
@@ -797,6 +832,31 @@ class BackendTestSuite(unittest.TestCase):
         st, _, err = self.json_req("POST", "/api/queue", [1, 2, 3])
         self.assertEqual(st, 400)
         self.assertEqual(err.get("code"), "validation_error")
+
+    def test_odd_bodies_get_a_plain_400(self):
+        """Only a script or an assistant sends these: Infinity copies, colours that are not a list, a text or a
+        number where the Setup page sends a list. Each is a 400 with a plain sentence, never a 500 or Python's
+        own words, and nothing is saved."""
+        good = "Home & Office/Test Bracket/bracket.stl"
+        for body in (
+            '{"path": "%s", "copies": Infinity}' % good,
+            {"path": good, "colours": {"a": 1}},
+            {"path": good, "colours": 5},
+        ):
+            st, _, err = self.json_req("POST", "/api/queue", body, {"Content-Type": "application/json"})
+            self.assertEqual(st, 400, err)
+            self.assertEqual(err.get("code"), "validation_error")
+            self.assertNotIn("object", err.get("error", ""))
+        _, _, before = self.json_req("GET", "/api/settings")
+        for body in ({"filing": "text"}, {"filing": 5}, {"categories": "text"}, {"categories": 5},
+                     {"presets": "text"}, {"presets": 5}, {"protected": "text"}):
+            st, _, err = self.json_req("POST", "/api/settings", body)
+            self.assertEqual(st, 400, err)
+            self.assertEqual(err.get("code"), "validation_error")
+            self.assertNotIn("object", err.get("error", ""))
+        _, _, after = self.json_req("GET", "/api/settings")
+        self.assertEqual(after["filing"], before["filing"])
+        self.assertEqual(after["categories"], before["categories"])
 
     def test_rate_limiter_non_loopback(self):
         limiter = self.server.RateLimiter(rate_per_min=60, burst=2)
@@ -5784,6 +5844,11 @@ class Convert3mfTest(unittest.TestCase):
             self.assertEqual(overridden[0]["hex"], "#AA1111")
             self.assertEqual(overridden[0]["reason"], "custom red")
 
+    def test_default_out_path_leaves_out_the_inner_brackets(self):
+        import convert3mf
+        out = convert3mf.default_out_path("/tmp/stacker.3mf", {"printer": "Klipper (Moonraker) (0.4 nozzle)"})
+        self.assertEqual(os.path.basename(out), "stacker (for Klipper Moonraker).3mf")
+
     def test_convert_two_plate_three_colour_different_and_same_printer(self):
         import convert3mf
         import meshio
@@ -7548,7 +7613,10 @@ class NameplateTest(unittest.TestCase):
         import nameplate
         empty = nameplate.build({"lines": [{"text": "   ", "size_mm": 12}]})
         self.assertFalse(empty["ok"])
-        self.assertTrue(empty.get("error"))
+        self.assertEqual(empty.get("error"), "Text cannot be empty.")
+        glyphs = nameplate.build({"lines": [{"text": "\u2603", "size_mm": 12}]})
+        self.assertFalse(glyphs["ok"])
+        self.assertEqual(glyphs.get("error"), "None of these letters are in the lettering. Try plain letters or numbers.")
 
         with_missing = nameplate.build({"lines": [{"text": "HI \u2603", "size_mm": 12}]})
         self.assertTrue(with_missing["ok"])

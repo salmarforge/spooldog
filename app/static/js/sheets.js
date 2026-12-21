@@ -11,6 +11,7 @@ import {
 } from './ui.js';
 import { addPhoto, printPhotos } from './queue.js';
 import { renderDays } from './planner.js';
+import { printAgain } from './again.js';
 import { suggestCatalog, libraryHasFolders } from './setup.js';
 import { rowCard, collectionCard, isCatId, TEXT as CAT } from './catalogs.js';
 
@@ -163,14 +164,7 @@ export async function openHistory(keep) {
     again.className = 'mini';
     again.append(svgIcon('refresh', 14));
     again.append(document.createTextNode('Print again'));
-    again.onclick = async () => {
-      try {
-        const n = await qpost('/api/queue/' + it.id + '/reprint');
-        toast(n.status === 'uploaded'
-          ? 'Queued again. The job is still on the printer, so you can start it there.'
-          : 'Queued again. Open the queue and tap Send to printer.', 4500);
-      } catch (e) { toast(e.message, 5000); }
-    };
+    again.onclick = () => printAgain(it.id);
     c.append(again);
     body.append(c);
   }
@@ -1111,7 +1105,7 @@ export function kSet(patch) {
   $('kcat').scrollTo(0, 0);
 }
 
-// With a mouse the chip rows wrap (style.css). A row that would take more than three lines shows two and a
+// With a mouse the chip rows wrap (css/08-collections-catalog.css). A row that would take more than three lines shows two and a
 // "+N more" chip; "Fewer" folds it again. A row whose chosen chip would be folded away stays open.
 const KMOUSE = matchMedia('(hover: hover) and (pointer: fine)');
 const kOpen = new Set();

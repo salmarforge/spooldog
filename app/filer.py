@@ -15,6 +15,8 @@ import threading
 import time
 import zipfile
 
+from names import clip_name
+
 UPLOAD_EXT = {".stl", ".3mf", ".obj", ".amf", ".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz"}
 PACK_EXT = (".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz")
 SETTLE_S = 120            # a file must be this old and unchanged before it is moved (upload finished)
@@ -51,8 +53,8 @@ def clean_name(raw):
     n = re.sub(r"\s+", " ", n).strip(" -.")
     if n and n == n.lower():
         n = " ".join(w[:1].upper() + w[1:] for w in n.split(" "))
-    n = re.sub(r'[\\/:*?"<>|]', "", n)[:80].strip()
-    return n
+    n = re.sub(r'[\\/:*?"<>|]', "", n)
+    return clip_name(n, 80).strip()
 
 
 def latinish(s):
@@ -136,7 +138,7 @@ def learn(data_dir, words, to, project="", targets=None, collection=""):
         raise ValueError("Keep at least one word.")
     if targets is not None and to not in targets:
         raise ValueError("unknown category")
-    project = re.sub(r'[\\/:*?"<>|]', "", str(project or ""))[:80].strip().lstrip(".")
+    project = clip_name(re.sub(r'[\\/:*?"<>|]', "", str(project or "")), 80).strip().lstrip(".")
     if targets and targets.get(to):        # a read-only library's inbox has no projects
         project = ""
     with _lock:
@@ -445,8 +447,8 @@ def _dest(root, rel, category, name, into, targets):
         return dst_dir, _free(os.path.join(dst_dir, rel)), targets[category]
     ext = _split(rel)[1]
     name = (name or "").strip() or clean_name(rel) or _split(rel)[0]
-    name = re.sub(r'[\\/:*?"<>|]', "", name)[:80].strip().lstrip(".") or "Upload"
-    into = re.sub(r'[\\/:*?"<>|]', "", into or "")[:80].strip().lstrip(".")
+    name = clip_name(re.sub(r'[\\/:*?"<>|]', "", name), 80).strip().lstrip(".") or "Upload"
+    into = clip_name(re.sub(r'[\\/:*?"<>|]', "", into or ""), 80).strip().lstrip(".")
     project = f"{category}/{into or name}"
     dst_dir = os.path.join(root, project, "source")
     kind = pack_kind(rel)       # "x-print_files.zip" joins project x as "x - print files.zip"

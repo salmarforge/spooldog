@@ -12,7 +12,7 @@ import { initDetails } from './js/details.js';               // the details pane
 import {
   state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot,
 } from './js/api.js';
-import { toast, closePhoto, dismissPhoto, stepPhoto, initPhotoLightbox, applyBadges, qBadge } from './js/ui.js';
+import { toast, closePhoto, dismissPhoto, stepPhoto, initPhotoLightbox, initHeadMenu, applyBadges, qBadge } from './js/ui.js';
 import { openQueue, nowTick } from './js/queue.js';
 import {
   openHistory, openCollections, openPrinter, renderPrinter, renderStrip, pollPrinter, openCatalog,
@@ -51,7 +51,8 @@ hooks.showSearch = () => { $('searchBar').hidden = false; state.searchMode = tru
 function parseHash() {
   const raw = location.hash.slice(1);
   if (raw === 'k' || raw.startsWith('k?')) return { cat: new URLSearchParams(raw.slice(2)) };
-  const h = decodeURIComponent(raw);
+  let h = raw;
+  try { h = decodeURIComponent(raw); } catch { /* a bare % in a typed or cut-off address: read it as it stands */ }
   if (h.startsWith('m/')) return { view: h.slice(2) };
   if (h.startsWith('q/')) return { qitem: h.slice(2) };
   if (h.startsWith('g/')) return { catp: h.slice(2) };
@@ -293,6 +294,7 @@ window.addEventListener('hashchange', route);
 
 // ------------------------------------------------------------------ Bootstrap
 initPhotoLightbox();
+initHeadMenu();
 initSheets();
 initFilaments();
 initViewer();
@@ -323,7 +325,13 @@ initNameplate();
 initDuplicates();
 initSetup(() => { applySettings(); loadQueue(); });
 
-Promise.all([loadSettings(), loadExtraSources()]).then(() => {
+function loadWrite() {
+  return fetch('/api/firstrun').then((r) => (r.ok ? r.json() : null))
+    .then((d) => { state.write = (d && d.write) || 'ok'; })
+    .catch(() => {});
+}
+
+Promise.all([loadSettings(), loadExtraSources(), loadWrite()]).then(() => {
   applySettings();
   loadQueue();
   loadFilaments();

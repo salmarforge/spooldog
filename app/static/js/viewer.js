@@ -497,8 +497,11 @@ async function fetchWithProgress(url, token) {
   const r = await fetch(url);
   if (!r.ok) {
     let m = r.status;
-    try { m = (await r.json()).error; } catch { /* ignore */ }
-    throw new Error(m);
+    let code = '';
+    try { const j = await r.json(); m = j.error; code = j.code || ''; } catch { /* ignore */ }
+    const err = new Error(m);
+    err.code = code;
+    throw err;
   }
   const len = +r.headers.get('content-length') || 0;
   const reader = r.body.getReader();
@@ -672,10 +675,13 @@ export async function openViewer(path, opts = {}) {
   try {
     md = await loadModel(path, token, draftKey);
   } catch (e) {
-    if (!isDraft && /not found/i.test(e.message)) forget(path);
+    const gone = e.code === 'not_found' || /not found/i.test(e.message);
+    if (!isDraft && gone) forget(path);
     if (token === loadToken) {
       $('vbar').hidden = true;
-      $('vmsg').textContent = 'Could not load this model: ' + e.message;
+      $('vmsg').textContent = !isDraft && gone
+        ? 'This file is not there any more. It may have been moved or renamed.'
+        : 'Could not load this model: ' + e.message;
       const act = $('vloadAct');
       act.innerHTML = '';
       const retry = document.createElement('button');

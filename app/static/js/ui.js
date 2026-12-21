@@ -573,3 +573,60 @@ export function applyBadges(root) {
     else a.querySelector('.img')?.append(b);
   }
 }
+
+// ------------------------------------------------------------------ The top bar's "more" menu (phones)
+// Each entry presses the header button it stands for, which CSS hides at this width.
+const HEAD_ACTIONS = [
+  ['renBtn', () => 'Rename project'],
+  ['selBtn', (b) => (b.getAttribute('aria-pressed') === 'true' ? 'Stop selecting' : 'Select')],
+  ['eyeBtn', (b) => b.title],
+  ['plateBtn', () => 'Make a nameplate'],
+  ['delBtn', (b) => b.title, 'danger-item'],
+];
+
+export function initHeadMenu() {
+  const more = $('moreBtn');
+  const menu = document.createElement('div');
+  menu.id = 'hmenu';
+  menu.setAttribute('role', 'menu');
+  menu.hidden = true;
+  document.body.append(menu);
+  const close = (refocus) => {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    more.setAttribute('aria-expanded', 'false');
+    if (refocus) more.focus();
+  };
+  more.onclick = () => {
+    if (!menu.hidden) { close(false); return; }
+    menu.replaceChildren(...HEAD_ACTIONS.filter(([id]) => !$(id).hidden).map(([id, label, cls]) => {
+      const src = $(id);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('role', 'menuitem');
+      if (cls) b.className = cls;
+      const i = document.createElement('i');
+      i.append(src.querySelector('svg').cloneNode(true));
+      b.append(i, label(src));
+      b.onclick = () => { close(false); src.click(); };
+      return b;
+    }));
+    menu.hidden = false;
+    menu.style.top = `${more.getBoundingClientRect().bottom + 6}px`;
+    more.setAttribute('aria-expanded', 'true');
+    menu.firstChild.focus();
+  };
+  menu.addEventListener('keydown', (e) => {
+    const items = [...menu.children];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+    else if (e.key === 'Tab') close(true);
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!menu.contains(e.target) && !more.contains(e.target)) close(false);
+  });
+  window.addEventListener('hashchange', () => close(false));
+  window.addEventListener('resize', () => close(false));
+}

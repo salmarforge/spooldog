@@ -25,6 +25,7 @@ export const state = {
   catByPath: new Map(),
   catLoading: null,
   refsCache: new Map(),
+  write: 'ok',
 
   // Viewer preferences
   figureGrey: { colour: 'Grey', hex: '#8E9093', finish: 'plain', material: 'PLA', brand: 'Creality PLA' },
