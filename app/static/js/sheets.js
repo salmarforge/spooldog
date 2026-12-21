@@ -1864,7 +1864,7 @@ export function kSet(patch) {
   $('kcat').scrollTo(0, 0);
 }
 
-// With a mouse the chip rows wrap (style.css). A row that would take more than three lines shows two and a
+// With a mouse the chip rows wrap (css/08-collections-catalog.css). A row that would take more than three lines shows two and a
 // "+N more" chip; "Fewer" folds it again. A row whose chosen chip would be folded away stays open.
 const KMOUSE = matchMedia('(hover: hover) and (pointer: fine)');
 const kOpen = new Set();
