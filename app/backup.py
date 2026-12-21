@@ -95,8 +95,12 @@ def _kind(rel):
     return None
 
 
-def data_files(pictures=True):
-    """[(rel, kind, size)] of the data folder's files that belong in a backup, sorted."""
+TIMELAPSES = "timelapses/"
+
+
+def data_files(pictures=True, timelapses=False):
+    """[(rel, kind, size)] of the data folder's files that belong in a backup, sorted. Time-lapses (their facts
+    and their pictures) only when asked for."""
     out = []
     for dirpath, dirnames, filenames in os.walk(DATA):
         rel_dir = os.path.relpath(dirpath, DATA).replace(os.sep, "/")
@@ -104,10 +108,12 @@ def data_files(pictures=True):
         depth = rel_dir.count("/") + 1 if rel_dir else 0
         dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d.lower() not in EXCLUDE_DIRS
                              and depth + 1 < MAX_DEPTH and not os.path.islink(os.path.join(dirpath, d)))
+        if not rel_dir and not timelapses:
+            dirnames[:] = [d for d in dirnames if d != TIMELAPSES[:-1]]
         for fn in sorted(filenames):
             rel = f"{rel_dir}/{fn}".strip("/")
             kind = _kind(rel)
-            if kind is None or (kind == "picture" and not pictures):
+            if kind is None or (kind == "picture" and not pictures and not rel.startswith(TIMELAPSES)):
                 continue
             full = os.path.join(dirpath, fn)
             try:
@@ -236,7 +242,10 @@ def areas(names, get_json, pictures):
     """[{"id", "label", "count"}] for a set of JSON files (names; get_json(name) -> object or None) and a number
     of pictures (None = pictures are not part of it)."""
     out = []
-    names = set(names)
+    lapses = sum(1 for n in names if n.startswith(TIMELAPSES))
+    names = {n for n in names if not n.startswith(TIMELAPSES)}
+    if lapses:
+        out.append({"id": "timelapses", "label": "Time-lapses", "count": lapses})
     for name, rows in _AREAS.items():
         d = get_json(name) if name in names else None
         for aid, label, fn in rows:
@@ -251,9 +260,9 @@ def areas(names, get_json, pictures):
 
 
 def areas_now(pictures=True):
-    files = data_files(pictures=True)
+    files = data_files(pictures=True, timelapses=True)
     names = [rel for rel, kind, _s in files if kind == "json"]
-    pics = sum(1 for _r, kind, _s in files if kind == "picture")
+    pics = sum(1 for r, kind, _s in files if kind == "picture" and not r.startswith(TIMELAPSES))
     return areas(names, lambda n: _read_json(os.path.join(DATA, n)), pics if pictures else None)
 
 
@@ -265,7 +274,8 @@ def schedule():
         keep = max(KEEP_MIN, min(int(d.get("keep", KEEP_DEFAULT)), KEEP_MAX))
     except (TypeError, ValueError):
         keep = KEEP_DEFAULT
-    return {"every": every, "keep": keep, "pictures": d.get("pictures", True) is not False}
+    return {"every": every, "keep": keep, "pictures": d.get("pictures", True) is not False,
+            "timelapses": d.get("timelapses") is True}
 
 
 def set_schedule(body):
@@ -284,6 +294,8 @@ def set_schedule(body):
         cur["keep"] = keep
     if "pictures" in body:
         cur["pictures"] = bool(body["pictures"])
+    if "timelapses" in body:
+        cur["timelapses"] = bool(body["timelapses"])
     SCHEDULE.save(dict(cur, version=1))
     if "keep" in body:
         with _lock:
@@ -315,7 +327,7 @@ def create(reason="manual", pictures=None, protect=()):
         listed, objs, pics, total = [], {}, 0, 0
         try:
             with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
-                for rel, kind, size in data_files(pictures):
+                for rel, kind, size in data_files(pictures, sch["timelapses"]):
                     full = os.path.join(DATA, rel)
                     if total + size > MAX_TOTAL or len(listed) >= MAX_ENTRIES - 1:
                         log(f"backup: too much to back up, stopped before {rel}")
@@ -335,7 +347,7 @@ def create(reason="manual", pictures=None, protect=()):
                             z.write(full, "data/" + rel, compress_type=zipfile.ZIP_STORED)
                         except OSError:
                             continue
-                        pics += 1
+                        pics += not rel.startswith(TIMELAPSES)
                     total += size
                     listed.append({"name": rel, "size": size})
                 manifest = {
@@ -583,7 +595,7 @@ def _read_entry(z, info, cap):
 def _zip_areas(path, entries, manifest):
     names = [rel for _i, rel, kind in entries if kind == "json"]
     by = {rel: info for info, rel, kind in entries if kind == "json"}
-    pics = sum(1 for _i, _r, kind in entries if kind == "picture")
+    pics = sum(1 for _i, r, kind in entries if kind == "picture" and not r.startswith(TIMELAPSES))
     with zipfile.ZipFile(path) as z:
         def get(name):
             try:

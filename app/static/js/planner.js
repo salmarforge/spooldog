@@ -7,6 +7,7 @@ import {
 } from './api.js';
 import { printAgain } from './again.js';
 import { toast, toastAction, svgIcon, emptyState, skeletonRows, openPhoto, errorState } from './ui.js';
+import { loadTimelapses, timelapseButton, takeLapse } from './timelapse.js';
 
 // ---------- Priorities: urgent, high, normal, low; their names can be changed in Setup
 
@@ -233,7 +234,7 @@ function dayHead(dd) {
   return h;
 }
 
-function dayRow(r, set) {
+function dayRow(r, set, lapse) {
   const row = document.createElement('div');
   row.className = 'hdrow o-' + r.outcome;
   const pic = document.createElement(r.photo ? 'button' : 'a');
@@ -271,14 +272,17 @@ function dayRow(r, set) {
   again.title = 'Print again';
   again.setAttribute('aria-label', `Print ${r.title} again`);
   again.onclick = () => printAgain(r.id);
-  row.append(pic, mid, b, again);
+  row.append(pic, mid, b);
+  if (lapse) row.append(timelapseButton(lapse));
+  row.append(again);
   return row;
 }
 
 export async function renderDays(body) {
   if (!body.childNodes.length) body.append(skeletonRows(3));
   let data;
-  try { data = await loadHistory(); } catch (e) {
+  let lapses;
+  try { [data, lapses] = await Promise.all([loadHistory(), loadTimelapses()]); } catch (e) {
     body.innerHTML = '';
     body.append(errorState(e.message, () => renderDays(body)));
     return;
@@ -305,7 +309,7 @@ export async function renderDays(body) {
     const sec = document.createElement('section');
     sec.className = 'hday';
     sec.append(dayHead(dd));
-    for (const r of [...dd.rows].reverse()) sec.append(dayRow(r, set));
+    for (const r of [...dd.rows].reverse()) sec.append(dayRow(r, set, takeLapse(lapses, r.id, `${dd.date} ${r.time}`)));
     body.append(sec);
   }
 }
