@@ -53,7 +53,7 @@ export const hooks = {
 };
 
 export function sheetOpen() {
-  return ['fil', 'queue', 'coll', 'saveTo', 'printer', 'kcat', 'catp', 'more', 'hist', 'setup', 'np'].some((id) => !$(id).hidden);
+  return ['fil', 'queue', 'coll', 'saveTo', 'printer', 'kcat', 'catp', 'more', 'hist', 'setup', 'np', 'dupes'].some((id) => !$(id).hidden);
 }
 
 export function go(hash) {

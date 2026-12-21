@@ -239,7 +239,14 @@ export function scanCard({ el, section }) {
       }
     };
 
-    const acts = [toggle];
+    const findDupes = el('button', {
+      type: 'button',
+      class: 'mini',
+      textContent: 'Find duplicates',
+    });
+    findDupes.onclick = () => go('#dupes');
+
+    const acts = [toggle, findDupes];
     const n = Number(d.issues) || 0;
     if (n > 0) {
       const iss = el('button', {

@@ -4600,3 +4600,117 @@ dialog.dlg.sc-dlg { width: min(560px, calc(100vw - 24px)); }
   .sc-add-fields { flex-direction: column; }
   .sc-add-fields .sfield, .sc-add-fields .sfield.sc-add-path { flex: 1 1 auto; width: 100%; }
 }
+
+/* ---------- Duplicates sheet (#dupes) */
+#dupesBody { display: flex; flex-direction: column; gap: 14px; max-width: 920px; }
+.dup-top {
+  padding: 14px 16px; border: 1px solid var(--border-subtle); border-radius: var(--r-md);
+  background: var(--surface-1);
+}
+.dup-top-main { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; }
+.dup-top-info { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1 1 auto; }
+.dup-state { display: flex; align-items: center; gap: 8px; font-size: 14.5px; font-weight: 500; }
+.dup-bar {
+  height: 6px; border-radius: 999px; background: var(--surface-3); overflow: hidden;
+  max-width: 380px;
+}
+.dup-bar i {
+  display: block; height: 100%; width: 0; border-radius: 999px;
+  background: var(--acc); transition: width .25s ease;
+}
+.dup-bar i.indet {
+  width: 36%;
+  animation: dup-indet 1.2s ease-in-out infinite;
+}
+@keyframes dup-indet {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+.dup-msg { margin: 0; font-size: 13px; color: var(--text-secondary); line-height: 1.45; }
+.dup-msg.err { color: var(--danger); }
+.dup-top-acts { display: flex; align-items: center; gap: 8px; flex: none; }
+
+.dup-keepall {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px 16px;
+  padding: 12px 16px; border: 1px solid var(--acc-border); border-radius: var(--r-md);
+  background: var(--acc-soft);
+}
+.dup-keepall-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dup-keepall-text b { font-size: 14.5px; }
+.dup-keepall-text small { font-size: 12.5px; color: var(--text-secondary); line-height: 1.4; }
+.dup-keepall-btn { flex: none; }
+
+.dup-list { display: flex; flex-direction: column; gap: 12px; }
+.dup-card {
+  border: 1px solid var(--border-subtle); border-radius: var(--r-md);
+  background: var(--surface-1); overflow: hidden;
+}
+.dup-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px 12px;
+  padding: 12px 14px; border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+}
+.dup-card-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.dup-label { font-size: 14.5px; }
+.dup-meta-head { font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.dup-dismiss { flex: none; }
+.dup-group-why {
+  margin: 0; padding: 9px 14px; font-size: 13px; color: var(--dim);
+  border-bottom: 1px solid var(--border-subtle); background: var(--surface-1);
+}
+
+.dup-files { display: flex; flex-direction: column; }
+.dup-row {
+  display: flex; align-items: center; gap: 12px; padding: 11px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+.dup-row:first-child { border-top: 0; }
+.dup-row.is-keep { background: rgba(34, 181, 115, 0.05); }
+
+.dup-thumb {
+  width: 52px; height: 52px; border-radius: var(--r-sm); flex: none;
+  overflow: hidden; background: var(--surface-thumb); border: 1px solid var(--border-subtle);
+  display: flex; align-items: center; justify-content: center; color: var(--dim);
+  text-decoration: none;
+}
+.dup-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.dup-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+.dup-path {
+  font-size: 13.5px; color: var(--text); text-decoration: none;
+  overflow-wrap: anywhere; line-height: 1.35;
+}
+.dup-path:hover { color: var(--acc-hover); text-decoration: underline; }
+.dup-meta { font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.dup-row-err { margin: 4px 0 0; font-size: 12.5px; color: var(--danger); line-height: 1.4; }
+
+.dup-act { display: flex; align-items: center; justify-content: flex-end; flex: none; }
+.dup-keep { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+.dup-keep-badge {
+  display: inline-block; padding: 2px 9px; border-radius: var(--r-pill);
+  font-size: 12px; font-weight: 600;
+  color: var(--ok); background: var(--ok-soft); border: 1px solid var(--ok-border);
+}
+.dup-keep-why { font-size: 12px; color: var(--dim); }
+.dup-whynot { font-size: 12.5px; color: var(--dim); text-align: right; max-width: 190px; line-height: 1.35; }
+
+.dup-foot { margin: 2px 0 0; font-size: 13px; color: var(--dim); }
+.dup-skipped {
+  padding: 10px 14px; border: 1px solid var(--border-subtle); border-radius: var(--r-sm);
+  background: var(--surface-1); font-size: 13px; color: var(--text-secondary);
+}
+.dup-skipped summary { cursor: pointer; font-weight: 500; }
+.dup-skipped ul { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.dup-skipped code { font-size: 12px; overflow-wrap: anywhere; }
+
+@media (max-width: 560px) {
+  .dup-top-main { flex-direction: column; align-items: stretch; }
+  .dup-top-acts { justify-content: flex-start; }
+  .dup-keepall { flex-direction: column; align-items: stretch; }
+  .dup-keepall-btn { align-self: flex-start; }
+  .dup-card-head { flex-wrap: wrap; }
+  .dup-row { flex-wrap: wrap; align-items: flex-start; gap: 10px; }
+  .dup-act { width: 100%; justify-content: flex-start; padding-left: 64px; }
+  .dup-keep { flex-direction: row; align-items: center; gap: 8px; text-align: left; }
+  .dup-whynot { text-align: left; max-width: none; }
+}
