@@ -3,7 +3,7 @@
 // a pack); a collection's heading carries data-coll.
 
 import { showLayers } from './gcodesheet.js';
-import { $, dirHash, baseName } from './utils.js';
+import { $, dirHash, baseName, ARCH_RE } from './utils.js';
 import { itemsFor, pickOutcome } from './planner.js';
 import { state, sheetOpen, tagsOf, allTags, changeTags, setHidden, hiddenList, loadColl, qpost, loadQueue, go } from './api.js';
 import { toast, toastAction, svgIcon } from './ui.js';
@@ -14,6 +14,7 @@ import { downloadFileList } from './backup.js';
 import { rescanFolder } from './scan.js';
 import { CTEXT, openCreditEditor, initCredits } from './credits.js';
 import { addToCatalog, takeOut, canTakeOut, queuePicked, onCatalogPage } from './catalogs.js';
+import { canMove, openMove } from './move.js';
 
 const CARD_SEL = 'a.card[data-path], a.card[data-gcode], [data-coll]';
 const LONG_MS = 480;
@@ -191,6 +192,8 @@ function openMenu(el, x, y) {
     menu.append(menuItem('Rescan this folder', 'refresh', () => rescanFolder(it.path)));
     menu.append(menuItem('File list (CSV)', 'down', () => downloadFileList(it.path)));
   }
+  const file = it.path || el.dataset.gcode;
+  if (canMove(file)) menu.append(menuItem('Move to…', 'folder', () => openMove([file], { folders: el.dataset.kind === 'dir' && !ARCH_RE.test(file) ? 1 : 0 })));
   if (it.path && canTakeOut(el)) menu.append(menuItem('Take out of this catalog', 'close', () => takeOut([it.path])));
   else if (it.path && /^(model|picture)$/.test(el.dataset.kind || '') && !IN_PACK.test(it.path)) menu.append(menuItem('Add to catalog…', 'layers', () => addToCatalog([it])));
   if (it.path && el.dataset.kind === 'model') {     // as the viewer's star and Queue, without opening the model
@@ -263,6 +266,8 @@ function renderBar() {
   // Hide for what is shown, Unhide for what is hidden (both when the selection is mixed).
   $('selUnhide').hidden = !state.showHidden || !hid.length;
   $('selHide').hidden = n > 0 && hid.length === n;
+  $('selMove').disabled = !n;
+  $('selMove').hidden = [...sel.keys()].some((p) => !canMove(p));
 }
 
 export function startSelect() {
@@ -614,6 +619,10 @@ export function initTags({ getActiveModel }) {
     if (!document.querySelector('#list a.card[data-path]')) toast('Nothing to select here.');
   };
   $('selCancel').onclick = endSelect;
+  $('selMove').onclick = () => {
+    const folders = [...sel.values()].filter((i) => i.el && i.el.dataset.kind === 'dir' && !ARCH_RE.test(i.path)).length;
+    openMove([...sel.keys()], { folders, done: endSelect });
+  };
   $('selTags').onclick = () => openTagEditor([...sel.values()]);
   $('selCredit').onclick = () => openCreditEditor([...sel.values()], { onChange: refresh });
   $('selCat').onclick = () => { const items = [...sel.values()]; endSelect(); addToCatalog(items); };

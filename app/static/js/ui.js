@@ -578,6 +578,7 @@ export function applyBadges(root) {
 // Each entry presses the header button it stands for, which CSS hides at this width.
 const HEAD_ACTIONS = [
   ['renBtn', () => 'Rename project'],
+  ['moveBtn', () => 'Move to…'],
   ['selBtn', (b) => (b.getAttribute('aria-pressed') === 'true' ? 'Stop selecting' : 'Select')],
   ['eyeBtn', (b) => b.title],
   ['plateBtn', () => 'Make a nameplate'],

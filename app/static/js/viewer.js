@@ -24,6 +24,7 @@ import { openOrcaModal, aiPresetTipText } from './orca-modal.js';
 import { ORCA_FIELDS } from './orca-schema.js';
 import { openConvertSheet } from './convert.js';
 import { askDelete, trashFile, offerUndo } from './filedelete.js';
+import { canMove, openMove } from './move.js';
 
 const canvas = $('c');
 let renderer, scene, camera, controls, plate, bedBox, refObj = null, running = false;
@@ -619,7 +620,7 @@ function setDraftChrome(isDraft) {
     if (el) el.hidden = isDraft;
   }
   if (isDraft) {
-    for (const id of ['vdlAll', 'tOrig', 'tAddVer', 'tDelete', 'tDeleteNext', 'tOutcome', 'convertBtn', 'vprev', 'vnext', 'vcredit']) {
+    for (const id of ['vdlAll', 'tOrig', 'tAddVer', 'tMove', 'tDelete', 'tDeleteNext', 'tOutcome', 'convertBtn', 'vprev', 'vnext', 'vcredit']) {
       const el = $(id);
       if (el) el.hidden = true;
     }
@@ -660,6 +661,7 @@ export async function openViewer(path, opts = {}) {
   $('vdlAll').hidden = true;
   $('tAddVer').hidden = true;
   $('tDelete').hidden = $('tDeleteNext').hidden = true;
+  $('tMove').hidden = isDraft || !canMove(path);
   unloadedPath = '';
   if (!isDraft) {
     $('vdlAll').href = '/api/bundle?path=' + enc(path);
@@ -2060,6 +2062,9 @@ function buildQueuePane() {
   buildHistory(md);
 }
 
+// The library file on screen, '' for a draft or when nothing is open.
+export const shownModel = () => (models[active] ? (models[active].draft ? '' : models[active].path) : unloadedPath);
+
 // ------------------------------------------------------------------ Delete
 let deleting = false;
 
@@ -2399,6 +2404,7 @@ export function initViewer() {
     if (plate) plate.visible = on;
   };
 
+  $('tMove').onclick = () => { setMenuOpen(false); openMove([shownModel()]); };
   $('tDelete').onclick = () => deleteShown(false);
   $('tDeleteNext').onclick = () => deleteShown(true);
 
