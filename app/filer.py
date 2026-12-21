@@ -15,7 +15,7 @@ import threading
 import time
 import zipfile
 
-from names import clip_name
+from names import clip_name, path_fixer
 
 UPLOAD_EXT = {".stl", ".3mf", ".obj", ".amf", ".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz"}
 PACK_EXT = (".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz")
@@ -506,17 +506,23 @@ def file_one(root, data_dir, rel, category, name=None, auto=False, targets=None,
         return entry
 
 
-def repath(data_dir, old, new):
-    """A project folder was renamed: the filing log follows, so Undo still finds the file."""
+def repath(data_dir, old, new=None):
+    """A project folder was renamed, or files and folders moved ({old: new}): the filing log follows, so Undo still
+    finds the file and Home names the project it is in now."""
+    fix = path_fixer(old, new)
     with _lock:
         d = _load(data_dir)
         hit = False
         for e in d["log"]:
-            for k in ("dst", "project"):
-                v = e.get(k) or ""
-                if v == old or v.startswith(old + "/"):
-                    e[k] = new + v[len(old):]
-                    hit = True
+            was, project = e.get("dst") or "", e.get("project") or ""
+            dst, now = fix(was), fix(project)
+            if was.startswith(project + "/") and not dst.startswith(now + "/"):     # moved out of its project
+                now = "/".join(dst.split("/")[:-1][:2])
+            if (dst, now) != (was, project):
+                e.update(dst=dst, project=now)
+                if e.get("category") == was.split("/")[0]:
+                    e["category"] = dst.split("/")[0]
+                hit = True
         if hit:
             _save(data_dir, d)
 
