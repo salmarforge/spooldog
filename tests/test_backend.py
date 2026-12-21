@@ -2315,6 +2315,64 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual(last("Grey"), "")
         self.assertIn("grey", warn().lower())
 
+    def test_used_up_spool_bought_again_keeps_its_own_prints(self):
+        """A spool used up and the one bought to replace it (the same colour name and hex): the print's day says
+        which of them it came off, so each keeps its own prints and a given-back amount lands on the right spool."""
+        fpath = os.path.join(self.root, "Filaments.md")
+        with open(fpath, encoding="utf-8") as f:
+            orig = f.read()
+        self.addCleanup(lambda: open(fpath, "w", encoding="utf-8").write(orig))
+        day = lambda n: time.strftime("%Y-%m-%d", time.localtime(time.time() - n * 86400))  # noqa: E731
+        today, out_on, before, after = day(0), day(10), day(12), day(5)
+        at = lambda d: time.mktime(time.strptime(d + " 14:00", "%Y-%m-%d %H:%M"))  # noqa: E731
+        rows = lambda: {r["line"]: r for r in self.json_req("GET", "/api/filaments")[2]["filaments"]}  # noqa: E731
+        save = lambda r, **kw: self.json_req("POST", "/api/filaments", {  # noqa: E731
+            "op": "save", "line": r["line"], "was": {"colour": r["colour"], "hex": r["hex"]}, "row": {**r, **kw}})
+        add = lambda g: self.json_req("POST", "/api/filaments", {"op": "add", "row": {  # noqa: E731
+            "colour": "Rust", "hex": "#B0413E", "material": "PLA", "left_g": g}})
+        path = "Home & Office/Test Bracket/bracket.stl"
+        rust = [{"hex": "#B0413E", "colour": "Rust", "material": "PLA"}]
+
+        def printed(d):
+            it = self.json_req("POST", "/api/queue", {"path": path, "colours": rust,
+                                                      "estimate": {"minutes": 30, "grams": 60}})[2]
+            self.addCleanup(lambda: self.json_req("DELETE", f"/api/queue/{it['id']}"))
+            st, _, out = self.json_req("PATCH", f"/api/queue/{it['id']}", {"outcome": "printed", "end": at(d)})
+            self.assertEqual(st, 200, out)
+            return it
+
+        def prints(r):
+            st, _, b = self.json_req("GET", "/api/filaments/prints?line=%s&hex=%s" % (
+                r["line"], urllib.parse.quote(r["hex"])))
+            self.assertEqual(st, 200)
+            return [p["id"] for p in b["prints"]]
+
+        self.assertEqual(add(200)[0], 200)
+        old = max(rows())
+        first = printed(before)                                      # 12 days ago, off the 200 g spool
+        self.assertEqual(rows()[old]["left_g"], 140)
+        self.assertEqual(save(rows()[old], status="out")[0], 200)    # marked used up later, as people do
+        lines = open(fpath, encoding="utf-8").read().splitlines()
+        i = next(i for i, ln in enumerate(lines) if "Rust" in ln)
+        lines[i] = lines[i].replace(today, out_on)                   # it ran out 10 days ago
+        open(fpath, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+        self.assertEqual(add(1000)[0], 200)                          # bought the same spool again
+        new = max(rows())
+        self.assertNotEqual(new, old)
+        second = printed(after)                                      # 5 days ago, off the new spool
+
+        r = rows()
+        self.assertEqual((r[old]["out"], r[old]["out_on"], r[old]["left_g"]), (True, out_on, 140))
+        self.assertEqual((r[new]["out"], r[new]["left_g"]), (False, 940))
+        self.assertEqual(r[old]["life"], {"prints": 1, "grams": 60, "from": before, "to": before})
+        self.assertNotIn("life", r[new])
+        self.assertEqual(prints(r[old]), [first["id"]])              # each spool's own print list
+        self.assertEqual(prints(r[new]), [second["id"]])
+        self.json_req("PATCH", f"/api/queue/{second['id']}", {"outcome": "failed", "relabel": True})
+        self.assertEqual((rows()[new]["left_g"], rows()[old]["left_g"]), (1000, 140))   # back on the new spool
+        self.json_req("PATCH", f"/api/queue/{first['id']}", {"outcome": "failed", "relabel": True})
+        self.assertEqual((rows()[old]["left_g"], rows()[new]["left_g"]), (200, 1000))   # back where it was used
+
     def _spoolman_on(self, url, tracks=False):
         import spoolman
         spoolman.forget()
@@ -2369,6 +2427,35 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual(out["spoolman"], {"ok": False, "message": "Spoolman didn't answer; showing your filament list"})
         self.assertEqual(sorted(r["colour"] for r in out["filaments"])[:2], ["Black", "Grey"])
         self.assertNotIn("readonly", out["filaments"][0])
+
+    def test_filament_list_changes_while_spoolman_is_down(self):
+        """Spoolman is set up but not answering: the page shows the filament list, and its changes go to the list
+        instead of failing against Spoolman."""
+        fpath = os.path.join(self.root, "Filaments.md")
+        with open(fpath, encoding="utf-8") as f:
+            orig = f.read()
+        self.addCleanup(lambda: open(fpath, "w", encoding="utf-8").write(orig))
+        self._spoolman_on(_closed_port_url())
+        out = self.json_req("GET", "/api/filaments")[2]
+        self.assertEqual((out["source"], out["spoolman"]["ok"]), ("list", False))
+        st, _, out = self.json_req("POST", "/api/filaments", {"op": "add", "row": {
+            "colour": "Copper", "hex": "#B87333", "material": "PLA", "left_g": 500}})
+        self.assertEqual((st, out["source"]), (200, "list"), out)
+        row = next(r for r in out["filaments"] if r["colour"] == "Copper")
+        st, _, out = self.json_req("POST", "/api/filaments", {
+            "op": "save", "line": row["line"], "was": {"colour": row["colour"], "hex": row["hex"]},
+            "row": {**row, "left_g": 450, "brand": "Test"}})
+        self.assertEqual(st, 200, out)
+        row = next(r for r in out["filaments"] if r["colour"] == "Copper")
+        self.assertEqual((row["left_g"], row["brand"]), (450, "Test"))
+        st, _, out = self.json_req("POST", "/api/filaments", {
+            "op": "weigh", "line": row["line"], "was": {"colour": row["colour"], "hex": row["hex"]},
+            "gross": 640, "empty": 190})
+        self.assertEqual((st, out["weighed"]), (200, {"left_g": 450, "was_g": 450, "drift_g": 0}), out)
+        st, _, out = self.json_req("POST", "/api/filaments", {"op": "delete", "line": row["line"],
+                                                              "was": {"colour": row["colour"], "hex": row["hex"]}})
+        self.assertEqual(st, 200, out)
+        self.assertNotIn("Copper", [r["colour"] for r in out["filaments"]])
 
     def test_spoolman_weigh_and_used_up(self):
         """Weighing and used-up go through Spoolman itself: measure for the amount, archived for used up."""

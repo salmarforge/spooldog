@@ -462,8 +462,9 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if u.path == "/api/filaments":
                 b = self.body_json()
-                # a spool the page read from Spoolman is changed there; the filament list is only touched when Spoolman is off
-                sm = b.get("spoolman_id") is not None or spoolman.url()
+                # a spool the page read from Spoolman is changed there; the filament list is changed when Spoolman
+                # is not what the page shows (turned off, or set but not answering)
+                sm = b.get("spoolman_id") is not None or spool_rows()[1] == "spoolman"
                 rows, v, info = spoolman.edit(b) if sm else FILAMENT_STORE.edit(b)
                 out = self._filaments(rows, v)
                 if info:      # a weighing answers with what the scale said

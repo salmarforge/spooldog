@@ -337,6 +337,7 @@ class FilamentStore:
             for row in rows:
                 row["left_g"] = left_grams(row.get(LEFT_COL))
                 row["out"] = bool(re.match(r"^(out|empty|used up|gone)", (row.get("status") or row.get("left") or "").lower()))
+                row["out_on"] = day_text(row.get(OUT_COL))       # the day it ran out, when the table keeps one
             row = pick(rows)
             if row is None or row.get("left_g") is None:
                 return None

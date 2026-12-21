@@ -389,16 +389,36 @@ def _use_spool(item, entry):
         entry["spool"] = {"colour": row.get("colour", ""), "hex": row["hex"], "g": int(round(g)), "took": took}
 
 
-def _recorded_row(rows, sp):
+def _same_spool_row(rows, day):
+    """One row out of several that mean the same spool - the one that was used up and the one bought to replace it,
+    both with the same colour name and hex. The print's day decides: a used-up row whose day it ran out is on or
+    after the print's day (the earliest such day first), else a row still in stock, else the first of them."""
+    if len(rows) == 1:
+        return rows[0]
+    if day:
+        out = sorted((r for r in rows if r.get("out") and str(r.get("out_on") or "") >= day),
+                     key=lambda r: (str(r.get("out_on")), int(r.get("line") or 0)))
+        if out:
+            return out[0]
+    return next((r for r in rows if not r.get("out")), rows[0])
+
+
+def _recorded_row(rows, sp, day=None):
     """The filament row a print's spool record means: the row with its colour name and hex, else (the hex was
     fixed since, say from a photo) the row with its colour name nearest the recorded hex. None when no row has
-    that name."""
+    that name. Where more than one row means the same spool, the print's day says which one it came off."""
     if sp.get("spoolman_id") is not None:      # a Spoolman spool: the id the record carries says it exactly
         return next((r for r in rows if r.get("spoolman_id") == sp["spoolman_id"]), None)
     hx, name = str(sp.get("hex", "")).upper(), sp.get("colour", "")
     named = [r for r in rows if r.get("colour", "") == name and r.get("hex") not in (None, "rainbow")]
-    return next((r for r in named if r["hex"].upper() == hx), None) \
-        or min(named, key=lambda r: _hexdist(r["hex"].upper(), hx), default=None)
+    same = [r for r in named if r["hex"].upper() == hx]
+    if same:
+        return _same_spool_row(same, day)
+    near = min(named, key=lambda r: _hexdist(r["hex"].upper(), hx), default=None)
+    if near is None:
+        return None
+    d = _hexdist(near["hex"].upper(), hx)
+    return _same_spool_row([r for r in named if _hexdist(r["hex"].upper(), hx) == d], day)
 
 
 def _give_back(entry):
@@ -408,7 +428,7 @@ def _give_back(entry):
         if not spoolman.use(sp["spoolman_id"], -int(sp.get("took") or 0)):
             entry["spool"] = sp     # not given back: kept, so the next change can try again
         return
-    pick = lambda rows: _recorded_row(rows, sp)  # noqa: E731
+    pick = lambda rows: _recorded_row(rows, sp, str(entry.get("t") or "")[:10] or None)  # noqa: E731
     try:
         FILAMENT_STORE.take(pick, -int(sp.get("took") or 0))
     except Exception as e:
@@ -1026,36 +1046,47 @@ def q_history(frm=None, to=None):
     return {"from": frm, "to": to, "days": sorted(days.values(), key=lambda d: d["date"], reverse=True)}
 
 
-def _print_matches(row, rows, items):
-    """The print records belonging to one filament row: those recorded with that spool, plus older ones queued with
-    a colour this spool is the nearest one to (the same closeness as _spool_row). `rows` holds every row with a
-    colour, so "nearest" means nearest among them; `row` must be one of them."""
-    hx = str(row.get("hex", "")).upper()
-    out = []
+def _print_owners(items, rows):
+    """Which filament row each printed record belongs to, worked out in one pass over the jobs: {id(row): [records]}.
+    A record that names its spool means the row that name says; an older one that only names a colour means the
+    nearest colour row (the same closeness as _spool_row). Either way the print's day decides between rows that mean
+    the same spool, so every print counts for one row. `rows` holds every row with a colour, so "nearest" means
+    nearest among them."""
+    owners, dist = {}, {}
+    if not rows:
+        return owners
     for it in items:
-        job = _job_hex(it)
-        near = None
+        recs = [r for r in _history_rows([it]) if r["outcome"] == "printed"]
+        if not recs:
+            continue
+        job, tied = _job_hex(it), None
         if job:
-            d = _hexdist(hx, job)
-            near = d < 40 and d <= min(_hexdist(r["hex"], job) for r in rows)
-        for r in _history_rows([it]):
-            if r["outcome"] != "printed":
-                continue
-            sp = r.get("spool")
-            if sp:
-                if _recorded_row(rows, sp) is not row:
-                    continue
-            elif not near:
-                continue
-            out.append(r)
-    return out
+            d = dist.get(job)
+            if d is None:
+                d = dist[job] = [_hexdist(r["hex"].upper(), job) for r in rows]
+            nearest = min(d)
+            if nearest < 40:
+                tied = [r for r, x in zip(rows, d) if x == nearest]
+        for r in recs:
+            row = _recorded_row(rows, r["spool"], r["date"]) if r.get("spool") \
+                else (_same_spool_row(tied, r["date"]) if tied else None)
+            if row is not None:
+                owners.setdefault(id(row), []).append(r)
+    return owners
+
+
+def _print_matches(row, rows, items):
+    """The print records belonging to one filament row, from _print_owners: `rows` holds every row with a colour and
+    `row` must be one of them."""
+    return _print_owners(items, rows).get(id(row), [])
 
 
 def spool_prints(line, hx, limit=50):
     """The prints one spool made (its row's line and hex in the filament list), newest first. A print recorded with
     a spool counts by that record; an older one by the colour it was queued with, when that spool is the nearest
     one to it (the same closeness as _spool_row). A recorded spool whose hex was fixed since still counts by its
-    colour name. Empty when there is no filament list or no such spool."""
+    colour name. Where the list holds both a used-up spool and the one that replaced it, the print's day says which
+    of them it was. Empty when there is no filament list or no such spool."""
     hx = str(hx or "").upper()
     rows = [r for r in FILAMENT_STORE.parse()[0] if r.get("hex") not in (None, "rainbow")]
     try:
@@ -1080,10 +1111,10 @@ def spool_life(rows):
     used = [r for r in rows if r.get("out")]
     if not used:
         return rows
-    items = QUEUE_STORE.load()["items"]
     named = [r for r in rows if r.get("hex") not in (None, "rainbow")]
+    owners = _print_owners(QUEUE_STORE.load()["items"], named)   # every job counted once, whoever it belongs to
     for r in used:
-        recs = _print_matches(r, named, items) if r.get("hex") not in (None, "rainbow") else []
+        recs = owners.get(id(r), [])
         if not recs:
             r["life"] = None
             continue
