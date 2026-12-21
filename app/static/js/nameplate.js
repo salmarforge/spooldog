@@ -7,7 +7,7 @@
 import { $, viewHash, usable, swatchBg } from './utils.js';
 import { loadFilaments, go, back, hooks } from './api.js';
 import { toast } from './ui.js';
-import { groupBy } from './sheets.js';
+import { groupBy } from './filaments.js';
 
 const MIN_MM = 4;
 const MAX_MM = 40;

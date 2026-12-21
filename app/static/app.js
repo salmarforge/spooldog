@@ -15,9 +15,10 @@ import {
 import { toast, closePhoto, dismissPhoto, stepPhoto, initPhotoLightbox, applyBadges, qBadge } from './js/ui.js';
 import { openQueue, nowTick } from './js/queue.js';
 import {
-  openFilaments, openHistory, openCollections, openPrinter, renderPrinter,
-  renderStrip, pollPrinter, openCatalog, saveCatalogScroll, initSheets,
+  openHistory, openCollections, openPrinter, renderPrinter, renderStrip, pollPrinter, openCatalog,
+  saveCatalogScroll, initSheets,
 } from './js/sheets.js';
+import { openFilaments, initFilaments } from './js/filaments.js';
 import { crumbs, showDir, runSearch, bumpListToken, refreshHomeQueue, initBrowse } from './js/browse.js';
 import { initTags } from './js/tags.js';
 import { creditActive } from './js/credits.js';
@@ -293,6 +294,7 @@ window.addEventListener('hashchange', route);
 // ------------------------------------------------------------------ Bootstrap
 initPhotoLightbox();
 initSheets();
+initFilaments();
 initViewer();
 initBrowse({
   onViewerDropRefs: (pics) => addRefs(pics),
