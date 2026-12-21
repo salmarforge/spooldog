@@ -21,6 +21,18 @@ fast to slow, the order the whole feature uses:
    the original even though the bytes around those triangles are different. 3MF and AMF join the
    mesh tier in part 2; here they are byte-compared like everything else.
 
+Then the Likely tiers (dupeshape.py), never sure enough to delete by themselves:
+ 4. same triangles, moved - the identical-mesh key after taking away the position, which also reads 3MF and
+    AMF projects (a slicer re-centres a model on its bed);
+ 5. same shape - turned, rescaled or re-meshed, compared by a shape signature within cheap buckets.
+   Copies already in an exact or mesh group stand for one file here, so a pair is never reported twice:
+
+    {"tier": "moved", "files": [...], "bytes": n, "how": "Moved 120 mm"}
+    {"tier": "shape", "files": [...], "bytes": n, "how": "Turned 90°", "score": 0.99}
+
+   "how" says how the other files differ from the oldest one. fast_shape (the setting dupes_fast_shape)
+   signs a large 3MF from part of its triangles.
+
 Each file is opened once - only a model too big for the mesh reader is opened again, streamed in
 chunks for the byte check - and only when a comparison can still use it. progress(done, total)
 is called for every file looked at, the cheap ones first, so a later page can show a bar and stop a
@@ -32,17 +44,21 @@ file in it. Mesh fingerprints are not cached yet: one scan reads every STL and O
 import contextlib
 import hashlib
 import lzma
+import math
 import os
+import time
 import zipfile
 import zlib
 
 import numpy as np
 
+import dupeshape
 import meshio
 from config import MAX_MODEL_BYTES, MODEL_EXT, GCODE_EXT, ext_of, is_junk
 
 CHUNK = 1 << 20                       # files are read this big, never all at once
 MESH_EXT = frozenset({".stl", ".obj"})          # the mesh tier of part 1
+SHAPE_EXT = MESH_EXT | {".3mf", ".amf"}         # the Likely tiers also read slicer projects
 MESH_SCALE = 100                      # mesh fingerprints round coordinates to 0.01 mm
 MESH_COORD_MAX = (1 << 20) - 1        # packed vertices need |mm x 100| under this (about 10 m)
 # everything a read can fail with, including the errors reading one file out of a pack raises:
@@ -67,16 +83,19 @@ def _open_member(pack, member):
 class _File:
     """One file the scan considers: a loose file, or one inside a zip pack (path is then the pack)."""
 
-    __slots__ = ("rel", "size", "ext", "path", "member", "mesh", "sha")
+    __slots__ = ("rel", "size", "ext", "path", "member", "mesh", "shape", "sha", "mtime", "moved", "low", "sig")
 
-    def __init__(self, rel, size, path, member=None):
+    def __init__(self, rel, size, path, member=None, mtime=0.0):
         self.rel = rel
         self.size = size
         self.path = path
         self.member = member
+        self.mtime = mtime
         self.ext = ext_of(member or path)
         self.mesh = self.ext in MESH_EXT
+        self.shape = self.ext in SHAPE_EXT
         self.sha = None
+        self.moved = self.low = self.sig = None
 
     def open(self):
         if self.member is None:
@@ -108,6 +127,14 @@ def _reason(err):
 
 
 # ---------------------------------------------------------------- which files to look at
+def _zip_time(info, pack):
+    """A pack member's own date as a time, else the pack's."""
+    try:
+        return time.mktime(tuple(info.date_time) + (0, 0, -1))
+    except (ValueError, OverflowError):
+        return os.stat(pack).st_mtime
+
+
 def _add_file(out, skipped, full, rel):
     """A loose file: a model or G-code becomes a candidate; a zip pack is opened for its contents."""
     ext = ext_of(rel)
@@ -117,12 +144,14 @@ def _add_file(out, skipped, full, rel):
                 for info in z.infolist():
                     if info.is_dir() or ext_of(info.filename) not in MODEL_EXT | GCODE_EXT:
                         continue
-                    out.append(_File(rel + "/" + info.filename, info.file_size, full, info.filename))
+                    out.append(_File(rel + "/" + info.filename, info.file_size, full, info.filename,
+                                     _zip_time(info, full)))
         except READ_ERRORS as e:
             skipped.append({"file": rel, "reason": _reason(e)})
         return
     if ext in MODEL_EXT | GCODE_EXT:
-        out.append(_File(rel, os.stat(full).st_size, full))
+        st = os.stat(full)
+        out.append(_File(rel, st.st_size, full, mtime=st.st_mtime))
     # anything else (pictures, PDFs, notes, packs that are not zips) is not compared at all
 
 
@@ -178,7 +207,7 @@ def _walk(root, files):
             except READ_ERRORS as e:
                 skipped.append({"file": rel, "reason": _reason(e)})
             else:
-                out.append(_File(rel, info.file_size, pack, member))
+                out.append(_File(rel, info.file_size, pack, member, _zip_time(info, pack)))
             break
         else:
             skipped.append({"file": rel, "reason": "There is no such file here."})
@@ -232,9 +261,26 @@ def _mesh_key(tris):
 
 
 # ---------------------------------------------------------------- the scan
-def find_duplicates(root, files=None, progress=None):
+def _how_signed(fast):
+    return "%d%s" % (dupeshape.VERSION, "-fast" if fast else "")
+
+
+def _remembered(memo, f, fast):
+    """What memo holds for f when f has not changed since (same size, time and way of comparing), else None."""
+    m = memo.get(f.rel) if memo is not None else None
+    if m and m.get("s") == f.size and m.get("t") == f.mtime and m.get("v") == _how_signed(fast):
+        return m
+    return None
+
+
+def find_duplicates(root, files=None, progress=None, fast_shape=True, memo=None):
     """Groups of copies among the files under root; see the module docstring. A file that cannot be
-    read is reported under "skipped" with a reason instead of raising."""
+    read is reported under "skipped" with a reason instead of raising.
+
+    memo: a dict kept between scans (dupesjob.py stores it in the cache folder). It remembers each file's
+    hash, mesh keys and shape signature by path, size and time, so a re-scan only reads the files that
+    changed; on return it holds exactly the files of this scan."""
+    seen = {}
     cands, skipped = _walk(os.path.realpath(root), files)
     by_size = {}
     for f in cands:
@@ -255,12 +301,28 @@ def find_duplicates(root, files=None, progress=None):
     mesh = {}
     for f in cands:
         same_size = len(by_size[f.size]) > 1
-        if not (same_size or f.mesh):
+        if not (same_size or f.shape):
             step()      # a size nobody else shares, and not a mesh: nothing to read
+            continue
+        fast = fast_shape and f.ext == ".3mf"
+        m = _remembered(memo, f, fast)
+        if m is not None and (m.get("h") or not same_size):
+            f.sha = m.get("h")
+            if f.sha:
+                exact.setdefault((f.size, f.sha), []).append(f)
+            if m.get("k"):
+                mesh.setdefault(m["k"], []).append(f)
+            f.moved, f.low, f.sig = m.get("m"), m.get("l"), m.get("g")
+            seen[f.rel] = m
+            step()
             continue
         data = None
         too_big = None
-        if f.mesh:
+        parsed = False
+        key = None
+        if m is not None:
+            pass        # only its hash is missing: hashed below without reading the mesh again
+        elif f.shape:
             try:
                 data = _bytes_of(f)     # the mesh tier needs the bytes; hashing reuses them
             except meshio.MeshTooLarge as e:
@@ -275,20 +337,38 @@ def find_duplicates(root, files=None, progress=None):
                 exact.setdefault((f.size, f.sha), []).append(f)
             except READ_ERRORS as e:
                 skipped.append({"file": f.rel, "reason": _reason(e)})
-        if data is not None:
+        if m is not None:
+            if f.sha:
+                seen[f.rel] = dict(m, h=f.sha)
+            if m.get("k"):
+                mesh.setdefault(m["k"], []).append(f)
+            f.moved, f.low, f.sig = m.get("m"), m.get("l"), m.get("g")
+        elif data is not None:
             try:
                 tris, _slots, _palette = meshio.read_mesh(data, f.ext)
-                key = _mesh_key(tris)
-                if key is None:
+                data = None
+                key = _mesh_key(tris) if f.mesh else None
+                if f.mesh and key is None:
                     skipped.append({"file": f.rel,
                                     "reason": "Its coordinates are outside what can be compared."})
-                else:
+                elif key is not None:
                     mesh.setdefault(key, []).append(f)
+                f.moved, f.low = dupeshape.moved_key(tris, _mesh_key)
+                f.sig = dupeshape.signature(tris, fast=fast)
+                del tris
+                parsed = True
             except (meshio.MeshError, ValueError) as e:
                 skipped.append({"file": f.rel, "reason": _reason(e)})
         elif too_big is not None:
             skipped.append({"file": f.rel, "reason": _reason(too_big)})
+        if parsed or (not f.shape and f.sha):
+            seen[f.rel] = {"s": f.size, "t": f.mtime, "v": _how_signed(fast), "h": f.sha, "k": key,
+                           "m": f.moved, "l": f.low, "g": f.sig}
         step()
+
+    if memo is not None:
+        memo.clear()
+        memo.update(seen)
 
     groups = [{"tier": "exact", "files": sorted(f.rel for f in same), "bytes": size}
               for (size, _h), same in exact.items() if len(same) > 1]
@@ -305,5 +385,102 @@ def find_duplicates(root, files=None, progress=None):
         if len(keep) > 1:
             groups.append({"tier": "mesh", "files": sorted(f.rel for f in keep),
                            "bytes": max(f.size for f in keep)})
-    groups.sort(key=lambda g: (g["tier"] != "exact", -g["bytes"], g["files"][0]))
+    groups += _likely(cands, groups)
+    order = {"exact": 0, "mesh": 1, "moved": 2, "shape": 3}
+    groups.sort(key=lambda g: (order[g["tier"]], -g["bytes"], g["files"][0]))
     return {"groups": groups, "skipped": skipped, "files": total}
+
+
+# ---------------------------------------------------------------- the Likely tiers
+class _Sets:
+    """Union-find over files: which ones are already known to be copies of each other."""
+
+    def __init__(self):
+        self.up = {}
+
+    def top(self, x):
+        while self.up.get(x, x) != x:
+            self.up[x] = self.up.get(self.up[x], self.up[x])
+            x = self.up[x]
+        return x
+
+    def join(self, a, b):
+        a, b = self.top(a), self.top(b)
+        if a != b:
+            self.up[b] = a
+
+
+def _first(fs):
+    """The file the others are described against: the oldest, then the shortest path."""
+    return min(fs, key=lambda f: (f.mtime, len(f.rel), f.rel))
+
+
+def _reps(fs, sets):
+    """One file per set of known copies (the oldest of them)."""
+    by = {}
+    for f in fs:
+        by.setdefault(sets.top(f.rel), []).append(f)
+    return [_first(same) for same in by.values()]
+
+
+def _likely(cands, groups):
+    """The moved and shape groups (see the module docstring), never repeating a pair already grouped."""
+    sets = _Sets()
+    for g in groups:
+        for p in g["files"][1:]:
+            sets.join(g["files"][0], p)
+    out = []
+    moved = {}
+    for f in cands:
+        if f.moved:
+            moved.setdefault(f.moved, []).append(f)
+    for same in moved.values():
+        keep = _reps(same, sets)
+        if len(keep) < 2:
+            continue
+        ref = _first(keep)
+        far = max(keep, key=lambda f: math.dist(ref.low, f.low))
+        out.append({"tier": "moved", "files": sorted(f.rel for f in keep), "bytes": max(f.size for f in keep),
+                    "how": dupeshape.moved_how(ref.low, far.low)})
+        for f in keep[1:]:
+            sets.join(keep[0].rel, f.rel)
+
+    # shape: the oldest file not yet in a group is a group's centre, and every later file alike enough to
+    # it (not merely to another member) joins it, so a row of slowly changing models never chains into one
+    shaped = sorted(_reps([f for f in cands if f.sig], sets), key=lambda f: (f.mtime, len(f.rel), f.rel))
+    if not shaped:
+        return out
+    hist, prop = dupeshape.table([f.sig for f in shaped])
+    cells = {}
+    for i, f in enumerate(shaped):
+        cells.setdefault(dupeshape.bucket(f.sig), []).append(i)
+    cells = {c: np.array(ix) for c, ix in cells.items()}
+    taken = np.zeros(len(shaped), dtype=bool)
+    for i, ref in enumerate(shaped):
+        if taken[i]:
+            continue
+        near = [cells[c] for c in dupeshape.near(dupeshape.bucket(ref.sig)) if c in cells]
+        cand = np.concatenate(near)
+        cand = cand[(cand > i) & ~taken[cand]]
+        if not cand.size:
+            continue
+        cand = cand[dupeshape.rough(hist, prop, i, cand) >= dupeshape.SHAPE_MIN]
+        alike = [(int(j), dupeshape.compare(ref.sig, shaped[j].sig)) for j in cand]
+        alike = [(j, sc) for j, sc in alike if sc >= dupeshape.SHAPE_MIN]
+        if not alike:
+            continue
+        taken[i] = True
+        for j, _sc in alike:
+            taken[j] = True
+        same = [shaped[j] for j, _sc in alike]
+        names = sorted([ref.rel] + [f.rel for f in same])
+        size = max(f.size for f in same + [ref])
+        if all(dupeshape.only_moved(ref.sig, f.sig) for f in same):
+            far = max(same, key=lambda f: math.dist(ref.sig["low"], f.sig["low"]))
+            out.append({"tier": "moved", "files": names, "bytes": size,
+                        "how": dupeshape.moved_how(ref.sig["low"], far.sig["low"])})
+            continue
+        hows = list(dict.fromkeys(dupeshape.how(ref.sig, f.sig) for f in same))
+        out.append({"tier": "shape", "files": names, "bytes": size,
+                    "how": "; ".join(hows), "score": round(min(sc for _j, sc in alike), 3)})
+    return out

@@ -10,13 +10,19 @@ dismissed across a re-scan and how Undo brings it back.
 What comes back is the list a person chooses from: each file's size and time, whether it sits inside a pack,
 and whether it could be moved to the trash at all - asked with library.why_not_deletable, the same questions
 delete_file asks, so the page never offers to delete something the site would refuse. Which copy to keep is
-decided here: a copy inside a pack first, else the oldest. A file the person deleted in the meantime is left
+decided here, for certain groups only: a copy inside a pack first, else the oldest. A "moved" or "shape" group
+(only alike) is "certain": false and has no copy to keep, so Keep recommended never touches it; it carries
+"how" (and "score" for shape) from dupes.py. A file the person deleted in the meantime is left
 out when the list is read again, and a group that has one file left disappears with it.
+
+What one scan read of each file (hashes, mesh keys, shape signatures) is kept in <cache>/dupes-memo.json, so
+the next scan only reads files that changed.
 
 /api/delete gains the same care: delete_checked is delete_file after a look at the file's time, so a file
 that changed since the list was made is not thrown away on the strength of an out-of-date list.
 """
 import hashlib
+import json
 import os
 import re
 import threading
@@ -25,10 +31,13 @@ import zipfile
 
 import dupes
 import library
-from config import DATA, ROOT, AppError, log
+import settings
+from config import CACHE, DATA, ROOT, AppError, log
 from store import JsonStore
 
-LABELS = {"exact": "Exact copies", "mesh": "Same model, another file"}
+LABELS = {"exact": "Exact copies", "mesh": "Same model, another file",
+          "moved": "Same triangles, moved", "shape": "Same shape"}
+CERTAIN = {"exact", "mesh", "folder", "pack-folder"}     # only these ever get a copy to keep
 PACK_KEEP = "Inside a pack"
 OLDEST_KEEP = "Oldest copy"
 NOTHING_KEEP = "Nothing here can be moved to the trash"
@@ -117,14 +126,21 @@ def _group(g):
     if len(files) < 2:
         return None
     pick = min(files, key=lambda f: (not f["in_pack"], f["mtime"], len(f["path"]), f["path"]))
-    if any(f["deletable"] for f in files):
+    certain = g["tier"] in CERTAIN
+    if not certain:
+        keep, why = None, None          # only alike: a person decides, Keep recommended leaves it alone
+    elif any(f["deletable"] for f in files):
         keep, why = pick["path"], (PACK_KEEP if pick["in_pack"] else OLDEST_KEEP)
     else:
         keep, why = None, NOTHING_KEEP
     for f in files:
         f["mtime"] = _iso(f["mtime"])
-    return {"id": g["id"], "tier": g["tier"], "label": LABELS[g["tier"]], "bytes": g["bytes"],
-            "files": files, "keep": keep, "why": why}
+    out = {"id": g["id"], "tier": g["tier"], "label": LABELS[g["tier"]], "certain": certain, "bytes": g["bytes"],
+           "files": files, "keep": keep, "why": why}
+    for k in ("how", "score"):
+        if k in g:
+            out[k] = g[k]
+    return out
 
 
 # ------------------------------------------------------------------ Status
@@ -166,6 +182,29 @@ def _start(st):
     _thread.start()
 
 
+MEMO = os.path.join(CACHE, "dupes-memo.json")
+
+
+def _load_memo():
+    """What the last scan remembered of each file (dupes.find_duplicates), or nothing."""
+    try:
+        with open(MEMO, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_memo(memo):
+    tmp = MEMO + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(memo, f, separators=(",", ":"))
+        os.replace(tmp, MEMO)
+    except OSError as e:
+        log("dupes: could not keep what the scan read:", repr(e))
+
+
 def _work():
     def progress(done, total):
         _progress["done"], _progress["total"] = done, total
@@ -176,7 +215,9 @@ def _work():
                 _state().mutate(lambda d: d.update(state="running", done=done, total=total))
 
     try:
-        out = dupes.find_duplicates(ROOT, progress=progress)
+        memo = _load_memo()
+        out = dupes.find_duplicates(ROOT, progress=progress, fast_shape=settings.dupes_fast_shape(), memo=memo)
+        _save_memo(memo)
     except Exception as e:        # a scan never takes the site down
         log("dupes: the search stopped:", repr(e))
         with _lock:
@@ -184,7 +225,8 @@ def _work():
                                                message="The search stopped before it finished."))
         return
     with _lock:
-        groups = [{"id": _group_id(g["files"]), "tier": g["tier"], "bytes": g["bytes"], "files": g["files"]}
+        groups = [dict({k: g[k] for k in ("how", "score") if k in g},
+                       id=_group_id(g["files"]), tier=g["tier"], bytes=g["bytes"], files=g["files"])
                   for g in out["groups"]]
         ids = {g["id"] for g in groups}
         st = _state().load()

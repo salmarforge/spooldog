@@ -15,7 +15,7 @@ import zipfile
 import zlib
 
 # Raise when what build() writes changes: a demo install rebuilds its library on the next start.
-DEMO_VERSION = 9
+DEMO_VERSION = 10
 
 # The model the welcome opens in the viewer: several colours, so it shows off colours from your spools.
 SHOWCASE = "Toys & Games/Rainbow Stacker/source/stacker.3mf"
@@ -97,6 +97,16 @@ def star_prism(radii, h, spokes, rot=0.0):
 
 def move(mesh, dx=0.0, dy=0.0, dz=0.0):
     return [(x + dx, y + dy, z + dz) for x, y, z in mesh[0]], mesh[1]
+
+
+def turn(mesh, deg):
+    """The model turned deg degrees about the upright axis."""
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return [(x * c - y * s, x * s + y * c, z) for x, y, z in mesh[0]], mesh[1]
+
+
+def scale(mesh, f):
+    return [(x * f, y * f, z * f) for x, y, z in mesh[0]], mesh[1]
 
 
 def merge(parts):
@@ -592,7 +602,13 @@ def build(folder, final=None):
     put("Toys & Games/Tabletop Terrain/source/pine_tree.stl", same("Tabletop Minis/Warband Library/Scenery/Trees/pine_tree.stl"))
     put("Home & Office/Cable Comb/source/cable_comb.obj", obj_bytes(comb()))
     put("Home & Office/Cable Comb/source/cable_comb_wide.stl", stl_bytes(comb(6, 62)))
-    stats["models"] += 6
+    # and the likely copies, never deleted by Keep recommended: a model turned a quarter, one printed at
+    # twice the size, and a slicer project that moved its model to the middle of the bed
+    put("Home & Office/Wall Hook/source/hook_turned.stl", stl_bytes(turn(hook(), 90)))
+    put("Home & Office/Phone Stand/source/phone_stand_x2.stl", stl_bytes(scale(stand(), 2)))
+    holder = merge([box(80, 30, 8), *[move(cylinder(5.5, 24), dx=-30 + i * 10, dz=8) for i in range(7)]])
+    put("Workshop/Drill Bit Holder/source/drill_holder_plate.3mf", threemf_bytes([(move(holder, 128, 128), 1)], ["#E8A33D"]))
+    stats["models"] += 9
 
     _second_drive(folder, final or folder)
     return root, data

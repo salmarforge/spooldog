@@ -1158,6 +1158,21 @@ class BackendTestSuite(unittest.TestCase):
             shutil.rmtree(folder)
             self.library.build_index()
 
+    def test_the_fast_shape_comparison_of_duplicates_is_on_until_switched_off(self):
+        import settings
+        try:
+            self.assertIs(self.json_req("GET", "/api/settings")[2]["dupes_fast_shape"], True)
+            self.assertIs(settings.dupes_fast_shape(), True)
+            st, _, pub = self.json_req("POST", "/api/settings", {"dupes_fast_shape": False})
+            self.assertEqual((st, pub["dupes_fast_shape"]), (200, False))
+            self.assertIs(settings.dupes_fast_shape(), False)
+            st, _, pub = self.json_req("POST", "/api/settings", {"dupes_fast_shape": True})
+            self.assertEqual((st, pub["dupes_fast_shape"]), (200, True))
+            with open(os.path.join(self.data, "settings.json"), encoding="utf-8") as f:
+                self.assertNotIn("dupes_fast_shape", json.load(f))       # on is the default: nothing stored
+        finally:
+            self.json_req("POST", "/api/settings", {"dupes_fast_shape": True})
+
     def test_tgz_pack_lists_and_thumbs_like_a_zip(self):
         import tarfile
         folder = os.path.join(self.root, "Home & Office/Tar Pack")

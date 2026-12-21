@@ -2,6 +2,7 @@
 
 ## 2026-12-21
 - **Find duplicate models.** Setup > Library scanning > Find duplicates lists exact copies and the same model saved as another file, suggests which copy to keep and moves the others to the trash (undo for 30 days).
+- The duplicate finder also spots likely copies: a model turned, scaled or re-meshed ("Same shape"), and a slicer project that only moved the model on the bed ("Same triangles, moved"). These are only shown, never picked by Keep recommended.
 
 ## 2026-12-20
 - **A QR code on the back of a nameplate.** Type a link or a short note and it is printed into the back of the plate.
