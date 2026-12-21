@@ -35,7 +35,7 @@ from config import (
     ext_of, libarchive, log, mem_mb,
 )
 from library import (
-    INDEX_WAKE, VIDEO_TYPES, delete_file, file_kind, gcode_facts, grid, path_exists, recent, filer_loop, get_index, indexer, library_counts, list_dir, read_bytes,
+    INDEX_WAKE, VIDEO_TYPES, file_kind, gcode_facts, grid, path_exists, recent, filer_loop, get_index, indexer, library_counts, list_dir, read_bytes,
     refs_add, refs_bundle, refs_delete, refs_list, rename_project, resolve,
     read_head, save_upload, undelete_file, unpacked, upload_file, upload_undo, uploads, learn_rule, learned_rules, filing_try,
 )
@@ -53,6 +53,7 @@ from queue_service import (
 import backup
 import convert3mf
 import credits
+import dupesjob
 import headspool
 import catalogs
 import mcp
@@ -395,7 +396,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/mcp":
                 return self.mcp_post()
             ag = self.allow("POST", u.path)
-            r = scanner.route("POST", u.path, self.body_json) or sources.route("POST", u.path, self.body_json)
+            r = (scanner.route("POST", u.path, self.body_json) or sources.route("POST", u.path, self.body_json)
+                 or dupesjob.route("POST", u.path, self.body_json))
             if r:
                 return self.send_json(r[1], r[0])
             m = _RE_PROPOSAL.match(u.path)
@@ -441,7 +443,7 @@ class Handler(BaseHTTPRequestHandler):
                 b = self.body_json()
                 if b.get("undo"):
                     return self.send_json(undelete_file(str(b.get("trash", "")), str(b.get("was", ""))))
-                return self.send_json(delete_file(str(b.get("path", ""))))
+                return self.send_json(dupesjob.delete_checked(str(b.get("path", "")), b.get("mtime")))
             if u.path == "/api/refs":
                 qs = urllib.parse.parse_qs(u.query)
                 n = self._content_length(MAX_PHOTO_BYTES)
@@ -622,7 +624,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_bytes(b"", "application/json", status=405, extra={"Allow": "POST"})
             self.agent()        # a token the site does not know is refused, also for reading
             show_hidden = q("hidden") == "1"
-            r = scanner.route("GET", u.path) or sources.route("GET", u.path)
+            r = (scanner.route("GET", u.path) or sources.route("GET", u.path)
+                 or dupesjob.route("GET", u.path))
             if r:
                 return self.send_json(r[1], r[0])
             if u.path == "/api/list":

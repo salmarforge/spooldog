@@ -1,0 +1,296 @@
+"""The duplicate finder's job: one scan run, its state in dupes.json, and what /api/dupes answers.
+
+dupes.py does the comparing; this holds one run of it in a background thread and keeps what it found in the
+data folder, so the page can ask how far the scan got, stop it, carry on later, and hide a group it is not
+interested in. Pausing waits where the scan stands and resumes from there; a run the site lost to a restart
+reads as paused, and resuming it starts again from the beginning - nobody is shown a scan that is not
+happening. Groups are kept by an id made from the paths in them, which is how a dismissed group stays
+dismissed across a re-scan and how Undo brings it back.
+
+What comes back is the list a person chooses from: each file's size and time, whether it sits inside a pack,
+and whether it could be moved to the trash at all - asked with library.why_not_deletable, the same questions
+delete_file asks, so the page never offers to delete something the site would refuse. Which copy to keep is
+decided here: a copy inside a pack first, else the oldest. A file the person deleted in the meantime is left
+out when the list is read again, and a group that has one file left disappears with it.
+
+/api/delete gains the same care: delete_checked is delete_file after a look at the file's time, so a file
+that changed since the list was made is not thrown away on the strength of an out-of-date list.
+"""
+import hashlib
+import os
+import re
+import threading
+import time
+import zipfile
+
+import dupes
+import library
+from config import DATA, ROOT, AppError, log
+from store import JsonStore
+
+LABELS = {"exact": "Exact copies", "mesh": "Same model, another file"}
+PACK_KEEP = "Inside a pack"
+OLDEST_KEEP = "Oldest copy"
+NOTHING_KEEP = "Nothing here can be moved to the trash"
+RESTART_MSG = "Stopped by a restart. Resume starts again from the beginning."
+CHANGED_MSG = "This file changed since the list was made. Analyze again."
+NOT_RUNNING_MSG = "Nothing is looking for duplicates right now."
+PAUSE_MSG = "Paused. Resume carries on from where it stopped."
+SAVE_EVERY = 250         # how many files between two writes of the progress counters
+
+_ID = re.compile(r"^[0-9a-f]{12}$")
+_lock = threading.RLock()
+_go = threading.Event()               # set: the running thread may carry on; pause clears it, resume sets it
+_go.set()
+_thread = None
+_progress = {"done": 0, "total": 0}
+_STATE = None           # dupes.json, made on first use so its cache outlives one request
+
+
+def _default():
+    return {"version": 1, "state": "never", "started": None, "finished": None, "done": 0, "total": 0,
+            "message": None, "groups": [], "skipped": [], "dismissed": []}
+
+
+def _state():
+    """dupes.json, made once so its cache outlives a single request."""
+    global _STATE
+    if _STATE is None:
+        _STATE = JsonStore(os.path.join(DATA, "dupes.json"), _default)
+    return _STATE
+
+
+def _iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)) if t else None
+
+
+def _stamp(date_time):
+    """A file's date inside a pack (the pack carries its own) as a time."""
+    try:
+        return time.mktime(tuple(date_time) + (0, 0, -1))
+    except (ValueError, OverflowError):
+        return None
+
+
+def _group_id(paths):
+    """A group's id: the paths it was found with, hashed. The same copies give the same id, so a dismissed
+    group is still the same group after a re-scan."""
+    return hashlib.sha1("\n".join(sorted(paths)).encode("utf-8")).hexdigest()[:12]
+
+
+def _live():
+    return _thread is not None and _thread.is_alive()
+
+
+# ------------------------------------------------------------------ one file of a group, read now
+def _file(path):
+    """The File a page lists for one group member, or None when it is no longer there."""
+    try:
+        disk, inner = library.resolve(path)
+    except AppError:
+        return None
+    in_pack = inner not in (None, "")
+    if in_pack:
+        try:
+            with zipfile.ZipFile(disk) as z:
+                info = z.getinfo(inner)
+        except (OSError, KeyError, zipfile.BadZipFile):
+            return None
+        size = info.file_size
+        mtime = _stamp(info.date_time)
+        if mtime is None:
+            mtime = os.stat(disk).st_mtime      # a pack whose files carry no readable date
+    else:
+        try:
+            st = os.stat(disk)
+        except OSError:
+            return None
+        size, mtime = st.st_size, st.st_mtime
+    why = library.why_not_deletable(path)
+    return {"path": path, "bytes": size, "mtime": mtime, "in_pack": in_pack,
+            "deletable": why is None, "why_not": why}
+
+
+def _group(g):
+    """One stored group as the page sees it, or None when too few of its files are left to be a group."""
+    files = [f for f in (_file(p) for p in g["files"]) if f is not None]
+    if len(files) < 2:
+        return None
+    pick = min(files, key=lambda f: (not f["in_pack"], f["mtime"], len(f["path"]), f["path"]))
+    if any(f["deletable"] for f in files):
+        keep, why = pick["path"], (PACK_KEEP if pick["in_pack"] else OLDEST_KEEP)
+    else:
+        keep, why = None, NOTHING_KEEP
+    for f in files:
+        f["mtime"] = _iso(f["mtime"])
+    return {"id": g["id"], "tier": g["tier"], "label": LABELS[g["tier"]], "bytes": g["bytes"],
+            "files": files, "keep": keep, "why": why}
+
+
+# ------------------------------------------------------------------ Status
+def status():
+    """What /api/dupes answers: the run, and the last finished run's groups (dismissed ones left out)."""
+    with _lock:
+        st = _state().load()
+        stored = st.get("state") or "never"
+        live = _live()
+        done, total = st.get("done") or 0, st.get("total") or 0
+        message = st.get("message")
+        state = stored
+        if stored in ("running", "paused"):
+            if live:
+                state = "running" if _go.is_set() else "paused"
+            else:
+                state, message = "paused", RESTART_MSG
+            if live:
+                done, total = _progress["done"], _progress["total"]
+        groups = st.get("groups") or []
+        dismissed = set(st.get("dismissed") or [])
+        shown = [_group(g) for g in groups if g.get("id") not in dismissed]
+        hidden = sum(1 for g in groups if g.get("id") in dismissed)
+        skipped = [{"path": s.get("file"), "reason": s.get("reason")} for s in (st.get("skipped") or [])]
+        started, finished = st.get("started"), st.get("finished")
+    return {"state": state, "done": done, "total": total, "started": _iso(started), "finished": _iso(finished),
+            "message": message, "groups": [g for g in shown if g is not None], "dismissed": hidden,
+            "skipped": skipped}
+
+
+# ------------------------------------------------------------------ The run
+def _start(st):
+    global _thread
+    _go.set()
+    _progress["done"] = _progress["total"] = 0
+    _state().save(dict(st, state="running", started=time.time(), finished=None, message=None,
+                       done=0, total=0, skipped=[]))
+    _thread = threading.Thread(target=_work, name="dupes", daemon=True)
+    _thread.start()
+
+
+def _work():
+    def progress(done, total):
+        _progress["done"], _progress["total"] = done, total
+        while not _go.is_set():
+            _go.wait(0.5)       # paused: wait where the scan stands, then carry on with the same file
+        if done and (done % SAVE_EVERY == 0 or done == total):
+            with _lock:
+                _state().mutate(lambda d: d.update(state="running", done=done, total=total))
+
+    try:
+        out = dupes.find_duplicates(ROOT, progress=progress)
+    except Exception as e:        # a scan never takes the site down
+        log("dupes: the search stopped:", repr(e))
+        with _lock:
+            _state().mutate(lambda d: d.update(state="failed", finished=time.time(),
+                                               message="The search stopped before it finished."))
+        return
+    with _lock:
+        groups = [{"id": _group_id(g["files"]), "tier": g["tier"], "bytes": g["bytes"], "files": g["files"]}
+                  for g in out["groups"]]
+        ids = {g["id"] for g in groups}
+        st = _state().load()
+        _state().save(dict(st, state="done", finished=time.time(), message=None,
+                           done=out["files"], total=out["files"], groups=groups, skipped=out["skipped"],
+                           dismissed=[i for i in (st.get("dismissed") or []) if i in ids]))
+        _progress["done"], _progress["total"] = out["files"], out["files"]
+
+
+def analyze():
+    """Start a run (202), or say one is already going (409)."""
+    with _lock:
+        if _live():
+            return 409, {"error": "running", "message": "Already looking for duplicates."}
+        _start(_state().load())
+        return 202, {"state": "running"}
+
+
+def pause():
+    with _lock:
+        st = _state().load()
+        if not _live():
+            if st.get("state") in ("running", "paused"):      # a run the site lost already reads paused
+                return 200, {"state": "paused"}
+            return 409, {"error": "not_running", "message": NOT_RUNNING_MSG}
+        _go.clear()
+        _state().save(dict(st, state="paused", message=PAUSE_MSG))
+        return 200, {"state": "paused"}
+
+
+def resume():
+    with _lock:
+        st = _state().load()
+        if _live():
+            _go.set()
+            _state().save(dict(st, state="running", message=None))
+            return 200, {"state": "running"}
+        if st.get("state") in ("running", "paused"):          # the run stopped with the site: start again
+            _start(st)
+            return 200, {"state": "running"}
+        return 409, {"error": "not_running", "message": NOT_RUNNING_MSG}
+
+
+def _ids(body):
+    raw = body.get("ids") if isinstance(body, dict) else None
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return []
+    return [i for i in raw if isinstance(i, str) and _ID.match(i)]
+
+
+def dismiss(body, on=True):
+    """Hide groups (or bring them back). Kept by group id, so a re-scan of the same copies stays hidden."""
+    ids = _ids(body)
+    with _lock:
+        st = _state().load()
+        cur = list(st.get("dismissed") or [])
+        cur = list(dict.fromkeys(cur + ids)) if on else [i for i in cur if i not in set(ids)]
+        _state().save(dict(st, dismissed=cur))
+        known = {g.get("id") for g in (st.get("groups") or [])}
+        return 200, {"dismissed": sum(1 for i in cur if i in known)}
+
+
+# ------------------------------------------------------------------ Deleting what the list showed
+class FileChanged(AppError):
+    """The file is not the one the duplicate list was made from."""
+    status = 409
+    code = "changed"
+
+    def payload(self):
+        return {"error": self.code, "message": str(self)}
+
+
+def delete_checked(path, mtime=None):
+    """library.delete_file, but a file that changed since the list was made is refused first. mtime is the
+    File's own time, sent back by the page; nothing is sent for a delete asked some other way."""
+    if mtime:
+        now = None
+        try:
+            disk, inner = library.resolve(path)
+            if inner in (None, ""):
+                now = _iso(os.stat(disk).st_mtime)
+        except (AppError, OSError):
+            now = None        # let delete_file give its own answer about a file that is not there
+        if now is not None and now != str(mtime):
+            raise FileChanged(CHANGED_MSG)
+    return library.delete_file(path)
+
+
+def route(method, path, body=None):
+    """-> (status, answer) for a /api/dupes request, or None for any other path. body() reads the JSON body."""
+    if not path.startswith("/api/dupes"):
+        return None
+    if method == "GET":
+        return (200, status()) if path == "/api/dupes" else None
+    if path not in ("/api/dupes/analyze", "/api/dupes/pause", "/api/dupes/resume",
+                    "/api/dupes/dismiss", "/api/dupes/undismiss"):
+        return None
+    b = body() if body else {}
+    if path == "/api/dupes/analyze":
+        return analyze()
+    if path == "/api/dupes/pause":
+        return pause()
+    if path == "/api/dupes/resume":
+        return resume()
+    if path == "/api/dupes/dismiss":
+        return dismiss(b)
+    return dismiss(b, on=False)
