@@ -46,8 +46,8 @@ from printer import (
 )
 from queue_service import (
     c_change, c_view, estimate_get, estimate_start, history_csv, history_for, l_add, l_change, l_delete, list_csv, q_add,
-    q_again, q_ask, q_change, q_delete, q_history, q_list, q_photo, q_reprint, q_send, printed_by_path, resume_sends, spool_prints,
-    spool_rows,
+    q_again, q_ask, q_change, q_delete, q_history, q_list, q_photo, q_reprint, q_send, printed_by_path, resume_sends,
+    spool_life, spool_prints, spool_rows,
     touch_ask_heartbeat,
 )
 import backup
@@ -336,6 +336,7 @@ class Handler(BaseHTTPRequestHandler):
         sm_rows, source, status = spool_rows()
         if source == "spoolman":
             out.update(filaments=sm_rows, source="spoolman")
+        spool_life(out["filaments"])      # the used-up spools carry what they printed
         chosen = headspool.current(out["printer"]) if PRINTER_URL else {}     # the spools said to be on the heads
         out["printer"] = spoolmatch.match_heads(out["printer"], out["filaments"], chosen)   # each present head's spool
         if status is not None:
@@ -466,7 +467,15 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 )
             if u.path == "/api/filaments":
-                return self.send_json(self._filaments(*FILAMENT_STORE.edit(self.body_json())))
+                b = self.body_json()
+                # a spool the page read from Spoolman is changed there; the filament list is changed when Spoolman
+                # is not what the page shows (turned off, or set but not answering)
+                sm = b.get("spoolman_id") is not None or spool_rows()[1] == "spoolman"
+                rows, v, info = spoolman.edit(b) if sm else FILAMENT_STORE.edit(b)
+                out = self._filaments(rows, v)
+                if info:      # a weighing answers with what the scale said
+                    out["weighed"] = info
+                return self.send_json(out)
             if u.path == "/api/spoolman/test":      # Setup's Test button; always a plain answer, never an error
                 return self.send_json(spoolman.test(self.body_json().get("url")))
             if u.path == "/api/ar":

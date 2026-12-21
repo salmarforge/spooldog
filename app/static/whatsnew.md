@@ -15,6 +15,7 @@
 - **Delete and go to next.** In the 3D view's menu, delete a file and carry straight on to the next one in the folder; the question can be switched off for the visit. Pictures can be deleted from their preview the same way.
 - **Weigh a spool, and a shelf for used-up ones.** Tap Weigh on a spool, type what the scale reads and see what is left and how far the count was off. Used-up spools fold away under Used up with how long each lasted, and Buy this again fills in a new one.
 - **See a sliced file layer by layer.** A G-code file now has a Layers view (from its sheet or its card menu): slide through the print, supports in bright pink, a one-tap first-layer check, and colours by line type or by filament.
+- **Weighing and used-up spools work with Spoolman too.** With Spoolman set, weighing a spool writes the amount left into Spoolman and marking one used up archives it there; its archived spools come back onto the list as used up, with how long they lasted.
 
 ### Improved
 - **Print again shows how it went last time.** The button now opens a short sheet with the size, the number of copies, what is left on the spools, and last time's result, photo and note. It is in the History list too, and the new queue card keeps last time's photo and note until it is printed.
