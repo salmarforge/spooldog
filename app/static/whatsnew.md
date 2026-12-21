@@ -3,6 +3,9 @@
 ## 2026-12-21
 - **Find duplicate models.** Setup > Library scanning > Find duplicates lists exact copies and the same model saved as another file, suggests which copy to keep and moves the others to the trash (undo for 30 days).
 - The duplicate finder also spots likely copies: a model turned, scaled or re-meshed ("Same shape"), and a slicer project that only moved the model on the bed ("Same triangles, moved"). These are only shown, never picked by Keep recommended.
+- **Whole filing cases in Find duplicates.** The duplicate finder now groups entire filing mistakes: two project folders holding the same models, a pack beside its own unpacked folder, a pack that is only part of the folder next to it, and one small model filed in five or more projects. It suggests a whole pack or a filed copy when it is sure, and leaves a bigger-bundle case for you to decide.
+- **Whole packs can be tidied away.** A pack inside a project folder can be moved to the trash when the same models are unpacked beside it. If something inside that pack is in the print queue, it says so and leaves the pack alone.
+- **A pack inside another pack says so.** A zip or 3MF left inside another pack is listed under “could not read” instead of being treated as if the site opened it.
 
 ## 2026-12-20
 - **A QR code on the back of a nameplate.** Type a link or a short note and it is printed into the back of the plate.

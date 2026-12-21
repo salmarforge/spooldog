@@ -3379,7 +3379,7 @@ class DemoModeTest(unittest.TestCase):
                                       PRINTS_CACHE=os.path.join(tmp, "cache"), PRINTS_PRINTER_URL="", PRINTS_FILER="0", PRINTS_WARM="0", PYTHONPATH="lib"))
         self.assertEqual(out.returncode, 0, out.stderr)
         kinds, files, cataloged = json.loads(out.stdout.strip().splitlines()[-1])
-        self.assertTrue(50 <= files <= 120, files)
+        self.assertTrue(50 <= files <= 150, files)
         self.assertGreaterEqual(cataloged, 10)
 
     def test_demo_builds_library_in_cache(self):

@@ -608,7 +608,30 @@ def build(folder, final=None):
     put("Home & Office/Phone Stand/source/phone_stand_x2.stl", stl_bytes(scale(stand(), 2)))
     holder = merge([box(80, 30, 8), *[move(cylinder(5.5, 24), dx=-30 + i * 10, dz=8) for i in range(7)]])
     put("Workshop/Drill Bit Holder/source/drill_holder_plate.3mf", threemf_bytes([(move(holder, 128, 128), 1)], ["#E8A33D"]))
-    stats["models"] += 9
+    # the filing cases: two projects holding the same two models, a pack beside its own unpacked folder, a
+    # pack holding only part of the project folder next to it, one small model kept in five projects, and a
+    # pack left inside another pack
+    jig_plate = merge([box(90, 46, 5), move(box(20, 20, 18), dx=12, dz=5)])
+    jig_arm = merge([box(14, 14, 70), move(box(34, 14, 12), dz=58)])
+    for home in ("Door Jig", "Door Jig Spare"):
+        put(f"Workshop/{home}/source/jig_plate.stl", stl_bytes(jig_plate))
+        put(f"Workshop/{home}/source/jig_arm.stl", stl_bytes(jig_arm))
+    low_bracket, high_bracket = stl_bytes(bracket(38, 46)), stl_bytes(bracket(52, 60))
+    put("Workshop/Shelf Bracket Spares/spare brackets.zip", _zip([
+        ("bracket_low.stl", low_bracket), ("bracket_high.stl", high_bracket),
+        ("notes.txt", b"Print both lying flat. The tall one needs a brim.\n")]))
+    put("Workshop/Shelf Bracket Spares/source/bracket_low.stl", low_bracket)
+    put("Workshop/Shelf Bracket Spares/source/bracket_high.stl", high_bracket)
+    tin_round, tin_square, tin_deep = stl_bytes(ring(21, 19, 14)), stl_bytes(star_prism([27, 15], 14, 4)), stl_bytes(cone(17, 29, 7))
+    put("Kitchen/Tin Sizes/tin sizes.zip", _zip([("tin_round.stl", tin_round), ("tin_square.stl", tin_square)]))
+    for rel, blob in (("tin_round.stl", tin_round), ("tin_square.stl", tin_square), ("tin_deep.stl", tin_deep)):
+        put("Kitchen/Tin Sizes/source/" + rel, blob)
+    shim = stl_bytes(ring(9, 7, 3))
+    for home in ("Home & Office/Cable Comb", "Garden/Herb Planter", "Kitchen/Mug Tree",
+                 "Toys & Games/Spinning Top", "Workshop/Screw Sorter"):
+        put(home + "/source/shim.stl", shim)
+    put("Workshop/Old Jigs/old jigs.zip", _zip([("jigs 2024.zip", _zip([("old_jig.stl", stl_bytes(box(64, 30, 6)))]))]))
+    stats["models"] += 21
 
     _second_drive(folder, final or folder)
     return root, data

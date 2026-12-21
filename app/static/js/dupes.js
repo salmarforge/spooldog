@@ -71,7 +71,8 @@ function fmtGroupMeta(g) {
 function recommendedDeletes(groups) {
   const out = [];
   for (const g of groups || []) {
-    if (!g || !g.keep) continue;
+    // a folder or pack card keeps a whole side, not one of its files: never fold it into this list
+    if (!g || !g.keep || g.sides) continue;
     for (const f of g.files || []) {
       if (f && f.path && f.path !== g.keep && f.deletable) out.push(f);
     }
