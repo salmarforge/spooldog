@@ -12,6 +12,7 @@
 
 ### New
 - **Weigh a spool, and a shelf for used-up ones.** Tap Weigh on a spool, type what the scale reads and see what is left and how far the count was off. Used-up spools fold away under Used up with how long each lasted, and Buy this again fills in a new one.
+- **See a sliced file layer by layer.** A G-code file now has a Layers view (from its sheet or its card menu): slide through the print, supports in bright pink, a one-tap first-layer check, and colours by line type or by filament.
 
 ## 2026-12-20
 - **A QR code on the back of a nameplate.** Type a link or a short note and it is printed into the back of the plate.
