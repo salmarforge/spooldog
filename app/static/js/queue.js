@@ -887,8 +887,10 @@ function queueRow(it, i, n) {
   }
   if (it.note) {
     const nn = document.createElement('div');
-    nn.className = 'qnote';
+    nn.className = 'qnote clamp';
     nn.textContent = it.note;
+    nn.title = 'Tap to read all of it';
+    nn.onclick = () => nn.classList.toggle('clamp');
     mid.append(nn);
   }
   if (it.last_time) mid.append(lastTime(it.last_time, true));

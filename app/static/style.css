@@ -1474,6 +1474,13 @@ body:has(#photo:not([hidden])) #tabs {
   background: rgba(255, 255, 255, 0.03);
   border-radius: 0 var(--r-xs) var(--r-xs) 0;
 }
+.qnote.clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  cursor: pointer;
+}
 .hdagain { flex: none; width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .alast { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; }
 .alast img { width: 56px; height: 56px; object-fit: cover; border-radius: var(--r-sm); display: block; flex: none; }

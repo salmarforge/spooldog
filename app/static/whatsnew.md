@@ -16,6 +16,9 @@
 
 ### Improved
 - **Print again shows how it went last time.** The button now opens a short sheet with the size, the number of copies, what is left on the spools, and last time's result, photo and note. It is in the History list too, and the new queue card keeps last time's photo and note until it is printed.
+- **Long queue notes stay short.** A long note shows four lines; tap it to read the rest.
+- **A folder counts its own models.** The number above a folder's files is for that folder, not the whole library.
+- **A read-only library hides what it can't do.** Add, rename and delete are not shown when Spooldog may only read the folder.
 
 ### Fixed
 - **Update preset keeps your preset.** It deleted the saved print preset instead of updating it.
@@ -23,6 +26,8 @@
 - **Long file names.** A model with a very long name, or a long Chinese or emoji name, can be added, filed and renamed.
 - **Names from a spreadsheet.** A nameplate list saved by Excel keeps its accents, and semicolons between cells work.
 - **What's new is easier to read.** Titles are bold instead of showing stars, and each day is grouped.
+- **Plainer messages.** A model that is gone, a nameplate with letters the lettering lacks, and a wrong file added as a new version each say what is the matter.
+- **Converted file names.** No more brackets inside brackets when the printer's name has its own.
 
 ## 2026-12-20
 - **A QR code on the back of a nameplate.** Type a link or a short note and it is printed into the back of the plate.

@@ -2843,7 +2843,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     if not text_groups or bbox is None:
         return {
             "ok": False,
-            "error": "No renderable characters in text.",
+            "error": "None of these letters are in the lettering. Try plain letters or numbers.",
             "size_mm": [0.0, 0.0, 0.0],
             "bodies": {},
             "warnings": warnings,

@@ -324,7 +324,13 @@ initNameplate();
 initDuplicates();
 initSetup(() => { applySettings(); loadQueue(); });
 
-Promise.all([loadSettings(), loadExtraSources()]).then(() => {
+function loadWrite() {
+  return fetch('/api/firstrun').then((r) => (r.ok ? r.json() : null))
+    .then((d) => { state.write = (d && d.write) || 'ok'; })
+    .catch(() => {});
+}
+
+Promise.all([loadSettings(), loadExtraSources(), loadWrite()]).then(() => {
   applySettings();
   loadQueue();
   loadFilaments();
