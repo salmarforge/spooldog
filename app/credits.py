@@ -27,6 +27,7 @@ import zipfile
 
 import tags
 from config import CACHE, DATA, ROOT, ValidationError, ext_of, log
+from names import path_fixer
 from store import JsonStore
 
 CREDITS_FILE = os.path.join(DATA, "credits.json")
@@ -780,9 +781,9 @@ def forget_catalog(catalog_id):
             STORE.save(d)
 
 
-def repath(old, new):
+def repath(old, new=None):
     """A folder or file moved from old to new: its value (and those below it) follows."""
-    fix = lambda p: new + p[len(old):] if p == old or p.startswith(old + "/") else p  # noqa: E731
+    fix = path_fixer(old, new)
     with STORE.lock:
         d = STORE.load()
         m = d.get("paths", {})

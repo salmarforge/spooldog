@@ -49,7 +49,7 @@ KEEP_MIN, KEEP_MAX, KEEP_DEFAULT = 1, 60, 7
 
 # The rule for what is backed up (relative paths in the data folder, "/" separated).
 EXCLUDE_DIRS = frozenset({"backups", "cache", "thumbs", "tmp", "temp"})
-EXCLUDE_FILES = frozenset({"backup.json", "filer.json"})        # the schedule; the Undo list of moved uploads
+EXCLUDE_FILES = frozenset({"backup.json", "filer.json", "moves.json"})      # the schedule; the Undo lists of moved files
 EXCLUDE_FILE_RE = re.compile(r"(\.v\d+\.json|\.tmp|\.part)$", re.I)       # old-format copies, half-written files
 SECRET_KEY_RE = re.compile(r"(token|secret|password|passwd|api[_-]?key|private[_-]?key)$", re.I)
 SETTINGS_NAME = "settings.json"

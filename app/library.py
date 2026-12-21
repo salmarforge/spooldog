@@ -19,6 +19,7 @@ from PIL import Image, ImageOps
 import credits
 import catalogs
 import gcode
+import mover
 import scanner
 import settings
 import sources
@@ -29,7 +30,7 @@ from config import (
     NotFound, PayloadTooLarge, ValidationError, catalog, ext_of, filer,
     is_junk, libarchive, log, mem_mb, stem_of,
 )
-from names import clip_name
+from names import clip_name, path_fixer
 from store import COLL_STORE, QUEUE_STORE
 
 fs_lock = threading.Lock()
@@ -811,8 +812,9 @@ def _sweep_tags(entries):
         return
     known = {e[1] for e in entries}
     try:
-        tags.sweep(lambda p: p in known or path_exists(p))
-        credits.sweep(lambda p: p in known or path_exists(p))
+        with fs_lock:           # not while something is being moved: its tags would look like those of a file that is gone
+            tags.sweep(lambda p: p in known or path_exists(p))
+            credits.sweep(lambda p: p in known or path_exists(p))
     except Exception:
         traceback.print_exc()
 
@@ -1566,21 +1568,24 @@ def trash_purge():
             pass
 
 
-def repath(old, new):
-    """Keep queue items, collections, tags and the hidden list pointing at a moved or renamed folder/file."""
+def repath(old, new=None):
+    """Keep queue items, collections, tags and the hidden list pointing at a moved or renamed folder/file. Several at
+    once: old is {old: new} (names.path_fixer), and each list is written once."""
     tags.repath(old, new)
     credits.repath(old, new)
     catalogs.repath(old, new)
-    fix = lambda p: new + p[len(old):] if p == old or p.startswith(old + "/") else p  # noqa: E731
+    mover.repath(old, new)
+    fix = path_fixer(old, new)
     with QUEUE_STORE.lock:
         q = QUEUE_STORE.load()
         if any(fix(it.get(k, "")) != it.get(k, "") for it in q["items"] for k in ("path", "source")):
             for it in q["items"]:
                 if it.get("source"):
                     it["source"] = fix(it["source"])
-                if it.get("path") == old and it.get("title") == stem_of(old):
-                    it["title"] = stem_of(new)
-                it["path"] = fix(it.get("path", ""))
+                was = it.get("path", "")
+                it["path"] = fix(was)
+                if it["path"] != was and it.get("title") == stem_of(was):
+                    it["title"] = stem_of(it["path"])
             QUEUE_STORE.save(q)
     with COLL_STORE.lock:
         c = COLL_STORE.load()

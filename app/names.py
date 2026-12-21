@@ -4,3 +4,18 @@
 def clip_name(name, chars, max_bytes=200):
     """A name cut to what a disk takes: 255 bytes, which is far fewer letters in Chinese or emoji."""
     return name[:chars].encode("utf-8", "ignore")[:max_bytes].decode("utf-8", "ignore")
+
+
+def path_fixer(old, new=None):
+    """fix(path) for a file or folder moved from old to new: the path itself and everything below it follows. For
+    several moved at once old is {old: new, ...}; the closest one that holds the path counts."""
+    moved = dict(old) if new is None else {old: new}
+
+    def fix(p):
+        at = p
+        while at:
+            if at in moved:
+                return moved[at] + p[len(at):]
+            at = at.rpartition("/")[0]
+        return p
+    return fix

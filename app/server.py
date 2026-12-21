@@ -58,6 +58,7 @@ import headspool
 import catalogs
 import mcp
 import meshio
+import mover
 import nameplate
 import profiles
 import proposals
@@ -93,7 +94,7 @@ _AGENT_ROUTES = [(re.compile(rx), p) for rx, p in (
     (r"^/api/queue/[0-9a-f]{8}/send$", "send"),
     (r"^/api/queue(/|$)", "queue"),
     (r"^/api/delete$", "delete"),
-    (r"^/api/(refs|upload|rename-project|uploads/file|uploads/undo|filing/learned)$", "files"),
+    (r"^/api/(refs|upload|rename-project|move|uploads/file|uploads/undo|filing/learned)$", "files"),
     (r"^/api/(filaments|collections|presets)(/|$)", "lists"),
     (r"^/api/(tags|hidden|credits)$", "lists"),
     (r"^/api/catalogs(/|$)", "lists"),
@@ -437,6 +438,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/rename-project":
                 b = self.body_json()
                 return self.send_json(rename_project(b.get("path", ""), b.get("name", "")))
+            if u.path == "/api/move":
+                return self.send_json(mover.move(self.body_json()))
             if u.path == "/api/delete":
                 b = self.body_json()
                 if b.get("undo"):
@@ -707,6 +710,8 @@ class Handler(BaseHTTPRequestHandler):
                 if q("resolve"):
                     cat["resolved"] = profiles.resolve(q("resolve"), saved_presets=settings.presets())
                 return self.send_json(cat)
+            if u.path == "/api/move/targets":
+                return self.send_json(mover.targets(q("q"), q("for")))
             if u.path == "/api/uploads":
                 return self.send_json(uploads())
             if u.path == "/api/filing/learned":

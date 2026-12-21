@@ -54,6 +54,7 @@ from config import (
     ext_of, filer, is_junk, log, stem_of,
 )
 from config import catalog as rules
+from names import path_fixer
 from store import QUEUE_STORE, JsonStore
 
 ID_PREFIX = "@catalog/"
@@ -1208,9 +1209,9 @@ def cover_upload(cid, raw):
 
 
 # ------------------------------------------------------------------ A folder or file that moved
-def repath(old, new):
+def repath(old, new=None):
     """A folder or file moved from old to new: catalogs, and what was set on packs, follow."""
-    fix = lambda p: new + p[len(old):] if p == old or p.startswith(old + "/") else p  # noqa: E731
+    fix = path_fixer(old, new)
 
     with STORE.lock:
         doc = _doc()
