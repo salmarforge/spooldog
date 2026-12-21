@@ -818,6 +818,8 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual(lst["path"], "Toys & Games/Chess Set/source")
         self.assertEqual(lst["up"], "Toys & Games")
         self.assertEqual([m["name"] for m in lst["models"]], ["pawn.stl"])
+        _, _, again = self.json_req("GET", "/api/list?path=" + urllib.parse.quote(lst["path"]))
+        self.assertEqual(again["up"], "Toys & Games")
 
     # ---------- Security & validation
     def test_security_headers_and_traversal_guards(self):
@@ -867,6 +869,31 @@ class BackendTestSuite(unittest.TestCase):
         st, _, err = self.json_req("POST", "/api/queue", [1, 2, 3])
         self.assertEqual(st, 400)
         self.assertEqual(err.get("code"), "validation_error")
+
+    def test_odd_bodies_get_a_plain_400(self):
+        """Only a script or an assistant sends these: Infinity copies, colours that are not a list, a text or a
+        number where the Setup page sends a list. Each is a 400 with a plain sentence, never a 500 or Python's
+        own words, and nothing is saved."""
+        good = "Home & Office/Test Bracket/bracket.stl"
+        for body in (
+            '{"path": "%s", "copies": Infinity}' % good,
+            {"path": good, "colours": {"a": 1}},
+            {"path": good, "colours": 5},
+        ):
+            st, _, err = self.json_req("POST", "/api/queue", body, {"Content-Type": "application/json"})
+            self.assertEqual(st, 400, err)
+            self.assertEqual(err.get("code"), "validation_error")
+            self.assertNotIn("object", err.get("error", ""))
+        _, _, before = self.json_req("GET", "/api/settings")
+        for body in ({"filing": "text"}, {"filing": 5}, {"categories": "text"}, {"categories": 5},
+                     {"presets": "text"}, {"presets": 5}, {"protected": "text"}):
+            st, _, err = self.json_req("POST", "/api/settings", body)
+            self.assertEqual(st, 400, err)
+            self.assertEqual(err.get("code"), "validation_error")
+            self.assertNotIn("object", err.get("error", ""))
+        _, _, after = self.json_req("GET", "/api/settings")
+        self.assertEqual(after["filing"], before["filing"])
+        self.assertEqual(after["categories"], before["categories"])
 
     def test_rate_limiter_non_loopback(self):
         limiter = self.server.RateLimiter(rate_per_min=60, burst=2)
@@ -8027,7 +8054,7 @@ class NameplateTest(unittest.TestCase):
         self.assertEqual(qm_bytes[:4], b"PMSH")
         qhl = int.from_bytes(qm_bytes[8:12], "little")
         qhead = json.loads(qm_bytes[12:12 + qhl].decode("utf-8"))
-        self.assertEqual([g["hex"] for g in qhead["groups"]], ["#1E293B", "#F8FAFC"])
+        self.assertEqual([g["hex"] for g in qhead["groups"]], ["#1E293B", "#F8FAFC", "#F4F4F4"])      # the third colour paints the QR code, preview only
 
         st_qd, qd_bytes, _ = get_raw(f"/api/nameplate/draft?key={prev_q['key']}")
         self.assertEqual(st_qd, 200)

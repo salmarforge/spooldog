@@ -1,0 +1,192 @@
+/* ---------- Top Header & Search */
+header#top {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--safe-t) 10px 0 6px;
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border-subtle);
+  min-height: calc(var(--header-h) + var(--safe-t));
+}
+
+#crumbs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: none;
+  font-size: 14px;
+  color: var(--dim);
+}
+#crumbs::-webkit-scrollbar { display: none; }
+#crumbs a {
+  color: var(--dim);
+  text-decoration: none;
+  padding: 8px 5px;
+  border-radius: var(--r-xs);
+  transition: color 0.14s var(--ease), background 0.14s var(--ease);
+}
+#crumbs a:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+#crumbs a:last-child {
+  color: var(--text);
+  font-weight: 650;
+}
+#crumbs span {
+  margin: 0 2px;
+  opacity: 0.45;
+  user-select: none;
+}
+
+.add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  min-width: 36px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  flex: none;
+  transition: background 0.14s var(--ease), border-color 0.14s var(--ease);
+}
+.add-btn:hover {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+}
+.add-label { display: none; }
+@media (min-width: 640px) {
+  .add-btn { padding: 0 12px; }
+  .add-label { display: inline; }
+}
+
+#searchBar {
+  padding: 10px 14px;
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border-subtle);
+  position: sticky;
+  top: calc(var(--header-h) + var(--safe-t));
+  z-index: 9;
+}
+.search-wrap {
+  position: relative;
+  max-width: 720px;
+}
+.search-ico {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--dim);
+  pointer-events: none;
+}
+#q {
+  width: 100%;
+  padding: 10px 38px 10px 38px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  font-size: 16px;
+}
+#q::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.search-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--dim);
+}
+.search-clear:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+/* ---------- Printer Strip (browse page) */
+#pstrip {
+  position: sticky;
+  top: calc(var(--header-h) + var(--safe-t));
+  z-index: 8;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 14px;
+  background: linear-gradient(90deg, rgba(24, 38, 30, 0.96), rgba(20, 29, 25, 0.96));
+  border-bottom: 1px solid var(--ok-border);
+  color: var(--text);
+  text-decoration: none;
+  transition: background 0.15s var(--ease);
+}
+#pstrip:hover { background: linear-gradient(90deg, rgba(29, 46, 36, 0.98), rgba(23, 34, 29, 0.98)); }
+#pstrip.paused {
+  background: linear-gradient(90deg, rgba(44, 35, 19, 0.96), rgba(34, 28, 17, 0.96));
+  border-color: var(--acc-border);
+}
+#searchBar:not([hidden]) + #pstrip { top: calc(var(--header-h) + 64px + var(--safe-t)); }
+#pstripCam {
+  width: 56px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: var(--r-xs);
+  background: #090a0d;
+  border: 1px solid var(--border-subtle);
+  flex: none;
+}
+.pmid {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.pmid b, .pinfo b {
+  font-size: 13.5px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pmid small, .pinfo small {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.pstrip-chev { color: var(--dim); flex: none; }
+.pbar {
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.pbar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--ok);
+  border-radius: var(--r-pill);
+  transition: width 0.35s var(--ease);
+}
+#pstrip.paused .pbar i { background: var(--acc); }
+
