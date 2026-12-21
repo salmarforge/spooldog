@@ -46,8 +46,8 @@ from printer import (
 )
 from queue_service import (
     c_change, c_view, estimate_get, estimate_start, history_csv, history_for, l_add, l_change, l_delete, list_csv, q_add,
-    q_ask, q_change, q_delete, q_history, q_list, q_photo, q_reprint, q_send, printed_by_path, resume_sends, spool_life,
-    spool_prints, spool_rows,
+    q_again, q_ask, q_change, q_delete, q_history, q_list, q_photo, q_reprint, q_send, printed_by_path, resume_sends,
+    spool_life, spool_prints, spool_rows,
     touch_ask_heartbeat,
 )
 import backup
@@ -76,6 +76,7 @@ _RE_Q_PHOTO = re.compile(r"^/api/queue/([0-9a-f]{8})/photo$")
 _RE_Q_SEND = re.compile(r"^/api/queue/([0-9a-f]{8})/send$")
 _RE_Q_ASK = re.compile(r"^/api/queue/([0-9a-f]{8})/ask$")
 _RE_Q_REPRINT = re.compile(r"^/api/queue/([0-9a-f]{8})/reprint$")
+_RE_Q_AGAIN = re.compile(r"^/api/queue/([0-9a-f]{8})/again$")
 _RE_Q_ID = re.compile(r"^/api/queue/([0-9a-f]{8})$")
 _RE_Q_LIST = re.compile(r"^/api/queue/lists/([0-9a-z]{4,8})$")
 _RE_Q_LIST_CSV = re.compile(r"^/api/queue/lists/([0-9a-z]{4,8})\.csv$")
@@ -539,7 +540,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(q_ask(m.group(1), self.body_json()))
             m = _RE_Q_REPRINT.match(u.path)
             if m:
-                return self.send_json(q_reprint(m.group(1)))
+                return self.send_json(q_reprint(m.group(1), self.body_json()))
             m = _RE_Q_ID.match(u.path)
             if m:
                 return self.send_json(q_change(m.group(1), self.body_json(), ag))
@@ -693,6 +694,9 @@ class Handler(BaseHTTPRequestHandler):
                         touch_ask_heartbeat(ag)
                         out = dict(q_list(), me=ag["id"])
                 return self.send_json(out)
+            m = _RE_Q_AGAIN.match(u.path)
+            if m:
+                return self.send_json(q_again(m.group(1)))
             if u.path == "/api/queue/history":
                 return self.send_json(q_history(q("from"), q("to")))
             if u.path == "/api/queue/history.csv":
