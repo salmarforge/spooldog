@@ -2,9 +2,10 @@
 the same two models, a pack beside its own unpacked folder, two packs holding the same models, a pack holding
 only part of the folder next to it, one small model kept in five projects, a copy lurking outside a pair (which
 must leave the ordinary group of copies alone), two folders that share only one model, and a pack left inside
-another pack. Then what the site answers for such a card: which side it recommends keeping, a whole pack
-thrown away as one file, and a card where nothing can be thrown away. A throwaway library under a temp folder;
-no server."""
+another pack. Then the same cases as they are planted in the demo library, which the site shows when a library
+has nothing of its own. Then what the site answers for such a card: which side it recommends keeping, a whole
+pack thrown away as one file, and a card where nothing can be thrown away. A throwaway library under a temp
+folder; no server."""
 import io
 import json
 import os
@@ -219,6 +220,79 @@ class FoldTest(unittest.TestCase):
         self.assertEqual(tiers, sorted(tiers, key=dupefolders.TIER_ORDER.get))
         self.assertTrue(set(tiers) <= set(dupefolders.TIER_ORDER))
         self.assertTrue({"folder", "pack-folder", "overlap", "filler"} <= set(tiers))
+
+
+class DemoTest(unittest.TestCase):
+    """The same cases as they are planted in the demo library (app/demo_library.py): the library the site
+    shows when it has nothing of its own must land each one in its own tier."""
+    JIG_A = "Workshop/Door Jig/source"
+    JIG_B = "Workshop/Door Jig Spare/source"
+    BRACKETS = "Workshop/Shelf Bracket Spares/spare brackets.zip"
+    BRACKET_HOME = "Workshop/Shelf Bracket Spares/source"
+    TINS = "Kitchen/Tin Sizes/tin sizes.zip"
+    TIN_HOME = "Kitchen/Tin Sizes/source"
+    SHIMS = ("Garden/Herb Planter/source/shim.stl", "Home & Office/Cable Comb/source/shim.stl",
+             "Kitchen/Mug Tree/source/shim.stl", "Toys & Games/Spinning Top/source/shim.stl",
+             "Workshop/Screw Sorter/source/shim.stl")
+    INNER_PACK = "Workshop/Old Jigs/old jigs.zip/jigs 2024.zip"
+
+    @classmethod
+    def setUpClass(cls):
+        import demo_library
+        cls.tmp = tempfile.mkdtemp(prefix="spooldog-dupefolders-demo-")
+        cls.root, _ = demo_library.build(cls.tmp)
+        out = dupes.find_duplicates(cls.root)
+        cls.folded, cls.skipped = dupefolders.fold(cls.root, out["groups"], out["skipped"])
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def card(self, tier, *paths):
+        found = [g for g in self.folded if g["tier"] == tier and {s["path"] for s in g.get("sides", [])} == set(paths)]
+        self.assertEqual(len(found), 1, "want one " + tier + " card in the demo library for " + ", ".join(paths))
+        return found[0]
+
+    def side(self, g, path):
+        return next(s for s in g["sides"] if s["path"] == path)
+
+    def test_the_demo_pairs_two_projects_holding_the_same_models(self):
+        g = self.card("folder", self.JIG_A, self.JIG_B)
+        self.assertEqual({s["kind"] for s in g["sides"]}, {"folder"})
+        self.assertEqual({len(self.side(g, p)["models"]) for p in (self.JIG_A, self.JIG_B)}, {2})
+        self.assertEqual(set(g["files"]),
+                         {self.JIG_A + "/jig_plate.stl", self.JIG_A + "/jig_arm.stl",
+                          self.JIG_B + "/jig_plate.stl", self.JIG_B + "/jig_arm.stl"})
+        self.assertEqual([x for x in self.folded if x["tier"] in dupefolders.CERTAIN and not x.get("sides")
+                          and set(x["files"]) & set(g["files"])], [])   # the card replaced those copies
+
+    def test_the_demo_pairs_a_pack_with_the_folder_beside_it(self):
+        g = self.card("pack-folder", self.BRACKETS, self.BRACKET_HOME)
+        self.assertIs(g["beside"], True)
+        self.assertEqual(self.side(g, self.BRACKETS)["units"], [self.BRACKETS])
+        self.assertEqual(self.side(g, self.BRACKETS)["only_here"], [self.BRACKETS + "/notes.txt"])
+        self.assertEqual(self.side(g, self.BRACKET_HOME)["only_here"], [])
+        self.assertEqual(set(g["files"]), {self.BRACKETS, self.BRACKET_HOME + "/bracket_low.stl",
+                                           self.BRACKET_HOME + "/bracket_high.stl"})
+
+    def test_the_demo_shows_a_pack_holding_only_part_of_the_folder_beside_it(self):
+        g = self.card("overlap", self.TINS, self.TIN_HOME)
+        self.assertEqual(len(self.side(g, self.TINS)["models"]), 2)
+        self.assertEqual(len(self.side(g, self.TIN_HOME)["models"]), 3)
+        self.assertEqual(self.side(g, self.TINS)["loses"],
+                         "nothing: every model in it is also in the other copy")
+        self.assertEqual(self.side(g, self.TIN_HOME)["loses"], "1 model the other copy does not have")
+
+    def test_the_demo_reports_one_model_kept_in_five_projects(self):
+        g = [x for x in self.folded if x["tier"] == "filler"]
+        self.assertEqual(len(g), 1)
+        self.assertEqual(g[0]["count"], 5)
+        self.assertEqual(g[0]["why"], "Also in 4 other folders")
+        self.assertEqual(set(g[0]["files"]), set(self.SHIMS))
+
+    def test_the_demo_lists_a_pack_left_inside_a_pack_once(self):
+        self.assertEqual([s for s in self.skipped if s["file"] == self.INNER_PACK],
+                         [{"file": self.INNER_PACK, "reason": NESTED}])
 
 
 
