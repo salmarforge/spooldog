@@ -14,14 +14,16 @@ from PIL import Image
 import gcode
 import membudget
 import meshio
+import ownthumb
 import scanner
+import settings
 import sources
 from config import (
     AR_FACES, AR_KEY_RE, AR_SCENE_FACES, CACHE, GCODE_EXT, HERE, HEX_RE, IMAGE_EXT,
     MAX_FACES, MESH_CACHE_MB, MESH_MEM_MB, MESH_VERSION, MODEL_EXT, AppError, ModelTooBig, NotFound,
     ValidationError, arscene, ext_of, log, release_memory,
 )
-from library import gcode_head_tail, list_dir, read_bytes, resolve, version_of
+from library import gcode_head_tail, get_index, list_dir, read_bytes, resolve, version_of
 
 heavy = threading.BoundedSemaphore(2)       # thumbnail jobs at once (memory)
 heavy_view = threading.BoundedSemaphore(2)  # viewer jobs: never blocked by thumbnails
@@ -266,7 +268,7 @@ def cover_for(rel, depth=0):
 
 
 def thumb_key(rel, size):
-    return hashlib.sha1(f"{rel}|{version_of(rel)}|{size}|3".encode()).hexdigest()
+    return hashlib.sha1(f"{rel}|{version_of(rel)}|{size}|3{ownthumb.suffix(rel)}".encode()).hexdigest()
 
 
 def make_thumb(rel, size=320):
@@ -274,6 +276,12 @@ def make_thumb(rel, size=320):
     path = os.path.join(CACHE, "thumbs", key[:2], key + ".webp")
     if os.path.exists(path):
         return path
+    own = ownthumb.picture(rel)
+    if own:
+        with Image.open(own) as im:
+            im = im.convert("RGBA")
+        im.thumbnail((size, size), Image.LANCZOS)
+        return _save_thumb(im, path)
     disk, inner = resolve(rel)
     target = rel
     is_container = (
@@ -351,6 +359,10 @@ def _render_thumb(target, size, path):
             im = meshio.render(tris, meshio.slot_colors(slots, palette), size)
     if im is None:
         return None
+    return _save_thumb(im, path)
+
+
+def _save_thumb(im, path):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
@@ -365,6 +377,78 @@ def _render_thumb(target, size, path):
     return path
 
 
+def _has_thumb(rel):
+    key = thumb_key(rel, 320)
+    return os.path.exists(os.path.join(CACHE, "thumbs", key[:2], key + ".webp"))
+
+
+def _warm_one(rel):
+    """Draw one missing thumbnail -> 1 if it was tried."""
+    scanner.wait_unpaused()     # paused: no new picture starts until resumed
+    try:
+        if is_refused(rel) or _has_thumb(rel):
+            return 0
+        make_thumb(rel)
+        time.sleep(0.05)
+        return 1
+    except Exception as e:
+        log("warm fail", rel, repr(e)[:120])
+        scanner.picture_failed(rel, e)      # listed under Scan issues
+        return 0
+
+
+def _warm_covers():
+    """The regular warm-up: covers of folders and packs, and the models in folders."""
+    n = 0
+    # the main library first, then each extra source in the order of the list, never two at once
+    tops = [""] + [s["name"] for s in sources.extras()]
+    stack = []
+    while stack or tops:
+        if not stack:
+            stack.append(tops.pop(0))
+        rel = stack.pop()
+        try:
+            lst = list_dir(rel)
+        except Exception:
+            continue
+        for f in lst["folders"]:
+            if not f.get("source"):     # an extra source is read after the main library, on its own
+                stack.append(f["path"])
+        for item in lst["folders"] + lst["archives"] + lst["models"]:
+            n += _warm_one(item["path"])
+    return n
+
+
+def draw_all():
+    """Setting thumbs_all: every thumbnail the index knows of and the cache lacks, one at a time."""
+    missing = []
+    for e in get_index().entries:
+        try:
+            if not is_refused(e[1]) and not _has_thumb(e[1]):
+                missing.append(e[1])
+        except Exception:
+            continue
+    n = 0
+    try:
+        for i, rel in enumerate(missing):
+            if not settings.thumbs_all():
+                break
+            scanner.pictures_left(len(missing) - i)
+            n += _warm_one(rel)
+    finally:
+        scanner.pictures_left(None)
+    return n
+
+
+def _rest(seconds):
+    """Wait for the next regular warm-up, or for an index pass that found changes while thumbs_all is on."""
+    end = time.time() + seconds
+    while scanner.PICTURES_WANTED.wait(max(0, end - time.time())):
+        if settings.thumbs_all():
+            return
+        scanner.PICTURES_WANTED.clear()
+
+
 def warmer():
     """Pre-render covers and thumbnails in the background at low CPU priority."""
     time.sleep(20)
@@ -375,40 +459,15 @@ def warmer():
     while True:
         n = 0
         scanner.wait_unpaused()
+        scanner.PICTURES_WANTED.clear()
         scanner.picture_pass(True)
         try:
-            # the main library first, then each extra source in the order of the list, never two at once
-            tops = [""] + [s["name"] for s in sources.extras()]
-            stack = []
-            while stack or tops:
-                if not stack:
-                    stack.append(tops.pop(0))
-                rel = stack.pop()
-                try:
-                    lst = list_dir(rel)
-                except Exception:
-                    continue
-                for f in lst["folders"]:
-                    if not f.get("source"):     # an extra source is read after the main library, on its own
-                        stack.append(f["path"])
-                for item in lst["folders"] + lst["archives"] + lst["models"]:
-                    scanner.wait_unpaused()     # paused: no new picture starts until resumed
-                    try:
-                        if is_refused(item["path"]):
-                            continue
-                        key = thumb_key(item["path"], 320)
-                        if not os.path.exists(os.path.join(CACHE, "thumbs", key[:2], key + ".webp")):
-                            make_thumb(item["path"])
-                            n += 1
-                            time.sleep(0.05)
-                    except Exception as e:
-                        log("warm fail", item["path"], repr(e)[:120])
-                        scanner.picture_failed(item["path"], e)     # listed under Scan issues
+            n = draw_all() if settings.thumbs_all() else _warm_covers()
         except Exception:
             traceback.print_exc()
         scanner.picture_pass(False)
         log(f"warm pass done, {n} new thumbnails")
-        time.sleep(6 * 3600)
+        _rest(6 * 3600)
 
 
 # ------------------------------------------------------------------ 3D Mesh & USDZ / AR

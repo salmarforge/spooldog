@@ -20,6 +20,7 @@ import credits
 import catalogs
 import gcode
 import mover
+import ownthumb
 import scanner
 import settings
 import sources
@@ -1575,6 +1576,7 @@ def repath(old, new=None):
     credits.repath(old, new)
     catalogs.repath(old, new)
     mover.repath(old, new)
+    ownthumb.repath(old, new)
     fix = path_fixer(old, new)
     with QUEUE_STORE.lock:
         q = QUEUE_STORE.load()
