@@ -1,6 +1,7 @@
 # What's new
 
 ## 2026-12-21
+- **Weighing and used-up spools through Spoolman.** With Spoolman set, weighing a spool writes the amount left into Spoolman and marking one used up archives it there; its archived spools come back onto the list as used up, with how long they lasted.
 - **Duplicates: review similar models, duplicate folders and packs.** On the Duplicates sheet, moved or reshaped matches appear one pair at a time under Needs review, duplicate folders and packs show side by side with extra files noted, a switch hides packs sitting beside their own folder, you can tick several groups for Not duplicates at once, and Setup > Library scanning has a Quick shape check switch for big 3MF projects.
 - **Find duplicate models.** Setup > Library scanning > Find duplicates lists exact copies and the same model saved as another file, suggests which copy to keep and moves the others to the trash (undo for 30 days).
 - The duplicate finder also spots likely copies: a model turned, scaled or re-meshed ("Same shape"), and a slicer project that only moved the model on the bed ("Same triangles, moved"). These are only shown, never picked by Keep recommended.

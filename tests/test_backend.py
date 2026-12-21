@@ -115,12 +115,13 @@ def _gcode_bambu():
 
 
 class _FakeSpoolman:
-    """A tiny stand-in for a Spoolman server on 127.0.0.1 (no network): GET /api/v1/spool, PUT .../use,
-    GET /api/v1/health. Keeps every use it was sent."""
+    """A tiny stand-in for a Spoolman server on 127.0.0.1 (no network): GET /api/v1/spool (archived spools only
+    when it is asked for them), PUT .../use, PUT .../measure, PATCH /api/v1/spool/<id>, GET /api/v1/health. Keeps
+    every use and weighing it was sent."""
 
     def __init__(self, spools):
         from http.server import BaseHTTPRequestHandler
-        self.spools, self.used = spools, []
+        self.spools, self.used, self.weighed, self.gets = spools, [], [], []
         fake = self
 
         class H(BaseHTTPRequestHandler):
@@ -135,23 +136,48 @@ class _FakeSpoolman:
                 self.end_headers()
                 self.wfile.write(b)
 
+            def _body(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                return json.loads(self.rfile.read(n) or b"{}")
+
+            def _one(self, parts, action=None):
+                """The spool a /api/v1/spool/<id>[/<action>] call means, or None."""
+                want = 5 if action else 4
+                return next((x for x in fake.spools if parts[:3] == ["api", "v1", "spool"] and len(parts) == want
+                             and (action is None or parts[4] == action) and str(x["id"]) == parts[3]), None)
+
             def do_GET(self):
-                if self.path == "/api/v1/spool":
-                    return self._send(200, fake.spools)
-                if self.path == "/api/v1/health":
+                path, _, query = self.path.partition("?")
+                fake.gets.append(self.path)
+                if path == "/api/v1/spool":
+                    archived = "allow_archived=true" in query
+                    return self._send(200, fake.spools if archived else [s for s in fake.spools if not s.get("archived")])
+                if path == "/api/v1/health":
                     return self._send(200, {"status": "healthy"})
                 self._send(404, {"message": "not found"})
 
             def do_PUT(self):
-                n = int(self.headers.get("Content-Length") or 0)
-                body = json.loads(self.rfile.read(n) or b"{}")
                 parts = self.path.strip("/").split("/")
-                sp = next((x for x in fake.spools if parts[:3] == ["api", "v1", "spool"] and len(parts) == 5
-                           and parts[4] == "use" and str(x["id"]) == parts[3]), None)
+                sp = self._one(parts, "use") or self._one(parts, "measure")
                 if sp is None:
                     return self._send(404, {"message": "no such spool"})
-                fake.used.append((sp["id"], body["use_weight"]))
-                sp["remaining_weight"] -= body["use_weight"]
+                body = self._body()
+                if parts[4] == "use":
+                    fake.used.append((sp["id"], body["use_weight"]))
+                    sp["remaining_weight"] -= body["use_weight"]
+                else:       # measure: the scale's weight less the empty spool's weight becomes what is left
+                    tare = _sm_tare(sp)
+                    if tare is None:
+                        return self._send(422, {"message": "no empty spool weight known"})
+                    fake.weighed.append((sp["id"], body["weight"]))
+                    sp["remaining_weight"] = max(0.0, body["weight"] - tare)
+                self._send(200, sp)
+
+            def do_PATCH(self):
+                sp = self._one(self.path.strip("/").split("/"))
+                if sp is None:
+                    return self._send(404, {"message": "no such spool"})
+                sp.update(self._body())
                 self._send(200, sp)
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -163,9 +189,20 @@ class _FakeSpoolman:
         self.httpd.server_close()
 
 
-def _sm_spool(sid, name, hexv, left, material="PLA", archived=False):
-    return {"id": sid, "remaining_weight": left, "archived": archived,
-            "filament": {"name": name, "material": material, "color_hex": hexv, "vendor": {"name": "Maker One"}}}
+def _sm_tare(s):
+    """The empty weight Spoolman subtracts from a weighing of this spool: its own, else its filament type's, else
+    its maker's."""
+    f = s.get("filament") or {}
+    for v in (s.get("spool_weight"), f.get("spool_weight"), (f.get("vendor") or {}).get("empty_spool_weight")):
+        if v is not None:
+            return float(v)
+    return None
+
+
+def _sm_spool(sid, name, hexv, left, material="PLA", archived=False, empty=None, vendor_empty=None):
+    return {"id": sid, "remaining_weight": left, "archived": archived, "spool_weight": empty,
+            "filament": {"name": name, "material": material, "color_hex": hexv,
+                         "vendor": {"name": "Maker One", "empty_spool_weight": vendor_empty}}}
 
 
 def _closed_port_url():
@@ -2117,6 +2154,107 @@ class BackendTestSuite(unittest.TestCase):
         self.assertNotIn("spool", x["log"][-1])
         self.assertEqual(open(fpath, encoding="utf-8").read(), before)
 
+    def test_weighing_a_spool_fills_in_what_is_left_and_when(self):
+        """An old Filaments.md is untouched until something new is saved; weighing writes the amount, the empty
+        weight and the day, and borrows the empty weight of another spool of the same maker."""
+        fpath = os.path.join(self.root, "Filaments.md")
+        with open(fpath, encoding="utf-8") as f:
+            orig = f.read()
+        self.addCleanup(lambda: open(fpath, "w", encoding="utf-8").write(orig))
+        today = time.strftime("%Y-%m-%d")
+        cut = lambda ln: [c.strip() for c in ln.strip()[1:-1].split("|")]  # noqa: E731
+        table = lambda: {c[0]: c for c in (cut(ln) for ln in open(fpath, encoding="utf-8").read().splitlines()  # noqa: E731
+                                           if ln.startswith("| ") and cut(ln)[0] != "---")}
+        fil = lambda: {r["colour"]: r for r in self.json_req("GET", "/api/filaments")[2]["filaments"]}  # noqa: E731
+        weigh = lambda r, **kw: self.json_req("POST", "/api/filaments", {  # noqa: E731
+            "op": "weigh", "line": r["line"], "was": {"colour": r["colour"], "hex": r["hex"]}, **kw})
+        save = lambda r, **kw: self.json_req("POST", "/api/filaments", {  # noqa: E731
+            "op": "save", "line": r["line"], "was": {"colour": r["colour"], "hex": r["hex"]}, "row": {**r, **kw}})
+
+        self.assertEqual((fil()["Grey"]["empty_g"], fil()["Grey"]["weighed"], fil()["Grey"]["out_on"],
+                          fil()["Grey"]["empty_hint"]), (None, None, None, None))
+        self.assertEqual(open(fpath, encoding="utf-8").read(), orig)     # looking at the list changes nothing
+        # no empty weight known anywhere: it asks in plain words, and writes nothing
+        st, _, err = weigh(fil()["Grey"], gross=812)
+        self.assertEqual((st, err["error"]), (400, "How much does the empty spool weigh?"))
+        self.assertEqual(open(fpath, encoding="utf-8").read(), orig)
+        # with it given: three new columns at the end, and the other rows get blank cells
+        st, _, out = weigh(fil()["Grey"], gross=812, empty=140)
+        self.assertEqual(st, 200)
+        self.assertEqual(out["weighed"], {"left_g": 672, "was_g": None, "drift_g": None})
+        g = fil()["Grey"]
+        self.assertEqual((g["left_g"], g["empty_g"], g["weighed"], g["empty_hint"]),
+                         (672, 140, {"on": today, "drift_g": None}, {"g": 140, "from": "spool"}))
+        self.assertEqual([c.strip() for c in table()["Colour"][-3:]], ["Left (g)", "Empty (g)", "Weighed"])
+        self.assertEqual(table()["Grey"][-3:], ["672", "140", today])
+        self.assertEqual(table()["Black"][-3:], ["", "", ""])
+        # weighing again compares with the amount the list already held
+        st, _, out = weigh(fil()["Grey"], gross=750)
+        self.assertEqual(out["weighed"], {"left_g": 610, "was_g": 672, "drift_g": -62})
+        self.assertEqual(fil()["Grey"]["weighed"], {"on": today, "drift_g": -62})
+        self.assertEqual(table()["Grey"][-1], f"{today} (-62 g)")
+        st, _, err = weigh(fil()["Grey"], gross=90)
+        self.assertEqual((st, err["error"]), (400, "That is lighter than the empty spool, so nothing is left on it."))
+        self.assertEqual(fil()["Grey"]["left_g"], 610)                    # nothing written
+        # another spool of the same maker borrows the empty weight, and keeps its own copy of it
+        self.assertEqual(self.json_req("POST", "/api/filaments", {"op": "add", "row": {
+            "colour": "Snow", "hex": "#ededed", "brand": "Creality", "status": "have"}})[0], 200)
+        self.assertEqual(fil()["Snow"]["empty_hint"], {"g": 140, "from": "maker"})
+        st, _, out = weigh(fil()["Snow"], gross=540)
+        self.assertEqual((st, out["weighed"]), (200, {"left_g": 400, "was_g": None, "drift_g": None}))
+        self.assertEqual((fil()["Snow"]["empty_g"], table()["Snow"][-3:]), (140, ["400", "140", today]))
+        # the empty weight can be changed, or cleared, from the form
+        self.assertEqual(save(fil()["Snow"], empty_g=150)[0], 200)
+        self.assertEqual(fil()["Snow"]["empty_g"], 150)
+        self.assertEqual(save(fil()["Grey"], empty_g="")[0], 200)
+        self.assertEqual((fil()["Grey"]["empty_g"], fil()["Grey"]["empty_hint"]), (None, {"g": 150, "from": "maker"}))
+        self.assertEqual(table()["Grey"][-3:], ["610", "", f"{today} (-62 g)"])
+
+    def test_used_up_spool_remembers_the_day_and_what_it_printed(self):
+        """Marking a spool used up stamps the day and shows what it printed; running its amount down to nothing
+        does not mark it used up by itself."""
+        fpath = os.path.join(self.root, "Filaments.md")
+        with open(fpath, encoding="utf-8") as f:
+            orig = f.read()
+        self.addCleanup(lambda: open(fpath, "w", encoding="utf-8").write(orig))
+        today = time.strftime("%Y-%m-%d")
+        cut = lambda ln: [c.strip() for c in ln.strip()[1:-1].split("|")]  # noqa: E731
+        last = lambda colour: cut(next(ln for ln in open(fpath, encoding="utf-8").read().splitlines()  # noqa: E731
+                                       if ln.startswith("| ") and cut(ln)[0] == colour))[-1]
+        fil = lambda: {r["colour"]: r for r in self.json_req("GET", "/api/filaments")[2]["filaments"]}  # noqa: E731
+        save = lambda r, **kw: self.json_req("POST", "/api/filaments", {  # noqa: E731
+            "op": "save", "line": r["line"], "was": {"colour": r["colour"], "hex": r["hex"]}, "row": {**r, **kw}})
+        grey = [{"hex": "#8E9093", "colour": "Grey", "material": "PLA"}]
+        st, _, job = self.json_req("POST", "/api/queue", {"path": "Home & Office/Test Bracket/bracket.stl",
+                                                          "colours": grey, "estimate": {"minutes": 30, "grams": 60}})
+        st, _, ask = self.json_req("POST", "/api/queue", {"path": "Home & Office/Test Bracket/bracket.stl",
+                                                          "colours": grey, "estimate": {"minutes": 90, "grams": 900}})
+        self.assertEqual(st, 200)
+        self.addCleanup(lambda: [self.json_req("DELETE", f"/api/queue/{i['id']}") for i in (job, ask)])
+        warn = lambda: next(i for i in self.json_req("GET", "/api/queue")[2]["items"]  # noqa: E731
+                            if i["id"] == ask["id"]).get("spool_warn") or ""
+        self.assertEqual(save(fil()["Grey"], left_g=200)[0], 200)
+        self.assertIn("grey", warn().lower())         # the queue offers the grey spool it has
+        self.json_req("PATCH", f"/api/queue/{job['id']}", {"outcome": "printed"})
+        rows = fil()
+        self.assertEqual((rows["Grey"]["left_g"], rows["Grey"]["out"], rows["Grey"]["out_on"]), (140, False, None))
+        self.assertNotIn("life", rows["Grey"])
+        self.assertEqual(save(fil()["Grey"], left_g=0)[0], 200)      # nothing on it is not the same as used up
+        self.assertEqual((fil()["Grey"]["out"], fil()["Grey"]["out_on"]), (False, None))
+        # used up: the day, what it printed, and no longer offered to the queue
+        self.assertEqual(save(fil()["Grey"], status="out")[0], 200)
+        g = fil()["Grey"]
+        self.assertEqual((g["out"], g["status"], g["out_on"], g["life"]),
+                         (True, "out", today, {"prints": 1, "grams": 60, "from": today, "to": today}))
+        self.assertEqual((last("Grey"), last("Black")), (today, ""))
+        self.assertEqual(warn(), "")
+        # back in stock: the day is gone and it is offered again
+        self.assertEqual(save(fil()["Grey"], status="have")[0], 200)
+        self.assertEqual((fil()["Grey"]["out"], fil()["Grey"]["out_on"]), (False, None))
+        self.assertNotIn("life", fil()["Grey"])
+        self.assertEqual(last("Grey"), "")
+        self.assertIn("grey", warn().lower())
+
     def _spoolman_on(self, url, tracks=False):
         import spoolman
         spoolman.forget()
@@ -2154,10 +2292,13 @@ class BackendTestSuite(unittest.TestCase):
         out = self.json_req("GET", "/api/filaments")[2]
         self.assertEqual((out["source"], out["spoolman"]["ok"]), ("spoolman", True))
         rows = {r["colour"]: r for r in out["filaments"]}
-        self.assertEqual(sorted(rows), ["Grey", "Night Black"])     # archived left out
+        self.assertEqual(sorted(rows), ["Gone", "Grey", "Night Black"])     # an archived one comes back as an out row
+        self.assertEqual((rows["Gone"]["out"], rows["Gone"]["status"], rows["Gone"]["left_g"], rows["Gone"]["life"]),
+                         (True, "out", 500, None))
         b = rows["Night Black"]
         self.assertEqual((b["hex"], b["material"], b["brand"], b["left_g"], b["low"], b["out"], b["spoolman_id"], b["readonly"]),
                          ("#1F2124", "PLA", "Maker One", 850, False, False, 7, True))
+        self.assertEqual((b["empty_g"], b["weighed"], b["out_on"], b["empty_hint"]), (None, None, None, None))
         self.assertTrue(rows["Grey"]["low"])
         # Spoolman stops answering: the filament list, with a plain line saying so
         fake.close()
@@ -2168,6 +2309,59 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual(out["spoolman"], {"ok": False, "message": "Spoolman didn't answer; showing your filament list"})
         self.assertEqual(sorted(r["colour"] for r in out["filaments"])[:2], ["Black", "Grey"])
         self.assertNotIn("readonly", out["filaments"][0])
+
+    def test_spoolman_weigh_and_used_up(self):
+        """Weighing and used-up go through Spoolman itself: measure for the amount, archived for used up."""
+        fake = _FakeSpoolman([_sm_spool(4, "Black", "1f2124", 800, empty=190), _sm_spool(5, "Grey", "8e9093", 900),
+                             _sm_spool(6, "Bone", "f0e0d6", 700, vendor_empty=165),
+                             _sm_spool(7, "Ash", "6b7280", 0, empty=200)])
+        self.addCleanup(fake.close)
+        self._spoolman_on(fake.url)
+        fil = lambda: {r["spoolman_id"]: r for r in self.json_req("GET", "/api/filaments")[2]["filaments"]}  # noqa: E731
+        spool = lambda sid: next(s for s in fake.spools if s["id"] == sid)
+        self.assertEqual((fil()[4]["empty_g"], fil()[4]["empty_hint"]), (190, {"g": 190, "from": "spool"}))
+        self.assertEqual(fil()[6]["empty_hint"], {"g": 165, "from": "maker"})     # the maker's empty spool weight
+        self.assertIsNone(fil()[5]["empty_g"])
+        st, _, out = self.json_req("POST", "/api/filaments", {"op": "weigh", "spoolman_id": 4, "gross": 990})
+        self.assertEqual(st, 200)
+        self.assertEqual((out["weighed"], fake.weighed[-1]), ({"left_g": 800, "was_g": 800, "drift_g": 0}, (4, 990.0)))
+        self.assertEqual(fil()[4]["left_g"], 800)
+        self.assertEqual(fil()[4]["weighed"], None)       # Spoolman keeps no record of when it was weighed
+        # no empty weight to subtract: it asks, and what the person answers becomes this spool's own
+        st, _, err = self.json_req("POST", "/api/filaments", {"op": "weigh", "spoolman_id": 5, "gross": 1040})
+        self.assertEqual((st, err["error"]), (400, "How much does the empty spool weigh?"))
+        st, _, out = self.json_req("POST", "/api/filaments", {"op": "weigh", "spoolman_id": 5, "gross": 1040, "empty": 240})
+        self.assertEqual((st, out["weighed"]["left_g"], spool(5)["spool_weight"]), (200, 800, 240.0))
+        self.assertEqual(fil()[5]["empty_g"], 240)
+        st, _, err = self.json_req("POST", "/api/filaments", {"op": "weigh", "spoolman_id": 99, "gross": 500})
+        self.assertEqual((st, err["error"]), (400, "That spool is not in Spoolman any more."))
+        # used up: archived in Spoolman, and back on the list when it is marked as had again
+        st, _, out = self.json_req("POST", "/api/filaments", {"op": "save", "spoolman_id": 4,
+                                                              "row": {**fil()[4], "status": "out"}})
+        self.assertEqual(st, 200)
+        self.assertTrue(spool(4)["archived"])
+        self.assertEqual(fake.used, [])
+        b = fil()[4]
+        self.assertEqual((b["out"], b["status"], b["left_g"], b["life"]), (True, "out", 800, None))
+        self.assertEqual((b["spoolman_id"], b["readonly"], b["out_on"]), (4, True, None))
+        st, _, out = self.json_req("POST", "/api/filaments", {"op": "save", "spoolman_id": 4,
+                                                              "row": {**fil()[4], "status": "have"}})
+        self.assertFalse(spool(4)["archived"])
+        self.assertEqual((fil()[4]["out"], fil()[4]["status"]), (False, "have"))
+        # a spool with nothing on it is not used up by itself: the page still gets to offer marking it used up
+        self.assertEqual((fil()[7]["left_g"], fil()[7]["out"], fil()[7]["status"]), (0, False, "have"))
+        # a weighing that lands on the empty spool's own weight is 0 g left, and still not used up
+        st, _, out = self.json_req("POST", "/api/filaments", {"op": "weigh", "spoolman_id": 7, "gross": 200})
+        self.assertEqual((st, out["weighed"], fil()[7]["out"], fil()[7]["status"]),
+                         (200, {"left_g": 0, "was_g": 0, "drift_g": 0}, False, "have"))
+        st = self.json_req("POST", "/api/filaments", {"op": "save", "spoolman_id": 7,
+                                                      "row": {**fil()[7], "status": "out"}})[0]
+        self.assertEqual(st, 200)
+        self.assertTrue(spool(7)["archived"])
+        self.assertEqual((fil()[7]["out"], fil()[7]["status"]), (True, "out"))
+        # adding and removing happens in Spoolman, not here
+        st, _, err = self.json_req("POST", "/api/filaments", {"op": "add", "row": {"colour": "New", "hex": "#123456"}})
+        self.assertEqual((st, err["error"]), (400, "Spoolman spools are added and removed in Spoolman."))
 
     def test_spoolman_list_stock_and_printed_grams(self):
         fake = _FakeSpoolman([_sm_spool(1, "Black", "1f2124", 100), _sm_spool(2, "Black", "1f2124", 50),
