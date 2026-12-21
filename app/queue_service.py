@@ -802,9 +802,10 @@ def q_again(qid):
         colours.append(dict(c, spool=sp, used_up=used_up))
     last = _last_time(src)
     est = src.get("estimate") or {}
+    whole = last if last["outcome"] == "printed" else {}      # a failed print's numbers are only part of one
     out = {k: src[k] for k in ("id", "path", "title", "scale", "size") if k in src}
     return dict(out, copies=int(src.get("copies", 1)), note=src.get("note", ""), colours=colours, last=last,
-                grams=est.get("grams") or last["grams"], minutes=est.get("minutes") or last["minutes"],
+                grams=est.get("grams") or whole.get("grams"), minutes=est.get("minutes") or whole.get("minutes"),
                 waiting=src.get("status") != "printed", missing="" if _file_now(src["path"]) else _GONE)
 
 

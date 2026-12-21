@@ -65,6 +65,14 @@ class PrintAgain(unittest.TestCase):
         c = qs.q_again(self.old)["colours"][0]
         self.assertEqual((c["spool"], c["used_up"]), (None, True))
 
+    def test_a_failed_print_is_not_an_estimate(self):
+        with qs.QUEUE_STORE.lock:
+            q = qs.QUEUE_STORE.load()
+            next(x for x in q["items"] if x["id"] == self.old).pop("estimate")
+            qs.QUEUE_STORE.save(q)
+        a = qs.q_again(self.old)
+        self.assertEqual((a["grams"], a["minutes"], a["last"]["grams"]), (None, None, 9))
+
     def test_missing_file_answers_in_words(self):
         os.remove(self.file)
         self.assertIn("is gone", qs.q_again(self.old)["missing"])

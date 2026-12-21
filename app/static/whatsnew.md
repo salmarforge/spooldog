@@ -1,10 +1,6 @@
 # What's new
 
 ## 2026-12-21
-
-### Improved
-- **Print again shows how it went last time.** The button now opens a short sheet with the size, the number of copies, what is left on the spools, and last time's result, photo and note. It is in the History list too, and the new queue card keeps last time's photo and note until it is printed.
-
 - **Duplicates: review similar models, duplicate folders and packs.** On the Duplicates sheet, moved or reshaped matches appear one pair at a time under Needs review, duplicate folders and packs show side by side with extra files noted, a switch hides packs sitting beside their own folder, you can tick several groups for Not duplicates at once, and Setup > Library scanning has a Quick shape check switch for big 3MF projects.
 - **Find duplicate models.** Setup > Library scanning > Find duplicates lists exact copies and the same model saved as another file, suggests which copy to keep and moves the others to the trash (undo for 30 days).
 - The duplicate finder also spots likely copies: a model turned, scaled or re-meshed ("Same shape"), and a slicer project that only moved the model on the bed ("Same triangles, moved"). These are only shown, never picked by Keep recommended.
@@ -17,6 +13,9 @@
 ### New
 - **Weigh a spool, and a shelf for used-up ones.** Tap Weigh on a spool, type what the scale reads and see what is left and how far the count was off. Used-up spools fold away under Used up with how long each lasted, and Buy this again fills in a new one.
 - **See a sliced file layer by layer.** A G-code file now has a Layers view (from its sheet or its card menu): slide through the print, supports in bright pink, a one-tap first-layer check, and colours by line type or by filament.
+
+### Improved
+- **Print again shows how it went last time.** The button now opens a short sheet with the size, the number of copies, what is left on the spools, and last time's result, photo and note. It is in the History list too, and the new queue card keeps last time's photo and note until it is printed.
 
 ## 2026-12-20
 - **A QR code on the back of a nameplate.** Type a link or a short note and it is printed into the back of the plate.

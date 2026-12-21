@@ -69,15 +69,17 @@ function sheetBody(a) {
 
   const warns = el('div', 'agn-warn');
   warns.setAttribute('role', 'status');
+  const cols = el('div', 'qcols');
   for (const c of a.colours) {
-    const row = el('div', 'qc');
+    const row = el('span', 'qc');
     const sw = el('i');
     sw.style.background = swatchBg(c.hex);
     const left = c.spool && c.spool.left_g != null ? `, ${c.spool.left_g} g left` : '';
     const now = c.spool ? ` · spool: ${c.spool.colour || c.spool.hex}${left}` : c.used_up ? ' · spool used up' : '';
     row.append(sw, el('span', '', colourWithFinish(c.colour, c.finish) + now));
-    body.append(row);
+    cols.append(row);
   }
+  if (a.colours.length) body.append(cols);
   const sync = () => {
     const n = count();
     const need = a.grams ? a.grams * n : 0;
