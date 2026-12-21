@@ -117,11 +117,12 @@ export function crumbs(path) {
   requestAnimationFrame(() => { c.scrollLeft = c.scrollWidth; });
   $('back').style.visibility = path ? 'visible' : 'hidden';
   const ro = inSource(path);
+  const locked = state.write === 'readonly';
   $('roTag').hidden = !ro;
-  $('addBtn').hidden = ro;
+  $('addBtn').hidden = ro || locked;
   const target = currentFolderTarget(path);
-  $('renBtn').hidden = !(target && target.split('/').length === 2);
-  $('delBtn').hidden = !target;
+  $('renBtn').hidden = locked || !(target && target.split('/').length === 2);
+  $('delBtn').hidden = locked || !target;
   $('delBtn').title = target ? `Delete folder “${baseName(target)}”` : 'Delete this folder';
   $('delBtn').setAttribute('aria-label', $('delBtn').title);
 }
@@ -188,7 +189,7 @@ export function renderList(data) {
   const p40 = data.path || '';
   if (p40 !== '') {
     const { count } = libToolbar(main, false);
-    fillCount(count, tbQuery({ limit: 1 }), false);
+    fillCount(count, tbQuery({ path: p40, limit: 1 }), false, true);
   }
   if (p40 === '') {
     const top = document.createElement('div');
@@ -840,11 +841,16 @@ function libToolbar(main, search) {
 }
 
 let libCount = null;          // the whole library's numbers, drawn at once while they are fetched again
-function fillCount(el, url, narrowed) {
-  if (!narrowed && libCount) counterText(el, libCount.models, libCount.bytes, false);
+const folderSum = (d, k) => (d.folders || []).reduce((s, f) => s + (f[k] || 0), 0);
+function fillCount(el, url, narrowed, folder) {
+  if (!narrowed && !folder && libCount) counterText(el, libCount.models, libCount.bytes, false);
   fetch(url).then((r) => (r.ok ? r.json() : Promise.reject())).then((d) => {
     libCount = d.library;
-    if (el.isConnected) counterText(el, narrowed ? d.total : d.library.models, narrowed ? d.bytes : d.library.bytes, narrowed);
+    if (el.isConnected) {
+      const m = folder ? d.total + folderSum(d, 'models') : narrowed ? d.total : d.library.models;
+      const b = folder ? d.bytes + folderSum(d, 'bytes') : narrowed ? d.bytes : d.library.bytes;
+      counterText(el, m, b, narrowed, folder);
+    }
   }).catch(() => { if (el.isConnected && !libCount) el.textContent = ''; });
 }
 
@@ -985,7 +991,7 @@ async function showGrid(path, opts = {}) {
   main.innerHTML = '';
   const { count } = libToolbar(main, false);
   const narrowed = tbNarrowed(false) || tb.flat;
-  counterText(count, narrowed ? data.total : data.library.models, narrowed ? data.bytes : data.library.bytes, narrowed);
+  counterText(count, data.total + folderSum(data, 'models'), data.bytes + folderSum(data, 'bytes'), narrowed, !narrowed);
   libCount = data.library;
   const fs = section('Folders', data.folders.map((f) => card({
     href: dirHash(f.path),

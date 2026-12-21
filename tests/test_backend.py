@@ -644,11 +644,13 @@ class BackendTestSuite(unittest.TestCase):
             g = lambda qs: self.json_req("GET", "/api/library/grid?path=" + urllib.parse.quote(top) + "&" + qs)[2]  # noqa: E731
             P = lambda r: f"{top}/{r}"  # noqa: E731
 
-            # this folder only: its own model, and its subfolders with their model counts
+            # this folder only: its own model, and its subfolders with their model counts and sizes
             r = g("")
             self.assertEqual([i["path"] for i in r["items"]], [P("loose_cube.gcode")])
-            self.assertEqual(r["folders"], [{"path": P("Bowls"), "name": "Bowls", "models": 1},
-                                            {"path": P("Rings"), "name": "Rings", "models": 3}])
+            fb = lambda *rels: sum(os.path.getsize(os.path.join(root, x)) for x in rels)  # noqa: E731
+            self.assertEqual(r["folders"], [{"path": P("Bowls"), "name": "Bowls", "models": 1, "bytes": fb("Bowls/bowl.stl")},
+                                            {"path": P("Rings"), "name": "Rings", "models": 3,
+                                             "bytes": fb("Rings/ring_a.stl", "Rings/ring_b.3mf", "Rings/deep/ring_c.stl")}])
             self.assertEqual((r["total"], r["next"]), (1, None))
             self.assertGreaterEqual(r["library"]["models"], 5 + 4)
             it = r["items"][0]
@@ -788,6 +790,11 @@ class BackendTestSuite(unittest.TestCase):
             b"abc",
         )
         self.assertEqual(st, 400, err)
+
+    def test_version_upload_rejects_the_version_case_first(self):
+        with self.assertRaises(self.library.ValidationError) as cm:
+            self.library.save_upload("notes.txt", io.BytesIO(b"x"), 1, "Home & Office/Test Bracket/bracket.stl")
+        self.assertEqual(str(cm.exception), "A new version has to be an STL, 3MF, OBJ or AMF file.")
 
     def test_bad_json_and_content_length_validation(self):
         st, _, err = self.json_req("POST", "/api/queue", "{not valid json", {"Content-Type": "application/json"})
@@ -5784,6 +5791,11 @@ class Convert3mfTest(unittest.TestCase):
             self.assertEqual(overridden[0]["hex"], "#AA1111")
             self.assertEqual(overridden[0]["reason"], "custom red")
 
+    def test_default_out_path_leaves_out_the_inner_brackets(self):
+        import convert3mf
+        out = convert3mf.default_out_path("/tmp/stacker.3mf", {"printer": "Klipper (Moonraker) (0.4 nozzle)"})
+        self.assertEqual(os.path.basename(out), "stacker (for Klipper Moonraker).3mf")
+
     def test_convert_two_plate_three_colour_different_and_same_printer(self):
         import convert3mf
         import meshio
@@ -7548,7 +7560,10 @@ class NameplateTest(unittest.TestCase):
         import nameplate
         empty = nameplate.build({"lines": [{"text": "   ", "size_mm": 12}]})
         self.assertFalse(empty["ok"])
-        self.assertTrue(empty.get("error"))
+        self.assertEqual(empty.get("error"), "Text cannot be empty.")
+        glyphs = nameplate.build({"lines": [{"text": "\u2603", "size_mm": 12}]})
+        self.assertFalse(glyphs["ok"])
+        self.assertEqual(glyphs.get("error"), "None of these letters are in the lettering. Try plain letters or numbers.")
 
         with_missing = nameplate.build({"lines": [{"text": "HI \u2603", "size_mm": 12}]})
         self.assertTrue(with_missing["ok"])
