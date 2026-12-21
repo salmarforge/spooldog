@@ -7,6 +7,8 @@
 - **Whole packs can be tidied away.** A pack inside a project folder can be moved to the trash when the same models are unpacked beside it. If something inside that pack is in the print queue, it says so and leaves the pack alone.
 - **A pack inside another pack says so.** A zip or 3MF left inside another pack is listed under “could not read” instead of being treated as if the site opened it.
 
+- **Nameplate icons sit on the plate.** An icon or logo beside the name is now centred with the name instead of hanging over one edge of the plate and leaving a wide empty gap on the other.
+
 ## 2026-12-20
 - **A QR code on the back of a nameplate.** Type a link or a short note and it is printed into the back of the plate.
 - Icons and SVG logos on nameplates: pick a built-in icon or upload a simple SVG logo, put it left or right of the name, and size it against the letters.
