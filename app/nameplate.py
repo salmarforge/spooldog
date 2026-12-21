@@ -4434,6 +4434,21 @@ def _api_preview_batch(body: dict) -> tuple[int, dict]:
                     pass
 
 
+def _too_big_for_bed(size_mm, line_count: int) -> str:
+    """Warning for a single plate the default printer's bed cannot take either way round, else ''."""
+    bed, err = _resolve_printer_bed(None)
+    if err is not None:
+        return ""
+    usable_w, usable_d = (float(v) - 2 * _BATCH_EDGE_MARGIN_MM for v in bed["bed_mm"])
+    w, h = float(size_mm[0]), float(size_mm[1])
+    if (w <= usable_w + 1e-6 and h <= usable_d + 1e-6) or (h <= usable_w + 1e-6 and w <= usable_d + 1e-6):
+        return ""
+    advice = ("add a second line" if line_count == 1 else
+              "split the text over three lines" if line_count == 2 else "shorten the text")
+    return (f"Too big to print: the plate can be at most {usable_w:.0f} × {usable_d:.0f} mm on this printer. "
+            f"Use smaller letters or {advice}.")
+
+
 def api_preview(body: dict) -> tuple[int, dict]:
     """Handle POST /api/nameplate/preview (single plate, or batch when `names` is present)."""
     if isinstance(body, dict) and body.get("names") is not None:
@@ -4460,6 +4475,7 @@ def api_preview(body: dict) -> tuple[int, dict]:
                 return 200, {
                     "key": key,
                     "size_mm": meta["size_mm"],
+                    "too_big": _too_big_for_bed(meta["size_mm"], len(norm["lines"])),
                     "warnings": meta["warnings"],
                     "stroke_mm": meta.get("stroke_mm"),
                     "nozzle_mm": meta.get("nozzle_mm", _DEFAULT_NOZZLE_MM),
@@ -4495,6 +4511,7 @@ def api_preview(body: dict) -> tuple[int, dict]:
         return 200, {
             "key": key,
             "size_mm": res["size_mm"],
+            "too_big": _too_big_for_bed(res["size_mm"], len(norm["lines"])),
             "warnings": res["warnings"],
             "stroke_mm": res.get("stroke_mm"),
             "nozzle_mm": res.get("nozzle_mm"),

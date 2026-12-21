@@ -10,6 +10,9 @@
 
 - **Nameplate icons sit on the plate.** An icon or logo beside the name is now centred with the name instead of hanging over one edge of the plate and leaving a wide empty gap on the other.
 
+### Fixed
+- **A nameplate too big for the printer says so.** One plate now warns on Preview and Save when the plate will not fit the printer's bed, and says how to shrink it.
+
 ## 2026-12-20
 - **A QR code on the back of a nameplate.** Type a link or a short note and it is printed into the back of the plate.
 - Icons and SVG logos on nameplates: pick a built-in icon or upload a simple SVG logo, put it left or right of the name, and size it against the letters.
