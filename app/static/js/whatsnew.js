@@ -5,6 +5,7 @@ import { $ } from './utils.js';
 
 const KEY = 'whatsnewSeen';
 let entries = null;   // [{ date, items: [] }], newest first; null until loaded
+let sessionSeen = ''; // remembered date when localStorage refuses (private mode)
 
 export function parseWhatsNew(text) {
   const out = [];
@@ -20,7 +21,17 @@ export function parseWhatsNew(text) {
 }
 
 function seen() {
+  if (sessionSeen) return sessionSeen;
   try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; }
+}
+
+function rememberNewest() {
+  if (!entries || !entries.length) return;
+  let saved = '';
+  try { saved = localStorage.getItem(KEY) || ''; } catch (e) { saved = ''; }
+  if (saved) return;
+  sessionSeen = entries[0].date;
+  try { localStorage.setItem(KEY, sessionSeen); } catch (e) { /* private mode */ }
 }
 
 function paintDots() {
@@ -62,12 +73,13 @@ export async function openWhatsNew() {
   $('whatsnew').hidden = false;
   if (!entries) await load();
   render();
-  if (entries.length) { try { localStorage.setItem(KEY, entries[0].date); } catch (e) { /* private mode */ } }
+  if (entries.length) { sessionSeen = entries[0].date; try { localStorage.setItem(KEY, sessionSeen); } catch (e) { /* private mode */ } }
   paintDots();
 }
 
 export async function initWhatsNew(back) {
   $('nclose').onclick = () => back('#/');
   await load();
+  rememberNewest();
   paintDots();
 }
