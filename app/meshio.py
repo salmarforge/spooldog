@@ -170,13 +170,6 @@ def _decode_paint_bytes(s: bytes) -> int:
     return min(max(states, key=states.get), 255)
 
 
-def _decode_paint(s: str, default: int) -> int:
-    """Orca/Bambu/Prusa paint_color: hex nibbles read from the end. Returns the state (filament number,
-    0 = not painted) of the dominant leaf, falling back to default."""
-    st = _decode_paint_bytes(s.encode("ascii", "ignore"))
-    return st if st else default
-
-
 def _matrix(t):
     m = np.eye(4)
     if t:
