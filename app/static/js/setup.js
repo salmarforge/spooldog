@@ -558,7 +558,7 @@ function presetsCard() {
       supports: supports.value,
       notes: notes.value.trim(),
     });
-  }, () => ({ name: '', base: 'everyday', nozzle: 0.4, layer_height: 0.2, infill: 15, walls: 2, supports: 'off', notes: '' }), '+ Add preset');
+  }, '+ Add preset', () => ({ name: '', base: 'everyday', nozzle: 0.4, layer_height: 0.2, infill: 15, walls: 2, supports: 'off', notes: '' }));
   const saveB = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save presets' });
   saveB.onclick = async () => { if (await save({ presets: r.read().filter((x) => x.name) }, 'Presets saved')) render(); };
   s.append(r.list, el('div', { class: 'sacts' }, r.addBtn, saveB));

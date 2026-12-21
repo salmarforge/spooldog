@@ -17,6 +17,13 @@
 ### Improved
 - **Print again shows how it went last time.** The button now opens a short sheet with the size, the number of copies, what is left on the spools, and last time's result, photo and note. It is in the History list too, and the new queue card keeps last time's photo and note until it is printed.
 
+### Fixed
+- **Update preset keeps your preset.** It deleted the saved print preset instead of updating it.
+- **Add a print preset in Setup.** The button showed program code and did nothing; it adds a preset again.
+- **Long file names.** A model with a very long name, or a long Chinese or emoji name, can be added, filed and renamed.
+- **Names from a spreadsheet.** A nameplate list saved by Excel keeps its accents, and semicolons between cells work.
+- **What's new is easier to read.** Titles are bold instead of showing stars, and each day is grouped.
+
 ## 2026-12-20
 - **A QR code on the back of a nameplate.** Type a link or a short note and it is printed into the back of the plate.
 - Icons and SVG logos on nameplates: pick a built-in icon or upload a simple SVG logo, put it left or right of the name, and size it against the letters.

@@ -29,6 +29,7 @@ from config import (
     NotFound, PayloadTooLarge, ValidationError, catalog, ext_of, filer,
     is_junk, libarchive, log, mem_mb, stem_of,
 )
+from names import clip_name
 from store import COLL_STORE, QUEUE_STORE
 
 fs_lock = threading.Lock()
@@ -1220,7 +1221,8 @@ def refs_add(path, name, raw):
     if not full.startswith(ROOT + os.sep):
         raise ForbiddenError("Invalid reference folder.")
 
-    base = re.sub(r'[\x00-\x1f\\/:*?"<>|]', "", os.path.splitext(os.path.basename(str(name)))[0]).strip(". ")[:80] or "reference"
+    base = re.sub(r'[\x00-\x1f\\/:*?"<>|]', "", os.path.splitext(os.path.basename(str(name)))[0]).strip(". ")
+    base = clip_name(base, 80) or "reference"
     with fs_lock:
         old_umask = os.umask(0)
         try:
@@ -1308,7 +1310,8 @@ def save_upload(name, rfile, n, version_of_path="", into_dir=""):
     if filer is None or not os.access(ROOT, os.W_OK):
         raise ValidationError(no_write("add"))
     name = os.path.basename(str(name).replace("\\", "/")).strip()
-    name = re.sub(r'[\x00-\x1f:*?"<>|]', "", name)[:150].lstrip(".").strip()
+    name = re.sub(r'[\x00-\x1f:*?"<>|]', "", name).lstrip(".").strip()
+    name = clip_name(name[:len(name) - len(ext_of(name))], 150).strip() + ext_of(name)      # a long name keeps its ending
     if not name or ext_of(name) not in filer.UPLOAD_EXT:
         raise ValidationError("Only STL, 3MF, OBJ, AMF, ZIP, 7Z, RAR and TAR files can be added.")
     into = ""
@@ -1602,7 +1605,8 @@ def rename_project(path, name):
         raise ValidationError("Only a project folder (one level inside a category) can be renamed here.")
     if not os.access(ROOT, os.W_OK):
         raise ValidationError(no_write("change"))
-    clean_name = re.sub(r'[\x00-\x1f\\/:*?"<>|]', "", str(name or "")).strip(" .")[:80]
+    clean_name = re.sub(r'[\x00-\x1f\\/:*?"<>|]', "", str(name or "")).strip(" .")
+    clean_name = clip_name(clean_name, 80).strip(" .")
     if not clean_name:
         raise ValidationError("Type a name for the folder.")
     new = f"{parts[0]}/{clean_name}"
