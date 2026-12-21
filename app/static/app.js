@@ -15,9 +15,10 @@ import {
 import { toast, closePhoto, dismissPhoto, stepPhoto, initPhotoLightbox, applyBadges, qBadge } from './js/ui.js';
 import { openQueue, nowTick } from './js/queue.js';
 import {
-  openFilaments, openHistory, openCollections, openPrinter, renderPrinter,
-  renderStrip, pollPrinter, openCatalog, saveCatalogScroll, initSheets,
+  openHistory, openCollections, openPrinter, renderPrinter, renderStrip, pollPrinter, openCatalog,
+  saveCatalogScroll, initSheets,
 } from './js/sheets.js';
+import { openFilaments, initFilaments } from './js/filaments.js';
 import { crumbs, showDir, runSearch, bumpListToken, refreshHomeQueue, initBrowse } from './js/browse.js';
 import { initTags } from './js/tags.js';
 import { creditActive } from './js/credits.js';
@@ -50,7 +51,8 @@ hooks.showSearch = () => { $('searchBar').hidden = false; state.searchMode = tru
 function parseHash() {
   const raw = location.hash.slice(1);
   if (raw === 'k' || raw.startsWith('k?')) return { cat: new URLSearchParams(raw.slice(2)) };
-  const h = decodeURIComponent(raw);
+  let h = raw;
+  try { h = decodeURIComponent(raw); } catch { /* a bare % in a typed or cut-off address: read it as it stands */ }
   if (h.startsWith('m/')) return { view: h.slice(2) };
   if (h.startsWith('q/')) return { qitem: h.slice(2) };
   if (h.startsWith('g/')) return { catp: h.slice(2) };
@@ -293,6 +295,7 @@ window.addEventListener('hashchange', route);
 // ------------------------------------------------------------------ Bootstrap
 initPhotoLightbox();
 initSheets();
+initFilaments();
 initViewer();
 initBrowse({
   onViewerDropRefs: (pics) => addRefs(pics),

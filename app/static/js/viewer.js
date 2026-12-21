@@ -18,7 +18,8 @@ import {
   ask, sure, toast, toastAction, card, section, svgIcon, emptyState, openPhoto, logPhotos,
 } from './ui.js';
 import { PREP_HELP, askHelp, askName, sendBox, askBox, logView, printPhotos, stockLine } from './queue.js';
-import { headName, groupBy, openSaveTo, updateStar } from './sheets.js';
+import { openSaveTo, updateStar } from './sheets.js';
+import { headName, groupBy } from './filaments.js';
 import { openOrcaModal, aiPresetTipText } from './orca-modal.js';
 import { ORCA_FIELDS } from './orca-schema.js';
 import { openConvertSheet } from './convert.js';

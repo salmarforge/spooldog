@@ -1,7 +1,8 @@
 // Sliced G-code files: the line a card shows ("2 h 14 m · 38 g · 0.2 mm · printer") and a small sheet with the
-// slicer's picture and the file's facts. No toolpath view.
+// slicer's picture and the file's facts, and the way into the Layers view (gcodeview.js, loaded when asked).
 
 import { enc, thumbUrl, fmtSize, fmtMin } from './utils.js';
+import { toast } from './ui.js';
 
 export function gcodeLine(f) {
   if (!f) return '';
@@ -22,6 +23,9 @@ function row(dl, label, value) {
   else dd.append(value);
   dl.append(dt, dd);
 }
+
+export const showLayers = (item) => import('./gcodeview.js').then((m) => m.openLayers(item))
+  .catch(() => toast('Could not open the layer view.'));
 
 export async function openGcode(item) {
   let f = item.facts;
@@ -86,10 +90,15 @@ export async function openGcode(item) {
   close.type = 'submit';
   close.textContent = 'Close';
   const dlw = document.createElement('a');
-  dlw.className = 'go gs-dl';
+  dlw.className = 'gs-dl';
   dlw.href = '/raw?path=' + enc(item.path);
   dlw.textContent = 'Download';
-  btns.append(close, dlw);
+  const layers = document.createElement('button');
+  layers.type = 'button';
+  layers.className = 'go';
+  layers.textContent = 'Layers';
+  layers.onclick = () => { d.close(); showLayers(item); };
+  btns.append(close, dlw, layers);
   form.append(h, pic, dl, btns);
   d.append(form);
   document.body.append(d);

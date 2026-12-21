@@ -7,7 +7,7 @@
 import { $, viewHash, usable, swatchBg } from './utils.js';
 import { loadFilaments, go, back, hooks } from './api.js';
 import { toast } from './ui.js';
-import { groupBy } from './sheets.js';
+import { groupBy } from './filaments.js';
 
 const MIN_MM = 4;
 const MAX_MM = 40;
@@ -117,6 +117,17 @@ export function parseNames(text) {
 
 // The rows to make, without a spreadsheet's heading row ("Name", "Names", "First name" as its first cell).
 const HEADING = /^(first[ _]?)?names?$/i;
+// A spreadsheet's CSV: UTF-8, UTF-16 or, from an older Excel, Windows letters; and many countries' Excel puts ; between cells.
+function decodeNames(buf) {
+  const b = new Uint8Array(buf);
+  let text;
+  if (b[0] === 0xff && b[1] === 0xfe) text = new TextDecoder('utf-16le').decode(b);
+  else {
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { text = new TextDecoder('windows-1252').decode(b); }
+  }
+  return /[,\t]/.test(text) ? text : text.replace(/;/g, ',');
+}
+
 const nameRows = () => {
   const rows = parseNames(form.names);
   return rows.length && HEADING.test(rows[0][0] || '') ? rows.slice(1) : rows;
@@ -462,8 +473,8 @@ function namesBlock() {
     if (!f) return;
     if (f.size > 512 * 1024) { say('bad', `${f.name} is too big for a list of names.`); return; }
     let text;
-    try { text = await f.text(); } catch { say('bad', `${f.name} could not be read.`); return; }
-    form.names = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+    try { text = decodeNames(await f.arrayBuffer()); } catch { say('bad', `${f.name} could not be read.`); return; }
+    form.names = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
     box.value = form.names;
     countLine(out);
     const n = nameRows().length;

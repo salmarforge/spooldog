@@ -11,6 +11,7 @@ import { ask, sure, toast, toastAction, svgIcon, emptyState, skeletonRows, openP
 import {
   PRIOS, prioNames, prioOf, prioRank, prioritySelect, toggleWont, outcomeBadge, pickOutcome, listCsvLink,
 } from './planner.js';
+import { printAgain, lastTime } from './again.js';
 
 export const PREP_HELP = {
   send: 'Prints the model as it is, in one colour. Ready on the printer in a few minutes.',
@@ -798,6 +799,7 @@ function nowRow(it) {
   w.textContent = 'Watch it on the camera ›';
   mid.append(t, cols, sub, bar);
   if ((it.copies || 1) > 1) mid.append(doneBox(it));
+  if (it.last_time) mid.append(lastTime(it.last_time, true));
   mid.append(printPhotos(it, { links: [w] }));
   const notes = (it.log || []).filter((l) => !l.photo);
   if (notes.length) {
@@ -891,6 +893,7 @@ function queueRow(it, i, n) {
     nn.onclick = () => nn.classList.toggle('clamp');
     mid.append(nn);
   }
+  if (it.last_time) mid.append(lastTime(it.last_time, true));
   if (it.info) {
     const nn = document.createElement('div');
     nn.className = 'qinfo clamp';
@@ -1004,16 +1007,8 @@ function queueRow(it, i, n) {
       openQueue();
     }, i === n - 1);
   }
-  if (it.status === 'printed') {
-    mk('refresh', 'Print again', async () => {
-      try {
-        const res = await qpost('/api/queue/' + it.id + '/reprint');
-        toast(res.status === 'uploaded'
-          ? 'Queued again. The job is still on the printer, so you can start it there.'
-          : 'Queued again. Tap Send to printer on it.', 4500);
-      } catch (e) { toast(e.message, 5000); }
-      openQueue();
-    });
+  if (it.status === 'printed' || it.outcome === 'failed' || it.outcome === 'cancelled') {
+    mk('refresh', 'Print again', () => printAgain(it.id, () => openQueue()));
   }
   if (it.status !== 'printed') {
     mk(it.wont_print ? 'eye' : 'hide', it.wont_print ? 'Print it after all' : 'Won’t print (park it)', () => toggleWont(it, () => openQueue()));
