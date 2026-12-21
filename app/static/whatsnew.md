@@ -10,6 +10,9 @@
 
 - **Nameplate icons sit on the plate.** An icon or logo beside the name is now centred with the name instead of hanging over one edge of the plate and leaving a wide empty gap on the other.
 
+### New
+- **Weigh a spool, and a shelf for used-up ones.** Tap Weigh on a spool, type what the scale reads and see what is left and how far the count was off. Used-up spools fold away under Used up with how long each lasted, and Buy this again fills in a new one.
+
 ## 2026-12-20
 - **A QR code on the back of a nameplate.** Type a link or a short note and it is printed into the back of the plate.
 - Icons and SVG logos on nameplates: pick a built-in icon or upload a simple SVG logo, put it left or right of the name, and size it against the letters.

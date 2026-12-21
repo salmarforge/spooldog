@@ -2,7 +2,7 @@
 
 import { $, cfg, hexDist, swatchBg, usable, hasPrinter } from './utils.js';
 import { state, qpost, loadFilaments, back } from './api.js';
-import { sure, toast, svgIcon, emptyState, errorState, skeletonRows } from './ui.js';
+import { dialog, sure, toast, toastAction, svgIcon, emptyState, errorState, skeletonRows } from './ui.js';
 import { colorPicker } from './colorpick.js';
 import { spoolPrints } from './spoolprints.js';
 import { wireHeadCard } from './headspool.js';
@@ -69,6 +69,215 @@ export function groupBy(list) {
     g.get(k).push(f);
   }
   return g;
+}
+
+// How a change names its spool: by Spoolman's id, or by the line and what stood there.
+const spoolRef = (f) => (f.spoolman_id != null
+  ? { spoolman_id: f.spoolman_id }
+  : { line: f.line, was: { colour: f.colour, hex: f.hex } });
+
+const rowOf = (f) => ({
+  colour: f.colour, hex: f.hex, hex2: f.hex2 || '', material: f.material, finish: f.finish, brand: f.brand,
+  spool: f.spool, status: f.status, notes: f.notes, left_g: f.left_g ?? '',
+});
+
+const dayOf = (iso) => {
+  const [y, m, d] = String(iso).split('-').map(Number);
+  return new Date(y, m - 1, d);
+};
+const daysBetween = (a, b) => Math.round((b - a) / 86400000);
+export function dayText(iso) {
+  const d = dayOf(iso);
+  const now = new Date();
+  const ago = daysBetween(d, new Date(now.getFullYear(), now.getMonth(), now.getDate()));
+  if (ago === 0) return 'today';
+  if (ago === 1) return 'yesterday';
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+}
+
+// How far the count was from the scale: drift is weighed minus counted.
+const driftText = (g) => (g ? `The count was ${Math.abs(g)} g ${g < 0 ? 'high' : 'low'}.` : 'The count was spot on.');
+
+const weighedText = (f) => (f.weighed ? `Weighed ${dayText(f.weighed.on)}` : '');
+
+async function change(payload) {
+  try {
+    state.filaments = await qpost('/api/filaments', payload);
+  } catch (e) {
+    toast(e.message, 5000);
+    return null;
+  }
+  return state.filaments;
+}
+
+async function showList() {
+  const y = $('fil').scrollTop;
+  await openFilaments(state.filaments);
+  $('fil').scrollTop = y;
+}
+
+const setStatus = (f, status) => change({ op: 'save', ...spoolRef(f), row: { ...rowOf(f), status } });
+
+async function markUsedUp(f) {
+  if (!await setStatus(f, 'out')) return;
+  await showList();
+  toastAction(`${f.colour} moved to Used up.`, 'Undo', async () => {
+    if (await setStatus(f, f.status === 'unopened' ? 'unopened' : 'have')) await showList();
+  });
+}
+
+// Put the spool on the scale, type what it reads. Resolves to the answer's rows, or null when nothing was saved.
+export async function weighSpool(f) {
+  const box = document.createElement('div');
+  box.className = 'weigh';
+  const num = (labelText, value) => {
+    const l = document.createElement('label');
+    const t = document.createElement('span');
+    t.textContent = labelText;
+    const i = document.createElement('input');
+    i.type = 'text';
+    i.inputMode = 'numeric';
+    i.autocomplete = 'off';
+    i.enterKeyHint = 'done';
+    i.value = value ?? '';
+    l.append(t, i);
+    box.append(l);
+    return [i, l];
+  };
+  const [gross, grossL] = num('On the scale, spool and all (g)', '');
+  grossL.className = 'wgross';
+  const out = document.createElement('output');
+  out.setAttribute('aria-live', 'polite');
+  box.append(out);
+  const hint = f.empty_hint;
+  const [empty, emptyL] = num(hint ? 'Empty spool (g)' : 'How much does the empty spool weigh? (g)', hint ? hint.g : '');
+  emptyL.className = 'wempty';
+  if (hint) {
+    const from = document.createElement('small');
+    from.textContent = hint.from === 'maker' ? 'usual for this maker' : 'from this spool';
+    emptyL.append(from);
+    empty.oninput = () => { from.hidden = empty.value !== String(hint.g); show(); };
+  }
+  const grams = (i) => (/^\s*\d{1,5}\s*$/.test(i.value) ? Number(i.value) : null);
+  let save = null;
+  function show() {
+    const g = grams(gross);
+    const e = grams(empty);
+    const ok = g != null && e != null && g >= e;
+    out.textContent = '';
+    out.className = '';
+    if (ok) {
+      const b = document.createElement('b');
+      b.textContent = `${g - e} g left`;
+      out.append(b);
+      if (f.left_g != null) {
+        const d = g - e - f.left_g;
+        const sm = document.createElement('small');
+        sm.textContent = d ? `${Math.abs(d)} g ${d < 0 ? 'less' : 'more'} than counted` : 'just as counted';
+        out.append(sm);
+      }
+    } else if (g != null && e != null) {
+      out.className = 'bad';
+      out.textContent = `That is less than the empty spool (${e} g).`;
+    }
+    if (save) save.disabled = !ok;
+  }
+  gross.oninput = show;
+  if (!hint) empty.oninput = show;
+  const answer = dialog({
+    title: `Weigh ${f.colour}`,
+    body: box,
+    ok: 'Save',
+    read: () => ({ gross: grams(gross), empty: grams(empty) }),
+  });
+  save = box.closest('dialog').querySelector('button.go');
+  show();
+  gross.focus();
+  const got = await answer;
+  if (!got) return null;
+  const res = await change({ op: 'weigh', ...spoolRef(f), ...got });
+  if (!res) return null;
+  const w = res.weighed || {};
+  const said = [`${w.left_g} g left.`, w.drift_g == null ? '' : driftText(w.drift_g)].filter(Boolean).join(' ');
+  if (w.left_g === 0) {
+    const now = (res.filaments || []).find((x) => sameSpool(x, f));
+    if (now && !now.out) toastAction(said, 'Mark as used up', () => markUsedUp(now), 8000);
+    else toast(said, 5000);
+  } else toast(said, 5000);
+  return res;
+}
+
+function rowButton(cls, label, onClick) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = cls;
+  b.textContent = label;
+  b.onclick = (e) => { e.stopPropagation(); onClick(); };
+  return b;
+}
+
+// The same filament once more: everything but what happened to the old roll.
+export function againPreset(f) {
+  return {
+    ...likePreset(f),
+    again: true,
+    spool: f.spool,
+    empty_g: f.empty_g ?? (f.empty_hint ? f.empty_hint.g : null),
+    status: 'unopened',
+  };
+}
+
+// "Ran out 3 Dec · lasted 74 days · 12 prints, 640 g", with only what is known.
+function lifeText(f) {
+  const life = f.life;
+  const parts = [f.out_on ? `Ran out ${dayText(f.out_on)}` : 'Used up'];
+  const end = f.out_on || (life && life.to);
+  if (life && life.from && end) {
+    const days = Math.max(1, daysBetween(dayOf(life.from), dayOf(end)));
+    parts.push(`lasted ${days} day${days === 1 ? '' : 's'}`);
+  }
+  if (life) parts.push(`${life.prints} print${life.prints === 1 ? '' : 's'}, ${Math.round(life.grams)} g`);
+  return parts.join(' · ');
+}
+
+let shelfOpen = false;
+
+// Used-up spools, folded away under one line.
+function usedShelf(spools) {
+  const shelf = document.createElement('details');
+  shelf.className = 'fused';
+  shelf.open = shelfOpen;
+  shelf.ontoggle = () => { shelfOpen = shelf.open; };
+  const sum = document.createElement('summary');
+  sum.textContent = `Used up · ${spools.length}`;
+  const ul = document.createElement('ul');
+  for (const f of [...spools].sort((a, b) => String(b.out_on || '').localeCompare(String(a.out_on || '')))) {
+    const li = document.createElement('li');
+    const sw = document.createElement('i');
+    sw.style.background = swatchBg(f.hex, f.hex2);
+    const t = document.createElement('div');
+    const b = document.createElement('b');
+    b.textContent = f.colour;
+    const kind = document.createElement('small');
+    kind.textContent = [f.brand, `${f.material} ${f.finish && f.finish !== 'plain' ? f.finish : ''}`.trim(), f.spool]
+      .filter(Boolean).join(' · ');
+    const life = document.createElement('small');
+    life.className = 'flife';
+    life.textContent = lifeText(f);
+    t.append(b, kind, life);
+    const acts = document.createElement('div');
+    acts.className = 'fused-acts';
+    if (!f.readonly) {
+      acts.append(
+        rowButton('mini', 'Buy this again', () => filForm(null, againPreset(f))),
+        rowButton('mini', 'Prints and details', () => filForm(f)),
+      );
+    }
+    li.append(sw, t, acts);
+    ul.append(li);
+  }
+  shelf.append(sum, ul);
+  return shelf;
 }
 
 export async function openFilaments(cached) {
@@ -211,7 +420,7 @@ export async function openFilaments(cached) {
       onAction: () => filForm(null),
     }));
   } else {
-    for (const [k, fs] of groupBy(list)) {
+    for (const [k, fs] of groupBy(list.filter((f) => !f.out))) {
       body.append(h2(`${k} · ${fs.length}`));
       const grp = document.createElement('div');
       grp.className = 'fil-group';
@@ -253,15 +462,25 @@ export async function openFilaments(cached) {
         top.append(b);
         if (tags.childNodes.length) top.append(tags);
         t.append(top, sm);
+        if (f.weighed) {
+          const when = document.createElement('small');
+          when.className = 'fweighed';
+          when.textContent = weighedText(f);
+          t.append(when);
+        }
         // Two real buttons instead of one row-button, so keyboards and screen readers reach both; a tap
         // anywhere else on the row still opens the spool.
         const right = document.createElement('em');
+        const weigh = f.left_g === 0
+          ? rowButton('fweigh', 'Mark as used up', () => markUsedUp(f))
+          : rowButton('fweigh', 'Weigh', async () => { if (await weighSpool(f)) await showList(); });
+        if (f.left_g !== 0) weigh.setAttribute('aria-label', `Weigh ${f.colour}`);
         if (f.readonly) {
           // A Spoolman spool: changed in Spoolman, not here.
           const ro = document.createElement('small');
           ro.className = 'fro';
           ro.textContent = 'change it in Spoolman';
-          right.append(ro);
+          right.append(weigh, ro);
           r.className = 'frow' + (!usable(f) ? ' dim' : '') + ' ro';
           r.append(sw, t, right);
           grp.append(r);
@@ -280,13 +499,15 @@ export async function openFilaments(cached) {
         edit.className = 'fedit';
         edit.setAttribute('aria-label', `Change ${f.colour}`);
         edit.append(svgIcon('edit', 15));
-        right.append(copy, edit);
+        right.append(weigh, copy, edit);
         r.append(sw, t, right);
         r.onclick = () => filForm(f);
         grp.append(r);
       }
       body.append(grp);
     }
+    const used = list.filter((f) => f.out);
+    if (used.length) body.append(usedShelf(used));
   }
 
   const p = document.createElement('p');
@@ -356,6 +577,7 @@ export function openShopping(list) {
       t.append(b, kind);
       if (more.textContent) t.append(more);
       t.append(why);
+      if (f.out && !f.readonly) t.append(rowButton('mini fagain', 'Buy this again', () => filForm(null, againPreset(f))));
       li.append(sw, t);
       ul.append(li);
     }
@@ -405,7 +627,9 @@ export function filForm(f, preset, undo) {
   if (!f && preset && preset.like) {
     const c = document.createElement('p');
     c.className = 'fnote flike';
-    c.textContent = `Copied from “${preset.like}”. Change what differs, such as the spool size.`;
+    c.textContent = preset.again
+      ? `The same as the used-up “${preset.like}”, not opened yet. Check it and add it.`
+      : `Copied from “${preset.like}”. Change what differs, such as the spool size.`;
     body.append(c);
   }
 
@@ -598,8 +822,8 @@ export function filForm(f, preset, undo) {
   hexWrap.append(fromPhoto);
   block('Colour', hexWrap);
 
-  const spool = pickOr('Spool size', f ? f.spool : '', [['', SPOOL_SIZES]], 'e.g. 750 g, 250 g x 4');
-  const status = pick('Status', f ? f.status : 'have', ['have', 'unopened', 'out']);
+  const spool = pickOr('Spool size', f ? f.spool : (p0.spool || ''), [['', SPOOL_SIZES]], 'e.g. 750 g, 250 g x 4');
+  const status = pick('Status', f ? f.status : (p0.status || 'have'), ['have', 'unopened', 'out']);
   // Grams left on this roll: empty means not known. Printed jobs take their grams off it.
   const left = document.createElement('input');
   left.type = 'number';
@@ -609,6 +833,37 @@ export function filForm(f, preset, undo) {
   left.placeholder = 'not known';
   left.value = f && f.left_g != null ? String(f.left_g) : '';
   field('Grams left (optional)', left);
+  const weighNote = document.createElement('small');
+  weighNote.className = 'fweighnote';
+  const noteWeighed = () => {
+    weighNote.textContent = f && f.weighed
+      ? `${weighedText(f)}.${f.weighed.drift_g == null ? '' : ' ' + driftText(f.weighed.drift_g)}`
+      : '';
+    weighNote.hidden = !weighNote.textContent;
+  };
+  noteWeighed();
+  form.append(weighNote);
+  const emptyG = document.createElement('input');
+  emptyG.type = 'number';
+  emptyG.inputMode = 'numeric';
+  emptyG.min = '0';
+  emptyG.step = '1';
+  emptyG.placeholder = f && f.empty_hint ? `${f.empty_hint.g}, usual for this maker` : 'not known';
+  emptyG.value = String((f ? f.empty_g : p0.empty_g) ?? '');
+  let emptyWas = f ? emptyG.value : '';
+  if (f) {
+    const b = rowButton('mini fweighbtn', 'Weigh it', async () => {
+      const res = await weighSpool(f);
+      const now = res && (res.filaments || []).find((x) => sameSpool(x, f));
+      if (!now) return;
+      Object.assign(f, now);       // the rest of the form keeps what is being typed
+      left.value = String(now.left_g ?? '');
+      emptyG.value = emptyWas = String(now.empty_g ?? '');
+      noteWeighed();
+    });
+    form.append(b);
+  }
+  field('Empty spool weighs, g (optional)', emptyG);
   const notes = text('Notes', f && f.notes, '');
 
   // The maker's own named colours for this line, when the table has them: one tap sets name and colour.
@@ -694,6 +949,10 @@ export function filForm(f, preset, undo) {
   cancel.textContent = 'Cancel';
   cancel.onclick = async () => { await openFilaments(); $('fil').scrollTop = y; };
   btns.append(save, cancel);
+  if (f && f.left_g === 0 && !f.out) {
+    btns.append(rowButton('mini', 'Mark as used up', () => { status.value = 'out'; submit(); }));
+  }
+  if (f && f.out) btns.append(rowButton('mini', 'Buy this again', () => filForm(null, againPreset(f))));
   if (f) {
     const again = document.createElement('button');
     again.type = 'button';
@@ -733,6 +992,7 @@ export function filForm(f, preset, undo) {
       notes: notes.value.trim(),
       left_g: left.value.trim() === '' ? '' : Math.max(0, Math.round(Number(left.value))),
     };
+    if (emptyG.value !== emptyWas) row.empty_g = emptyG.value === '' ? '' : Math.max(0, Math.round(Number(emptyG.value)));
     send(f ? { op: 'save', line: f.line, was: { colour: f.colour, hex: f.hex }, row } : { op: 'add', row }, after);
   }
   body.append(form);
