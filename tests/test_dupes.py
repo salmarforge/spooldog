@@ -1,6 +1,7 @@
 """Checks for app/dupes.py: the size cut, byte-identical copies (loose and inside a zip pack),
-identical meshes across STL (binary and text) and OBJ, a near miss that must not match, and files
-that cannot be read landing in "skipped". A throwaway library under a temp folder; no server."""
+identical meshes across STL (binary and text) and OBJ, a near miss that must not match, and files that
+cannot be read landing in "skipped" - including a pack member locked with a password or holding damaged
+packed data, which must not stop the scan. A throwaway library under a temp folder; no server."""
 import io
 import os
 import shutil
@@ -54,15 +55,43 @@ def _obj(v, t):
     return b"".join(out)
 
 
-def _zip(entries):
+def _zip(entries, stored=False):
     """A zip with fixed dates, so the same input gives the same bytes."""
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+    method = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+    with zipfile.ZipFile(buf, "w", method) as z:
         for name, data in entries:
             zi = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
-            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.compress_type = method
             z.writestr(zi, data)
     return buf.getvalue()
+
+
+def _zip_part(pack, name):
+    """(local header offset, central directory entry offset) of one member."""
+    with zipfile.ZipFile(io.BytesIO(pack)) as z:
+        local = z.getinfo(name).header_offset
+    cd = struct.unpack_from("<I", pack, len(pack) - 22 + 16)[0]      # EOCD, no comment
+    assert pack[cd:cd + 4] == b"PK\x01\x02" and pack[cd + 46:cd + 46 + len(name)] == name.encode()
+    return local, cd
+
+
+def _mark_encrypted(pack, name):
+    """Set bit 0 (password protected) on a member, in its local header and in its central entry."""
+    out = bytearray(pack)
+    local, cd = _zip_part(pack, name)
+    for off in (local + 6, cd + 8):
+        struct.pack_into("<H", out, off, struct.unpack_from("<H", out, off)[0] | 1)
+    return bytes(out)
+
+
+def _break_deflate(pack, name):
+    """Replace a deflated member's packed bytes with something that is not packed data at all."""
+    out = bytearray(pack)
+    local, _cd = _zip_part(pack, name)
+    size = struct.unpack_from("<I", out, local + 18)[0]               # compressed size
+    out[local + 30 + len(name):local + 30 + len(name) + size] = b"\x00" * size
+    return bytes(out)
 
 
 def _put(root, rel, data):
@@ -89,6 +118,11 @@ class DupesTest(unittest.TestCase):
     OBJ = "Widgets/tray/source/tray_reexport.obj"
     TEXT = "Widgets/tray/source/tray_text.stl"
     MISS = "Gadgets/near_miss.stl"
+    KEEP = "Widgets/keep.stl"
+    KEEP_COPY = "Widgets/keep copy.stl"
+    KEEP_PACK_FILE = "Packs/keep pack.zip"
+    KEEP_PACK = "Packs/keep pack.zip/keep.stl"
+    KEEP_OBJ = "Widgets/keep_reexport.obj"
 
     @classmethod
     def setUpClass(cls):
@@ -98,7 +132,10 @@ class DupesTest(unittest.TestCase):
         v, t = _tray()
         moved = [list(p) for p in v]
         moved[1][0] += 0.5                     # one corner half a millimetre out: same size, wrong mesh
+        aside = [list(p) for p in v]
+        aside[5][1] += 7.0                     # another model, same size, nothing to do with the tray
         cls.binary = _stl_binary(v, t)
+        cls.alt = _stl_binary(aside, t)
         put = lambda rel, data: _put(cls.root, rel, data)
         put(cls.TRAY, cls.binary)
         put(cls.COPY, cls.binary)                                   # an exact copy
@@ -117,6 +154,35 @@ class DupesTest(unittest.TestCase):
 
     def _result(self, files=None, progress=None):
         return dupes.find_duplicates(self.root, files=files, progress=progress)
+
+    def _scan(self, root):
+        return dupes.find_duplicates(root)
+
+    def _skipped(self, result):
+        return {s["file"]: s["reason"] for s in result["skipped"]}
+
+    def _scratch(self, pack_rel, pack_bytes, loose_rel, loose_bytes):
+        """A small library: the pack under test beside a loose model of the same size (so the size cut
+        keeps both and the scan really tries to read the member), plus planted copies whose groups
+        must still come back."""
+        root = tempfile.mkdtemp(prefix="spooldog-dupes-pack-")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        _put(root, pack_rel, pack_bytes)
+        _put(root, loose_rel, loose_bytes)
+        _put(root, self.KEEP, self.binary)
+        _put(root, self.KEEP_COPY, self.binary)
+        _put(root, self.KEEP_PACK_FILE, _zip([("keep.stl", self.binary)]))
+        _put(root, self.KEEP_OBJ, _obj(*_tray()))
+        return root
+
+    def _whole_scan_survives(self, result):
+        """The rest of the library is still compared, groups and all."""
+        self.assertEqual(self._tier(result, "exact"), [{self.KEEP, self.KEEP_COPY, self.KEEP_PACK}])
+        mesh = self._tier(result, "mesh")
+        self.assertEqual(len(mesh), 1)
+        self.assertIn(self.KEEP_OBJ, mesh[0])                       # the re-export still matches
+        self.assertEqual(len([p for p in mesh[0]
+                              if p in (self.KEEP, self.KEEP_COPY, self.KEEP_PACK)]), 1)   # copies collapse
 
     def _tier(self, result=None, tier=None):
         return [set(g["files"]) for g in (result or self._result())["groups"]
@@ -161,6 +227,32 @@ class DupesTest(unittest.TestCase):
         self.assertNotIn("Other/junk.zip", skipped)          # the pack itself opened; its member did not
         for path, reason in skipped.items():
             self.assertTrue(reason and path, path)
+
+    def test_a_locked_member_is_skipped_and_never_stops_the_scan(self):
+        """A member a download half-wrote as a password-protected file must not raise."""
+        loose = "Widgets/other.stl"
+        root = self._scratch("Packs/locked.zip",
+                             _mark_encrypted(_zip([("lock.stl", self.binary)], stored=True), "lock.stl"),
+                             loose, self.alt)
+        result = self._scan(root)
+        skipped = self._skipped(result)
+        self.assertIn("Packs/locked.zip/lock.stl", skipped)
+        self.assertIn("password", skipped["Packs/locked.zip/lock.stl"])
+        self.assertNotIn(loose, skipped)                     # the same-size neighbour is fine
+        self._whole_scan_survives(result)
+
+    def test_a_damaged_member_is_skipped_and_never_stops_the_scan(self):
+        """Damaged packed data in one member must not hide the duplicates in the rest of the library."""
+        loose = "Widgets/other.stl"
+        root = self._scratch("Packs/damaged.zip",
+                             _break_deflate(_zip([("cut.stl", self.binary)]), "cut.stl"),
+                             loose, self.alt)
+        result = self._scan(root)
+        skipped = self._skipped(result)
+        self.assertIn("Packs/damaged.zip/cut.stl", skipped)
+        self.assertIn("damaged", skipped["Packs/damaged.zip/cut.stl"])
+        self.assertNotIn(loose, skipped)
+        self._whole_scan_survives(result)
 
     def test_pictures_and_the_trash_are_not_compared(self):
         listed = {p for g in self._result()["groups"] for p in g["files"]}

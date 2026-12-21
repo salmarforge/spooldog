@@ -24,13 +24,17 @@ fast to slow, the order the whole feature uses:
 Each file is opened once - only a model too big for the mesh reader is opened again, streamed in
 chunks for the byte check - and only when a comparison can still use it. progress(done, total)
 is called for every file looked at, the cheap ones first, so a later page can show a bar and stop a
-scan by raising from the callback. An exact group's "bytes" is the size every file in it shares; a
-mesh group's is the biggest file in it. Mesh fingerprints are not cached yet: one scan reads every
-STL and OBJ once.
+scan by raising from the callback. A pack that cannot be read at all, or one whose member is locked
+with a password or damaged, reports that member under "skipped" and the rest of the library is still
+scanned. An exact group's "bytes" is the size every file in it shares; a mesh group's is the biggest
+file in it. Mesh fingerprints are not cached yet: one scan reads every STL and OBJ once.
 """
+import contextlib
 import hashlib
+import lzma
 import os
 import zipfile
+import zlib
 
 import numpy as np
 
@@ -41,7 +45,23 @@ CHUNK = 1 << 20                       # files are read this big, never all at on
 MESH_EXT = frozenset({".stl", ".obj"})          # the mesh tier of part 1
 MESH_SCALE = 100                      # mesh fingerprints round coordinates to 0.01 mm
 MESH_COORD_MAX = (1 << 20) - 1        # packed vertices need |mm x 100| under this (about 10 m)
-READ_ERRORS = (OSError, zipfile.BadZipFile, zipfile.LargeZipFile)
+# everything a read can fail with, including the errors reading one file out of a pack raises:
+# a locked member (RuntimeError), a compression method we cannot read (NotImplementedError), damaged
+# deflate data (zlib.error), a member cut short (EOFError) and damaged lzma data (lzma.LZMAError).
+# bz2 and zlib members report damage as OSError.
+READ_ERRORS = (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, NotImplementedError,
+               zlib.error, EOFError, lzma.LZMAError)
+
+
+@contextlib.contextmanager
+def _open_member(pack, member):
+    """One file out of a pack, with the pack itself closed alongside it instead of on garbage collection."""
+    z = zipfile.ZipFile(pack)
+    try:
+        with z.open(member) as fh:
+            yield fh
+    finally:
+        z.close()
 
 
 class _File:
@@ -61,7 +81,7 @@ class _File:
     def open(self):
         if self.member is None:
             return open(self.path, "rb")
-        return zipfile.ZipFile(self.path).open(self.member)
+        return _open_member(self.path, self.member)
 
 
 def _reason(err):
@@ -74,6 +94,14 @@ def _reason(err):
         return "This pack can't be opened."
     if isinstance(err, zipfile.LargeZipFile):
         return "This pack has too many files to open here."
+    if isinstance(err, EOFError):
+        return "This pack is damaged: the file inside it is cut off."
+    if isinstance(err, (zlib.error, lzma.LZMAError)):
+        return "This pack is damaged."
+    if isinstance(err, NotImplementedError):
+        return "This pack uses a kind of packing this site can't read."
+    if isinstance(err, RuntimeError):
+        return "This model is locked with a password."
     if isinstance(err, OSError):
         return "This file can't be read: " + (str(err) or err.__class__.__name__)
     return "This file can't be read: " + str(err)
