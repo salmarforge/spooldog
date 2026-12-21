@@ -30,16 +30,21 @@ import time
 import zipfile
 
 import dupes
+import dupefolders
 import library
 import settings
 from config import CACHE, DATA, ROOT, AppError, log
 from store import JsonStore
 
 LABELS = {"exact": "Exact copies", "mesh": "Same model, another file",
-          "moved": "Same triangles, moved", "shape": "Same shape"}
+          "moved": "Same triangles, moved", "shape": "Same shape",
+          "folder": "Same models in two folders", "pack-folder": "A pack and its unpacked folder",
+          "overlap": "A pack inside a bigger bundle", "filler": "One file in many folders"}
 CERTAIN = {"exact", "mesh", "folder", "pack-folder"}     # only these ever get a copy to keep
 PACK_KEEP = "Inside a pack"
 OLDEST_KEEP = "Oldest copy"
+PACK_SIDE_KEEP = "Whole pack"
+FILED_KEEP = "Filed copy"
 NOTHING_KEEP = "Nothing here can be moved to the trash"
 RESTART_MSG = "Stopped by a restart. Resume starts again from the beginning."
 CHANGED_MSG = "This file changed since the list was made. Analyze again."
@@ -120,8 +125,71 @@ def _file(path):
             "deletable": why is None, "why_not": why}
 
 
+# ------------------------------------------------------------------ one side of a folder or pack card
+def _side_live(side):
+    """(one side of a folder, pack or bundle card as it is now, the files standing for it), or None when
+    nothing of it is left. A folder side stands for its own loose models; a pack side stands for the pack
+    as one whole file, because its models can only be thrown away together with it."""
+    live = [f for f in (_file(p) for p in side["units"]) if f is not None]
+    models = len(side["models"]) if side["kind"] == "pack" else len(live)
+    if not live or models < 1:
+        return None
+    out = {"path": side["path"], "kind": side["kind"], "models": models,
+           "only_here": [p for p in (side.get("only_here") or []) if _file(p) is not None],
+           "bytes": sum(f["bytes"] for f in live), "deletable": any(f["deletable"] for f in live),
+           "mtime": min(f["mtime"] for f in live)}
+    if not out["deletable"]:
+        out["why_not"] = next((f["why_not"] for f in live if f["why_not"]), NOTHING_KEEP)
+    if side.get("loses"):
+        out["loses"] = side["loses"]
+    return out, live
+
+
+def _keep_side(sides):
+    """Which side of a card to keep: a whole pack rather than the files unpacked beside it, a copy filed
+    in a category rather than one lying loose at the top of the library, and the oldest of the rest."""
+    def rank(s):
+        return (s["kind"] != "pack", "/" not in s["path"], s["when"], len(s["path"]), s["path"])
+    best = min(sides, key=rank)
+    rest = [s for s in sides if s is not best]
+    if best["kind"] == "pack" and any(s["kind"] != "pack" for s in rest):
+        return best["path"], PACK_SIDE_KEEP
+    if "/" in best["path"] and any("/" not in s["path"] for s in rest):
+        return best["path"], FILED_KEEP
+    return best["path"], OLDEST_KEEP
+
+
+def _side_group(g):
+    """A folder, pack or bundle card as the page sees it, or None when too little of it is left to be a
+    card. Each side is read now, so a pack deleted by hand leaves its folder on its own."""
+    read = [got for got in (_side_live(side) for side in g["sides"]) if got is not None]
+    if len(read) < 2:
+        return None
+    sides = [got[0] for got in read]
+    for s in sides:
+        s["when"] = s.pop("mtime")
+        s["mtime"] = _iso(s["when"])
+    for _, live in read:
+        for f in live:
+            f["mtime"] = _iso(f["mtime"])
+    certain = g["tier"] in CERTAIN
+    if certain:
+        keep, why = _keep_side(sides) if any(s["deletable"] for s in sides) else (None, NOTHING_KEEP)
+    else:
+        keep, why = None, g.get("why")        # overlap and filler: a person decides which side to keep
+    out = {"id": g["id"], "tier": g["tier"], "label": g.get("label") or LABELS[g["tier"]],
+           "certain": certain, "bytes": sum(s["bytes"] for s in sides), "keep": keep, "why": why,
+           "files": [f for got in read for f in got[1]], "sides": sides}
+    for key in ("beside", "count"):
+        if key in g:
+            out[key] = g[key]
+    return out
+
+
 def _group(g):
     """One stored group as the page sees it, or None when too few of its files are left to be a group."""
+    if g.get("sides"):
+        return _side_group(g)
     files = [f for f in (_file(p) for p in g["files"]) if f is not None]
     if len(files) < 2:
         return None
@@ -137,7 +205,7 @@ def _group(g):
         f["mtime"] = _iso(f["mtime"])
     out = {"id": g["id"], "tier": g["tier"], "label": LABELS[g["tier"]], "certain": certain, "bytes": g["bytes"],
            "files": files, "keep": keep, "why": why}
-    for k in ("how", "score"):
+    for k in ("how", "score", "count", "why"):
         if k in g:
             out[k] = g[k]
     return out
@@ -225,13 +293,16 @@ def _work():
                                                message="The search stopped before it finished."))
         return
     with _lock:
-        groups = [dict({k: g[k] for k in ("how", "score") if k in g},
-                       id=_group_id(g["files"]), tier=g["tier"], bytes=g["bytes"], files=g["files"])
-                  for g in out["groups"]]
+        folded, skipped = dupefolders.fold(ROOT, out["groups"], out["skipped"])
+        groups = [dict({k: g[k] for k in ("how", "score", "label", "beside", "count", "why", "sides")
+                        if k in g},
+                       id=_group_id([s["path"] for s in g["sides"]] if g.get("sides") else g["files"]),
+                       tier=g["tier"], bytes=g["bytes"], files=g["files"])
+                  for g in folded]
         ids = {g["id"] for g in groups}
         st = _state().load()
         _state().save(dict(st, state="done", finished=time.time(), message=None,
-                           done=out["files"], total=out["files"], groups=groups, skipped=out["skipped"],
+                           done=out["files"], total=out["files"], groups=groups, skipped=skipped,
                            dismissed=[i for i in (st.get("dismissed") or []) if i in ids]))
         _progress["done"], _progress["total"] = out["files"], out["files"]
 
