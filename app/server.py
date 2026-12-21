@@ -68,6 +68,7 @@ import sources
 import spoolman
 import spoolmatch
 import tags
+import timelapse
 from store import COLL_STORE, FILAMENT_STORE
 
 # Compiled route regexes
@@ -419,6 +420,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(out)
             if u.path.startswith("/api/backup") and backup.handle_post(self, u.path, lambda: _heavy_limiter.check(ip)):
                 return None
+            if timelapse.handle_post(self, u.path):
+                return None
             if u.path == "/api/firstrun/dismiss":
                 self.body_json()        # read it, or a kept-alive connection takes the body as its next request
                 settings.update({"firstrunDismissed": True})
@@ -718,6 +721,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(learned_rules())
             if u.path.startswith(("/api/backup", "/api/files.csv")) and backup.handle_get(
                     self, u.path, q, SECURITY_HEADERS, lambda: _heavy_limiter.check(self._client_ip())):
+                return None
+            if timelapse.handle_get(self, u.path, lambda: _heavy_limiter.check(self._client_ip())):
                 return None
             if u.path == "/api/recent":
                 return self.send_json({"items": recent(show_hidden)})

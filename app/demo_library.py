@@ -12,11 +12,12 @@ import math
 import os
 import struct
 import sys
+import time
 import zipfile
 import zlib
 
 # Raise when what build() writes changes: a demo install rebuilds its library on the next start.
-DEMO_VERSION = 11
+DEMO_VERSION = 12
 
 # The model the welcome opens in the viewer: several colours, so it shows off colours from your spools.
 SHOWCASE = "Toys & Games/Rainbow Stacker/source/stacker.3mf"
@@ -707,8 +708,36 @@ def build(folder, final=None):
     stats["models"] += 21
     put("Toys & Games/Toadstool/source/toadstool.gcode", toadstool_gcode())
 
+    _timelapse(data)
     _second_drive(folder, final or folder)
     return root, data
+
+
+def _timelapse(data):
+    """One made-up time-lapse, of the drill bit holder in the print log: it grows on the bed, picture by picture."""
+    from PIL import Image, ImageDraw
+    d = os.path.join(data, "timelapses", "d3a00001")
+    os.makedirs(d, exist_ok=True)
+    start = int(time.mktime((2026, 12, 4, 18, 5, 0, 0, 0, -1)))
+    n, times = 140, []
+    for i in range(n):
+        im = Image.new("RGB", (640, 480), (24, 27, 33))
+        g = ImageDraw.Draw(im)
+        g.polygon([(70, 420), (570, 420), (500, 250), (140, 250)], fill=(58, 62, 70))
+        top = 360 - int(110 * (i + 1) / n)
+        g.rectangle([190, top, 450, 360], fill=(214, 148, 52))
+        g.polygon([(190, top), (450, top), (420, top - 34), (220, top - 34)], fill=(240, 176, 84))
+        for k in range(7):
+            x = 232 + k * 29
+            g.ellipse([x, top - 24, x + 18, top - 12], fill=(120, 84, 36))
+        x = 190 + (i * 47) % 240
+        g.rectangle([60, top - 92, 580, top - 82], fill=(96, 102, 112))
+        g.polygon([(x, top - 96), (x + 40, top - 96), (x + 40, top - 60), (x + 20, top - 38), (x, top - 60)], fill=(150, 156, 166))
+        times.append(start + i * 170)
+        im.save(os.path.join(d, f"{times[-1]}.jpg"), "JPEG", quality=70)
+    with open(os.path.join(d, "info.json"), "w") as f:
+        json.dump({"id": "d3a00001", "file": "drill_holder.gcode", "title": "Drill Bit Holder", "queue_id": "d3e00006",
+                   "start": start, "end": times[-1], "seen": times[-1], "every": 120, "frames": times, "keep": True}, f)
 
 
 def _second_drive(folder, final):
