@@ -237,10 +237,11 @@ export function initPhotoLightbox() {
 }
 
 // ------------------------------------------------------------------ Cards, sections, skeletons, empty/error states
-export function card({ href, thumb, name, sub, badge, onclick, icon, path, kind, tagged, hidden }) {
+export function card({ href, thumb, name, sub, badge, onclick, icon, path, kind, tagged, hidden, gcode }) {
   const a = document.createElement('a');
   a.className = 'card';
   if (path) { a.dataset.path = path; a.dataset.kind = kind || ''; }
+  if (gcode) a.dataset.gcode = gcode;
   if (hidden) { a.classList.add('dim', 'hid'); a.dataset.hidden = '1'; }
   a.href = href || '#';
   if (onclick) a.addEventListener('click', (e) => { e.preventDefault(); onclick(); });
@@ -369,6 +370,7 @@ export function resultCard(x) {
       sub: gcodeLine(x.facts) || where,
       badge: 'GCODE',
       icon: 'model',
+      gcode: x.path,
       onclick: () => openGcode(x),
     });
   }

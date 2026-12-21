@@ -284,6 +284,7 @@ export function renderList(data) {
       badge: 'GCODE',
       icon: 'model',
       onclick: () => openGcode(g),
+      gcode: g.path,
       tagged: g.tagged,
       hidden: g.hidden,
     }))),
@@ -866,7 +867,7 @@ function loadSources() {
 function gridCard(m) {
   const sub = `${m.format.toUpperCase()} · ${fmtSize(m.size)}`;
   const c = m.format === 'gcode'
-    ? card({ thumb: m.thumb, name: m.name, sub, badge: 'GCODE', icon: 'model', onclick: () => openGcode({ path: m.path, name: baseName(m.path), size: m.size }), tagged: m.tags, hidden: m.hidden })
+    ? card({ thumb: m.thumb, name: m.name, sub, badge: 'GCODE', icon: 'model', gcode: m.path, onclick: () => openGcode({ path: m.path, name: baseName(m.path), size: m.size }), tagged: m.tags, hidden: m.hidden })
     : card({ href: viewHash(m.path), thumb: m.thumb, name: m.name, sub, icon: 'model', path: m.path, kind: 'model', tagged: m.tags, hidden: m.hidden });
   c.title = m.path;
   if (m.printed === 'failed') c.classList.add('pfail');
