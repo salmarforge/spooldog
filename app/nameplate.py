@@ -2889,6 +2889,14 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
                 tymax = max(tymax, icon_bbox[3])
                 text_w = txmax - txmin
                 text_h = max(text_h, tymax - tymin)
+                # The icon widens the block on one side only, so name and icon move together and the
+                # whole content is centred at x = 0, which is where every hanging choice lays it out.
+                content_cx = 0.5 * (txmin + txmax)
+                if content_cx != 0.0:
+                    content_groups = _shift_groups(content_groups, -content_cx, 0.0)
+                    text_groups = _shift_groups(text_groups, -content_cx, 0.0)
+                    txmin -= content_cx
+                    txmax -= content_cx
                 icon_kind = str(icon_spec.get("kind") or "").strip().lower()
                 icon_info = {
                     "kind": icon_kind,

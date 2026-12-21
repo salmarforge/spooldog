@@ -202,6 +202,39 @@ class NameplateIconTest(unittest.TestCase):
                 self.assertEqual(res["icon"]["side"], side)
                 self.assertGreater(res["icon"]["size_mm"][0], 0.0)
 
+    def test_icon_keeps_the_content_centred_and_inside_the_plate(self):
+        import nameplate
+
+        base = self._base()
+        margin = base["margin_mm"]
+        logos = (
+            {"kind": "builtin", "name": "star", "scale": 1.0},
+            {"kind": "builtin", "name": "paw", "scale": 1.25},
+            {"kind": "svg", "scale": 1.0, "svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+                                                 '<circle cx="5" cy="5" r="5"/></svg>'},
+        )
+
+        for shape in ("rounded", "oval"):
+            for fixing in ("none", "screws", "slot", "keyring"):
+                for logo in logos:
+                    for side in ("left", "right"):
+                        icon = dict(logo, side=side)
+                        res = nameplate.build(dict(base, shape=shape, fixing=fixing, icon=icon))
+                        label = f"{shape} {fixing} {logo['kind']} {side}"
+                        self.assertTrue(res["ok"], (label, res))
+                        self._assert_watertight(*res["bodies"]["plate"], f"{label} plate")
+                        self._assert_watertight(*res["bodies"]["text"], f"{label} content")
+                        mn, mx = self._bounds(res)
+                        pmn, pmx = res["bodies"]["plate"][0].min(axis=0), res["bodies"]["plate"][0].max(axis=0)
+                        for axis in (0, 1):
+                            self.assertGreater(float(mn[axis]) - float(pmn[axis]), margin - 0.05,
+                                               f"{label}: content over the plate edge at {mn[axis]:.2f}")
+                            self.assertGreater(float(pmx[axis]) - float(mx[axis]), margin - 0.05,
+                                               f"{label}: content over the plate edge at {mx[axis]:.2f}")
+                        if fixing != "keyring":
+                            self.assertAlmostEqual(float(mn[0] + mx[0]), 0.0, delta=0.05,
+                                                   msg=f"{label}: content off-centre by {0.5 * (mn[0] + mx[0]):.2f} mm")
+
     def test_batch_carries_the_icon_to_every_plate(self):
         import nameplate
 
