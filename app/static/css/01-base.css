@@ -308,6 +308,7 @@ select:focus {
   font-weight: 600;
 }
 .empty-state p {
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--dim);
   font-size: 13.5px;

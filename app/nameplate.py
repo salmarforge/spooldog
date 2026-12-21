@@ -21,6 +21,8 @@ import zipfile
 
 import numpy as np
 
+from names import clip_name
+
 DEFAULT_FONT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "AtkinsonHyperlegible-Bold.ttf")
 
 _DEFAULT_COLOURS = {"plate": "#2B2B2E", "text": "#F0F0EA"}
@@ -2841,7 +2843,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     if not text_groups or bbox is None:
         return {
             "ok": False,
-            "error": "No renderable characters in text.",
+            "error": "None of these letters are in the lettering. Try plain letters or numbers.",
             "size_mm": [0.0, 0.0, 0.0],
             "bodies": {},
             "warnings": warnings,
@@ -4330,8 +4332,8 @@ def _prune_drafts(draft_dir: str, keep: int = _MAX_DRAFTS) -> None:
 
 
 def _clean_filename(raw: str, fallback: str = "Nameplate") -> str:
-    name = os.path.basename(str(raw or "").replace("\\", "/")).strip()
-    name = _SAFE_NAME_RE.sub("", name)[:150].lstrip(".").strip()
+    name = re.sub(r"[\\/]+", "-", str(raw or "")).strip(" -")        # "A/B" is a name, not a folder
+    name = clip_name(_SAFE_NAME_RE.sub("", name), 150).lstrip(".").strip()
     if name.lower().endswith(".3mf"):
         name = name[:-4].strip()
     if not name:
