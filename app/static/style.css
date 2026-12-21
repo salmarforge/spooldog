@@ -4703,6 +4703,119 @@ dialog.dlg.sc-dlg { width: min(560px, calc(100vw - 24px)); }
 .dup-skipped ul { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .dup-skipped code { font-size: 12px; overflow-wrap: anywhere; }
 
+.dup-sec-head { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.dup-sec-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.dup-sec-title h3 { margin: 0; font-size: 15.5px; }
+.dup-sec-count {
+  font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums;
+  padding: 1px 8px; border-radius: var(--r-pill); background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+}
+.dup-sec-sub { margin: 0; font-size: 13px; color: var(--text-secondary); line-height: 1.4; }
+.dup-review-done {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px; border: 1px solid var(--border-subtle); border-radius: var(--r-md);
+  background: var(--surface-1); font-size: 13.5px; color: var(--text-secondary);
+}
+.dup-how-pill {
+  display: inline-block; padding: 2px 9px; border-radius: var(--r-pill);
+  font-size: 12px; font-weight: 500;
+  color: #e8b04b; background: rgba(232, 176, 75, 0.14); border: 1px solid rgba(232, 176, 75, 0.35);
+}
+.dup-compare {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  padding: 14px;
+}
+.dup-copy {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 12px; border: 1px solid var(--border-subtle); border-radius: var(--r-sm);
+  background: var(--surface-2); min-width: 0;
+}
+.dup-copy-thumb {
+  width: 100%; aspect-ratio: 16 / 10; border-radius: var(--r-sm);
+  overflow: hidden; background: var(--surface-thumb); border: 1px solid var(--border-subtle);
+  display: flex; align-items: center; justify-content: center; color: var(--dim);
+  text-decoration: none;
+}
+.dup-copy-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dup-copy-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+.dup-copy-name {
+  font-size: 14px; font-weight: 600; color: var(--text); text-decoration: none;
+  overflow-wrap: anywhere; line-height: 1.35;
+}
+.dup-copy-name:hover { color: var(--acc-hover); text-decoration: underline; }
+.dup-copy-folder { font-size: 12.5px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.dup-copy-act { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
+.dup-review-foot {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  padding: 10px 14px; border-top: 1px solid var(--border-subtle); background: var(--surface-2);
+}
+
+.dup-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap;
+  padding: 10px 14px; border: 1px solid var(--border-subtle); border-radius: var(--r-md);
+  background: var(--surface-1);
+}
+.dup-toolbar[hidden] { display: none; }
+.dup-hide-toggle {
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+  font-size: 13.5px; color: var(--text); user-select: none;
+}
+.dup-hide-toggle input { width: 16px; height: 16px; accent-color: var(--acc); flex: none; }
+.dup-hide-count {
+  font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums;
+  padding: 1px 7px; border-radius: var(--r-pill); background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+}
+.dup-bulk { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.dup-bulk[hidden] { display: none; }
+.dup-bulk-count { font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+
+.dup-pick { width: 16px; height: 16px; accent-color: var(--acc); flex: none; margin: 0 2px 0 0; cursor: pointer; }
+.dup-card-title { align-items: center; }
+
+.dup-sides {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  padding: 12px 14px;
+}
+.dup-side {
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+  padding: 12px; border: 1px solid var(--border-subtle); border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.dup-side.is-keep {
+  border-color: var(--ok-border); background: rgba(34, 181, 115, 0.06);
+}
+.dup-side-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.dup-kind-badge {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  padding: 2px 7px; border-radius: var(--r-pill); font-size: 11.5px; font-weight: 600;
+  color: var(--text-secondary); background: var(--surface-3); border: 1px solid var(--border-subtle);
+}
+.dup-only-here {
+  margin: 0; padding: 7px 9px; border-radius: var(--r-sm);
+  font-size: 12.5px; line-height: 1.4;
+  color: #e8b04b; background: rgba(232, 176, 75, 0.11); border: 1px solid rgba(232, 176, 75, 0.28);
+}
+.dup-loses {
+  margin: 0; padding: 7px 9px; border-radius: var(--r-sm);
+  font-size: 12.5px; line-height: 1.4;
+  color: var(--danger); background: var(--danger-soft); border: 1px solid var(--danger-border);
+}
+.dup-side-act { margin-top: auto; padding-top: 4px; display: flex; align-items: center; gap: 8px; }
+.dup-keep-side { flex-direction: row; align-items: center; gap: 8px; text-align: left; }
+
+.dup-more-wrap {
+  padding: 10px 14px; border-top: 1px solid var(--border-subtle); background: var(--surface-2);
+}
+.sc-dupes-opt { margin-top: 10px; }
+
+@media (max-width: 640px) {
+  .dup-compare { grid-template-columns: 1fr; }
+  .dup-sides { grid-template-columns: 1fr; }
+  .dup-bulk { margin-left: 0; width: 100%; }
+}
+
 @media (max-width: 560px) {
   .dup-top-main { flex-direction: column; align-items: stretch; }
   .dup-top-acts { justify-content: flex-start; }
@@ -4713,4 +4826,6 @@ dialog.dlg.sc-dlg { width: min(560px, calc(100vw - 24px)); }
   .dup-act { width: 100%; justify-content: flex-start; padding-left: 64px; }
   .dup-keep { flex-direction: row; align-items: center; gap: 8px; text-align: left; }
   .dup-whynot { text-align: left; max-width: none; }
+  .dup-review-foot { justify-content: stretch; }
+  .dup-review-foot button { flex: 1 1 auto; }
 }
