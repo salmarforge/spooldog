@@ -1,5 +1,8 @@
 # What's new
 
+## 2026-12-21
+- **Find duplicate models.** Setup > Library scanning > Find duplicates lists exact copies and the same model saved as another file, suggests which copy to keep and moves the others to the trash (undo for 30 days).
+
 ## 2026-12-20
 - **A QR code on the back of a nameplate.** Type a link or a short note and it is printed into the back of the plate.
 - Icons and SVG logos on nameplates: pick a built-in icon or upload a simple SVG logo, put it left or right of the name, and size it against the letters.

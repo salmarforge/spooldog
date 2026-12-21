@@ -7,6 +7,7 @@ import { openWhatsNew, initWhatsNew } from './js/whatsnew.js';
 import { openApprovals, initApprovals, paintApprovalsCount } from './js/approvals.js';
 import { openHelp, initHelp } from './js/help.js';           // Help: the guide and shortcuts
 import { openNameplate, initNameplate } from './js/nameplate.js'; // the Nameplate sheet
+import { openDuplicates, initDuplicates } from './js/dupes.js'; // the Duplicates sheet
 import { initDetails } from './js/details.js';               // the details panel on wide screens
 import {
   state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot,
@@ -65,6 +66,7 @@ function parseHash() {
   if (h === 'help' || h.startsWith('help/')) return { help: h.slice(5) };     // Help
   if (h === 'a') return { approvals: true };
   if (h === 'np') return { np: true };
+  if (h === 'dupes') return { dupes: true };
   return { dir: h.replace(/^\/+/, '').replace(/\/+$/, '') };
 }
 
@@ -108,11 +110,12 @@ async function route() {
   closePhoto();
   const r = parseHash();
   saveCatalogScroll();
-  for (const id of ['fil', 'queue', 'picker', 'coll', 'saveTo', 'printer', 'kcat', 'catp', 'more', 'hist', 'setup', 'whatsnew', 'approvals', 'help', 'np']) $(id).hidden = true;
-  setTab(r.queue ? 'queue' : r.hist ? 'hist' : r.printer ? 'printer' : r.fil ? 'fil' : r.coll ? 'coll' : r.cat || r.catp !== undefined ? 'cat' : r.setup ? 'setup' : r.news ? 'news' : r.approvals ? 'approvals' : r.help !== undefined ? 'help' : r.more ? 'more' : 'browse');
+  for (const id of ['fil', 'queue', 'picker', 'coll', 'saveTo', 'printer', 'kcat', 'catp', 'more', 'hist', 'setup', 'whatsnew', 'approvals', 'help', 'np', 'dupes']) $(id).hidden = true;
+  setTab(r.queue ? 'queue' : r.hist ? 'hist' : r.printer ? 'printer' : r.fil ? 'fil' : r.coll ? 'coll' : r.cat || r.catp !== undefined ? 'cat' : r.setup || r.dupes ? 'setup' : r.news ? 'news' : r.approvals ? 'approvals' : r.help !== undefined ? 'help' : r.more ? 'more' : 'browse');
 
   if (r.more) { closeViewer(); $('more').hidden = false; return; }
   if (r.np) { closeViewer(); openNameplate(); return; }
+  if (r.dupes) { closeViewer(); openDuplicates(); return; }
   if (r.setup) { closeViewer(); openSetup(); return; }
   if (r.news) { closeViewer(); openWhatsNew(); return; }
   if (r.approvals) { closeViewer(); openApprovals(); return; }
@@ -315,6 +318,7 @@ initWhatsNew(back);
 initApprovals(back);
 initHelp(back);
 initNameplate();
+initDuplicates();
 initSetup(() => { applySettings(); loadQueue(); });
 
 Promise.all([loadSettings(), loadExtraSources()]).then(() => {
