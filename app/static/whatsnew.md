@@ -2,6 +2,9 @@
 
 ## 2026-12-22
 
+### New
+- **A shared filament list for a new spool.** Switch on the shared filament list and Spooldog reads the public SpoolmanDB list (once a week, off until you switch it on): search a maker, material or colour when adding a spool and its full weight and the maker's nozzle and bed temperatures come with it.
+
 ### Fixed
 - **Duplicates keep the copy a project would miss.** A copy sitting inside another project's pack is no longer the copy to keep: the copy filed in the project is kept instead, so a project is never left without its only model. When nothing else in the group could be moved to the trash one by one, the group is shown without a recommendation and Keep recommended leaves it alone.
 

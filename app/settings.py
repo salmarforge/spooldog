@@ -32,6 +32,8 @@ hand and there is no agent.
               address it was entered for.
   dupes_fast_shape  false: the duplicate finder signs large 3MF projects from all their triangles (slower);
                     on (the default, nothing stored) it uses part of them.
+  filament_list     true: the site reads the shared public filament list (filamentdb.py) to fill in a new spool.
+                    Off by default, and while it is off nothing is asked for anywhere.
 """
 import hashlib
 import hmac
@@ -79,7 +81,7 @@ def load():
             for k in out:
                 if isinstance(d.get(k), list):
                     out[k] = [x for x in d[k] if isinstance(x, dict)]
-            for k in ("firstrunDismissed", "catalogAll", "pack_videos", "thumbs_all"):
+            for k in ("firstrunDismissed", "catalogAll", "pack_videos", "thumbs_all", "filament_list"):
                 if d.get(k) is True:
                     out[k] = True
             if isinstance(d.get("spoolmanUrl"), str):
@@ -121,6 +123,11 @@ def thumbs_all():
 def dupes_fast_shape():
     """Whether the duplicate finder compares large 3MF projects the fast way (Setup; on by default)."""
     return load().get("dupes_fast_shape") is not False
+
+
+def filament_list():
+    """Whether the shared public filament list is used (Setup; off by default, and nothing is asked for while off)."""
+    return bool(load().get("filament_list"))
 
 
 def _save(d):
@@ -500,6 +507,7 @@ def public():
         "pack_videos": pack_videos(),
         "thumbs_all": thumbs_all(),
         "dupes_fast_shape": dupes_fast_shape(),
+        "filament_list": filament_list(),
         "ai": _ai_public(),
     }
 
@@ -627,6 +635,11 @@ def update(body):
                 d["dupes_fast_shape"] = False
             else:
                 d.pop("dupes_fast_shape", None)
+        if "filament_list" in body:
+            if body["filament_list"] is True:
+                d["filament_list"] = True
+            else:
+                d.pop("filament_list", None)
         if "catalogAll" in body:
             if body["catalogAll"] is True:
                 d["catalogAll"] = True

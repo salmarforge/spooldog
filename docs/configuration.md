@@ -84,10 +84,24 @@ A new install starts with nothing set: every top-level folder counts as a catego
 | Read-only libraries | folder, name, inbox for matching uploads, where its prints become projects, catalog page on or off; whether videos inside packs play on the site |
 | Filing | file by itself when sure or always ask; rules learned from your choices; a box to try a file name; typed pattern rules under Advanced |
 | Spoolman | its address (empty = off and your filament list is used); whether your printer already tells Spoolman what it used; a Test button |
+| Shared filament list | on or off: the public list of filament facts (SpoolmanDB) that fills in a new spool; off by default |
 | Queue priorities | your own names for the four queue priorities |
 | Agents | name, permissions, token; whether its changes wait for you (Ask me first / Trusted) and which folders it can see |
 | Integrations | paste an agent token and copy the setting that connects Claude Code, Codex or another MCP client to the site's /mcp address |
 | Backups | a schedule (off, every day, every week), how many to keep and whether they include print photos; back up now; restore from a file; download, restore or delete a saved one |
 | File list | a spreadsheet (CSV) of every file, or of one folder |
+
+### The shared filament list
+
+Off until you switch it on (the New spool form offers the switch where it is useful). Switched on, Spooldog asks
+for [SpoolmanDB](https://donkie.github.io/SpoolmanDB/) — a public list of filament facts by maker, material and
+colour, under the MIT licence — from `https://donkie.github.io/SpoolmanDB/filaments.json`, in the background, and
+asks again at most once a week while it stays on. Its copy lives in `<PRINTS_DATA>/filament-list.json`; a failed
+request keeps the copy you already have. Switching it off stops all requests and keeps the copy until it is
+switched on again. It is one plain public request: nothing about your install is sent.
+
+It fills in a new spool — how much a full one holds and what temperatures its maker gives — and adds two columns
+to `Filaments.md` when you save them: `Full (g)` and `Temps` (`210 / 60`, nozzle and bed). A spool added with a
+full weight and no amount left starts full.
 
 The catalog's own rules live next to it in `<PRINTS_DATA>/catalog.json`.
