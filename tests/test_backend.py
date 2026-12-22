@@ -612,11 +612,11 @@ class BackendTestSuite(unittest.TestCase):
         lib = self.library
         real_walk, gate, inside = lib._walk, threading.Event(), threading.Event()
 
-        def slow_walk(base, pre, found):
+        def slow_walk(base, pre, found, old=None):
             if pre == "Drive A/":
                 inside.set()
                 gate.wait(10)
-            return real_walk(base, pre, found)
+            return real_walk(base, pre, found, old)
         lib._walk = slow_walk
         try:
             t = threading.Thread(target=lib.build_index, daemon=True)

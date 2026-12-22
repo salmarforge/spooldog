@@ -181,6 +181,11 @@ def _names(b, folder):
     return b.dirs.get(folder, ())
 
 
+def read_since_build():
+    """True when a folder was read from disk since the last build(): what is known of it must not outlive the pass."""
+    return bool(_fresh)
+
+
 def _scan(folder):
     """The 3D files directly in one folder, read from disk now (for a change that cannot wait for the index)."""
     full = os.path.join(ROOT, folder)

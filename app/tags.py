@@ -94,10 +94,10 @@ def tags_of(path, catalog=None):
 class Overlay:
     """Effective tags and hidden state for every entry of one index snapshot, built once per change."""
 
-    __slots__ = ("tags", "tags_lower", "own_lower", "hidden", "hidden_paths", "hidden_colls", "counts")
+    __slots__ = ("tags", "tags_lower", "own_lower", "hidden", "hidden_paths", "hidden_colls", "counts", "_own")
 
     def __init__(self, entries):
-        m = TAG_STORE.load()["paths"]
+        m = self._own = TAG_STORE.load()["paths"]
         hid = HIDDEN_STORE.load()
         self.hidden_paths = set(hid["paths"])
         self.hidden_colls = set(hid.get("collections", []))
@@ -160,7 +160,7 @@ class Overlay:
         t = self.tags.get(p)
         if t is not None:
             return t
-        m = TAG_STORE.load()["paths"] if self.own_lower else {}
+        m = self._own           # never the store: it hands out a copy of the whole file each time
         out = list(m.get(p, ()))
         for a in reversed(ancestors(p)):
             out = _merge(out, m.get(a, ()))
