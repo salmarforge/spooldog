@@ -117,6 +117,7 @@ def endpoints(big_folder):
     return [
         ("home (all its calls)", HOME),
         (f"big folder ({big_folder})", ["/api/library/grid?path=" + urllib.parse.quote(big_folder)]),
+        ("big folder, whole listing", ["/api/list?path=" + urllib.parse.quote(big_folder)]),
         ("flat library", ["/api/library/grid?flat=1"]),
         ("search one letter", ["/api/search?q=a"]),
         ("search three words", ["/api/search?q=" + urllib.parse.quote(SEARCH3)]),
@@ -146,6 +147,14 @@ def busy_block(site, eps):
         took.append(site.scan()["last_took_s"])
         cycles += 1
     return busy, took, cycles
+
+
+def stop(proc):
+    proc.terminate()
+    try:
+        proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
 
 
 def server_env(tmp, port):
@@ -206,19 +215,28 @@ def main():
         h2 = site.health()
 
         busy, took3, cycles = busy_block(site, eps)
-        proc.terminate()
-        try:
-            proc.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        stop(proc)
         logf.seek(0)
         entries = re.findall(r"index: (\d+) entries", logf.read())
+
+        t3 = time.perf_counter()
+        proc = subprocess.Popen([sys.executable, "-s", "server.py"], cwd=APP,
+                                env=server_env(tmp, port), stdout=logf, stderr=subprocess.STDOUT)
+        wait_for(site, lambda: None if site.get_json("/api/firstrun").get("indexing") else True,
+                 "library after a restart", 900, interval=0.02)
+        t_again = time.perf_counter() - t3
+        first_home = site.call(HOME)[0]
+        wait_for(site, lambda: site.scan()["last_done"], "index pass after a restart", 900)
+        took4, h4 = site.scan()["last_took_s"], site.health()
+        stop(proc)
 
         print(f"start until first page works: {t_first_page:.2f}s (warm pass off)")
         print(f"index pass 1: server took {st['last_took_s']:.1f}s (wall from start {wall1:.1f}s), "
               f"rss after {h1['rss_mb']} MB (peak {h1['peak_mb']} MB)")
         print(f"index pass 2 (rescan, no changes): server took {st2['last_took_s']:.1f}s "
               f"(wall {wall2:.1f}s incl. the settle), rss after {h2['rss_mb']} MB (peak {h2['peak_mb']} MB)")
+        print(f"restart: library there after {t_again:.2f}s, first Home {first_home:.0f}ms, "
+              f"its index pass took {took4:.1f}s, rss after {h4['rss_mb']} MB (peak {h4['peak_mb']} MB)")
         print(f"busy calls: {cycles} more rescans, those passes took {min(took3):.1f}-{max(took3):.1f}s; "
               "a call counts when a pass was running as it started")
         print(f"index lines in the server log: {len(entries)}" + (f", last: {entries[-1]} entries" if entries else ""))

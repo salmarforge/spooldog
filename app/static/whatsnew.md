@@ -19,6 +19,7 @@
 - **Reminders to look after the printer.** The Printer page adds up the hours of your finished prints and says when to clean the plate, grease the rods or check the nozzle. Change the hours, add your own, tap Done and see when you did it before. Home shows one quiet line when something is due. It only reminds and never touches the printer.
 
 ### Improved
+- **Quick with a big library.** Folders with thousands of files and the Home page open many times faster, and after a restart the library is there within a second or so, while the site looks for changes in the background.
 - **A tidier look.** The Home title sits where it should, spools on a tablet have room to read, the empty Catalogs page and the Setup page use plainer words, and the collections tip no longer looks like a link.
 - **Made for a tablet.** On a touch screen every button and field is big enough for a finger. Held sideways, the 3D view's panel stands beside the model, spools sit two to a row and the running print stays beside the queue.
 - **Send to printer takes big single parts again.** A plain part over about 115 MB was turned away with the advice to slice it yourself; now STL files up to 300 MB go from the site. Which side goes on the bed is chosen exactly as before.
