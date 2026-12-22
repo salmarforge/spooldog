@@ -6346,6 +6346,28 @@ class Convert3mfTest(unittest.TestCase):
                 if n == 2:
                     self.assertEqual(groups[1]["items"][0]["value"], "")
 
+    def test_left_out_values_carry_only_units_that_are_right(self):
+        import convert3mf
+        cases = {
+            "enable_overhang_speed": ("1", "on"), "role_based_wipe_speed": ("1", "on"),
+            "accel_to_decel_enable": ("1", "on"), "independent_support_layer_height": ("1", "on"),
+            "wipe": (["1"], "on"), "reduce_crossing_wall": ("0", "off"),
+            "elefant_foot_compensation_layers": ("1", "1 layer"), "top_shell_layers": ("5", "5 layers"),
+            "filament_max_volumetric_speed": (["15"], "15 mm³/s"),
+            "nozzle_temperature": (["220", "245"], "220, 245 °C"),
+            "accel_to_decel_factor": ("50", "50"), "outer_wall_speed": ("200", "200 mm/s"),
+            "outer_wall_acceleration": ("5000", "5000 mm/s²"), "sparse_infill_speed": ("80%", "80%"),
+        }
+        for key, (value, shown) in cases.items():
+            self.assertEqual(convert3mf._setting_value(key, value), shown, key)
+        groups = convert3mf.describe_left_out(
+            [{"key": "colours", "value": "5 / 4"}, {"key": "filament_max_volumetric_speed", "value": ["15"]},
+             {"key": "overhang_1_4_speed", "value": "60"}])
+        self.assertEqual([(g["title"], g["items"][0]["name"]) for g in groups], [
+            ("Check these in the slicer", "5 colours, 4 print heads: the slicer will ask you to merge some"),
+            ("Speed and acceleration", "Overhang speed, level 1 of 4"),
+            ("Temperatures and flow", "Filament max volumetric speed")])
+
     def test_read_project_and_propose_mapping(self):
         import convert3mf
         with tempfile.TemporaryDirectory() as td:

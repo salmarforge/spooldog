@@ -1230,7 +1230,19 @@ _SETTING_NAMES = {
     "hot_plate_temp": "Bed temperature",
     "machine_start_gcode": "Printer start G-code",
     "machine_end_gcode": "Printer end G-code",
+    "elefant_foot_compensation_layers": "Elephant foot correction layers",
+    "overhang_1_4_speed": "Overhang speed, level 1 of 4",
+    "overhang_2_4_speed": "Overhang speed, level 2 of 4",
+    "overhang_3_4_speed": "Overhang speed, level 3 of 4",
+    "overhang_4_4_speed": "Overhang speed, level 4 of 4",
 }
+
+# Settings stored as 1 or 0 that mean on or off; "enable_..." and "..._enable" are recognised by name.
+_SWITCH_KEYS = frozenset({
+    "adaptive_layer_height", "independent_support_layer_height", "role_based_wipe_speed", "wipe",
+    "reduce_crossing_wall", "reduce_infill_retraction", "overhang_speed_classic", "z_hop_when_prime",
+    "detect_thin_wall", "detect_overhang_wall", "only_one_wall_first_layer", "only_one_wall_top",
+})
 
 
 def _left_out_group(key: str, reason: str) -> str:
@@ -1238,7 +1250,7 @@ def _left_out_group(key: str, reason: str) -> str:
         return "check"
     if "gcode" in key:
         return "gcode"
-    if key in _FILAMENT_THERMAL_KEYS or "temperature" in key or key.endswith("_temp"):
+    if key in _FILAMENT_THERMAL_KEYS or "volumetric" in key or "temperature" in key or key.endswith("_temp"):
         return "heat"
     if any(t in key for t in ("speed", "accel", "jerk")):
         return "speed"
@@ -1260,17 +1272,32 @@ def _setting_value(key: str, value) -> str:
     text = ", ".join(dict.fromkeys(str(v).strip() for v in parts if str(v if v is not None else "").strip()))
     if not text or len(text) > 40:
         return ""
-    if re.fullmatch(r"-?\d+(\.\d+)?", text):
-        if "accel" in key:
-            return f"{text} mm/s²"
-        if "speed" in key and "fan" not in key:
-            return f"{text} mm/s"
-        if any(t in key for t in ("line_width", "layer_height", "layer_print_height", "compensation", "_z_distance",
-                                  "retraction_length", "z_hop")):
-            return f"{text} mm"
-        if "temperature" in key or key.endswith("_temp"):
-            return f"{text} °C"
-    return text
+    values = text.split(", ")
+    if (key in _SWITCH_KEYS or key.startswith("enable_") or key.endswith(("_enable", "_enabled"))) \
+            and set(values) <= {"0", "1"}:
+        return ", ".join("on" if v == "1" else "off" for v in values)
+    if not all(re.fullmatch(r"-?\d+(\.\d+)?", v) for v in values):
+        return text
+    if key.endswith("_layers"):
+        return f"{text} layer" if text == "1" else f"{text} layers"
+    unit = _setting_unit(key)
+    return f"{text} {unit}" if unit else text
+
+
+def _setting_unit(key: str) -> str:
+    """'' unless the key's name makes the unit certain."""
+    if "volumetric_speed" in key:
+        return "mm³/s"
+    if key.endswith("_acceleration") or key.startswith("machine_max_acceleration_"):
+        return "mm/s²"
+    if (key.endswith("_speed") or key.startswith("machine_max_speed_")) and "fan" not in key:
+        return "mm/s"
+    if key.endswith(("line_width", "layer_height", "layer_print_height", "_compensation", "_z_distance",
+                     "retraction_length", "z_hop")):
+        return "mm"
+    if "temperature" in key or key.endswith("_temp"):
+        return "°C"
+    return ""
 
 
 def describe_left_out(skipped: list) -> list[dict]:
@@ -1285,8 +1312,11 @@ def describe_left_out(skipped: list) -> list[dict]:
             no_profile.setdefault(str(s.get("value")), []).append(key.rstrip(")").rsplit(" ", 1)[-1])
             continue
         if group == "check":
-            name = "More colours than print heads" if key == "colours" else (
-                "No slicing helper is set up, so the copy may estimate in one colour only")
+            if key == "colours":
+                used, _, heads = str(s.get("value")).partition(" / ")
+                name = f"{used} colours, {heads} print heads: the slicer will ask you to merge some"
+            else:
+                name = "No slicing helper is set up, so the copy may estimate in one colour only"
             item = {"name": name, "value": "", "object": ""}
         else:
             name = _SETTING_NAMES.get(key) or key.replace("_", " ").capitalize()
