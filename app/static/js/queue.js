@@ -405,12 +405,9 @@ const hhmm = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 const wday = (d) => d.toLocaleDateString(undefined, { weekday: 'short' });
 const dmon = (d) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
-// Ready by as "Sat 14:20"; more than six days away also with its day and month. Read from the server's own
-// 'YYYY-MM-DD HH:MM' when it gives one, so ready-by and the due date are on the same clock.
+// Ready by as "Sat 14:20" on the viewer's clock, like "done about"; more than six days away also with its day and month.
 export function readyText(t) {
-  let d = new Date(t.ready_by * 1000);
-  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(t.ready_by_text || '');
-  if (m) d = new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]);
+  const d = new Date(t.ready_by * 1000);
   const far = t.ready_by * 1000 - Date.now() > 6 * 864e5;
   return `${wday(d)}${far ? ' ' + dmon(d) : ''} ${hhmm(d)}`;
 }
