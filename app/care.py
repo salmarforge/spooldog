@@ -65,6 +65,8 @@ STORE = _CareStore(os.path.join(DATA, "care.json"), dict)
 def count(jobs):
     """Add the hours of each ended job on the printer's list that was not counted before. `jobs(n)` gives the
     newest n: a few each time, more on the first look and when all of those few are new."""
+    # read the printer before taking the lock: one that is switched off must not hold up the pages
+    rows = jobs(10 if STORE.load()["listed"] else 40)
     with STORE.lock:
         data = STORE.load()
 
@@ -78,7 +80,6 @@ def count(jobs):
                     out[end] = mins
             return out
 
-        rows = jobs(10) if data["listed"] else jobs(40)
         new = fresh(rows)
         if data["listed"] and len(new) >= 10:
             new = fresh(jobs(40))
