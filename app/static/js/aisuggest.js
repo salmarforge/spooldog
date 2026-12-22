@@ -79,8 +79,9 @@ function runBlock(el) {
 export function aiCard({ el, section, save, render }) {
   const ai = cfg.ai || {};
   const s = section('AI suggestions',
-    'Suggests tags and a short description for your models. While it is on, the address below is sent a model’s name, its folder names, '
-    + 'catalog words and tags, and its thumbnail if ticked; never the model file. Nothing is sent while it is off (Test sends one short greeting).');
+    'Suggests tags and a short description for your models, and where a new upload goes when filing can’t tell. While it is on, the address below '
+    + 'is sent a model’s name, its folder names, catalog words and tags, and its thumbnail if ticked (for a new upload also your category and '
+    + 'project names); never the model file. Nothing is sent while it is off (Test sends one short greeting).');
   const field = (label, input, hint) => el('label', { class: 'sfield' }, el('span', {}, label), input, hint && el('small', {}, hint));
   const check = (input, label) => el('label', { class: 'scheck' }, input, label);
   const typed = { autocomplete: 'off', spellcheck: false, autocapitalize: 'off' };
@@ -124,7 +125,7 @@ export function aiCard({ el, section, save, render }) {
     onclick: async () => { if (await save({ ai: { api_key: '' } }, 'Key removed')) render(); },
   }));
   s.append(
-    check(on, 'Suggest tags and descriptions'),
+    check(on, 'Suggest tags, descriptions and where to file uploads'),
     field('Address', url, 'Any OpenAI-compatible address works, also one at home.'),
     field('Model name', model),
     field('Key', key),

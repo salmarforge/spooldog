@@ -4,7 +4,7 @@
 
 import { $, cfg } from './utils.js';
 import { state, qpost } from './api.js';
-import { toast } from './ui.js';
+import { toast, toastAction } from './ui.js';
 
 let mode = 'pending';       // 'pending' | 'history'
 let data = { proposals: [], pending: 0 };
@@ -23,7 +23,7 @@ function el(tag, props = {}, ...kids) {
 }
 
 const KIND = {
-  tags: 'Tags', collection_add: 'Collection', queue_add: 'Print queue', note: 'Note', preset: 'Print preset', description: 'Description',
+  tags: 'Tags', collection_add: 'Collection', queue_add: 'Print queue', note: 'Note', preset: 'Print preset', description: 'Description', file: 'Filing',
 };
 const SOURCE = { filing: 'Filing helper', ai: 'AI suggestions' };
 const STATE = { approved: 'Approved', denied: 'Denied', failed: 'Could not be done' };
@@ -63,6 +63,18 @@ async function decide(p, approve) {
   return r;
 }
 
+// After approving where an upload goes: say so, with the filing's own Undo.
+export function filedToast(p, after) {
+  toastAction(p.message, 'Undo', async () => {
+    try {
+      await qpost('/api/uploads/undo', { id: p.change.filed });
+      toast('Moved back to the top folder.');
+      state.listStale = true;
+      if (after) after();
+    } catch (e) { toast(e.message, 5000); }
+  }, 8000);
+}
+
 function card(p) {
   const pending = p.state === 'pending';
   const head = el('div', { class: 'aphead' },
@@ -85,7 +97,8 @@ function card(p) {
     inflight++;
     try {
       const r = await decide(p, yes);
-      toast(r.state === 'approved' ? 'Approved: ' + (r.message || 'done') : r.state === 'denied' ? 'Denied' : r.message || 'It could not be done', r.state === 'failed' ? 6000 : 3000);
+      if (r.kind === 'file' && r.state === 'approved') filedToast(r);
+      else toast(r.state === 'approved' ? 'Approved: ' + (r.message || 'done') : r.state === 'denied' ? 'Denied' : r.message || 'It could not be done', r.state === 'failed' ? 6000 : 3000);
     } catch (e) { toast(e.message, 6000); }
     inflight--;
     await load();
@@ -179,4 +192,4 @@ export function initApprovals(back) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 }
 
-export { paintCount as paintApprovalsCount };
+export { paintCount as paintApprovalsCount, load as refreshApprovals };
