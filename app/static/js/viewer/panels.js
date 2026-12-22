@@ -1,6 +1,7 @@
 // Model viewer: the side panel, compare pills and the toolbar buttons.
 
 import { updateStar } from '../sheets.js';
+import { sure, toast } from '../ui.js';
 import { buildSimilarPane } from '../similar.js';
 import { $, stem, mm } from '../utils.js';
 import { buildColourPane } from './colours.js';
@@ -97,7 +98,15 @@ export function wire() {
   $('tSize').onclick = () => openPanel('size');
   $('tSimilar').onclick = () => openPanel('similar');
   $('tRefs').onclick = () => openPanel('refs');
-  $('tAR').onclick = () => import('./ar.js').then((m) => m.startAR());
+  $('tAR').onclick = () => {
+    if (!V.localFile) { import('./ar.js').then((m) => m.startAR()); return; }
+    if ($('tKeep').hidden) { toast('AR works for STL, 3MF and OBJ files.', 4000); return; }
+    sure({
+      title: 'Add to the library first?',
+      text: 'AR is made by your Spooldog server from a file in the library.',
+      ok: 'Add and show in AR',
+    }).then((yes) => { if (yes) import('./local.js').then((m) => m.keep({ ar: true })); });
+  };
   $('arcancel').onclick = arHide;
   $('argo').addEventListener('message', (e) => {
     if (e.data === '_apple_ar_quicklook_button_tapped') { arHide(); openPanel('queue'); $('qadd').click(); }

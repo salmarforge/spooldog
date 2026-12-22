@@ -51,6 +51,12 @@ filing rules; if Spooldog is unsure it asks you with one tap instead of guessing
 
 If you mounted the folder read-only, Spooldog only looks and never moves anything.
 
+## Install it as an app
+
+In Chrome or Edge, use the install button in the address bar (on Android: menu, then Add to home screen). The app can
+then open STL, 3MF, OBJ, STEP and G-code files with a double-click, or take them from Android's share menu, without
+uploading them. Installing needs the site on **HTTPS**; on a plain http address the browser does not offer it.
+
 ## 5. With no printer
 
 Leave the printer address empty. Then:

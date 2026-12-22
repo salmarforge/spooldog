@@ -2,6 +2,9 @@
 
 ## 2026-12-22
 ### New
+- **An original and its versions know each other.** A converted copy, a new version, a nameplate saved again under the same name and a file an assistant makes are linked by themselves; for the rest pick "Made from..." in a card's menu or the 3D view, or "Link as versions" in Find duplicates. Cards, search and the 3D view lead from one to the other, across folders and read-only libraries, with Undo.
+- **Spooldog as an app.** Install it from Chrome or Edge and it can open STL, 3MF, OBJ, STEP and G-code files from your computer or Android's share menu in the 3D view, without uploading them. A single model dropped on the page opens the same way, with Add to library.
+- **AI helps file an upload nobody could place.** With AI suggestions on, a new upload that filing can't place gets a suggested folder or new project and a few words why, on Home and in Approvals. Approve or deny it, and Undo takes it back.
 - **Spools keep count of what a print really used.** A print that stops part-way now takes off only what it used, and a print in several colours takes each colour off its own spool, the one you said is on that head first. The log says it: "Stopped at layer 48 of 120: 31 g off matte black, 4 g off white". When it can't be known, the log says so and you can weigh the spool. A finished print you mark as failed keeps its grams off, because the filament was used.
 - **Can I print this now?** Every model says, in its 3D view and in the side panel, whether the loaded spools will do, which spools on your shelf will, or what is missing (colour and grams). Filters has the same question for the whole library. Grams come from a sliced file when there is one, else they are marked as an estimate.
 - **Similar models.** "Similar" in the 3D view shows the closest models by shape, and a project's page ends with a row of them. It uses what Find duplicates reads, so run that once; nothing leaves your site.
@@ -20,6 +23,8 @@
 
 ### Improved
 - **A manual for everything.** Help now has a page with pictures for each part of the site: the 3D view and AR, the library, the queue, filaments, nameplates, converting, AI, and backup and updating.
+- **The site opens faster, most of all on a slow connection.** A first visit loads about half as much before the page shows, later visits keep the page's files and load almost nothing, and the 3D viewer comes when you need it. A page left open takes up a new version by itself when nothing would be lost, or offers Reload.
+- **A converted copy that is easier to check.** What could not be carried over to your printer is now listed in groups, each with a line saying why and the old value of every setting. Spools are suggested with their own matte or silk finish, a close colour comes before a matching finish on a far one, and the line under a spool says when you have no such finish.
 - **A tidier look.** The Home title sits where it should, spools on a tablet have room to read, the empty Catalogs page and the Setup page use plainer words, and the collections tip no longer looks like a link.
 - **Made for a tablet.** On a touch screen every button and field is big enough for a finger. Held sideways, the 3D view's panel stands beside the model, spools sit two to a row and the running print stays beside the queue.
 - **Send to printer takes big single parts again.** A plain part over about 115 MB was turned away with the advice to slice it yourself; now STL files up to 300 MB go from the site. Which side goes on the bed is chosen exactly as before.
@@ -28,6 +33,7 @@
 - **Kinder to screen readers.** Buttons, switches and pictures say what they are and whether they are on, and a print's progress is read out quietly.
 
 ### Fixed
+- **Small faults.** The dog on the welcome card no longer covers text on a phone, the More page is no longer empty on a wide screen, a test site says before Send that nothing reaches the printer, and a picture in the queue no longer gives an error when opened.
 - **Backups keep folders called Secret, Token or Password.** A folder or file whose name ends in one of those words no longer loses its tags, own picture and description in a backup.
 - **Deleting a queued file says so at once.** Instead of asking first and then refusing, the site tells you it is in the print queue and offers to open it there.
 - **Undo after moving into a new folder** takes you back to where the files were, not to "That folder is not here".

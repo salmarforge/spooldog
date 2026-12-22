@@ -15,6 +15,7 @@ import { loadTimelapses, timelapseTile, timelapsePanel } from './timelapse.js';
 import { careLine, carePanel, loadCare } from './care.js';
 import { renderDays } from './planner.js';
 import { printAgain } from './again.js';
+import { noticeRelease } from './release.js';
 import { suggestCatalog, libraryHasFolders } from './setup.js';
 import { rowCard, collectionCard, isCatId, TEXT as CAT } from './catalogs.js';
 
@@ -780,7 +781,6 @@ export async function openCollections() {
 
 // ================================================================== Printer & Live Camera (read-only)
 let printerT = 0;
-let lastAv = 0;
 let lastQv = 0;
 let polling = false;    // a second caller must not start a second chain of timers
 
@@ -800,12 +800,7 @@ export async function pollPrinter() {
     renderStrip();
     careLine();
     if (!$('printer').hidden) { renderPrinter(); loadCare(); }
-    if (state.printerData && state.printerData.av) {
-      if (!lastAv) lastAv = state.printerData.av;
-      else if (state.printerData.av !== lastAv && $('toast').hidden) {
-        toastAction('The site was updated.', 'Reload', () => location.reload(), 3600000);
-      }
-    }
+    if (state.printerData) noticeRelease(state.printerData.av);
     qBadge();
     if (!$('queue').hidden) {
       if (nowPrintingId() !== (hooks.openQueue.nowId || '')) hooks.openQueue();

@@ -6276,6 +6276,98 @@ class Convert3mfTest(unittest.TestCase):
             z.writestr("Thumbnails/thumbnail.png", b"\x89PNG\r\n\x1a\nfake2")
         return path
 
+    def _styled_project(self, path, app, plates, filaments, changed, machine=""):
+        """A small project as a given slicer saves it: one object per plate, object n in colour n."""
+        tri = ('<mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="9" y="0" z="0"/><vertex x="0" y="9" z="0"/>'
+               '</vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh>')
+        ids = range(1, plates + 1)
+        model = ('<?xml version="1.0"?><model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+                 f'<metadata name="Application">{app}</metadata><resources>'
+                 + "".join(f'<object id="{i}" type="model">{tri}</object>' for i in ids)
+                 + "</resources><build>" + "".join(f'<item objectid="{i}"/>' for i in ids) + "</build></model>")
+        conf = "<config>" + "".join(
+            f'<object id="{i}"><metadata key="name" value="Part {i}"/><metadata key="extruder" value="{i}"/></object>'
+            f'<plate><metadata key="plater_id" value="{i}"/><model_instance><metadata key="object_id" value="{i}"/>'
+            '</model_instance></plate>' for i in ids) + "</config>"
+        settings = {
+            "printer_settings_id": "CoreBox X1 0.4 nozzle",
+            "nozzle_diameter": ["0.4"],
+            "filament_settings_id": [f[0] for f in filaments],
+            "filament_colour": [f[1] for f in filaments],
+            "filament_type": [f[2] for f in filaments],
+            **changed,
+            "different_settings_to_system":
+                [";".join(k for k in changed if k != machine)] + [""] * len(filaments) + [machine],
+        }
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("3D/3dmodel.model", model)
+            z.writestr("Metadata/model_settings.config", conf)
+            z.writestr("Metadata/project_settings.config", json.dumps(settings))
+
+    def test_three_styles_of_project_convert_and_say_what_was_left_out(self):
+        import convert3mf
+        rows = [{"colour": c, "hex": h, "material": m, "finish": f, "brand": "Acme", "status": "have", "line": n}
+                for n, (c, h, m, f) in enumerate([
+                    ("Fire", "#C01010", "PLA", "silk"), ("Brick", "#B82020", "PLA", "plain"),
+                    ("Night", "#101010", "PLA", "matte"), ("Snow", "#F4F4F4", "PLA", "plain"),
+                    ("Gold", "#D4AF37", "PLA", "silk"), ("Sand", "#D0B040", "PLA", "matte"),
+                    ("Leaf", "#20A040", "PETG", "plain")], 1)]
+        target = {"printer": "MultiHead M1 (0.4 nozzle)", "nozzle": 0.4,
+                  "filament_profile": "Target PLA @M1", "filament_profiles": {"PETG": "Target PETG @M1"}}
+        cases = [
+            # Three plates: a matte colour with only a silk or plain spool near it, a silk one, a plain red.
+            ("BambuStudio-02.00.00", [("PLA Matte", "#C01010", "PLA"), ("PLA Silk", "#D4AF37", "PLA"),
+                                      ("PLA Basic", "#C01010", "PLA")],
+             {"outer_wall_speed": ["200"], "layer_height": "0.16", "xy_hole_compensation": "0.1",
+              "wall_loops": "3"}, "", ["Brick", "Gold", "Brick"],
+             ["Speed and acceleration", "Layers and line widths", "Fit and tolerance corrections"]),
+            ("OrcaSlicer-2.3.0", [("Generic PETG", "#20A040", "PETG")],
+             {"nozzle_temperature": ["245"], "sparse_infill_density": "20%"}, "", ["Leaf"],
+             ["Temperatures and flow"]),
+            ("Creality_Print-6.0", [("Matte PLA", "#101010", "PLA"), ("PLA", "#F4F4F4", "PLA")],
+             {"machine_start_gcode": "G28", "retraction_length": ["0.8"]}, "machine_start_gcode",
+             ["Night", "Snow"], ["Retraction", "Printer commands (G-code)"]),
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            for n, (app, filaments, changed, machine, spools, titles) in enumerate(cases):
+                src = os.path.join(td, f"case{n}.3mf")
+                self._styled_project(src, app, len(filaments), filaments, changed, machine)
+                mapping = convert3mf.propose_mapping(convert3mf.read_project(src), rows, target)
+                self.assertEqual([m["spool"]["colour"] for m in mapping], spools, app)
+                rep = convert3mf.convert(src, target, mapping)
+                self.assertEqual(len(convert3mf.read_project(rep["out_path"])["plates"]), len(filaments), app)
+                groups = convert3mf.describe_left_out(rep["skipped"])
+                self.assertEqual([g["title"] for g in groups], titles, app)
+                if n == 0:
+                    self.assertIn("no matte PLA", convert3mf.propose_mapping(
+                        convert3mf.read_project(src), rows[:2], target)[0]["reason"])
+                    self.assertEqual(groups[0]["items"],
+                                     [{"name": "Outer wall speed", "value": "200 mm/s", "object": ""}])
+                if n == 2:
+                    self.assertEqual(groups[1]["items"][0]["value"], "")
+
+    def test_left_out_values_carry_only_units_that_are_right(self):
+        import convert3mf
+        cases = {
+            "enable_overhang_speed": ("1", "on"), "role_based_wipe_speed": ("1", "on"),
+            "accel_to_decel_enable": ("1", "on"), "independent_support_layer_height": ("1", "on"),
+            "wipe": (["1"], "on"), "reduce_crossing_wall": ("0", "off"),
+            "elefant_foot_compensation_layers": ("1", "1 layer"), "top_shell_layers": ("5", "5 layers"),
+            "filament_max_volumetric_speed": (["15"], "15 mm³/s"),
+            "nozzle_temperature": (["220", "245"], "220, 245 °C"),
+            "accel_to_decel_factor": ("50", "50"), "outer_wall_speed": ("200", "200 mm/s"),
+            "outer_wall_acceleration": ("5000", "5000 mm/s²"), "sparse_infill_speed": ("80%", "80%"),
+        }
+        for key, (value, shown) in cases.items():
+            self.assertEqual(convert3mf._setting_value(key, value), shown, key)
+        groups = convert3mf.describe_left_out(
+            [{"key": "colours", "value": "5 / 4"}, {"key": "filament_max_volumetric_speed", "value": ["15"]},
+             {"key": "overhang_1_4_speed", "value": "60"}])
+        self.assertEqual([(g["title"], g["items"][0]["name"]) for g in groups], [
+            ("Check these in the slicer", "5 colours, 4 print heads: the slicer will ask you to merge some"),
+            ("Speed and acceleration", "Overhang speed, level 1 of 4"),
+            ("Temperatures and flow", "Filament max volumetric speed")])
+
     def test_read_project_and_propose_mapping(self):
         import convert3mf
         with tempfile.TemporaryDirectory() as td:
@@ -6597,8 +6689,8 @@ class Convert3mfTest(unittest.TestCase):
         self.assertIn("PETG", data["choices"])
         # Empty spool must not appear in choices
         self.assertFalse(any("Empty Red" in s["name"] for s in data["choices"]["PLA"]))
-        self.assertEqual(set(data["mapping"][0]["spool"].keys()), {"id", "name", "hex", "material", "open"})
-        self.assertEqual(set(data["choices"]["PLA"][0].keys()), {"id", "name", "hex", "open"})
+        self.assertEqual(set(data["mapping"][0]["spool"].keys()), {"id", "name", "hex", "material", "finish", "open"})
+        self.assertEqual(set(data["choices"]["PLA"][0].keys()), {"id", "name", "hex", "finish", "open"})
         # Never leak server paths
         self.assertNotIn(config.ROOT, json.dumps(data))
 
@@ -6630,6 +6722,8 @@ class Convert3mfTest(unittest.TestCase):
         self.assertNotIn(config.ROOT, json.dumps(conv1))
         out1_disk = os.path.join(config.ROOT, conv1["path"])
         self.assertTrue(os.path.isfile(out1_disk))
+        import versions
+        self.assertEqual(versions.STORE.load()["links"][conv1["path"]]["of"], rel_src)
         with open(src_disk, "rb") as f:
             self.assertEqual(f.read(), orig_bytes)
 

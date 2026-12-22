@@ -14,6 +14,7 @@ import ownthumb
 import settings
 import sources
 import tags
+import versions
 from config import (
     ARCH_EXT, CAD_EXT, DATA, IMAGE_EXT, MAX_MODEL_BYTES, MODEL_EXT, ROOT, TRASH, TRASH_DAYS, AppError, ext_of, filer,
     ForbiddenError, log, PayloadTooLarge, stem_of, ValidationError,
@@ -111,6 +112,8 @@ def save_upload(name, rfile, n, version_of_path="", into_dir=""):
             except OSError:
                 pass
     log(f"upload {os.path.relpath(dst, ROOT)} ({n} bytes)")
+    if version_of_path:
+        versions.link(os.path.relpath(dst, ROOT).replace(os.sep, "/"), version_of_path, "version")
     INDEX_WAKE.set()
     return {
         "name": os.path.basename(dst),
@@ -308,6 +311,7 @@ def repath(old, new=None):
     import wishes
     tags.repath(old, new)
     descriptions.repath(old, new)
+    versions.repath(old, new)
     aisuggest.repath(old, new)
     credits.repath(old, new)
     catalogs.repath(old, new)

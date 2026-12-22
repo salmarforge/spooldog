@@ -1,6 +1,7 @@
 // Directory browsing, breadcrumbs, Home rows, search, uploads & drag-and-drop.
 
 import { cardForDrop, lightCard, dropOnCard } from './ownpic.js';
+import { openLocal, OPENS, localShown } from './viewer/local.js';
 import {
   $, enc, ROOT_NAME, cfg, inLib, inSource, noteHomeSources, catLib, inCatLib, ARCH_RE, UP_RE, parentOf, projName, baseName, stem,
   dirHash, viewHash, thumbUrl, fmtSize, fmtEst, qDescribe, printedAt,
@@ -29,6 +30,7 @@ import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './cata
 import { saveSmart, collSelect } from './sheets.js';
 import { readmeBox, fileRows } from './packfiles.js';
 import { similarSection } from './similar.js';
+import { filedToast, refreshApprovals } from './approvals.js';
 
 let listToken = 0;
 let searchTimer = null;
@@ -623,6 +625,40 @@ function offerCard() {
   return box;
 }
 
+// Where AI would file an upload nobody could place; the same proposal as on the Approvals page.
+function aiLine(ai, d) {
+  const box = document.createElement('div');
+  box.className = 'upai';
+  const short = (d.short || {})[ai.category] || ai.category;
+  const where = ai.project ? `${short} › ${ai.project}` : ai.new ? `a new project “${ai.new}” in ${short}` : `the ${short} library`;
+  const text = document.createElement('p');
+  text.className = 'upwhy';
+  const b = document.createElement('b');
+  b.textContent = `AI suggests ${where}`;
+  text.append(b, document.createElement('br'), ai.why);
+  const acts = document.createElement('div');
+  acts.className = 'krow';
+  for (const yes of [true, false]) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mini' + (yes ? ' sendb' : '');
+    btn.textContent = yes ? 'Approve' : 'Deny';
+    btn.onclick = async () => {
+      for (const x of acts.children) x.disabled = true;
+      try {
+        const r = await qpost(`/api/proposals/${ai.id}/${yes ? 'approve' : 'deny'}`, {});
+        if (r.state === 'approved') filedToast(r, refreshUploads);
+        else if (r.state === 'failed') toast(r.message, 5000);
+      } catch (err) { toast(err.message, 4000); }
+      refreshApprovals();
+      refreshUploads();
+    };
+    acts.append(btn);
+  }
+  box.append(text, acts);
+  return box;
+}
+
 function uploadRow(p, d, soon) {
   const s = p.suggest;
   const row = document.createElement('div');
@@ -699,6 +735,7 @@ function uploadRow(p, d, soon) {
     row.append(chips, collLine(coll));
   }
   if (whyLine) row.append(whyLine);
+  if (p.ai && d.writable) row.append(aiLine(p.ai, d));
   return row;
 }
 
@@ -1347,8 +1384,10 @@ export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveView
     const proj = hereProject();
     $('dropMsg').textContent = proj
       ? `Drop files to add them to this folder (${baseName(proj)}). Pictures become its reference photos.`
-      : $('viewer').hidden
-        ? 'Drop STL, 3MF or zip files to add them as new uploads.'
+      : localShown()
+        ? 'Drop one model to look at it instead, or several files or a zip to add them.'
+        : $('viewer').hidden
+        ? 'Drop one model to look at it, or several files or a zip to add them.'
         : 'Drop pictures to add them as reference photos, or a model file to add a new version of this project.';
     $('drop').hidden = false;
   });
@@ -1376,14 +1415,18 @@ export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveView
     if (dropBlocked()) return;
     const fs = [...e.dataTransfer.files];
     const pics = fs.filter((f) => /^image\//.test(f.type));
-    if (pics.length && !$('viewer').hidden) {
+    const local = localShown();      // an opened file is not a project
+    if (pics.length && local) {
+      toast('Add the model to your library first, then add pictures to it.', 5000);
+      if (pics.length === fs.length) return;
+    } else if (pics.length && !$('viewer').hidden) {
       onViewerDropRefs(pics);
       if (pics.length === fs.length) return;
     }
     const rest = fs.filter((f) => !pics.includes(f) || $('viewer').hidden);
     const md = getActiveViewerModel();
     const rr = md && state.refsCache.get(md.path);
-    if (!$('viewer').hidden && rr && rr.can_add && rest.length === 1 && /\.(stl|3mf|obj|amf)$/i.test(rest[0].name)) {
+    if (!$('viewer').hidden && !local && rr && rr.can_add && rest.length === 1 && /\.(stl|3mf|obj|amf)$/i.test(rest[0].name)) {
       const v = await sure({
         title: 'Add as a new version?',
         text: `“${rest[0].name}” can join this project (${baseName(rr.dir.replace(/\/references$/, ''))}) and share its reference photos, or be added as a separate upload.`,
@@ -1392,6 +1435,11 @@ export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveView
       });
       if (v === null) return;
       if (v) { onViewerAddVersion(rest[0]); return; }
+    }
+    // One model or G-code file dropped on the library is looked at first; "Add to library" is in the viewer.
+    if (rest.length === 1 && (local || fs.length === 1) && OPENS.test(rest[0].name) && !hereProject() && ($('viewer').hidden || local)) {
+      openLocal(rest);
+      return;
     }
     uploadFiles(rest);
   });
