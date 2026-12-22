@@ -17,7 +17,7 @@ import zipfile
 import zlib
 
 # Raise when what build() writes changes: a demo install rebuilds its library on the next start.
-DEMO_VERSION = 12
+DEMO_VERSION = 13
 
 # The model the welcome opens in the viewer: several colours, so it shows off colours from your spools.
 SHOWCASE = "Toys & Games/Rainbow Stacker/source/stacker.3mf"
@@ -410,7 +410,16 @@ def toadstool_gcode():
     coded = base64.b64encode(mini).decode()
     head.extend("; " + coded[i:i + 76] for i in range(0, len(coded), 76))
     head.extend(["; thumbnail end", "", "M83", "G90", "G28", ";TYPE:Custom", "G1 X5 Y5 Z0.3 F6000", "G1 X120 E9 F1200"])
-    tail = ["; filament used [mm] = 1450.00, 1620.00", "; filament used [g] = 4.32, 4.83", "; total filament used [g] = 9.15",
+    took, tool = [0.0, 0.0], 0            # millimetres of filament each tool extruded, counted off the lines above
+    for ln in head + out:
+        if ln.startswith("T") and ln[1:].isdigit():
+            tool = int(ln[1:])
+        elif ln.startswith("G1 ") and " E" in ln:
+            took[tool] += float(ln.split(" E", 1)[1].split(" ", 1)[0])
+    g_per_mm = math.pi * (1.75 / 2) ** 2 * 1.24 / 1000     # grams of PLA per millimetre of 1.75 mm filament
+    grams = [m * g_per_mm for m in took]
+    tail = ["; filament used [mm] = %.2f, %.2f" % tuple(took), "; filament used [g] = %.2f, %.2f" % tuple(grams),
+            "; total filament used [g] = %.2f" % sum(grams),
             "; estimated printing time (normal mode) = 48m 10s", "; CONFIG_BLOCK_START", "; filament_colour = #ECEBE4;#E8A33D",
             "; filament_type = PLA;PLA", "; layer_height = 0.2", "; line_width = 0.42", "; nozzle_diameter = 0.4",
             "; printer_model = Demo Printer 220", "; CONFIG_BLOCK_END", ""]

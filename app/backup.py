@@ -98,6 +98,7 @@ def _kind(rel):
 
 
 TIMELAPSES = "timelapses/"
+PLATES = "nameplates/"
 
 
 def data_files(pictures=True, timelapses=False):
@@ -246,6 +247,20 @@ _AREAS = {
     "versions.json": [("versions", "Links between originals and versions", lambda d: _n(d.get("links")))],
     "care.json": [("care", "Printer care reminders", lambda d: _n(d.get("tasks")))],
     "catalog.json": [("catalog-rules", "Catalog rules", lambda d: 1 if d else 0)],
+    "filing.json": [("learned-filing", "Filing rules learned from you", lambda d: _n(d.get("rules")))],
+    "sources.json": [("sources", "Extra library folders", lambda d: _n(d.get("sources")))],
+    "scan_issues.json": [("scan-ignored", "Scan issues you ignored", lambda d: _n(d.get("ignored")))],
+    "scan_state.json": [("scan-state", "Library scan pause setting", lambda d: 1)],
+    "timelapse.json": [("timelapse-setup", "Time-lapse settings", lambda d: 1)],
+    "aisuggest.json": [("ai-suggestions", "AI suggestions", lambda d: _n(d.get("asked")) + _n(d.get("uploads")))],
+    "catalogs.json": [("catalogs", "Catalogs and packs", lambda d: _n(d.get("catalogs")) + _n(d.get("packs")))],
+    "credits.json": [("credits", "Creator and licence notes", lambda d: _n(d.get("paths")) + _n(d.get("catalogs")))],
+    "dupes.json": [("dupes", "Duplicate files found", lambda d: _n(d.get("groups")))],
+    "filament-list.json": [("filament-list", "Filament list (downloaded copy)", lambda d: _n(d.get("items")))],
+    "head_spools.json": [("head-spools", "Spools on the printer heads", _n)],
+    "printer-jobs.json": [("printer-jobs", "Printer job log", lambda d: _n(d.get("jobs")))],
+    "proposals.json": [("proposals", "Proposals waiting for approval", lambda d: _n(d.get("items")))],
+    "wishes.json": [("wishes", "Wishes from the wish page", lambda d: _n(d.get("wishes")))],
 }
 
 
@@ -254,9 +269,12 @@ def areas(names, get_json, pictures):
     of pictures (None = pictures are not part of it)."""
     out = []
     lapses = sum(1 for n in names if n.startswith(TIMELAPSES))
-    names = {n for n in names if not n.startswith(TIMELAPSES)}
+    plates = sum(1 for n in names if n.startswith(PLATES))
+    names = {n for n in names if not n.startswith((TIMELAPSES, PLATES))}
     if lapses:
         out.append({"id": "timelapses", "label": "Time-lapses", "count": lapses})
+    if plates:
+        out.append({"id": "nameplates", "label": "Nameplates", "count": plates})
     for name, rows in _AREAS.items():
         d = get_json(name) if name in names else None
         for aid, label, fn in rows:
