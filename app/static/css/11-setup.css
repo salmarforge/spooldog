@@ -81,3 +81,6 @@
 .demotag { flex: none; margin-inline: 6px; padding: 2px 8px; border: 1px solid var(--border-subtle); border-radius: 999px; font-size: 11px; color: var(--dim); }
 .rotag { flex: none; white-space: nowrap; padding: 2px 8px; border: 1px solid var(--border-subtle); border-radius: 999px; font-size: 11px; color: var(--dim); }
 
+
+.wishsw { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.wishsw input { width: 20px; height: 20px; }

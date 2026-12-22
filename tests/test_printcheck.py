@@ -102,10 +102,12 @@ class Shapes(unittest.TestCase):
 
     def test_marks_stay_in_the_file_when_the_part_is_turned(self):
         orig = tris(box(20, 20, 5), box(8, 8, 8, z=30))
-        placed = orig[:, :, [0, 2, 1]].copy()
-        placed[:, :, 1] *= -1
         got = printcheck.check_mesh(orig, orig * 2.0, scale=200, bed=BED)
         self.assertAlmostEqual(got[0]["at"][0][2], 30, places=2)
+        upside_down = orig * np.array([1, -1, -1], dtype=np.float32)      # now the plate hangs over the small box
+        got = printcheck.check_mesh(orig, upside_down, bed=BED)
+        self.assertEqual(got[0]["kind"], "floating")
+        self.assertAlmostEqual(got[0]["at"][0][2], 5, places=2)
 
 
 class Api(unittest.TestCase):

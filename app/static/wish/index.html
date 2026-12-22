@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>Ask for a print · {{site}}</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="stylesheet" href="/wish.css">
+</head>
+<body>
+<header>
+  <h1>Ask for a print</h1>
+  <p>Tap something you would like. You can follow your wish here.</p>
+</header>
+<main>
+  <section id="mine" hidden aria-labelledby="mineH">
+    <h2 id="mineH">Wishes</h2>
+    <ul id="wishes"></ul>
+  </section>
+  <input id="q" type="search" placeholder="Search models" aria-label="Search models" autocomplete="off">
+  <p id="msg" role="status"></p>
+  <ul id="grid"></ul>
+  <button id="more" type="button" hidden>Show more</button>
+</main>
+<dialog id="ask" aria-labelledby="askTitle">
+  <form id="form">
+    <img id="askPic" alt="">
+    <h2 id="askTitle"></h2>
+    <fieldset id="colours"><legend>Colour</legend></fieldset>
+    <label for="who">Your name</label>
+    <input id="who" maxlength="30" autocomplete="given-name" required>
+    <p id="askErr" role="alert"></p>
+    <div class="row">
+      <button id="cancel" type="button">Back</button>
+      <button id="send" class="go" type="submit">Please print this</button>
+    </div>
+  </form>
+</dialog>
+<script type="module" src="/wish.js"></script>
+</body>
+</html>

@@ -106,3 +106,11 @@ to `Filaments.md` when you save them: `Full (g)` and `Temps` (`210 / 60`, nozzle
 full weight and no amount left starts full.
 
 The catalog's own rules live next to it in `<PRINTS_DATA>/catalog.json`.
+
+## The wish page
+
+A page of its own for others at home: they browse, ask for a print, pick a colour and follow it. Switch it on in
+Setup. It listens on its own port, `PRINTS_WISH_PORT` (default 8081, `0` for none); publish that port beside the
+site's. Set `PRINTS_WISH_URL` when its address is not this site's host with that port. The wish port answers only
+the wish page's requests and refuses every other change. The main site has no password, so give others only the
+wish page's address.

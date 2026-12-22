@@ -29,7 +29,7 @@ from config import PRINTER_URL, ROOT, ValidationError
 from store import FILAMENT_STORE, QUEUE_STORE
 from queue_ask import ASK, ask_agents, q_ask, touch_ask_heartbeat
 from queue_spools import _book_spool, list_stock, spool_rows
-from queue_fields import OUTCOMES
+from queue_fields import OUTCOMES, _file_filaments
 from queue_lists import _printer_left, l_add, l_change, l_delete, queue_totals
 from queue_history import history_csv, history_for, list_csv, printed_by_path, q_history, spool_life, spool_prints
 from queue_collections import SMART_MAX, c_change, c_view
