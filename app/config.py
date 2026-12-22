@@ -113,6 +113,8 @@ SEND_DRY = os.environ.get("PRINTS_SEND", "1").strip().lower() == "dry"   # slice
 
 # Constants
 MODEL_EXT = frozenset({".stl", ".3mf", ".obj", ".amf"})
+CAD_EXT = frozenset({".step", ".stp"})  # listed like models and drawn by the browser; never meshed, queued or sent here
+CAD_REFUSED = "Export it as 3MF or STL from your CAD program to print it."
 GCODE_EXT = frozenset({".gcode"})     # sliced files: picture and facts from their comments, no viewer
 IMAGE_EXT = frozenset({".jpg", ".jpeg", ".png", ".webp", ".gif"})
 ARCH_EXT = frozenset({".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz"})

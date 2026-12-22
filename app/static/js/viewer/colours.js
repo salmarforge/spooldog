@@ -24,6 +24,7 @@ function fileOpt(g) {
 
 function slotLabel(md, g, i) {
   if (!md.painted) return 'Model';
+  if (g.name) return g.name;
   const c = md.colours.get(g.slot) || (g.hex ? fileOpt(g) : null);
   const nm = c && c.colour !== 'file colour' ? c.colour : '';
   return (g.slot ? `${g.slot}` : `Part ${i + 1}`) + (nm ? ` · ${nm}` : (g.slot ? ` · Filament ${g.slot}` : ''));

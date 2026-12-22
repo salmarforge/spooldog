@@ -19,6 +19,7 @@ export const V = {
   openView: null,     // the camera preset this model opened at (null = the usual top-isometric angle)
   gridBelow: null,    // true while the camera looks up from under the bed grid
   arJob: null,
+  stopCad: null,      // ends the STEP reader while it works
 };
 export const later = {};     // openPanel, renderPills
 

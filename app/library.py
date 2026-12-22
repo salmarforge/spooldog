@@ -27,7 +27,7 @@ import sources
 import tags
 from config import (
     ARCH_EXT, CACHE, DATA, FILAMENT_FILE, FILER_ON, GCODE_EXT, IMAGE_EXT, MAX_MODEL_BYTES,
-    MAX_PHOTO_BYTES, MODEL_EXT, ROOT, TRASH, TRASH_DAYS, AppError, ForbiddenError,
+    CAD_EXT, MAX_PHOTO_BYTES, MODEL_EXT, ROOT, TRASH, TRASH_DAYS, AppError, ForbiddenError,
     NotFound, PayloadTooLarge, ValidationError, catalog, ext_of, filer,
     is_junk, libarchive, log, mem_mb, stem_of,
 )
@@ -412,7 +412,7 @@ def list_dir(rel, show_hidden=False):
             if x in ARCH_EXT:
                 item["kind"] = x[1:].upper()
                 out["archives"].append(item)
-            elif x in MODEL_EXT:
+            elif x in MODEL_EXT | CAD_EXT:
                 out["models"].append(item)
             elif x in GCODE_EXT:
                 item["facts"] = gcode_facts(p, item["v"])
@@ -476,7 +476,7 @@ def list_dir(rel, show_hidden=False):
     for name, size, _full in sorted(node["files"], key=lambda t: t[0].lower()):
         x = ext_of(name)
         item = {"name": name, "path": f"{rel}/{name}", "size": size, "v": v}
-        if x in MODEL_EXT:
+        if x in MODEL_EXT | CAD_EXT:
             out["models"].append(item)
         elif x in GCODE_EXT:
             item["facts"] = gcode_facts(item["path"], v)
@@ -584,7 +584,7 @@ def _walk(base, pre, found):
                 continue
             p = f"{rel_dir}/{fn}".strip("/")
             x = ext_of(fn)
-            if x not in ARCH_EXT and x not in MODEL_EXT and x not in GCODE_EXT:
+            if x not in ARCH_EXT and x not in MODEL_EXT | CAD_EXT and x not in GCODE_EXT:
                 if credits.is_note_name(fn):
                     notes.append(p)
                 continue
@@ -603,7 +603,7 @@ def _walk(base, pre, found):
                     tree = archive_index(full_f, st.st_mtime)
                     for d, node in tree.items():
                         for name, size, _full in node["files"]:
-                            k = "model" if ext_of(name) in MODEL_EXT else "gcode" if ext_of(name) in GCODE_EXT else None
+                            k = "model" if ext_of(name) in MODEL_EXT | CAD_EXT else "gcode" if ext_of(name) in GCODE_EXT else None
                             if k:
                                 mp = f"{p}/{d}/{name}".replace("//", "/")
                                 raw_items.append((k, mp, v))
@@ -1476,7 +1476,7 @@ def why_not_deletable(path):
         assert_writable(rel)
     except AppError:
         return "This library is only read"
-    if not ref_dir(path) or ext_of(rel) not in MODEL_EXT | IMAGE_EXT | ARCH_EXT:
+    if not ref_dir(path) or ext_of(rel) not in MODEL_EXT | CAD_EXT | IMAGE_EXT | ARCH_EXT:
         return "Only models, pictures and packs inside a project folder can be moved to the trash here."
     if not os.access(ROOT, os.W_OK):
         return "This library is only read"
@@ -1499,7 +1499,7 @@ def delete_file(path):
     if inner not in (None, "") or not os.path.isfile(disk):
         raise ValidationError("Only a file of its own can be deleted, not one inside a pack.")
     assert_writable(rel)
-    if not ref_dir(path) or ext_of(rel) not in MODEL_EXT | IMAGE_EXT | ARCH_EXT:
+    if not ref_dir(path) or ext_of(rel) not in MODEL_EXT | CAD_EXT | IMAGE_EXT | ARCH_EXT:
         raise ValidationError("Only models, pictures and packs inside a project folder can be deleted here.")
     if not os.access(ROOT, os.W_OK):
         raise ValidationError(no_write("change"))
@@ -1542,7 +1542,7 @@ def undelete_file(trash, was):
         or not same_base
         or _protected_tree(rel) is not None
         or any(x.startswith(".") for x in rel.split("/"))
-        or (len(rel.split("/")) < 2 if is_dir else ext_of(rel) not in MODEL_EXT | IMAGE_EXT | ARCH_EXT)
+        or (len(rel.split("/")) < 2 if is_dir else ext_of(rel) not in MODEL_EXT | CAD_EXT | IMAGE_EXT | ARCH_EXT)
     ):
         raise ValidationError("It can only be put back where it was.")
     with fs_lock:

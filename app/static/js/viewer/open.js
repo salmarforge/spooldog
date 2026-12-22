@@ -3,7 +3,7 @@
 import { state, loadQueue, remember, forget, back } from '../api.js';
 import { updateStar } from '../sheets.js';
 import { toast } from '../ui.js';
-import { $, baseName, enc, srcHash, viewHash, dirHash, parentOf } from '../utils.js';
+import { $, baseName, enc, srcHash, viewHash, dirHash, parentOf, isCad } from '../utils.js';
 import { canMove } from '../move.js';
 import { applyColours } from './colours.js';
 import { setCut, setXray } from './cut.js';
@@ -39,6 +39,15 @@ function setDraftChrome(isDraft) {
   }
 }
 
+// A CAD file is only looked at: nothing that queues, estimates or sends it, and one line that says why.
+function setCadChrome(cad) {
+  for (const id of ['tQueue', 'tAR']) $(id).hidden = cad;
+  if (cad) $('tOutcome').hidden = true;
+  $('vcad').hidden = !cad;
+  $('vcad').textContent = cad ? 'Export it as 3MF or STL from your CAD program to print it.' : '';
+  if (cad && V.openPane === 'queue') openPanel(null);
+}
+
 // ------------------------------------------------------------------ Open / close viewer
 export async function openViewer(path, opts = {}) {
   initGL();
@@ -48,6 +57,7 @@ export async function openViewer(path, opts = {}) {
   const draftKey = opts.draft || '';
   const isDraft = !!draftKey;
   if (V.models[0] && (isDraft ? V.models[0].draft === draftKey : (!V.models[0].draft && V.models[0].path === path)) && !opts.queueItem) return;
+  if (V.stopCad) V.stopCad();
   V.draftClose = isDraft ? (typeof opts.onClose === 'function' ? opts.onClose : true) : null;
   V.openView = OPEN_VIEWS[opts.view] || null;
   V.pendingQueueItem = isDraft ? null : (opts.queueItem || null);
@@ -61,6 +71,7 @@ export async function openViewer(path, opts = {}) {
   V.active = 0;
   $('vpills').hidden = true;
   setDraftChrome(isDraft);
+  setCadChrome(!isDraft && isCad(path));
   const displayName = isDraft ? (path || 'Nameplate.3mf') : baseName(path);
   const dlName = isDraft ? (/\.3mf$/i.test(displayName) ? displayName : displayName + '.3mf') : displayName;
   $('vtitle').textContent = displayName;
@@ -138,6 +149,10 @@ export async function openViewer(path, opts = {}) {
   measureReset();
   if (!isDraft) updateStar(md.path);
   arHide();
+  if (md.cad) {
+    if (md.partial) $('vcad').textContent = 'Some surfaces could not be read. ' + $('vcad').textContent;
+    import('./cad.js').then((m) => m.sendPicture(md)).catch(() => {});     // no picture, the card keeps its placeholder
+  }
 
   if (!isDraft) {
     const sib = siblings();
@@ -153,6 +168,7 @@ export function closeViewer() {
   $('viewer').hidden = true;
   V.running = false;
   V.loadToken++;
+  if (V.stopCad) V.stopCad();
   V.draftClose = null;
   V.openView = null;
   setDraftChrome(false);

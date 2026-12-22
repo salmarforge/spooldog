@@ -3,7 +3,7 @@
 
 import {
   $, enc, ROOT_NAME, ARCH_RE, parentOf, baseName, stem, dirHash, viewHash,
-  thumbUrl, supportTag,
+  thumbUrl, supportTag, isCad,
 } from './utils.js';
 import { state, nowPrintingId } from './api.js';
 import { gcodeLine, openGcode } from './gcodesheet.js';
@@ -292,10 +292,10 @@ export function card({ href, thumb, name, sub, badge, onclick, icon, path, kind,
   ph.append(svgIcon(icon || 'model', 30));
   img.append(ph);
 
-  if (badge) {
+  if (badge || isCad(path)) {
     const b = document.createElement('div');
     b.className = 'badge arch';
-    b.textContent = badge;
+    b.textContent = badge || 'STEP';
     img.append(b);
   }
   const st = supportTag(path || name);
