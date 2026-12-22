@@ -560,6 +560,14 @@ def _as_list(v, what):
     return v
 
 
+def _as_entries(v, what):
+    """_as_list for the fields whose entries are objects."""
+    v = _as_list(v, what)
+    if not all(isinstance(x, dict) for x in v):
+        raise ValidationError(f"{what} must be a list of entries.")
+    return v
+
+
 def update(body):
     """Change settings from the Setup page. Returns public(), plus "token" once when an agent is made."""
     out = {}
@@ -567,8 +575,8 @@ def update(body):
         d = json.loads(json.dumps(load()))
         if "categories" in body:
             cats, seen = [], set()
-            for c in _as_list(body.get("categories"), "Categories")[:40]:
-                name = _clean_name((c or {}).get("name"))
+            for c in _as_entries(body.get("categories"), "Categories")[:40]:
+                name = _clean_name(c.get("name"))
                 if not name or name.lower() in seen or "/" in name:
                     continue
                 seen.add(name.lower())
@@ -584,8 +592,8 @@ def update(body):
             d["categories"] = cats
         if "protected" in body:
             libs = []
-            for p in _as_list(body.get("protected"), "Protected folders")[:10]:
-                path = _rel((p or {}).get("path"))
+            for p in _as_entries(body.get("protected"), "Protected folders")[:10]:
+                path = _rel(p.get("path"))
                 if not path:
                     continue
                 if not os.path.isdir(os.path.join(ROOT, path)):
@@ -601,8 +609,8 @@ def update(body):
             d["protected"] = libs
         if "filing" in body:
             rules = []
-            for r in _as_list(body.get("filing"), "Filing rules")[:60]:
-                to, rx = _clean_name((r or {}).get("to")), str((r or {}).get("match", "")).strip()[:2000]
+            for r in _as_entries(body.get("filing"), "Filing rules")[:60]:
+                to, rx = _clean_name(r.get("to")), str(r.get("match", "")).strip()[:2000]
                 if not to or not rx:
                     continue
                 try:
@@ -610,7 +618,7 @@ def update(body):
                 except re.error as e:
                     raise ValidationError(f"The words for “{to}” are not a valid pattern: {e}")
                 rule = {"to": to, "match": rx}
-                coll = str((r or {}).get("collection") or "").strip()
+                coll = str(r.get("collection") or "").strip()
                 if re.fullmatch(r"[0-9a-z]{3,16}", coll):      # also add what it files to this collection
                     rule["collection"] = coll
                 rules.append(rule)
@@ -693,7 +701,7 @@ def update(body):
                 d.pop("catalogAll", None)
         if "presets" in body:
             saved, seen = [], set()
-            for raw in _as_list(body.get("presets"), "Presets")[:40]:
+            for raw in _as_entries(body.get("presets"), "Presets")[:40]:
                 c = profiles.clean_preset(raw)
                 if not c:
                     continue
