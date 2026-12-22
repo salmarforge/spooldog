@@ -1,5 +1,8 @@
 # Security
 
+**New after version 1.5.0:** the shared filament list, AI suggestions, print messages and the wish page.
+The [nightly version](configuration.md#versions) has them first; the stable version gets them with its next release.
+
 Spooldog is made for a home network you trust. Read this page before you put it anywhere else, and before
 you connect an AI helper.
 

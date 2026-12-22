@@ -1,5 +1,9 @@
 # Filaments
 
+**New after version 1.5.0:** the shared list, weighing, the Used up shelf, labels, costs, and exact grams for a
+print that stopped part-way or had several colours. The [nightly version](configuration.md#versions) has them first; the
+stable version gets them with its next release.
+
 The Filaments page is your shelf: every spool with its colour, material and what is left. The list is a small
 text file in your library, `Filaments.md`.
 

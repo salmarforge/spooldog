@@ -1,5 +1,10 @@
 # Installing and configuring Spooldog
 
+**New after version 1.5.0:** in the Setup table, Library scanning, Sources, This site's address, Print costs,
+Shared filament list, AI suggestions, Wish page, Time-lapses and Print messages; also `SPOOLDOG_WATCH` and the
+wish page's settings. The [nightly version](#versions) has them first; the stable version gets them with its next
+release.
+
 ## Folders and user
 
 - `/models` is your print library. Mount it read-only (`:ro`) to only look; the site then files and

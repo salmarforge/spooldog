@@ -1,5 +1,8 @@
 # AI and assistants
 
+**New after version 1.5.0:** AI suggestions. Connecting an assistant works in 1.5.0 too.
+The [nightly version](configuration.md#versions) has them first; the stable version gets them with its next release.
+
 Spooldog needs no AI, and none is on until you set it up. There are two ways to use one: let a model
 [make suggestions](#suggestions-for-tags-and-descriptions), or [connect an assistant](#connect-an-assistant) such as
 Claude Code that looks through your library and asks for changes. Either way, what it wants to change waits for you.

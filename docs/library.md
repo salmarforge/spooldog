@@ -1,5 +1,10 @@
 # The library
 
+**New after version 1.5.0:** moving files and folders, Find duplicates, similar models, choosing the picture of
+a card, descriptions, versions, Delete and go to next, opening a dropped file first, and new files showing up by
+themselves. The [nightly version](configuration.md#versions) has them first; the stable version gets them with its next
+release.
+
 Your library is a plain folder. A top-level folder is a category, a folder in it is a project, and what you see
 in Spooldog is what is on disk. Tags, collections and pictures you choose are kept in Spooldog's own data
 folder, never in your files.

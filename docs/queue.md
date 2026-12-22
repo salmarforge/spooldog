@@ -1,5 +1,9 @@
 # The print queue
 
+**New after version 1.5.0:** Can I print this now, the check before you print, the PDF sheets, costs, the Print
+again sheet and the wish page. The [nightly version](configuration.md#versions) has them first; the stable version gets
+them with its next release.
+
 The queue is your list of what to print next: which model, how big, how many, in which colours. It never starts
 a print. You do that at the printer.
 

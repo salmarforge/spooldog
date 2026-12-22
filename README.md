@@ -62,6 +62,9 @@ top-level folders in the library.
 No account, no cloud, no database. Your library stays a plain folder, nothing leaves your server unless you
 switch it on, and Spooldog never starts, pauses or stops a print.
 
+Some of this is new after version 1.5.0 and comes to `:latest` with the next release; each page says which
+parts.
+
 - **[The 3D view and AR](docs/viewer.md).** Your spools' colours, size, section cut, X-ray, measuring, sliced
   files layer by layer, and STEP files.
 - **[The library](docs/library.md).** Search, tags, collections, moving files, duplicates and similar models,

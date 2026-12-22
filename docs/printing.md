@@ -1,5 +1,8 @@
 # While it prints
 
+**New after version 1.5.0:** print messages, time-lapses and the care reminders.
+The [nightly version](configuration.md#versions) has them first; the stable version gets them with its next release.
+
 With a [printer connected](printers.md), the Printer page shows the camera, the running print and how long it
 still takes. A line on Home does the same in short. Spooldog only looks: it never starts, pauses or stops a
 print.

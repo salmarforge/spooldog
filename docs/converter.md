@@ -1,5 +1,9 @@
 # Convert a project for your printer
 
+**New after version 1.5.0:** PrusaSlicer projects, choosing which plates come along, and the grouped list of
+what was left out. The [nightly version](configuration.md#versions) has them first; the stable version gets them with its
+next release.
+
 A 3MF project from someone else is set up for their printer and their colours. **Convert for my printer** makes
 a copy for yours. The original stays as it is.
 
@@ -19,7 +23,8 @@ The colours are put on your printer's heads in order, and colours no object uses
 for a printer with eight colours can fit one with four heads. If it uses more colours than you have heads, a
 note says so and your slicer asks you to merge some.
 
-**What it reads.** Projects from OrcaSlicer and the slicers built on the same format, such as Bambu Studio.
+**What it reads.** Projects from OrcaSlicer and the slicers built on the same format, such as Bambu
+Studio, and from PrusaSlicer. When a project has several plates, you can leave some behind.
 
 **What it needs.** The printer's own settings come from the profiles of the [OrcaSlicer helper](slicer.md).
 Without it the colours are still changed, and each one says to pick a profile in your slicer and check the
