@@ -16,6 +16,7 @@ import { CTEXT, openCreditEditor, initCredits } from './credits.js';
 import { addToCatalog, takeOut, canTakeOut, queuePicked, onCatalogPage } from './catalogs.js';
 import { canMove, openMove } from './move.js';
 import { openPictureSheet, initOwnPictures } from './ownpic.js';
+import { aiOn, suggestFor, descriptionBox } from './aisuggest.js';
 
 const CARD_SEL = 'a.card[data-path], a.card[data-gcode], [data-coll]';
 const LONG_MS = 480;
@@ -182,6 +183,7 @@ function openMenu(el, x, y) {
   if (it.path) {
     menu.append(menuItem('Tags…', 'tag', () => openTagEditor([it])));
     menu.append(menuItem(CTEXT.menu, 'licence', () => openCreditEditor([it], { onChange: refresh })));
+    if (el.dataset.kind === 'model' && aiOn()) menu.append(menuItem('Suggest tags', 'tag', () => suggestFor(it.path)));
     menu.append(menuItem(selecting ? (sel.has(it.path) ? 'Unselect' : 'Select') : 'Select', 'check', () => {
       if (!selecting) startSelect();
       toggle(it);
@@ -375,6 +377,8 @@ export async function openTagEditor(items) {
   sugg.className = 'tsugg';
   const more = document.createElement('div');
   more.className = 'td-more';
+  const descSlot = document.createElement('div');
+  let desc = null;
   const row = document.createElement('div');
   row.className = 'dbtns';
   const done = document.createElement('button');
@@ -382,14 +386,15 @@ export async function openTagEditor(items) {
   done.className = 'go';
   done.textContent = 'Done';
   row.append(done);
-  f.append(head, ownBox, addRow, sugg, more, row);
+  f.append(head, ownBox, addRow, sugg, more, descSlot, row);
   d.append(f);
   document.body.append(d);
   inp.disabled = addB.disabled = true;      // until the tags are loaded
   f.onsubmit = (e) => {
     e.preventDefault();
     if (document.activeElement === inp || inp.disabled) return;   // Enter in the input adds, never closes
-    d.close();
+    if (desc && desc.editing()) desc.flush().then((ok) => { if (ok) d.close(); });
+    else d.close();
   };
   let downOn = null;
   d.onpointerdown = (e) => { downOn = e.target; };
@@ -545,6 +550,10 @@ export async function openTagEditor(items) {
   inp.disabled = addB.disabled = false;
   draw();
   drawMore();
+  if (info) {
+    desc = descriptionBox(paths[0], info.description || '');
+    descSlot.append(desc.node);
+  }
   if (matchMedia('(hover: hover) and (pointer: fine)').matches) inp.focus();
 }
 

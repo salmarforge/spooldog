@@ -152,6 +152,14 @@ dialog.dlg .td-add input { flex: 1; min-width: 0; width: auto; }
 .td-more { display: flex; flex-direction: column; gap: 12px; }
 .td-more:empty { display: none; }
 .td-sec { display: flex; flex-direction: column; gap: 6px; }
+.aidesc { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: 13.5px; }
+.aidesc p { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.aidesc textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; resize: vertical; }
+.aidesc-b { display: flex; gap: 8px; }
+.aidesc .mini { min-height: 36px; padding: 0 12px; }
+/* Setup > AI suggestions */
+.scard > .sfield { margin: 0 0 10px; }
+.airun { margin-top: 14px; border-top: 1px solid var(--border-subtle); padding-top: 12px; }
 body.selecting .cdel { display: none; }
 /* G-code details sheet */
 dialog.gsheet h3 { overflow-wrap: anywhere; }
