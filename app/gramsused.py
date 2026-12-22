@@ -16,11 +16,14 @@ MAX_SLOTS = 16              # T0 .. T15
 _MIN_Z_STEP = 0.04          # a height move smaller than this is the same layer (what the viewer uses)
 _FINISHED = frozenset(("printed", "finished", "complete", "completed", "done", "success", "ok"))
 
+# A slicer writes `.5` and `-.8` as readily as `0.5` and `-0.8`, so a number never has to start with a digit.
+_NUM = r"-?(?:\d+\.?\d*|\.\d+)"
+
 _LAYER_RE = re.compile(r"^\s*[;|]+\s*(LAYER_CHANGE|CHANGE_LAYER|LAYER[:\s]+\d+)", re.I)
-_HEIGHT_RE = re.compile(r"^\s*[;|]+\s*(Z|HEIGHT)\s*[:=]?\s*(-?\d+(?:\.\d+)?)\s*$", re.I)
+_HEIGHT_RE = re.compile(r"^\s*[;|]+\s*(Z_HEIGHT|LAYER_HEIGHT|HEIGHT|Z)\s*[:=]?\s*(" + _NUM + r")\s*$", re.I)
 _CMD_RE = re.compile(r"^([GM])\s*(\d+)")
 _TOOL_RE = re.compile(r"^T\s*(\d+)\b")
-_ARG_RE = re.compile(r"([XYZE])(-?\d+(?:\.\d+)?)")
+_ARG_RE = re.compile(r"([XYZE])(" + _NUM + r")")
 
 
 def _lines(chunks):
@@ -100,7 +103,8 @@ def layer_table(chunks):
 
     Each layer is {"i", "z", "height", "mm"} where mm maps slot -> filament millimetres, and "mm" and
     "total_mm" are the file's own totals. Layers come from the slicer's marks (`;LAYER_CHANGE`,
-    `; CHANGE_LAYER`, `;LAYER:n`, with `;Z:` and `;HEIGHT:` for the height); a file with no marks is cut by its
+    `; CHANGE_LAYER`, `;LAYER:n`, with `;Z:` / `;Z_HEIGHT:` for the height it sits at and `;HEIGHT:` /
+    `;LAYER_HEIGHT:` for how thick it is, the names the viewer reads); a file with no marks is cut by its
     height moves instead. Filament extruded before the first mark (a purge line) goes into "lead" instead of
     making a phantom layer. Arcs (`G2`, `G3`) count like any other move, by the E the command carries. Only the
     layer records are kept, so the file itself never sits in memory.
@@ -149,7 +153,7 @@ def layer_table(chunks):
             if m and pending:
                 value = _number(m.group(2))
                 if value is not None:
-                    if m.group(1).upper() == "Z":
+                    if m.group(1).upper() in ("Z", "Z_HEIGHT"):
                         pend_z = value
                     else:
                         pend_h = value
@@ -202,6 +206,7 @@ def layer_table(chunks):
         mm[slot] = round(mm.get(slot, 0.0) + value, 6)
     return {"count": len(layers), "slots": sorted(mm), "mm": mm, "total_mm": round(sum(mm.values()), 3),
             "lead": lead, "marked": marked, "layers": layers}
+
 
 def _filaments(facts):
     return {f["slot"]: f for f in ((facts or {}).get("filaments") or [])
@@ -293,13 +298,23 @@ def _unknown(why):
 
 
 def _share(value):
-    """A progress number as a fraction: 0.4 or 40 both mean 40%."""
+    """A progress number as a fraction: 0.4 and 40 both mean 40%."""
     try:
         p = float(value)
     except (TypeError, ValueError):
         return None
     if p > 1:
         p /= 100.0
+    return min(max(p, 0.0), 1.0)
+
+
+def _clamp(value):
+    """A fraction already worked out (a counted length over the file's own): only kept within 0..1, never
+    re-read as a percentage, so a printer counting a little more than the file says cannot shrink the answer."""
+    try:
+        p = float(value)
+    except (TypeError, ValueError):
+        return None
     return min(max(p, 0.0), 1.0)
 
 
@@ -327,9 +342,10 @@ def used(facts, table, outcome, *, mm=None, layer=None, layers=None, progress=No
     ran to the end, anything else for one that stopped.
 
     A print that finished takes the slicer's own figures. A print that stopped is worked out from whatever the
-    printer gave: `mm` (the filament length it counted), `layer` or `layers` (how far it got), or `progress`
-    (0.4 or 40). `how` says which route answered it ("slicer", "layers", "length", "progress") and `why` says it
-    in plain words. Nothing is guessed: an answer that cannot be worked out gives no grams and says why.
+    printer gave: `mm` (the filament length it counted), `layer` (the layer it got to), or `progress` (0.4 or 40).
+    `layers` is the printer's total layer count; it comes with `layer` from the printer, and it never says how far
+    the print got. `how` names the route that answered it ("slicer", "layers", "length", "progress") and `why`
+    says it in plain words. Nothing is guessed: an answer that cannot be worked out gives no grams and says why.
     """
     o = (outcome or "").strip().lower()
     finished = o in _FINISHED
@@ -351,10 +367,24 @@ def used(facts, table, outcome, *, mm=None, layer=None, layers=None, progress=No
                         "why": "The slicer gave one weight for the whole print; its layers say which heads used what."}
         return _unknown("The sliced file gives no filament weights.")
 
-    count = layers if layers is not None else layer
+    bad = [name for name, value in (("filament length", mm), ("layer", layer), ("progress", progress))
+           if value is not None and _number(value) is None]
+    if bad:
+        return _unknown("The printer's %s is not a number." % " and ".join(bad))
+    mm, layer, progress = _number(mm), _number(layer), _number(progress)
+    if mm is not None and mm <= 0 and ((layer or 0) > 0 or (progress or 0) > 0):
+        mm = None          # some drivers report 0 mm meaning "not counted", not "nothing used yet"
+
+    if mm is None and layer is None:
+        if progress is None:
+            return _unknown("The print stopped and nothing was said about how far it got.")
+        share = _share(progress)
+        return _from_facts(facts, share, "progress",
+                           "The printer said it was %d%% through." % int(round((share or 0) * 100)))
+
     if table:
-        if mm is not None and count is not None:
-            per, done = _to_mm(table, mm, cap=int(count))
+        if mm is not None and layer is not None:
+            per, done = _to_mm(table, mm, cap=int(layer))
             how, words = "layers", ("The printer counted %s mm of filament by layer %d of %d; "
                                     "the sliced file's layers split that between its heads."
                                     % (_mm(mm), done, table["count"]))
@@ -363,18 +393,9 @@ def used(facts, table, outcome, *, mm=None, layer=None, layers=None, progress=No
             how, words = "length", ("The printer counted %s mm of the %s mm this file uses; "
                                     "its layers say which head used each part."
                                     % (_mm(mm), _mm(table["total_mm"])))
-        elif count is not None:
-            per, done = _to_layer(table, int(count))
-            how, words = "layers", "The printer stopped at layer %d of %d, so those layers count." % (done, table["count"])
-        elif progress is not None:
-            share = _share(progress)
-            if share is None:
-                return _unknown("The printer's progress is not a number.")
-            per, done = _to_layer(table, int(round(share * table["count"])))
-            how, words = "layers", "The printer said it was %d%% through, which is %d of this file's %d layers." % (
-                int(round(share * 100)), done, table["count"])
         else:
-            return _unknown("The print stopped and nothing was said about how far it got.")
+            per, done = _to_layer(table, int(layer))
+            how, words = "layers", "The printer stopped at layer %d of %d, so those layers count." % (done, table["count"])
         grams = _grams(per, ratios, table)
         if grams is None:
             return _unknown("The sliced file gives no weight for one of the heads this print used.")
@@ -386,13 +407,9 @@ def used(facts, table, outcome, *, mm=None, layer=None, layers=None, progress=No
         length = sum((f.get("mm") or 0.0) for f in fil.values()) or (table or {}).get("total_mm")
         if not length:
             return _unknown("The printer gave a filament length, but the sliced file gives none to compare it with.")
-        return _from_facts(facts, _share(float(mm) / length), "length",
+        return _from_facts(facts, _clamp(float(mm) / length), "length",
                            "The printer counted %s mm of the %s mm this file uses." % (_mm(mm), _mm(length)))
-    if progress is not None:
-        share = _share(progress)
-        return _from_facts(facts, share, "progress",
-                           "The printer said it was %d%% through." % int(round((share or 0) * 100)))
-    return _unknown("The print stopped and nothing was said about how far it got.")
+    return _unknown("The print stopped at a layer the sliced file was not read for, so nothing could be counted.")
 
 
 def _mm(value):
