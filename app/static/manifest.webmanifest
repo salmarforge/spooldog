@@ -1,4 +1,14 @@
-{"name": "{{site}}", "short_name": "{{site}}", "start_url": "/", "display": "standalone",
- "background_color": "#17191d", "theme_color": "#17191d",
+{"name": "{{site}}", "short_name": "{{site}}", "id": "/", "start_url": "/", "scope": "/", "display": "standalone",
+ "background_color": "#0f1115", "theme_color": "#0f1115",
  "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
-           {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"}]}
+           {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
+           {"src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
+ "shortcuts": [{"name": "Queue", "url": "/#queue", "icons": [{"src": "/icon-192.png", "sizes": "192x192"}]},
+               {"name": "Printer", "url": "/#p", "icons": [{"src": "/icon-192.png", "sizes": "192x192"}]},
+               {"name": "Filaments", "url": "/#f", "icons": [{"src": "/icon-192.png", "sizes": "192x192"}]}],
+ "file_handlers": [{"action": "/", "accept": {
+   "model/stl": [".stl"], "model/3mf": [".3mf"], "model/obj": [".obj"], "model/step": [".step", ".stp"], "text/x.gcode": [".gcode"]}}],
+ "share_target": {"action": "/open-shared", "method": "POST", "enctype": "multipart/form-data",
+   "params": {"files": [{"name": "files", "accept": [".stl", ".3mf", ".obj", ".step", ".stp", ".gcode",
+     "model/stl", "model/3mf", "model/obj", "model/step", "text/x.gcode", "application/sla", "application/vnd.ms-pki.stl",
+     "application/vnd.ms-package.3dmanufacturing-3dmodel+xml", "application/octet-stream"]}]}}}

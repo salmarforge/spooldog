@@ -10,12 +10,13 @@ import threading
 import time
 import traceback
 
+import assets
 import care
 import jobgrams
 import notify
 import printers
 import timelapse
-from config import PRINTER_URL, STATIC, log
+from config import PRINTER_URL, log
 from queue_spools import _job_hex
 from store import QUEUE_STORE
 
@@ -94,13 +95,7 @@ def item_for_gcode(items, fname):
 
 def _scan_asset_version():
     try:
-        mtimes = []
-        for root, dirs, files in os.walk(STATIC):
-            dirs[:] = [d for d in dirs if d != "vendor"]
-            for f in files:
-                if f.endswith((".html", ".css", ".js")):
-                    mtimes.append(os.stat(os.path.join(root, f)).st_mtime)
-        return int(max(mtimes)) if mtimes else None
+        return assets.release()
     except OSError:
         return None
 
