@@ -34,6 +34,7 @@
 - **Use the whole site from the keyboard.** Arrow keys move between cards, Enter opens one and the Menu key shows its menu; pages, the 3D view and photos take the focus, close with Escape and put you back where you were, and Help lists the keys.
 - **Better on a phone with a weak signal.** Pages load with much less to send. Queue, Printer and Filaments keep what was last read, say since when, and refresh when the connection is back. Nothing waits for ever, and a tap on the queue counts once.
 - **Kinder to screen readers.** Buttons, switches and pictures say what they are and whether they are on, and a print's progress is read out quietly.
+- **More room for the layers on a phone.** The buttons under the G-code layer view stay on one line you can swipe, so the print is bigger.
 
 ### Fixed
 - **Small faults.** The dog on the welcome card no longer covers text on a phone, the More page is no longer empty on a wide screen, a test site says before Send that nothing reaches the printer, and a picture in the queue no longer gives an error when opened.
