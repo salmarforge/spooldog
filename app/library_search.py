@@ -251,14 +251,10 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
     want_tags = [t.strip().lower() for t in (tag or ()) if t.strip()]
     hits = _query_hits(snap, q) if (q or "").strip() else None
 
-    verdicts, checking = {}, 0
-    if can != "any":
-        if can not in ("loaded", "shelf", "missing"):
-            raise ValidationError("Can print is one of any, loaded, shelf, missing.")
-        verdicts, checking = can_of([(e[1], e[5]) for e in snap.entries
-                                     if e[0] in ("model", "gcode") and e[1].startswith(pre)])
+    if can not in ("any", "loaded", "shelf", "missing"):
+        raise ValidationError("Can print is one of any, loaded, shelf, missing.")
     lib_n = lib_b = 0
-    picked, folders = [], {}
+    found = []
     for e in snap.entries:
         kind, p = e[0], e[1]
         if kind != "model" and kind != "gcode":
@@ -287,10 +283,16 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
         pr = printed_of.get(p, "never")
         if printed != "any" and pr != printed:
             continue
-        if can != "any":
-            state = (verdicts.get(p) or {}).get("state")
-            if state != can and not (can == "shelf" and state == "loaded"):
-                continue
+        found.append((p, size, pr, h, e[5]))
+
+    verdicts, checking = {}, 0
+    if can != "any":        # asked last: it reads each model it is given
+        verdicts, checking = can_of([(x[0], x[4]) for x in found])
+        keep = ("loaded", "shelf") if can == "shelf" else (can,)
+        found = [x for x in found if (verdicts.get(x[0]) or {}).get("state") in keep]
+
+    picked, folders = [], {}
+    for p, size, pr, h, v in found:
         rest = p[len(pre):]
         if not flat and "/" in rest:
             sub = rest.split("/", 1)[0]
@@ -300,7 +302,7 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
             f[0] += 1
             f[1] += size
             continue
-        picked.append((p, size, pr, h, e[5]))
+        picked.append((p, size, pr, h, v))
 
     total = len(picked)
     nbytes = sum(x[1] for x in picked)

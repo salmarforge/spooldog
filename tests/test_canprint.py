@@ -3,6 +3,8 @@ import io
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import zipfile
 
@@ -15,6 +17,7 @@ os.environ.setdefault("PRINTS_PRINTER_URL", "")
 import numpy as np  # noqa: E402
 
 import canprint  # noqa: E402
+from config import Busy  # noqa: E402
 
 
 def row(colour, hx, left, material="PLA", status="have", line=1):
@@ -60,6 +63,11 @@ class CanPrintTest(unittest.TestCase):
         # two colours the file doesn't name need two spools, not one head twice
         self.assertEqual(state(needs((5, None, None), (5, None, None)))["state"], "shelf")
         self.assertEqual(state(needs(*[(5, None, None)] * 4))["state"], "missing")
+        # a loaded spool that is not in the list counts with what is on the shelf
+        unlisted = canprint.head_places([{"head": 1, "present": True, "type": "PLA", "hex": "#202020", "match": None}], ROWS)
+        v = state(needs((30, "#202020", None), (10, "#E8A33D", None)), canprint.spool_places(ROWS[1:]), unlisted)
+        self.assertEqual(v["state"], "shelf")
+        self.assertIn("black PLA (head 1), Sunny PLA", v["text"])
         # parts of one colour add up
         self.assertEqual(state(needs((15, "#E8A33D", None), (15, "#E8A33D", None)))["state"], "missing")
 
@@ -69,6 +77,45 @@ class CanPrintTest(unittest.TestCase):
         got = canprint._with_job(needs((99, None, None), sliced=False), job)
         self.assertEqual((got["sliced"], got["parts"][0]["g"], got["parts"][0]["hex"]), (True, 12, "#E8A33D"))
         self.assertIsNone(canprint.verdict(needs((1, None, None)), [], []))
+
+    def reads(self, fake):
+        real, pause = canprint.needs_of, canprint.RETRY_S
+        canprint.needs_of, canprint.RETRY_S = fake, 0.05
+        self.addCleanup(setattr, canprint, "needs_of", real)
+        self.addCleanup(setattr, canprint, "RETRY_S", pause)
+
+    def test_a_busy_moment_is_not_remembered(self):
+        calls = []
+
+        def fake(path, version=None):
+            calls.append(path)
+            if path == "locked.stl" or len(calls) == 1:
+                raise Busy("busy")
+            return needs((1, None, None))
+
+        self.reads(fake)
+        got, pending = canprint.needs_for([("busy.stl", "1")], wait=5)
+        self.assertEqual((pending, got["busy.stl"]["parts"][0]["g"], len(calls)), (0, 1, 2))
+        self.assertEqual(canprint.needs_for([("locked.stl", "1")], wait=5), ({}, 1))     # gives up, stores nothing
+        self.assertEqual(calls.count("locked.stl"), canprint.TRIES)
+        self.assertNotIn("locked.stl", canprint._load())
+
+    def test_the_model_asked_for_is_read_first(self):
+        order, go = [], threading.Event()
+
+        def fake(path, version=None):
+            go.wait(5)
+            order.append(path)
+
+        self.reads(fake)
+        canprint.needs_for([("a.stl", "1")], wait=0)
+        time.sleep(0.1)                                             # a is being read
+        canprint.needs_for([("b.stl", "1"), ("c.stl", "1"), ("d.stl", "1")], wait=0)
+        canprint.needs_for([("d.stl", "1")], wait=0, first=True)    # already waiting
+        canprint.needs_for([("e.stl", "1")], wait=0, first=True)    # new
+        go.set()
+        canprint.needs_for([("c.stl", "1")], wait=5)
+        self.assertEqual(order, ["a.stl", "e.stl", "d.stl", "b.stl", "c.stl"])
 
     def test_grams_of_a_cube_and_a_sliced_3mf(self):
         q = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]) * 20.0

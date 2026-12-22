@@ -19,7 +19,7 @@ import membudget
 import headspool
 import meshio
 import spoolmatch
-from config import CACHE, CAD_EXT, GCODE_EXT, MODEL_EXT, PRINTER_URL, ext_of, log
+from config import CACHE, CAD_EXT, GCODE_EXT, MODEL_EXT, PRINTER_URL, Busy, ext_of, log
 from library import gcode_facts, read_bytes, version_of
 from printer import printer_loaded
 from queue_service import spool_rows
@@ -29,13 +29,16 @@ STATES = ("loaded", "shelf", "missing")
 MAX_READ = 150 * 1024 * 1024        # a bigger file is not read just to guess its grams
 DENSITY = 1.24                      # g/cm3, PLA
 SHELL_MM, INFILL = 0.84, 0.15       # two walls and 15 % infill
-RULES = 1                           # raise when the way needs are worked out changes
+RULES = 2                           # raise when the way needs are worked out changes
+TRIES, RETRY_S = 4, 3.0             # a read that fails for a passing reason: how often, and the pause
 
 _CACHE_FILE = os.path.join(CACHE, "canprint.json")
 _lock = threading.Condition()
 _known = None                       # {path: [version, needs or None]}
 _todo = deque()
 _queued = set()
+_after = {}                         # {path: not before}, for the ones to be tried again
+_failed = {}                        # {path: tries}
 _thread = None
 
 
@@ -81,7 +84,9 @@ def needs_of(path, version=None):
     """{"parts": [{"slot","g","hex","material"}], "sliced": bool}, or None when it can't be told."""
     x = ext_of(path)
     if x in GCODE_EXT:
-        f = gcode_facts(path, version) or {}
+        f = gcode_facts(path, version)
+        if f is None:
+            raise OSError("G-code not readable now")
         parts = [_part(p["slot"], p["g"], p.get("colour"), p.get("type")) for p in f.get("filaments") or [] if p.get("g")]
         if not parts and f.get("grams"):
             parts = [_part(1, f["grams"])]
@@ -140,20 +145,42 @@ def _save():
         log(f"can print cache: {e}")
 
 
+def _next():
+    """The first waiting model that may be read now; waits for one. Call with _lock held."""
+    while True:
+        now = time.monotonic()
+        for i, (path, version) in enumerate(_todo):
+            if _after.get(path, 0) <= now:
+                del _todo[i]
+                _after.pop(path, None)
+                return path, version
+        _lock.wait(min(_after[p] for p, _v in _todo) - now if _todo else None)
+
+
 def _work():
     saved = time.monotonic()
     while True:
         with _lock:
-            while not _todo:
-                _lock.wait()
-            path, version = _todo.popleft()
+            path, version = _next()
+        keep, again = True, False
         try:
             needs = needs_of(path, version)
+        except (Busy, OSError, MemoryError) as e:     # passing: never remember it as "can't tell"
+            needs, keep = None, False
+            again = _failed.get(path, 0) + 1 < TRIES
+            log(f"can print {path}: {e!r}"[:300])
         except Exception as e:
             needs = None
             log(f"can print {path}: {e!r}"[:300])
         with _lock:
-            _load()[path] = [version, needs]
+            if again:
+                _failed[path] = _failed.get(path, 0) + 1
+                _after[path] = time.monotonic() + RETRY_S
+                _todo.append((path, version))
+                continue
+            _failed.pop(path, None)
+            if keep:
+                _load()[path] = [version, needs]
             _queued.discard(path)
             empty = not _todo
             _lock.notify_all()
@@ -162,16 +189,25 @@ def _work():
             saved = time.monotonic()
 
 
-def needs_for(files, wait=2.0):
-    """({path: needs or None}, number still being read) for [(path, version)], waiting up to `wait` seconds."""
+def needs_for(files, wait=2.0, first=False):
+    """({path: needs or None}, number still being read) for [(path, version)], waiting up to `wait` seconds.
+    first: read these before everything already waiting."""
     global _thread
     deadline = time.monotonic() + wait
     with _lock:
         known = _load()
         missing = [(p, v) for p, v in files if (known.get(p) or [None])[0] != v]
-        for p, v in missing:
+        for p, v in reversed(missing) if first else missing:
             if p not in _queued:
                 _queued.add(p)
+            elif first and (old := next((x for x in _todo if x[0] == p), None)):
+                _todo.remove(old)
+                _after.pop(p, None)
+            else:
+                continue            # already waiting, or being read
+            if first:
+                _todo.appendleft((p, v))
+            else:
                 _todo.append((p, v))
         if missing:
             if _thread is None:
@@ -268,7 +304,7 @@ def _merged(parts):
 
 def spool_places(rows):
     return [{"hex": r["hex"], "material": r.get("material"), "left": r.get("left_g"),
-             "sealed": not spoolmatch.is_open(r), "name": _name(r)} for r in rows if spoolmatch.usable(r)]
+             "sealed": not spoolmatch.is_open(r), "name": _name(r), "line": r.get("line")} for r in rows if spoolmatch.usable(r)]
 
 
 def head_places(heads, rows):
@@ -283,7 +319,7 @@ def head_places(heads, rows):
         if not hx:
             continue
         out.append({"hex": hx, "material": (row or {}).get("material") or h.get("type"),
-                    "left": (row or {}).get("left_g"), "sealed": False, "head": h["head"],
+                    "left": (row or {}).get("left_g"), "sealed": False, "head": h["head"], "line": (row or {}).get("line"),
                     "name": _name(row) if row else _name({"colour": colour_word(hx), "material": h.get("type")})})
     return out
 
@@ -311,11 +347,13 @@ def verdict(needs, spools, heads):
         names = ", ".join(f"{h['name']} (head {h['head']})" for h in used)
         return dict(out, state="loaded", text=f"Ready with what's loaded: {names}. {sentence}.{unknown}")
 
+    listed = {s["line"] for s in spools}
+    spools = spools + [h for h in heads if h["line"] is None or h["line"] not in listed]
     have = _assign(parts, spools)
     if len(have) == len(parts):
         used = [spools[have[n]] for n in range(len(parts))]
         unknown = " Amount left not noted." if any(s["left"] is None for s in used) else ""
-        names = ", ".join(s["name"] for s in used)
+        names = ", ".join(s["name"] + (f" (head {s['head']})" if "head" in s else "") for s in used)
         return dict(out, state="shelf", text=f"On the shelf: {names}. {sentence}.{unknown}")
 
     lines, lack, used = [], [], set(have.values())
@@ -383,10 +421,10 @@ def _beside(path):
     return None
 
 
-def verdicts(files, items, rows, heads, wait=2.0):
+def verdicts(files, items, rows, heads, wait=2.0, first=False):
     """({path: verdict or None}, number still being read) for [(path, version)]."""
     beside = {p: b for p, _v in files if (b := _beside(p))}
-    needs, pending = needs_for(list(files) + list(beside.values()), wait)
+    needs, pending = needs_for(list(files) + list(beside.values()), wait, first)
     jobs = _queued_jobs(items)
     spools, on_heads = spool_places(rows), head_places(heads, rows)
     out = {}
@@ -399,17 +437,17 @@ def verdicts(files, items, rows, heads, wait=2.0):
     return out, pending
 
 
-def check(files, wait=2.0):
+def check(files, wait=2.0, first=False):
     """verdicts() against the site's own queue, spools and printer."""
     rows = spool_rows()[0]
     loaded = printer_loaded()
     chosen = headspool.current(loaded) if PRINTER_URL else {}
     heads = spoolmatch.match_heads(loaded, rows, chosen).get("heads")
-    return verdicts(files, QUEUE_STORE.load()["items"], rows, heads, wait)
+    return verdicts(files, QUEUE_STORE.load()["items"], rows, heads, wait, first)
 
 
 def one(path):
     """GET /api/canprint: the line for one model."""
     path = (path or "").strip("/")
-    out, pending = check([(path, version_of(path))], wait=8.0)
+    out, pending = check([(path, version_of(path))], wait=8.0, first=True)
     return {"path": path, "can": out.get(path), "checking": pending}

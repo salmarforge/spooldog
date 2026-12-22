@@ -39,11 +39,29 @@ export async function showCanLine(into, path, live) {
   into.textContent = '';
   if (!path || isCad(path)) return;
   try {
-    const r = await fetch('/api/canprint?path=' + enc(path));
-    if (!r.ok) return;
-    const d = await r.json();
-    if (d.can && live()) into.replaceChildren(canLine(d.can));
+    // Each answer waits a few seconds on the server while the model is read.
+    for (let tries = 0; tries < 5; tries++) {
+      const r = await fetch('/api/canprint?path=' + enc(path));
+      if (!r.ok || !live()) break;
+      const d = await r.json();
+      if (!live()) return;
+      if (d.can) into.replaceChildren(canLine(d.can));
+      else if (d.checking) into.replaceChildren(note('Still checking...'));
+      else into.textContent = '';
+      if (!d.checking) return;
+      await new Promise((done) => setTimeout(done, 2000));
+      if (!live()) return;
+    }
   } catch { /* no line is better than a wrong one */ }
+  if (live() && into.querySelector('.can-checking')) into.textContent = '';
+}
+
+function note(text) {
+  const d = document.createElement('div');
+  d.className = 'canline can-checking';
+  d.setAttribute('role', 'status');
+  d.textContent = text;
+  return d;
 }
 
 let shown = 0;
