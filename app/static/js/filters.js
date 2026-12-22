@@ -166,6 +166,14 @@ function fmtBytes(n) {
   return `${x >= 100 || i === 0 ? Math.round(x) : x.toFixed(1)} ${u[i]}`;
 }
 
+// "4 models, 2 folders": what a search's heading counts.
+export function matchCounts(models, gcode = 0, folders = 0, packs = 0) {
+  return [[models, 'model'], [gcode, 'G-code file'], [folders, 'folder'], [packs, 'pack']]
+    .filter(([n]) => n)
+    .map(([n, one]) => `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`)
+    .join(', ');
+}
+
 // "85,293 models · 2.1 TB"; the word "models" folds away on a narrow phone.
 export function counterText(el, models, bytes, narrowed, folder) {
   el.innerHTML = '';
@@ -252,7 +260,7 @@ export function toolbar(ctx) {
   const count = document.createElement('span');
   count.className = 'lt-count';
   count.setAttribute('aria-live', 'polite');
-  count.innerHTML = '<b>…</b>';
+  if (!ctx.search) count.innerHTML = '<b>…</b>';   // a search counts in its heading
 
   const sb = document.createElement('button');
   sb.type = 'button';
