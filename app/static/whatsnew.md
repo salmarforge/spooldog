@@ -3,6 +3,7 @@
 ## 2026-12-22
 ### New
 - **Spooldog as an app.** Install it from Chrome or Edge and it can open STL, 3MF, OBJ, STEP and G-code files from your computer or Android's share menu in the 3D view, without uploading them. A single model dropped on the page opens the same way, with Add to library.
+- **AI helps file an upload nobody could place.** With AI suggestions on, a new upload that filing can't place gets a suggested folder or new project and a few words why, on Home and in Approvals. Approve or deny it, and Undo takes it back.
 - **Spools keep count of what a print really used.** A print that stops part-way now takes off only what it used, and a print in several colours takes each colour off its own spool, the one you said is on that head first. The log says it: "Stopped at layer 48 of 120: 31 g off matte black, 4 g off white". When it can't be known, the log says so and you can weigh the spool. A finished print you mark as failed keeps its grams off, because the filament was used.
 - **Can I print this now?** Every model says, in its 3D view and in the side panel, whether the loaded spools will do, which spools on your shelf will, or what is missing (colour and grams). Filters has the same question for the whole library. Grams come from a sliced file when there is one, else they are marked as an estimate.
 - **Similar models.** "Similar" in the 3D view shows the closest models by shape, and a project's page ends with a row of them. It uses what Find duplicates reads, so run that once; nothing leaves your site.
@@ -20,6 +21,7 @@
 - **Reminders to look after the printer.** The Printer page adds up the hours of your finished prints and says when to clean the plate, grease the rods or check the nozzle. Change the hours, add your own, tap Done and see when you did it before. Home shows one quiet line when something is due. It only reminds and never touches the printer.
 
 ### Improved
+- **The site opens faster, most of all on a slow connection.** A first visit loads about half as much before the page shows, later visits keep the page's files and load almost nothing, and the 3D viewer comes when you need it. A page left open takes up a new version by itself when nothing would be lost, or offers Reload.
 - **A converted copy that is easier to check.** What could not be carried over to your printer is now listed in groups, each with a line saying why and the old value of every setting. Spools are suggested with their own matte or silk finish, a close colour comes before a matching finish on a far one, and the line under a spool says when you have no such finish.
 - **A tidier look.** The Home title sits where it should, spools on a tablet have room to read, the empty Catalogs page and the Setup page use plainer words, and the collections tip no longer looks like a link.
 - **Made for a tablet.** On a touch screen every button and field is big enough for a finger. Held sideways, the 3D view's panel stands beside the model, spools sit two to a row and the running print stays beside the queue.

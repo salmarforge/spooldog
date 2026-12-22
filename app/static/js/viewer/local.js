@@ -4,8 +4,7 @@ import { hooks, go, back, uploadOne } from '../api.js';
 import { toast } from '../ui.js';
 import { showLayers } from '../gcodesheet.js';
 import { $, viewHash, isCad } from '../utils.js';
-import { openViewer } from './open.js';
-import { V } from './state.js';
+import { openViewer } from '../viewer.js';      // the front door: the 3D library loads on demand
 
 export const OPENS = /\.(stl|3mf|obj|step|stp|gcode|gco|g)$/i;
 const KEEPS = /\.(stl|3mf|obj)$/i;       // what the library takes as an upload
@@ -23,6 +22,9 @@ export function openLocal(files) {
 }
 
 export const openedFile = () => opened.files[opened.i] || null;
+
+// An opened file is on screen, also while the viewer is still loading
+export const localShown = () => !$('viewer').hidden && location.hash === '#open';
 
 export function showLocal() {
   const file = openedFile();
@@ -57,7 +59,7 @@ export async function keep({ ar = false } = {}) {
     const path = r.path || r.name;
     toast('Added to your library, under New uploads.', 4000);
     // the viewer may have moved on while a big file was going up
-    if ($('viewer').hidden || V.localFile !== file) return;
+    if (!localShown() || openedFile() !== file) return;
     history.replaceState(null, '', viewHash(path));
     await openViewer(path);
     if (ar) (await import('./ar.js')).startAR();

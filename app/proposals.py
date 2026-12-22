@@ -17,6 +17,7 @@ Kinds and their payloads (what the page sends for the same change):
                                                                             queue_service.q_change / catalogs.change
   preset          {"preset": {...}, "id"?: an existing preset to change}     settings.save_preset
   description     {"path", "text"}                                          descriptions.change
+  file            {"path", "size", "category", "project", "new"}            library.upload_file
 """
 import os
 import secrets
@@ -29,7 +30,7 @@ from store import JsonStore
 
 FILE = os.path.join(DATA, "proposals.json")
 STORE = JsonStore(FILE, lambda: {"version": 1, "items": []})
-KINDS = ("tags", "collection_add", "queue_add", "note", "preset", "description")
+KINDS = ("tags", "collection_add", "queue_add", "note", "preset", "description", "file")
 STATES = ("pending", "approved", "denied", "failed")
 KEEP_DECIDED = 300          # decided proposals kept for the page's history; pending ones are always kept
 MAX_PENDING = 500
@@ -71,6 +72,10 @@ def describe(kind, c):
         return c["catalog"], f"Set the notes of {c.get('title') or _short(c['catalog'])}"
     if kind == "description":
         return c["path"], f"Describe {_short(c['path'])}: “{c['text']}”"
+    if kind == "file":
+        where = (f"{c['category']} › {c['project']}" if c.get("project")
+                 else f"a new project “{c['new']}” in {c['category']}" if c.get("new") else f"the {c['category']} library")
+        return c["path"], f"File {c['path']} into {where}"
     if kind == "preset":
         name = (c.get("preset") or {}).get("name") or c.get("id")
         return c.get("id") or name, (f"Change the print preset {name}" if c.get("id") else f"Save a new print preset {name}")
@@ -83,7 +88,8 @@ def _check(kind, c):
     if not isinstance(c, dict):
         raise ValidationError("A proposal needs what it changes.")
     need = {"tags": ("paths",), "collection_add": ("collection", "add"), "queue_add": ("path",), "preset": ("preset",),
-            "description": ("path", "text")}
+            "description": ("path", "text"),
+            "file": ("path", "category")}
     for k in need.get(kind, ()):
         if not c.get(k):
             raise ValidationError(f"A {kind} proposal needs {k}.")
@@ -93,7 +99,34 @@ def _check(kind, c):
         raise ValidationError("Say what the note is for: a queue item or a catalog.")
 
 
-def _apply(kind, c):
+def _file(c, why):
+    """File the upload, only while it is still the one asked about and the project named is still there."""
+    from config import ROOT
+    from library import upload_file
+    full = os.path.join(ROOT, c["path"])
+    if not os.path.isfile(full) or os.path.getsize(full) != c.get("size"):
+        raise ValidationError("That upload is not waiting any more.")
+    if c.get("project") and not os.path.isdir(os.path.join(ROOT, c["category"], c["project"])):
+        raise ValidationError("That project is not there any more.")
+    e = upload_file({"path": c["path"], "category": c["category"], "into": c.get("project") or "",
+                     "name": "" if c.get("project") else c.get("new") or ""}, ai_why=why or "Suggested by AI")
+    c["filed"] = e["id"]        # what Undo needs
+    return f"Filed in {e['project']}."
+
+
+def withdraw_filing(path):
+    """The upload was filed some other way: its waiting suggestion is over."""
+    with STORE.lock:
+        d = STORE.load()
+        hit = [p for p in d.get("items") or [] if p.get("kind") == "file" and p.get("state") == "pending"
+               and p["change"].get("path") == path]
+        for p in hit:
+            p.update(state="denied", decided=_now(), message="The upload was filed another way.")
+        if hit:
+            STORE.save(d)
+
+
+def _apply(kind, c, why=""):
     """Make the change with the page's own function; returns a plain message. Raises on failure."""
     import catalogs
     import descriptions
@@ -101,6 +134,8 @@ def _apply(kind, c):
     import tags
     from library import path_exists
     from queue_service import c_change, q_add, q_change
+    if kind == "file":
+        return _file(c, why)
     if kind == "tags":
         tags.change_tags({"paths": c["paths"], "add": c.get("add") or [], "remove": c.get("remove") or []}, path_exists)
         return "Tags changed."
@@ -136,7 +171,7 @@ def c_list():
 def _run(p):
     """Apply one proposal in place: approved with a message, or failed with a plain one. Never raises."""
     try:
-        p["message"] = _apply(p["kind"], p["change"])
+        p["message"] = _apply(p["kind"], p["change"], p.get("reason", ""))
         p["state"] = "approved"
     except AppError as e:
         msg = str(e).strip()

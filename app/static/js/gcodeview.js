@@ -76,7 +76,7 @@ function styles() {
   if (document.querySelector('link[data-gview]')) return;
   const l = el('link');
   l.rel = 'stylesheet';
-  l.href = '/gcodeview.css';
+  l.href = import.meta.resolve ? import.meta.resolve('/gcodeview.css') : '/gcodeview.css';
   l.dataset.gview = '';
   document.head.append(l);
 }
