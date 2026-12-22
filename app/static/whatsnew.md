@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 ### New
+- **Convert PrusaSlicer projects, and choose which plates come along.** "Convert for my printer" now takes PrusaSlicer projects too, with their places on the bed, several beds, parts, modifiers, colours and painting. In any project with several plates you can leave some behind. What can't be carried over is listed, and the original is never changed.
 - **An original and its versions know each other.** A converted copy, a new version, a nameplate saved again under the same name and a file an assistant makes are linked by themselves; for the rest pick "Made from..." in a card's menu or the 3D view, or "Link as versions" in Find duplicates. Cards, search and the 3D view lead from one to the other, across folders and read-only libraries, with Undo.
 - **Spooldog as an app.** Install it from Chrome or Edge and it can open STL, 3MF, OBJ, STEP and G-code files from your computer or Android's share menu in the 3D view, without uploading them. A single model dropped on the page opens the same way, with Add to library.
 - **AI helps file an upload nobody could place.** With AI suggestions on, a new upload that filing can't place gets a suggested folder or new project and a few words why, on Home and in Approvals. Approve or deny it, and Undo takes it back.
