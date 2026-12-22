@@ -41,8 +41,7 @@ function setDraftChrome(isDraft) {
 
 // A CAD file is only looked at: nothing that queues, estimates or sends it, and one line that says why.
 function setCadChrome(cad) {
-  for (const id of ['tQueue', 'tAR']) $(id).hidden = cad;
-  if (cad) $('tOutcome').hidden = true;
+  if (cad) for (const id of ['tQueue', 'tAR', 'tOutcome']) $(id).hidden = true;     // setDraftChrome shows them again
   $('vcad').hidden = !cad;
   $('vcad').textContent = cad ? 'Export it as 3MF or STL from your CAD program to print it.' : '';
   if (cad && V.openPane === 'queue') openPanel(null);

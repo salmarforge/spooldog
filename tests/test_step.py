@@ -103,6 +103,14 @@ class StepFiles(unittest.TestCase):
         # the folder's cover is the same picture
         self.assertEqual(req("GET", "/thumb?path=" + q("Shop/Stand"))[0], 200)
 
+    def test_folder_with_step_beside_a_folder_of_models_keeps_its_picture(self):
+        top = os.path.join(ROOT, "Shop/Mixed/source")
+        os.makedirs(os.path.join(top, "STL"))
+        for name in ("a.step", "STL/a.stl"):
+            with open(os.path.join(top, name), "wb") as f:
+                f.write(b"x")
+        self.assertEqual(media.cover_for("Shop/Mixed/source"), ["Shop/Mixed/source/STL/a.stl"])
+
 
 if __name__ == "__main__":
     unittest.main()
