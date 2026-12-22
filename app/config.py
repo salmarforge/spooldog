@@ -62,6 +62,8 @@ def release_memory():
 CACHE = os.environ.get("PRINTS_CACHE", "/cache")
 # Demo mode: a made-up library built in the cache; the real PRINTS_ROOT and PRINTS_DATA are never read or written.
 DEMO = os.environ.get("SPOOLDOG_DEMO", "").strip().lower() in ("1", "true", "yes")
+# Look-only demo (SPOOLDOG_DEMO_READONLY=1, only with the demo above): nothing a visitor does is saved. See demo_guard.py.
+DEMO_READONLY = DEMO and os.environ.get("SPOOLDOG_DEMO_READONLY", "").strip().lower() in ("1", "true", "yes")
 STATIC = os.path.realpath(os.path.join(HERE, "static"))
 PORT = int(os.environ.get("PRINTS_PORT", "8080"))
 # The wish page has a port of its own (0: none). PRINTS_WISH_URL: the address to show for it, when it is not this host and port.

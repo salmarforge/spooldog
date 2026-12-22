@@ -1,7 +1,7 @@
 // Model viewer: STEP files. The worker that reads them is loaded only when one is opened.
 
 import * as THREE from 'three';
-import { $, DEFAULT_COLOUR, enc, thumbUrl } from '../utils.js';
+import { $, cfg, DEFAULT_COLOUR, enc, thumbUrl } from '../utils.js';
 import { V } from './state.js';
 
 const MAX_BYTES = 15 * 1024 * 1024;     // reading takes about 70 times the file's size in memory
@@ -50,6 +50,7 @@ export async function readLocalCad(file) {
 
 // The card's picture: drawn once, from the file's own colours, and kept by the server.
 export async function sendPicture(md) {
+  if (cfg.demoReadOnly) return;         // the look-only demo keeps nothing
   const url = thumbUrl(md.path, '');
   const have = await fetch(url);
   if (have.status !== 204 || !V.models.includes(md)) return;

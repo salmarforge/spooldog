@@ -53,6 +53,7 @@ nav:
       - Setup, backup and updating: setup.md
   - Install:
       - Install and configure: configuration.md
+      - The look-only demo: demo.md
       - Printers and cameras: printers.md
       - Slicers and profiles: slicer.md
       - Security: security.md

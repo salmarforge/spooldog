@@ -30,7 +30,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from config import (
-    DATA, DEMO, FILAMENT_FILE, FILAMENTS_LINK, IMAGE_EXT, MAX_FACES, MAX_JSON_BYTES,
+    DATA, DEMO, DEMO_READONLY, FILAMENT_FILE, FILAMENTS_LINK, IMAGE_EXT, MAX_FACES, MAX_JSON_BYTES,
     MAX_MODEL_BYTES, MAX_PHOTO_BYTES, PHOTO_DIR, PORT, PRINTER_URL, ROOT, STATIC,
     AppError, ForbiddenError, NotFound, PayloadTooLarge, RateLimitError, ValidationError,
     ext_of, libarchive, log, mem_mb,
@@ -58,6 +58,7 @@ import canprint
 import care
 import convert3mf
 import credits
+import demo_guard
 import descriptions
 import dupesjob
 import filamentdb
@@ -331,6 +332,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def guarded(self, fn):
         try:
+            demo_guard.check(self.command, urllib.parse.urlsplit(self.path).path)   # the look-only demo's one gate
             return fn()
         except AppError as e:
             self._close_if_body()
@@ -1017,7 +1019,8 @@ def main():
 
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
-    wishserver.start(wishserver.make_handler(Handler, _wish_limiter, send_thumb))
+    if not DEMO_READONLY:      # a wish is something saved, and the look-only demo saves nothing
+        wishserver.start(wishserver.make_handler(Handler, _wish_limiter, send_thumb))
 
     def _shutdown(signum, _frame):
         log(f"received signal {signum}, shutting down")

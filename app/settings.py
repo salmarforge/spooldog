@@ -45,7 +45,7 @@ import threading
 import time
 
 import costs
-from config import BED, CAMERA_URL, DATA, DEMO, PRINTER_KIND, PRINTER_NAME, PRINTER_URL, ROOT, SEND_DRY, SLICER_DOC_URL, WISH_PORT, WISH_URL, ForbiddenError, ValidationError, catalog
+from config import BED, CAMERA_URL, DATA, DEMO, DEMO_READONLY, PRINTER_KIND, PRINTER_NAME, PRINTER_URL, ROOT, SEND_DRY, SLICER_DOC_URL, WISH_PORT, WISH_URL, ForbiddenError, ValidationError, catalog
 import profiles
 
 FILE = os.path.join(DATA, "settings.json")
@@ -133,8 +133,9 @@ def dupes_fast_shape():
 
 
 def filament_list():
-    """Whether the shared public filament list is used (Setup; off by default, and nothing is asked for while off)."""
-    return bool(load().get("filament_list"))
+    """Whether the shared public filament list is used (Setup; off by default, and nothing is asked for while off).
+    The look-only demo never asks for it."""
+    return bool(load().get("filament_list")) and not DEMO_READONLY
 
 
 def _save(d):
@@ -152,7 +153,9 @@ def power_per_hour():
 
 def spoolman():
     """{"url", "tracks"}: the Spoolman address ("" = off; the env var until one is saved) and whether the
-    printer reports its own usage to it."""
+    printer reports its own usage to it. The look-only demo never asks another machine anything."""
+    if DEMO_READONLY:
+        return {"url": "", "tracks": False}
     d = load()
     u = d["spoolmanUrl"] if "spoolmanUrl" in d else os.environ.get("PRINTS_SPOOLMAN_URL", "")
     return {"url": str(u or "").strip().rstrip("/"), "tracks": bool(d.get("spoolmanTracksPrints"))}
@@ -510,6 +513,7 @@ def public():
         "perms": PERMS,
         "version": os.environ.get("SPOOLDOG_VERSION", "dev"),
         "demo": DEMO,
+        "demoReadOnly": DEMO_READONLY,
         "firstrunDismissed": bool(load().get("firstrunDismissed")),
         "printer": {"configured": bool(PRINTER_URL), "kind": PRINTER_KIND if PRINTER_URL else "",
                     "label": _printer_label(), "name": PRINTER_NAME, "camera": "own address" if CAMERA_URL else "",

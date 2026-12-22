@@ -1,6 +1,6 @@
 // Shared application state, API requests, and persistence helpers.
 
-import { $, enc, dirHash, usable } from './utils.js';
+import { $, cfg, enc, dirHash, usable } from './utils.js';
 
 export const SPOT_KEY = 'prints.spot';
 export const RECENT_KEY = 'prints.recent';
@@ -105,7 +105,49 @@ export async function request(url, opts = {}, writeMs = WRITE_MS) {
 }
 
 // What to say when a write failed: "Not saved" only when the server said so.
-export const notSaved = (e) => (e.unknown ? e.message : 'Not saved: ' + e.message);
+export const notSaved = (e) => (e.demo || e.unknown ? e.message : 'Not saved: ' + e.message);
+
+// The look-only demo (SPOOLDOG_DEMO_READONLY) answers every change with one plain sentence. It is said as a
+// notice, whatever part of the site asked for the change, and only once for the same attempt.
+export const DEMO_MESSAGE = 'This is the public demo: nothing is saved here.';
+const DEMO_CODE = 'demo_readonly';
+let demoSaid = 0;
+
+function demoRefused(j, status) {
+  if (status !== 403 || !j || j.code !== DEMO_CODE) return false;
+  const now = Date.now();
+  if (now - demoSaid > 2000) {
+    demoSaid = now;
+    hooks.toast(j.error || DEMO_MESSAGE);
+  }
+  return true;
+}
+
+function demoError(j) {
+  const e = new Error(j.error || DEMO_MESSAGE);
+  e.demo = true;
+  e.code = DEMO_CODE;
+  return e;
+}
+
+export function watchDemoChanges() {
+  const real = window.fetch.bind(window);
+  window.fetch = async (url, opts) => {
+    const method = (((opts && opts.method) || (url && url.method)) || 'GET').toUpperCase();
+    const write = method !== 'GET' && method !== 'HEAD';
+    const refused = (j) => new Response(JSON.stringify(j), { status: 403, headers: { 'Content-Type': 'application/json' } });
+    if (!write) return real(url, opts);
+    if (cfg.demoReadOnly) {                       // this copy saves nothing: nothing is sent at all
+      const j = { error: DEMO_MESSAGE, code: DEMO_CODE };
+      demoRefused(j, 403);
+      return refused(j);
+    }
+    const r = await real(url, opts);
+    if (r.status !== 403) return r;
+    const j = await r.clone().json().catch(() => ({}));
+    return demoRefused(j, r.status) ? refused(j) : r;
+  };
+}
 
 // Queue, Printer and Filaments keep what was last read; each says since when if reading fails.
 export const seen = {
@@ -146,12 +188,18 @@ export async function qpost(url, body, method = 'POST') {
   }, url.startsWith('/api/queue') ? WRITE_MS : LONG_WRITE_MS);
   let j = {};
   try { j = await r.json(); } catch { /* non-JSON error */ }
-  if (!r.ok) throw new Error(j.message || j.error || `Request failed (${r.status})`);
+  if (!r.ok) throw demoRefused(j, r.status) ? demoError(j) : new Error(j.message || j.error || `Request failed (${r.status})`);
   return j;
 }
 
 export function uploadOne(file, onprog, versionOf, into) {
   return new Promise((res, rej) => {
+    if (cfg.demoReadOnly) {             // nothing is sent, so nothing of the file leaves the browser
+      const j = { error: DEMO_MESSAGE, code: DEMO_CODE };
+      demoRefused(j, 403);
+      rej(demoError(j));
+      return;
+    }
     const x = new XMLHttpRequest();
     x.open(
       'POST',
@@ -164,7 +212,7 @@ export function uploadOne(file, onprog, versionOf, into) {
       let j = {};
       try { j = JSON.parse(x.responseText); } catch { /* not JSON */ }
       if (x.status < 300) res(j);
-      else rej(new Error(j.message || j.error || `Upload failed (${x.status})`));
+      else rej(demoRefused(j, x.status) ? demoError(j) : new Error(j.message || j.error || `Upload failed (${x.status})`));
     };
     x.onerror = () => rej(new Error(NO_ANSWER));
     x.send(file);

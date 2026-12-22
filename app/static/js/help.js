@@ -18,6 +18,7 @@ export const GUIDE = [
   ['assistants', 'AI and assistants', 'Suggested tags, and letting an assistant ask for changes'],
   ['setup', 'Setup, backup and updating', 'What to set first, and how to keep it safe'],
   ['configuration', 'Install and configure', 'Settings, folders and the read-only libraries'],
+  ['demo', 'The look-only demo', 'A demo copy the public can open, where nothing a visitor does is saved'],
   ['printers', 'Printers and cameras', 'Which printers it reads and how'],
   ['slicer', 'Slicers and profiles', 'Estimates and Send to printer through the slicer helper'],
   ['security', 'Security', 'What the site lets in and keeps out'],

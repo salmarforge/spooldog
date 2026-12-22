@@ -2,7 +2,7 @@
 
 import { qpost } from '../api.js';
 import { toast } from '../ui.js';
-import { mm, stem, $, enc } from '../utils.js';
+import { mm, stem, $, enc, cfg } from '../utils.js';
 import { effective } from './colours.js';
 import { arHide } from './panels.js';
 import { REFS } from './scene.js';
@@ -33,7 +33,7 @@ function arLabel() {
 }
 
 async function arPrepare(quiet) {
-  if (!V.models.length) return null;
+  if (!V.models.length || (quiet && cfg.demoReadOnly)) return null;     // nobody asked yet: no notice in the look-only demo
   const spec = arSpec();
   const faces = V.models.reduce((a, m) => a + (m.total || m.n), 0);
   let r;

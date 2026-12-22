@@ -22,6 +22,7 @@
 - **Find duplicates looks in your extra folders too.** Copies in the read-only folders added under Setup > Sources are listed beside the ones in your library and never offered for the trash. The copy to keep says where it is, and when that is an extra folder, Keep recommended leaves your own copy alone until you choose.
 - **A sheet to take to the printer.** Beside a list's CSV, and above the history's, a PDF now prints the same rows on paper: the models with their pictures, copies done and left, the time and grams still to print and the due date; for the last 30 days of history, each print on its day and month with its photo.
 - **Reminders to look after the printer.** The Printer page adds up the hours of your finished prints and says when to clean the plate, grease the rods or check the nozzle. Change the hours, add your own, tap Done and see when you did it before. Home shows one quiet line when something is due. It only reminds and never touches the printer.
+- **A demo you can let strangers look at.** Set `SPOOLDOG_DEMO` and `SPOOLDOG_DEMO_READONLY` and the made-up library is safe to put behind a public address: every change a visitor tries is answered with "This is the public demo: nothing is saved here", nothing is written, and nothing is asked of anything outside the site.
 
 ### Improved
 - **Quick with a big library.** Folders with thousands of files and the Home page open many times faster, and after a restart the library is there within a second or so, while the site looks for changes in the background.

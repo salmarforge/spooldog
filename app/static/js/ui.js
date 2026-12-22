@@ -5,7 +5,7 @@ import {
   $, enc, ROOT_NAME, ARCH_RE, parentOf, baseName, stem, dirHash, viewHash,
   thumbUrl, supportTag, isCad,
 } from './utils.js';
-import { state, nowPrintingId } from './api.js';
+import { state, nowPrintingId, DEMO_MESSAGE } from './api.js';
 import { gcodeLine, openGcode } from './gcodesheet.js';
 import { TEXT } from './filters.js';
 
@@ -145,6 +145,7 @@ export const sure = (o) => dialog(o);
 // ------------------------------------------------------------------ Toasts
 let toastTimer = 0;
 export function toast(text, ms = 2800) {
+  if (String(text).includes(DEMO_MESSAGE)) text = DEMO_MESSAGE;      // never "Could not add: ..." in the look-only demo
   const t = $('toast');
   t.innerHTML = '';
   const span = document.createElement('span');
