@@ -40,6 +40,23 @@ name or picture in a downloaded pack, can therefore try to steer that run.
 - Tick only the permissions it needs on the Setup page.
 - Use it only on a network where you trust everyone who can open the site.
 
+## What leaves your server
+
+Nothing, until you switch it on. Each of these is off by default:
+
+| What | Where it goes | What is sent |
+|---|---|---|
+| Shared filament list | the public SpoolmanDB list | a plain request, nothing about you |
+| AI suggestions | the address you give | a model's name, folder names, catalog words, tags and, if ticked, its small picture; never the file |
+| Print messages | the webhook you give | the print's name, time, grams and a camera photo |
+| Spoolman | the address you give | grams used, weighings and spools marked used up |
+
+The browser also opens nothing from outside by itself: a picture in a pack's readme that comes from the internet
+shows as a link.
+
+The **wish page** answers on a port of its own and can only list models, take wishes and show their state. It has
+no sign-in either, so keep that port on your own network too.
+
 ## The shared filament list (`filamentdb.py`)
 
 Off by default, and while it is off nothing is asked for anywhere. Switched on, the site makes one plain public

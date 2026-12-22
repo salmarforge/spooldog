@@ -32,14 +32,28 @@ markdown_extensions:
   - toc: { permalink: true }
   - pymdownx.highlight
   - pymdownx.superfences
+# a page that links to nothing, or a picture that is not there, stops the build
+validation:
+  links:
+    anchors: warn
 exclude_docs: |
   requirements.txt
 nav:
   - Home: index.md
   - First ten minutes: first-run.md
-  - Install and configure: configuration.md
-  - Printers and cameras: printers.md
-  - Slicers and profiles: slicer.md
-  - AI assistants: assistants.md
-  - Security: security.md
-  - How it is built: development.md
+  - Manual:
+      - The 3D view and AR: viewer.md
+      - The library: library.md
+      - The queue: queue.md
+      - Filaments: filaments.md
+      - While it prints: printing.md
+      - Nameplates: nameplates.md
+      - Convert a project: converter.md
+      - AI and assistants: assistants.md
+      - Setup, backup and updating: setup.md
+  - Install:
+      - Install and configure: configuration.md
+      - Printers and cameras: printers.md
+      - Slicers and profiles: slicer.md
+      - Security: security.md
+      - How it is built: development.md
