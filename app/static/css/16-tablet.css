@@ -11,9 +11,11 @@
   .frow .fedit, .frow .fcopy, .sc-menubtn, .qrow button, .add-btn { min-width: 44px; }
   .cpick-row button { width: 44px; height: 44px; }
   .fform label:has(> input[type=checkbox]), .scheck { display: flex; align-items: center; gap: 8px; min-height: 44px; }
-  /* Text links grow their tap area without moving the lines around them */
-  a.qtitle, a.qfolder { position: relative; }
-  a.qtitle::after, a.qfolder::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
+  /* Text links grow their tap area without moving the lines around them. The title clips what hangs outside it,
+     so it grows by padding; the folder under it grows downwards only, or it would cover the title. */
+  a.qtitle { padding: 14px 0 10px; margin: -14px 0 -10px; }
+  a.qfolder { position: relative; }
+  a.qfolder::after { content: ''; position: absolute; left: 0; right: 0; top: 0; height: max(44px, 100%); }
 }
 
 /* ---------- Tablet on its side: touch and 900 px or more */
