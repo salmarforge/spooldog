@@ -20,6 +20,7 @@ import unittest
 from unittest import mock
 import urllib.parse
 import zipfile
+import zlib
 from http.server import ThreadingHTTPServer
 
 from PIL import Image
@@ -1986,6 +1987,64 @@ class BackendTestSuite(unittest.TestCase):
         self.assertIn(["Hook", "2", "3", "High", "uploaded", "failed", "60", "20", ""], lines)
         self.assertIn("won't print", [r[4] for r in lines[1:]])
         self.assertEqual(self.req("GET", "/api/queue/lists/nolist00.csv")[0], 404)
+
+    def test_pdf_of_a_list_and_of_the_history(self):
+        """The same rows as the CSV files, on sheets to print: PDFs of one list and of a span of the history."""
+        qs = self.queue_service
+        real_left = qs._printer_left
+        qs._printer_left = lambda: (None, None)
+        self.addCleanup(setattr, qs, "_printer_left", real_left)
+        path = "Home & Office/Test Bracket/bracket.stl"
+        _, _, it = self.json_req("POST", "/api/queue", {"path": path, "copies": 3, "title": "Bracket",
+                                                        "estimate": {"minutes": 60, "grams": 20}})
+        self.addCleanup(self.json_req, "DELETE", f"/api/queue/{it['id']}")
+        self.req("POST", f"/api/queue/{it['id']}/photo", _png_bytes())
+        self.json_req("PATCH", f"/api/queue/{it['id']}", {"outcome": "printed"})
+        done = next(x for x in self.json_req("GET", "/api/queue")[2]["items"] if x["id"] == it["id"])["copies_done"]
+
+        def sheet(url):
+            """(bytes, the words it draws): a sheet is for paper, so what is on it is what counts."""
+            st, hdrs, raw = self.req("GET", url)
+            self.assertEqual((st, hdrs["Content-Type"].split(";")[0]), (200, "application/pdf"))
+            self.assertTrue(hdrs["Content-Disposition"].startswith("attachment"))
+            self.assertTrue(raw.startswith(b"%PDF-1.") and raw.rstrip().endswith(b"%%EOF"))
+            words = []
+            for m in re.finditer(rb"\nstream\n", raw):
+                body = raw[m.end():raw.index(b"endstream", m.end())]
+                if body.startswith(b"\xff\xd8"):                       # a picture, not words
+                    continue
+                self.assertNotRegex(zlib.decompress(body), rb"[0-9] BT ")      # a colour is set, not left loose
+                words += [bytes.fromhex(h.decode()).decode("cp1252", "replace")
+                          for h in re.findall(rb"<([0-9a-f]{6,})>", zlib.decompress(body))]
+            return raw, " | ".join(words)
+
+        raw, text = sheet(f"/api/queue/lists/{it['list']}.pdf")
+        self.assertIn(b"/Subtype /Image", raw)                         # the model's own picture
+        self.assertIn("Bracket", text)
+        self.assertIn(f"{done} of 3 copies done", text)
+        if done < 3:
+            left, mins = 3 - done, 60 * (3 - done)
+            self.assertIn(f"{left} to print", text)
+            self.assertIn("%d h %02d m" % (mins // 60, mins % 60), text)
+            self.assertIn(f"{20 * left} g", text)
+        raw, text = sheet("/api/queue/history.pdf?from=" + time.strftime("%Y-%m-%d"))
+        self.assertIn(b"/Subtype /Image", raw)                         # that print's photo
+        self.assertIn("Bracket", text)
+        self.assertIn("Printed", text)
+        self.assertIn(time.strftime("%B %Y"), text)                   # the month it happened in
+        self.assertIn("Nothing printed in this span.",
+                      sheet("/api/queue/history.pdf?from=2000-01-01&to=2000-01-02")[1])
+        long = self.json_req("POST", "/api/queue/lists", {"name": "Long list"})[2]
+        self.addCleanup(self.json_req, "DELETE", f"/api/queue/lists/{long['id']}")
+        made = [self.json_req("POST", "/api/queue", {"path": path, "list": long["id"], "title": f"Part {i:02d}",
+                                                     "estimate": {"minutes": 10, "grams": 4}})[2]["id"]
+                for i in range(25)]
+        self.addCleanup(lambda: [self.json_req("DELETE", f"/api/queue/{i}") for i in made])
+        raw, text = sheet(f"/api/queue/lists/{long['id']}.pdf")
+        self.assertGreater(len(re.findall(rb"/Type /Page[^s]", raw)), 1)     # it runs onto a second sheet
+        self.assertIn("(continued)", text)
+        self.assertEqual(len([w for w in text.split(" | ") if w.startswith("Part ")]), 25)
+        self.assertEqual(self.req("GET", "/api/queue/lists/nolist00.pdf")[0], 404)
 
     def test_sliced_file_brings_its_own_estimate(self):
         folder = os.path.join(self.root, "Home & Office/Sliced Queue")

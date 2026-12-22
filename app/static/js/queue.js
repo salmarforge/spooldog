@@ -11,7 +11,7 @@ import {
 } from './api.js';
 import { ask, sure, toast, toastAction, svgIcon, emptyState, errorState, skeletonRows, openPhoto, logPhotos } from './ui.js';
 import {
-  PRIOS, prioNames, prioOf, prioRank, prioritySelect, toggleWont, outcomeBadge, pickOutcome, listCsvLink,
+  PRIOS, prioNames, prioOf, prioRank, prioritySelect, toggleWont, outcomeBadge, pickOutcome, listCsvLink, listPdfLink,
 } from './planner.js';
 import { printAgain, lastTime } from './again.js';
 import { checkBox, want } from './printcheck.js';
@@ -505,7 +505,7 @@ function listHeader(lst, count, only) {
     e.title = 'Name, due date, delete';
     e.setAttribute('aria-label', `Edit list ${lst.name}: name, due date`);
     writes(e, `list:${lst.id}`, 'onclick', () => editList(lst, count, only));
-    top.append(e, listCsvLink(lst));
+    top.append(e, listCsvLink(lst), listPdfLink(lst));
   }
   h.append(top);
   if (t) h.append(totalLine(t, 'qlt'));

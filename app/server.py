@@ -64,6 +64,7 @@ import catalogs
 import mcp
 import ownthumb
 import printcheck
+import printsheet
 import meshio
 import mover
 import notify
@@ -94,6 +95,7 @@ _RE_Q_AGAIN = re.compile(r"^/api/queue/([0-9a-f]{8})/again$")
 _RE_Q_ID = re.compile(r"^/api/queue/([0-9a-f]{8})$")
 _RE_Q_LIST = re.compile(r"^/api/queue/lists/([0-9a-z]{4,8})$")
 _RE_Q_LIST_CSV = re.compile(r"^/api/queue/lists/([0-9a-z]{4,8})\.csv$")
+_RE_Q_LIST_PDF = re.compile(r"^/api/queue/lists/([0-9a-z]{4,8})\.pdf$")
 _RE_COLL_ID = re.compile(r"^/api/collections/([0-9a-z]{3,8})$")
 _RE_PRESET_ID = re.compile(r"^/api/presets/([a-z0-9_-]{1,24})$")
 _RE_HEAD_SPOOLS = re.compile(r"^/api/printer/heads/([1-9][0-9]?)/spools$")
@@ -804,6 +806,15 @@ class Handler(BaseHTTPRequestHandler):
             if m:
                 fname, body = list_csv(m.group(1))
                 return self.send_bytes(body, "text/csv; charset=utf-8", "no-store", extra={
+                    "Content-Disposition": "attachment; filename*=UTF-8''" + urllib.parse.quote(fname)})
+            if u.path == "/api/queue/history.pdf":
+                fname, body = printsheet.history_pdf(q("from"), q("to"))
+                return self.send_bytes(body, "application/pdf", "no-store", extra={
+                    "Content-Disposition": "attachment; filename=" + fname})
+            m = _RE_Q_LIST_PDF.match(u.path)
+            if m:
+                fname, body = printsheet.list_pdf(m.group(1))
+                return self.send_bytes(body, "application/pdf", "no-store", extra={
                     "Content-Disposition": "attachment; filename*=UTF-8''" + urllib.parse.quote(fname)})
             if u.path == "/api/settings":
                 return self.send_json(settings.public())
