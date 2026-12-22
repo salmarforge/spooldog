@@ -33,6 +33,10 @@ Then the Likely tiers (dupeshape.py), never sure enough to delete by themselves:
    "how" says how the other files differ from the oldest one. fast_shape (the setting dupes_fast_shape)
    signs a large 3MF from part of its triangles.
 
+extra is a list of (name, folder) for the folders that are only read (sources.py): each is walked after the
+library, its files are named "<name>/<path>" like everywhere else on the site, and in the Likely tiers a copy
+in the library stands for a set of known copies ahead of one in such a folder.
+
 Each file is opened once - only a model too big for the mesh reader is opened again, streamed in
 chunks for the byte check - and only when a comparison can still use it. progress(done, total)
 is called for every file looked at, the cheap ones first, so a later page can show a bar and stop a
@@ -83,7 +87,8 @@ def _open_member(pack, member):
 class _File:
     """One file the scan considers: a loose file, or one inside a zip pack (path is then the pack)."""
 
-    __slots__ = ("rel", "size", "ext", "path", "member", "mesh", "shape", "sha", "mtime", "moved", "low", "sig")
+    __slots__ = ("rel", "size", "ext", "path", "member", "mesh", "shape", "sha", "mtime", "moved", "low", "sig",
+                 "extra")
 
     def __init__(self, rel, size, path, member=None, mtime=0.0):
         self.rel = rel
@@ -96,6 +101,7 @@ class _File:
         self.shape = self.ext in SHAPE_EXT
         self.sha = None
         self.moved = self.low = self.sig = None
+        self.extra = False                # in a folder that is only read, not in the library itself
 
     def open(self):
         if self.member is None:
@@ -155,34 +161,55 @@ def _add_file(out, skipped, full, rel):
     # anything else (pictures, PDFs, notes, packs that are not zips) is not compared at all
 
 
-def _walk(root, files):
-    """(candidates, skipped). files=None walks the whole library, otherwise only those paths."""
+def _walk_tree(root, name="", leave=()):
+    """(candidates, skipped) of one folder: the library, or an extra folder whose paths start with its name.
+    leave: folders right under root that are not looked into."""
     out, skipped = [], []
+    prefix = name + "/" if name else ""
 
     def unreadable(err):
         rel = os.path.relpath(err.filename or root, root).replace(os.sep, "/")
-        if rel not in (".", "") and not rel.startswith(".."):
+        rel = name if rel in (".", "") else prefix + rel
+        if rel and not rel.startswith(".."):
             skipped.append({"file": rel,
                             "reason": "This folder can't be opened." if isinstance(err, PermissionError)
                             else "This folder can't be read."})
 
+    for dirpath, dirnames, filenames in os.walk(root, onerror=unreadable):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
+        rel_dir = "" if rel_dir == "." else rel_dir
+        if not rel_dir:
+            dirnames[:] = [d for d in dirnames if d not in leave]
+        for fn in sorted(filenames):
+            if is_junk(fn):
+                continue
+            rel = prefix + (rel_dir + "/" + fn).strip("/")
+            full = os.path.join(dirpath, fn)
+            try:
+                os.stat(full)
+            except OSError as e:
+                skipped.append({"file": rel, "reason": _reason(e)})
+                continue
+            _add_file(out, skipped, full, rel)
+    return out, skipped
+
+
+def _walk(root, files, extra=()):
+    """(candidates, skipped). files=None walks the whole library and the extra folders, otherwise only those
+    paths of the library."""
     if files is None:
-        for dirpath, dirnames, filenames in os.walk(root, onerror=unreadable):
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-            rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
-            rel_dir = "" if rel_dir == "." else rel_dir
-            for fn in sorted(filenames):
-                if is_junk(fn):
-                    continue
-                rel = (rel_dir + "/" + fn).strip("/")
-                full = os.path.join(dirpath, fn)
-                try:
-                    os.stat(full)
-                except OSError as e:
-                    skipped.append({"file": rel, "reason": _reason(e)})
-                    continue
-                _add_file(out, skipped, full, rel)
+        # a library folder with an extra folder's name is hidden behind it everywhere on the site
+        out, skipped = _walk_tree(root, leave={name for name, _path in extra})
+        for name, path in extra:
+            more, bad = _walk_tree(os.path.realpath(path), name)
+            for f in more:
+                f.extra = True
+            out += more
+            skipped += bad
         return out, skipped
+
+    out, skipped = [], []
 
     for given in files:
         rel = str(given).replace(os.sep, "/").strip("/")
@@ -273,15 +300,15 @@ def _remembered(memo, f, fast):
     return None
 
 
-def find_duplicates(root, files=None, progress=None, fast_shape=True, memo=None):
-    """Groups of copies among the files under root; see the module docstring. A file that cannot be
+def find_duplicates(root, files=None, progress=None, fast_shape=True, memo=None, extra=()):
+    """Groups of copies among the files under root and the extra folders; see the module docstring. A file that cannot be
     read is reported under "skipped" with a reason instead of raising.
 
     memo: a dict kept between scans (dupesjob.py stores it in the cache folder). It remembers each file's
     hash, mesh keys and shape signature by path, size and time, so a re-scan only reads the files that
     changed; on return it holds exactly the files of this scan."""
     seen = {}
-    cands, skipped = _walk(os.path.realpath(root), files)
+    cands, skipped = _walk(os.path.realpath(root), files, extra)
     by_size = {}
     for f in cands:
         by_size.setdefault(f.size, []).append(f)
@@ -411,12 +438,12 @@ class _Sets:
 
 
 def _first(fs):
-    """The file the others are described against: the oldest, then the shortest path."""
-    return min(fs, key=lambda f: (f.mtime, len(f.rel), f.rel))
+    """The file the others are described against: one in the library itself, the oldest, the shortest path."""
+    return min(fs, key=lambda f: (f.extra, f.mtime, len(f.rel), f.rel))
 
 
 def _reps(fs, sets):
-    """One file per set of known copies (the oldest of them)."""
+    """One file per set of known copies (see _first)."""
     by = {}
     for f in fs:
         by.setdefault(sets.top(f.rel), []).append(f)

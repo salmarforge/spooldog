@@ -18,6 +18,7 @@ import time
 import numpy as np
 
 ESTIMATE_DIR = os.environ.get("PRINTS_ESTIMATE", "/estimate")
+MAX_FACES = (300 * 1024 * 1024 - 84) // 50      # the slicer helper turns away a bigger STL than 300 MB
 PROFILES = ("standard", "minis", "minis02")
 
 
