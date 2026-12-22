@@ -98,6 +98,7 @@ export const isMinis = (p) => { const c = cfg.categories.find((x) => x.name === 
 export const catLib = () => (cfg.catalog ? cfg.catalog.path : '');
 export const inCatLib = (p) => !!cfg.catalog && under(p || '', cfg.catalog.path);
 export const ARCH_RE = /\.(zip|7z|rar|tar|tgz|tar\.gz)$/i;
+export const isCad = (path) => /\.(step|stp)$/i.test(path || '');
 export const UP_RE = /\.(stl|3mf|obj|amf|zip|7z|rar|tar|tgz|tar\.gz)$/i;
 
 export const STATUSES = ['queued', 'sliced', 'uploaded', 'printed'];

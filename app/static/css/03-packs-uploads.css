@@ -319,7 +319,8 @@ main#list > h2:first-child,
   padding: 4px 0 0;
   min-width: 0;
 }
-.grid.cats .card .name:last-child {
+.grid.cats .card .name:last-child,
+.grid.cats .card .name:has(+ .qb.b-done:last-child) {
   grid-row: 1 / 3;
   padding: 4px 0;
 }

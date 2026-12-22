@@ -123,4 +123,6 @@ Copyright (C) 2026 salmarforge. Spooldog is free software under the
 over a network, you must offer them its source code under the same licence.
 
 [three.js](https://threejs.org/) is included under its MIT licence (`app/static/vendor/three-LICENSE`).
+STEP files are read in the browser by [meshStep](https://github.com/CNCKitchen/meshStep), included with its source
+under the AGPL-3.0 (`app/static/vendor/meshstep/`).
 The screenshots show a real library; the models in them belong to their designers. The first-run pictures show the built-in demo library.
