@@ -428,6 +428,11 @@ class BackendTestSuite(unittest.TestCase):
             paths = [i["path"] for i in self.json_req("GET", "/api/scan/issues")[2]["items"]]
             self.assertIn(folder + "/a.stl", paths)
             self.assertNotIn(folder, paths)
+            pack = folder + "/bad.zip"          # a pack with nothing drawable inside is still listed itself
+            with zipfile.ZipFile(os.path.join(self.root, pack), "w") as z:
+                z.writestr("a.stl", b"this is no stl")
+            media._warm_one(pack)
+            self.assertIn(pack, [i["path"] for i in self.json_req("GET", "/api/scan/issues")[2]["items"]])
         finally:
             shutil.rmtree(fdir, ignore_errors=True)
             with scanner._lock:

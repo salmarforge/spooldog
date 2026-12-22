@@ -291,11 +291,15 @@ def make_thumb(rel, size=320):
         or (inner and ext_of(inner) not in MODEL_EXT | IMAGE_EXT | GCODE_EXT)
     )
     if is_container:
+        failed = None
         for cand in cover_for(rel):
             try:
                 sub = make_thumb(cand, size)
-            except Exception:
-                continue                      # this file cannot be drawn; the next candidate may
+            except ModelTooBig:
+                continue
+            except Exception as e:
+                failed = e                    # this file cannot be drawn; the next candidate may
+                continue
             if not sub:
                 continue
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -311,6 +315,8 @@ def make_thumb(rel, size=320):
                     except OSError:
                         pass
             return path
+        if failed:
+            raise failed                      # none could: a damaged pack is then listed as a scan issue
         return None
 
     x = ext_of(target)

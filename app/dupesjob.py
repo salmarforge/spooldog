@@ -10,7 +10,10 @@ dismissed across a re-scan and how Undo brings it back.
 What comes back is the list a person chooses from: each file's size and time, whether it sits inside a pack,
 and whether it could be moved to the trash at all - asked with library.why_not_deletable, the same questions
 delete_file asks, so the page never offers to delete something the site would refuse. Which copy to keep is
-decided here, for certain groups only: a copy inside a pack first, else the oldest. A "moved" or "shape" group
+decided here, for certain groups only: a copy inside a pack when its pack sits in the same project as a loose
+copy, else the copy filed in a project folder - ahead of an older copy lying outside any project - else the
+oldest, and no copy at all when what is left over is only a pack member inside another project's pack.
+A "moved" or "shape" group
 (only alike) is "certain": false and has no copy to keep, so Keep recommended never touches it; it carries
 "how" (and "score" for shape) from dupes.py. A file the person deleted in the meantime is left
 out when the list is read again, and a group that has one file left disappears with it.
@@ -33,7 +36,7 @@ import dupes
 import dupefolders
 import library
 import settings
-from config import CACHE, DATA, ROOT, AppError, log
+from config import CACHE, DATA, ROOT, AppError, ext_of, log
 from store import JsonStore
 
 LABELS = {"exact": "Exact copies", "mesh": "Same model, another file",
@@ -46,6 +49,7 @@ OLDEST_KEEP = "Oldest copy"
 PACK_SIDE_KEEP = "Whole pack"
 FILED_KEEP = "Filed copy"
 NOTHING_KEEP = "Nothing here can be moved to the trash"
+OTHER_PACK_KEEP = "A copy here is inside a pack in another project, which can only be moved to the trash as a whole"
 RESTART_MSG = "Stopped by a restart. Resume starts again from the beginning."
 CHANGED_MSG = "This file changed since the list was made. Analyze again."
 NOT_RUNNING_MSG = "Nothing is looking for duplicates right now."
@@ -186,6 +190,52 @@ def _side_group(g):
     return out
 
 
+def _project_of(rel):
+    """The project folder (<category>/<project>) a copy belongs to, or None when it lies outside one. For a
+    file inside a pack this is the project its own pack sits in, since a pack member only moves with its pack."""
+    parts = rel.split("/")
+    for i, part in enumerate(parts):
+        if ext_of(part) == dupefolders.PACK_EXT:
+            parts = parts[:i + 1]          # the pack itself is the copy
+            break
+    return "/".join(parts[:2]) if len(parts) > 2 else None
+
+
+def _oldest(copies):
+    return min(copies, key=lambda f: (f["mtime"], len(f["path"]), f["path"]))
+
+
+def _keeper(files):
+    """Which copy of a certain group to keep, and why, as (path or None, plain words).
+
+    A copy inside a pack is kept only when that pack sits in the same project as a loose copy: the pack and
+    the project it repeats belong together, and the pack can be moved to the trash whole. A pack in another
+    project is left alone, because the copy it holds is not the one that project would be left with - the
+    copy filed in the project is kept instead, so the project keeps a model of its own. Of the loose copies
+    the filed one comes first too, ahead of an older copy lying outside any project. And when the only copy
+    left over is a pack member inside another project's pack, no copy is kept at all: the group is shown
+    without a recommendation, and Keep recommended leaves it alone."""
+    if not any(f["deletable"] for f in files):
+        return None, NOTHING_KEEP
+    loose = [f for f in files if not f["in_pack"]]
+    packed = [f for f in files if f["in_pack"]]
+    projects = {_project_of(f["path"]) for f in loose} - {None}
+    near = [f for f in packed if _project_of(f["path"]) in projects]   # the pack repeats a project it sits in
+    far = [f for f in packed if f not in near]
+    filed = [f for f in loose if _project_of(f["path"])]
+    if near:
+        keep, why = _oldest(near), PACK_KEEP
+    elif loose:
+        keep = _oldest(filed or loose)
+        outside = len(filed) < len(loose)               # an older copy lay outside every project
+        why = FILED_KEEP if _project_of(keep["path"]) and (far or outside) else OLDEST_KEEP
+    else:
+        keep, why = _oldest(packed), PACK_KEEP
+    if far and not any(f is not keep and f["deletable"] for f in files):
+        return None, OTHER_PACK_KEEP
+    return keep["path"], why
+
+
 def _group(g):
     """One stored group as the page sees it, or None when too few of its files are left to be a group."""
     if g.get("sides"):
@@ -193,14 +243,11 @@ def _group(g):
     files = [f for f in (_file(p) for p in g["files"]) if f is not None]
     if len(files) < 2:
         return None
-    pick = min(files, key=lambda f: (not f["in_pack"], f["mtime"], len(f["path"]), f["path"]))
     certain = g["tier"] in CERTAIN
-    if not certain:
-        keep, why = None, None          # only alike: a person decides, Keep recommended leaves it alone
-    elif any(f["deletable"] for f in files):
-        keep, why = pick["path"], (PACK_KEEP if pick["in_pack"] else OLDEST_KEEP)
+    if certain:
+        keep, why = _keeper(files)
     else:
-        keep, why = None, NOTHING_KEEP
+        keep, why = None, None          # only alike: a person decides, Keep recommended leaves it alone
     for f in files:
         f["mtime"] = _iso(f["mtime"])
     out = {"id": g["id"], "tier": g["tier"], "label": LABELS[g["tier"]], "certain": certain, "bytes": g["bytes"],
