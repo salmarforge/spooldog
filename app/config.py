@@ -64,6 +64,9 @@ CACHE = os.environ.get("PRINTS_CACHE", "/cache")
 DEMO = os.environ.get("SPOOLDOG_DEMO", "").strip().lower() in ("1", "true", "yes")
 STATIC = os.path.realpath(os.path.join(HERE, "static"))
 PORT = int(os.environ.get("PRINTS_PORT", "8080"))
+# The wish page has a port of its own (0: none). PRINTS_WISH_URL: the address to show for it, when it is not this host and port.
+WISH_PORT = int(os.environ.get("PRINTS_WISH_PORT", "8081") or 0)
+WISH_URL = os.environ.get("PRINTS_WISH_URL", "").strip()
 MAX_FACES = int(os.environ.get("PRINTS_MAX_FACES", "1500000"))
 AR_FACES = int(os.environ.get("PRINTS_AR_FACES", "250000"))
 AR_SCENE_FACES = int(os.environ.get("PRINTS_AR_SCENE_FACES", "400000"))
@@ -113,6 +116,8 @@ SEND_DRY = os.environ.get("PRINTS_SEND", "1").strip().lower() == "dry"   # slice
 
 # Constants
 MODEL_EXT = frozenset({".stl", ".3mf", ".obj", ".amf"})
+CAD_EXT = frozenset({".step", ".stp"})  # listed like models and drawn by the browser; never meshed, queued or sent here
+CAD_REFUSED = "Export it as 3MF or STL from your CAD program to print it."
 GCODE_EXT = frozenset({".gcode"})     # sliced files: picture and facts from their comments, no viewer
 IMAGE_EXT = frozenset({".jpg", ".jpeg", ".png", ".webp", ".gif"})
 ARCH_EXT = frozenset({".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz"})

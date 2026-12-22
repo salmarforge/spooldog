@@ -587,16 +587,16 @@ def build(folder, final=None):
 
     put(".spooldog/Filaments.md", (
         "# Filaments\n\n"
-        "| Colour | Hex | Material | Finish | Brand | Spool | Status | Notes | Left (g) | Empty (g) | Weighed | Out on |\n"
-        "|---|---|---|---|---|---|---|---|---|---|---|---|\n"
-        "| Black | #1f2124 | PLA | plain | Acme | 1 kg | have | Daily | 640 | 250 | 2026-12-06 (-12 g) |  |\n"
-        "| Chalk white | #ecebe4 | PLA | plain | Acme | 1 kg | have | | 820 | | | |\n"
-        "| Forest | #2f6b3a | PETG | plain | Acme | 1 kg | have | Planters | 150 | | | |\n"
-        "| Signal red | #c0392b | PLA | silk | Brightline | 1 kg | out | Ran out on the egg cups | 0 | 240 | 2026-12-12 | 2026-12-12 |\n"
-        "| Sunny | #e8a33d | PLA | plain | Brightline | 1 kg | have | | 410 | 240 | 2026-12-09 | |\n"
-        "| Harbour blue | #2c5fa8 | PETG | plain | Brightline | 1 kg | have | | 1000 | | | |\n"
-        "| Slate | #6b7280 | PLA | matte | Acme | 0.5 kg | out | Minis | 0 | 190 | 2026-12-15 (-20 g) | 2026-12-15 |\n"
-        "| Copper | #b36b3c | PLA | silk | Brightline | 1 kg | want | | | | | |\n").encode())
+        "| Colour | Hex | Material | Finish | Brand | Spool | Status | Notes | Left (g) | Empty (g) | Weighed | Out on | Price |\n"
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+        "| Black | #1f2124 | PLA | plain | Acme | 1 kg | have | Daily | 640 | 250 | 2026-12-06 (-12 g) |  | 19.99 / 1000 g |\n"
+        "| Chalk white | #ecebe4 | PLA | plain | Acme | 1 kg | have | | 820 | | | | 19.99 / 1000 g |\n"
+        "| Forest | #2f6b3a | PETG | plain | Acme | 1 kg | have | Planters | 150 | | | | 24.00 / 1000 g |\n"
+        "| Signal red | #c0392b | PLA | silk | Brightline | 1 kg | out | Ran out on the egg cups | 0 | 240 | 2026-12-12 | 2026-12-12 | 26.50 / 1000 g |\n"
+        "| Sunny | #e8a33d | PLA | plain | Brightline | 1 kg | have | | 410 | 240 | 2026-12-09 | | 22.00 / 1000 g |\n"
+        "| Harbour blue | #2c5fa8 | PETG | plain | Brightline | 1 kg | have | | 1000 | | | |  |\n"
+        "| Slate | #6b7280 | PLA | matte | Acme | 0.5 kg | out | Minis | 0 | 190 | 2026-12-15 (-20 g) | 2026-12-15 | 12.00 / 500 g |\n"
+        "| Copper | #b36b3c | PLA | silk | Brightline | 1 kg | want | | | | | |  |\n").encode())
 
     with open(os.path.join(data, "settings.json"), "w") as f:
         json.dump({
@@ -604,6 +604,7 @@ def build(folder, final=None):
                            {"name": "Toys & Games", "short": "Toys"}, {"name": "Workshop"}, {"name": "Kitchen"}],
             "protected": [{"path": "Tabletop Minis/Warband Library", "label": "Warband Library", "inbox": "_Mixed downloads",
                            "projects": "Tabletop Minis", "catalog": True}],
+            "currency": "$", "powerPerHour": 0.04,
         }, f, indent=1)
     with open(os.path.join(data, "catalog.json"), "w") as f:
         json.dump({
@@ -647,6 +648,10 @@ def build(folder, final=None):
         item(6, "Workshop/Drill Bit Holder/source/drill_holder.stl", "Drill Bit Holder", "2026-12-04 17:45", [("2026-12-04 18:05", "sliced"), ("2026-12-05 00:40", "printed")], None, [(1, "#E8A33D", "Sunny", "PLA")]),
         item(7, "Garden/Bird Feeder/source/feeder_roof.stl", "Bird Feeder roof", "2026-12-08 12:00", [], "Waiting for a free evening.", [(1, "#2F6B3A", "Forest", "PETG")], 1, "queued"),
     ]
+    for i, grams, minutes in ((0, 22, 65), (1, 140, 420), (2, 14, 55), (5, 41, 150)):
+        items[i]["estimate"] = {"grams": grams, "minutes": minutes}
+    items[1]["log"].insert(0, {"t": "2026-11-09 15:40", "note": "Came loose from the bed.", "outcome": "failed",
+                               "minutes": 130, "used_g": 46})
     items[3]["estimate"] = {"grams": 34, "minutes": 26}      # four egg cups: what the red spool ran out on
     items[4]["estimate"] = {"grams": 18, "minutes": 44}      # the last job the small slate spool did
     items[-1]["estimate"] = {"grams": 62, "minutes": 185}     # the spool list has 150 g of it: enough for 2, not for 3
@@ -678,6 +683,8 @@ def build(folder, final=None):
                                                       ("spare_clip.stl", same("Kitchen/Bag Clip/source/bag_clip.stl"))]))
     put("Garden/Feeder Spare/source/feeder_roof.stl", same("Garden/Bird Feeder/source/feeder_roof.stl"))
     put("Toys & Games/Tabletop Terrain/source/pine_tree.stl", same("Tabletop Minis/Warband Library/Scenery/Trees/pine_tree.stl"))
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "demo_stand.step"), "rb") as f:
+        put("Workshop/Pin Stand/source/pin_stand.step", f.read())     # two parts, two colours: opens in the 3D view
     put("Home & Office/Cable Comb/source/cable_comb.obj", obj_bytes(comb()))
     put("Home & Office/Cable Comb/source/cable_comb_wide.stl", stl_bytes(comb(6, 62)))
     # and the likely copies, never deleted by Keep recommended: a model turned a quarter, one printed at

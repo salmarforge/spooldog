@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 
 import settings
+from costs import money, per_gram
 from config import ValidationError, log
 from store import FILAMENT_STORE, LOW_G, left_grams, split_hex
 
@@ -98,7 +99,12 @@ def _row(s):
         hx, hx2 = split_hex("/".join(multi[:2]))
     left = left_grams(s.get("remaining_weight"))
     empty, src = _empty_of(s)
+    price = money(s.get("price") if s.get("price") is not None else f.get("price"))
+    price_g = left_grams(s.get("initial_weight") or f.get("weight")) or None
     row = {
+        "price": price,
+        "price_g": price_g,
+        "per_g": per_gram(price, price_g),
         "colour": f.get("name") or (f.get("material") or "Spool"),
         "hex": hx or "#808080",
         "material": f.get("material") or "",

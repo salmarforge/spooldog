@@ -3,7 +3,7 @@
 // a pack); a collection's heading carries data-coll.
 
 import { showLayers } from './gcodesheet.js';
-import { $, dirHash, baseName, ARCH_RE } from './utils.js';
+import { $, dirHash, baseName, ARCH_RE, isCad } from './utils.js';
 import { itemsFor, pickOutcome } from './planner.js';
 import { state, sheetOpen, tagsOf, allTags, changeTags, setHidden, hiddenList, loadColl, qpost, loadQueue, go } from './api.js';
 import { toast, toastAction, svgIcon } from './ui.js';
@@ -15,6 +15,8 @@ import { rescanFolder } from './scan.js';
 import { CTEXT, openCreditEditor, initCredits } from './credits.js';
 import { addToCatalog, takeOut, canTakeOut, queuePicked, onCatalogPage } from './catalogs.js';
 import { canMove, openMove } from './move.js';
+import { openPictureSheet, initOwnPictures } from './ownpic.js';
+import { aiOn, suggestFor, descriptionBox } from './aisuggest.js';
 
 const CARD_SEL = 'a.card[data-path], a.card[data-gcode], [data-coll]';
 const LONG_MS = 480;
@@ -34,7 +36,7 @@ function cardAt(t) {
 
 
 // ------------------------------------------------------------------ Refreshing what is on screen
-function refresh() {
+export function refresh() {
   state.recentFiles = null;
   state.catRows = null;       // the catalog view shows tags and leaves hidden ones out
   viewerTags();
@@ -181,6 +183,7 @@ function openMenu(el, x, y) {
   if (it.path) {
     menu.append(menuItem('Tags…', 'tag', () => openTagEditor([it])));
     menu.append(menuItem(CTEXT.menu, 'licence', () => openCreditEditor([it], { onChange: refresh })));
+    if (el.dataset.kind === 'model' && aiOn()) menu.append(menuItem('Suggest tags', 'tag', () => suggestFor(it.path)));
     menu.append(menuItem(selecting ? (sel.has(it.path) ? 'Unselect' : 'Select') : 'Select', 'check', () => {
       if (!selecting) startSelect();
       toggle(it);
@@ -192,14 +195,17 @@ function openMenu(el, x, y) {
     menu.append(menuItem('Rescan this folder', 'refresh', () => rescanFolder(it.path)));
     menu.append(menuItem('File list (CSV)', 'down', () => downloadFileList(it.path)));
   }
+  if (it.path && /^(model|dir)$/.test(el.dataset.kind || '') && !it.path.startsWith('@')) {
+    menu.append(menuItem('Change picture…', 'camera', () => openPictureSheet(it.path, it.name)));
+  }
   const file = it.path || el.dataset.gcode;
   if (canMove(file)) menu.append(menuItem('Move to…', 'folder', () => openMove([file], { folders: el.dataset.kind === 'dir' && !ARCH_RE.test(file) ? 1 : 0 })));
   if (it.path && canTakeOut(el)) menu.append(menuItem('Take out of this catalog', 'close', () => takeOut([it.path])));
-  else if (it.path && /^(model|picture)$/.test(el.dataset.kind || '') && !IN_PACK.test(it.path)) menu.append(menuItem('Add to catalog…', 'layers', () => addToCatalog([it])));
+  else if (it.path && /^(model|picture)$/.test(el.dataset.kind || '') && !IN_PACK.test(it.path) && !isCad(it.path)) menu.append(menuItem('Add to catalog…', 'layers', () => addToCatalog([it])));
   if (it.path && el.dataset.kind === 'model') {     // as the viewer's star and Queue, without opening the model
     menu.append(menuItem('Add to a collection…', 'star', () => openSaveTo(it.path, () => {})));
     const open = openQueueItem(it.path);
-    menu.append(open ? menuItem('Open in the queue', 'queue', () => go('#q/' + open.id)) : menuItem('Add to the queue', 'queue', () => queueOne(it)));
+    if (!isCad(it.path)) menu.append(open ? menuItem('Open in the queue', 'queue', () => go('#q/' + open.id)) : menuItem('Add to the queue', 'queue', () => queueOne(it)));
   }
   if (it.coll && it.coll !== 'fav') menu.append(menuItem('Move into…', 'folder', () => moveColl(it.coll)));
   if (el.dataset.gcode) { /* Layers only */ } else if (el.dataset.hidden) menu.append(menuItem(TEXT.unhide, 'eye', () => unhide([it])));
@@ -223,7 +229,7 @@ function openMenu(el, x, y) {
 }
 
 const IN_PACK = /\.(zip|7z|rar|tar|tgz|tar\.gz)\//i;      // a file inside a pack: the pack is its catalog
-const openQueueItem = (path) => ((state.queueData && state.queueData.items) || []).find((i) => i.path === path && i.status !== 'printed');
+export const openQueueItem = (path) => ((state.queueData && state.queueData.items) || []).find((i) => i.path === path && i.status !== 'printed');
 
 async function queueOne(it) {
   try {
@@ -371,6 +377,8 @@ export async function openTagEditor(items) {
   sugg.className = 'tsugg';
   const more = document.createElement('div');
   more.className = 'td-more';
+  const descSlot = document.createElement('div');
+  let desc = null;
   const row = document.createElement('div');
   row.className = 'dbtns';
   const done = document.createElement('button');
@@ -378,14 +386,15 @@ export async function openTagEditor(items) {
   done.className = 'go';
   done.textContent = 'Done';
   row.append(done);
-  f.append(head, ownBox, addRow, sugg, more, row);
+  f.append(head, ownBox, addRow, sugg, more, descSlot, row);
   d.append(f);
   document.body.append(d);
   inp.disabled = addB.disabled = true;      // until the tags are loaded
   f.onsubmit = (e) => {
     e.preventDefault();
     if (document.activeElement === inp || inp.disabled) return;   // Enter in the input adds, never closes
-    d.close();
+    if (desc && desc.editing()) desc.flush().then((ok) => { if (ok) d.close(); });
+    else d.close();
   };
   let downOn = null;
   d.onpointerdown = (e) => { downOn = e.target; };
@@ -541,6 +550,10 @@ export async function openTagEditor(items) {
   inp.disabled = addB.disabled = false;
   draw();
   drawMore();
+  if (info) {
+    desc = descriptionBox(paths[0], info.description || '');
+    descSlot.append(desc.node);
+  }
   if (matchMedia('(hover: hover) and (pointer: fine)').matches) inp.focus();
 }
 
@@ -549,6 +562,7 @@ export function initTags({ getActiveModel }) {
   hiddenList().then((h) => { state.hiddenPaths = new Set(h.paths || []); }).catch(() => {});
   activeModel = getActiveModel;
   initCredits({ getActiveModel, refresh });
+  initOwnPictures(getActiveModel);
   setEye(state.showHidden, false);
   $('eyeBtn').onclick = () => setEye(!state.showHidden, true);
   new MutationObserver(viewerTags).observe($('vtitle'), { childList: true, characterData: true, subtree: true });

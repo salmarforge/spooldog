@@ -8,6 +8,7 @@ import http.client
 import io
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -16,8 +17,10 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.parse
 import zipfile
+import zlib
 from http.server import ThreadingHTTPServer
 
 from PIL import Image
@@ -405,6 +408,40 @@ class BackendTestSuite(unittest.TestCase):
         r = self.json_req("GET", "/api/scan/issues")[2]
         self.assertEqual((r["items"], r["ignored"]), ([], 0))
         self.assertEqual(scanner._ignored_map(), {})
+
+    def test_folder_picture_from_the_next_drawable_file_and_only_the_file_listed(self):
+        """One damaged file next to a good one: the folder's card picture is drawn from the good file, and only
+        the damaged file is listed under Scan issues, never the folder itself."""
+        import media
+        import scanner
+        folder = "Garden/Herb Planter"
+        fdir = os.path.join(self.root, folder)
+        os.makedirs(fdir, exist_ok=True)
+        with open(os.path.join(fdir, "a.stl"), "wb") as f:
+            f.write(b"this is no stl")     # damaged, and the smallest, so the cover tries it first
+        _make_box_stl(os.path.join(fdir, "b.stl"), 40, 40, 40)
+        try:
+            self.library.build_index()
+            st, hdrs, raw = self.req("GET", "/thumb?path=" + urllib.parse.quote(folder))
+            self.assertEqual(st, 200)
+            self.assertEqual(hdrs.get("Content-Type"), "image/webp")
+            self.assertTrue(raw[:4] == b"RIFF")
+            media._warm_one(folder)             # the warmer pass over the folder and over the damaged file
+            media._warm_one(folder + "/a.stl")
+            paths = [i["path"] for i in self.json_req("GET", "/api/scan/issues")[2]["items"]]
+            self.assertIn(folder + "/a.stl", paths)
+            self.assertNotIn(folder, paths)
+            pack = folder + "/bad.zip"          # a pack with nothing drawable inside is still listed itself
+            with zipfile.ZipFile(os.path.join(self.root, pack), "w") as z:
+                z.writestr("a.stl", b"this is no stl")
+            media._warm_one(pack)
+            self.assertIn(pack, [i["path"] for i in self.json_req("GET", "/api/scan/issues")[2]["items"]])
+        finally:
+            shutil.rmtree(fdir, ignore_errors=True)
+            with scanner._lock:
+                for p in [p for p in scanner._issues if p.startswith(folder)]:
+                    scanner._issues.pop(p, None)
+            self.library.build_index()
 
     def test_scan_status_pause_rescan(self):
         """GET /api/scan after a scan; pause survives a reload and makes rescan answer 409; rescan checks the folder."""
@@ -1270,6 +1307,41 @@ class BackendTestSuite(unittest.TestCase):
         finally:
             self.json_req("POST", "/api/settings", {"dupes_fast_shape": True})
 
+    def test_similar_models_are_the_closest_shapes_and_never_copies(self):
+        import time
+        folder = os.path.join(self.root, "Home & Office/Likeness")
+        os.makedirs(folder)
+        try:
+            for name, size in (("cube", (30, 30, 30)), ("cube_copy", (30, 30, 30)), ("near_cube", (30, 30, 34)),
+                               ("rod", (4, 4, 90))):
+                _make_box_stl(os.path.join(folder, name + ".stl"), *size)
+            pack = "Home & Office/Likeness/pack.zip"
+            _make_box_stl(os.path.join(folder, "packed.stl"), 30, 30, 32)
+            with zipfile.ZipFile(os.path.join(self.root, pack), "w") as z:
+                z.write(os.path.join(folder, "packed.stl"), "packed.stl")
+            os.remove(os.path.join(folder, "packed.stl"))
+            self.json_req("POST", "/api/dupes/analyze", {})
+            for _ in range(200):
+                if self.json_req("GET", "/api/dupes")[2]["state"] == "done":
+                    break
+                time.sleep(0.05)
+            url = "/api/similar?path=" + urllib.parse.quote("Home & Office/Likeness/cube.stl")
+            st, _, got = self.json_req("GET", url)
+            self.assertEqual((st, got["state"]), (200, "ok"))
+            names = [i["name"] for i in got["items"]]
+            self.assertNotIn("cube.stl", names)
+            self.assertNotIn("cube_copy.stl", names)
+            self.assertLess(names.index("near_cube.stl"), (names + ["rod.stl"]).index("rod.stl"))
+            self.assertEqual(self.json_req("GET", "/api/similar?path=../outside.stl")[0], 404)
+            self.assertIn("packed.stl", names)
+            self.json_req("POST", "/api/hidden", {"paths": [pack]})
+            names = [i["name"] for i in self.json_req("GET", url)[2]["items"]]
+            self.assertNotIn("packed.stl", names, "a model in a hidden pack is hidden too")
+            self.json_req("POST", "/api/hidden", {"paths": [pack], "hide": False})
+        finally:
+            shutil.rmtree(folder)
+            self.library.build_index()
+
     def test_tgz_pack_lists_and_thumbs_like_a_zip(self):
         import tarfile
         folder = os.path.join(self.root, "Home & Office/Tar Pack")
@@ -1916,6 +1988,64 @@ class BackendTestSuite(unittest.TestCase):
         self.assertIn("won't print", [r[4] for r in lines[1:]])
         self.assertEqual(self.req("GET", "/api/queue/lists/nolist00.csv")[0], 404)
 
+    def test_pdf_of_a_list_and_of_the_history(self):
+        """The same rows as the CSV files, on sheets to print: PDFs of one list and of a span of the history."""
+        qs = self.queue_service
+        real_left = qs._printer_left
+        qs._printer_left = lambda: (None, None)
+        self.addCleanup(setattr, qs, "_printer_left", real_left)
+        path = "Home & Office/Test Bracket/bracket.stl"
+        _, _, it = self.json_req("POST", "/api/queue", {"path": path, "copies": 3, "title": "Bracket",
+                                                        "estimate": {"minutes": 60, "grams": 20}})
+        self.addCleanup(self.json_req, "DELETE", f"/api/queue/{it['id']}")
+        self.req("POST", f"/api/queue/{it['id']}/photo", _png_bytes())
+        self.json_req("PATCH", f"/api/queue/{it['id']}", {"outcome": "printed"})
+        done = next(x for x in self.json_req("GET", "/api/queue")[2]["items"] if x["id"] == it["id"])["copies_done"]
+
+        def sheet(url):
+            """(bytes, the words it draws): a sheet is for paper, so what is on it is what counts."""
+            st, hdrs, raw = self.req("GET", url)
+            self.assertEqual((st, hdrs["Content-Type"].split(";")[0]), (200, "application/pdf"))
+            self.assertTrue(hdrs["Content-Disposition"].startswith("attachment"))
+            self.assertTrue(raw.startswith(b"%PDF-1.") and raw.rstrip().endswith(b"%%EOF"))
+            words = []
+            for m in re.finditer(rb"\nstream\n", raw):
+                body = raw[m.end():raw.index(b"endstream", m.end())]
+                if body.startswith(b"\xff\xd8"):                       # a picture, not words
+                    continue
+                self.assertNotRegex(zlib.decompress(body), rb"[0-9] BT ")      # a colour is set, not left loose
+                words += [bytes.fromhex(h.decode()).decode("cp1252", "replace")
+                          for h in re.findall(rb"<([0-9a-f]{6,})>", zlib.decompress(body))]
+            return raw, " | ".join(words)
+
+        raw, text = sheet(f"/api/queue/lists/{it['list']}.pdf")
+        self.assertIn(b"/Subtype /Image", raw)                         # the model's own picture
+        self.assertIn("Bracket", text)
+        self.assertIn(f"{done} of 3 copies done", text)
+        if done < 3:
+            left, mins = 3 - done, 60 * (3 - done)
+            self.assertIn(f"{left} to print", text)
+            self.assertIn("%d h %02d m" % (mins // 60, mins % 60), text)
+            self.assertIn(f"{20 * left} g", text)
+        raw, text = sheet("/api/queue/history.pdf?from=" + time.strftime("%Y-%m-%d"))
+        self.assertIn(b"/Subtype /Image", raw)                         # that print's photo
+        self.assertIn("Bracket", text)
+        self.assertIn("Printed", text)
+        self.assertIn(time.strftime("%B %Y"), text)                   # the month it happened in
+        self.assertIn("Nothing printed in this span.",
+                      sheet("/api/queue/history.pdf?from=2000-01-01&to=2000-01-02")[1])
+        long = self.json_req("POST", "/api/queue/lists", {"name": "Long list"})[2]
+        self.addCleanup(self.json_req, "DELETE", f"/api/queue/lists/{long['id']}")
+        made = [self.json_req("POST", "/api/queue", {"path": path, "list": long["id"], "title": f"Part {i:02d}",
+                                                     "estimate": {"minutes": 10, "grams": 4}})[2]["id"]
+                for i in range(25)]
+        self.addCleanup(lambda: [self.json_req("DELETE", f"/api/queue/{i}") for i in made])
+        raw, text = sheet(f"/api/queue/lists/{long['id']}.pdf")
+        self.assertGreater(len(re.findall(rb"/Type /Page[^s]", raw)), 1)     # it runs onto a second sheet
+        self.assertIn("(continued)", text)
+        self.assertEqual(len([w for w in text.split(" | ") if w.startswith("Part ")]), 25)
+        self.assertEqual(self.req("GET", "/api/queue/lists/nolist00.pdf")[0], 404)
+
     def test_sliced_file_brings_its_own_estimate(self):
         folder = os.path.join(self.root, "Home & Office/Sliced Queue")
         os.makedirs(folder)
@@ -2198,7 +2328,7 @@ class BackendTestSuite(unittest.TestCase):
         # printed (the printer's job, then the same job again): taken off once, the log says from which spool
         for _ in range(2):
             x = self.json_req("PATCH", f"/api/queue/{it['id']}", {"outcome": "printed", "job": "j1"})[2]
-        self.assertEqual(x["log"][-1]["spool"], {"colour": "Grey", "hex": "#8E9093", "g": 60, "took": 60})
+        self.assertEqual(x["log"][-1]["spools"], [{"colour": "Grey", "hex": "#8E9093", "g": 60, "took": 60}])
         self.assertEqual((fil()["Grey"]["left_g"], fil()["Grey Two"]["left_g"]), (20, 500))
         # failed: the amount is not known, nothing is taken
         self.json_req("PATCH", f"/api/queue/{it['id']}", {"outcome": "failed"})
@@ -2211,8 +2341,35 @@ class BackendTestSuite(unittest.TestCase):
         # a job with no colour: no spool changes
         before = open(fpath, encoding="utf-8").read()
         x = self.json_req("PATCH", f"/api/queue/{plain['id']}", {"outcome": "printed"})[2]
-        self.assertNotIn("spool", x["log"][-1])
+        self.assertNotIn("spools", x["log"][-1])
         self.assertEqual(open(fpath, encoding="utf-8").read(), before)
+
+    def test_spool_label_code_stays_with_its_spool_and_draws_a_label(self):
+        fpath = os.path.join(self.root, "Filaments.md")
+        with open(fpath, encoding="utf-8") as f:
+            orig = f.read()
+        self.addCleanup(lambda: open(fpath, "w", encoding="utf-8").write(orig))
+        self.addCleanup(lambda: self.json_req("POST", "/api/settings", {"siteUrl": ""}))
+        fil = lambda: {r["colour"]: r for r in self.json_req("GET", "/api/filaments")[2]["filaments"]}  # noqa: E731
+        op = lambda name, r, **kw: self.json_req("POST", "/api/filaments", {  # noqa: E731
+            "op": name, "line": r["line"], "was": {"colour": r["colour"], "hex": r["hex"]}, **kw})
+        self.assertEqual(op("code", fil()["Grey"])[0], 200)
+        code = fil()["Grey"]["label code"]
+        self.assertRegex(code, r"^[0-9a-f]{6}$")
+        op("code", fil()["Grey"])                                      # asked again: the same code
+        op("save", fil()["Grey"], row={**fil()["Grey"], "colour": "Slate", "label code": ""})
+        self.assertEqual(fil()["Slate"]["label code"], code)           # a change keeps it
+        st, _, err = self.req("GET", f"/api/spool-label?code={code}")
+        self.assertEqual(st, 400)                                      # no address yet
+        self.assertEqual(self.json_req("POST", "/api/settings", {"siteUrl": "spooldog.local"})[0], 400)
+        st, _, out = self.json_req("POST", "/api/settings", {"siteUrl": "http://spooldog.local:8080/#f"})
+        self.assertEqual((st, out["siteUrl"]), (200, "http://spooldog.local:8080"))
+        for fmt, magic in (("png", b"\x89PNG"), ("pdf", b"%PDF")):
+            for size in ("40x30", "89x36", "a4"):
+                st, _, body = self.req("GET", f"/api/spool-label?code={code}&size={size}&format={fmt}")
+                self.assertEqual((st, body[:4]), (200, magic))
+        self.assertEqual(self.req("GET", "/api/spool-label?code=000000")[0], 404)
+        self.assertEqual(self.req("GET", f"/api/spool-label?code={code}&size=9x9")[0], 400)
 
     def test_weighing_a_spool_fills_in_what_is_left_and_when(self):
         """An old Filaments.md is untouched until something new is saved; weighing writes the amount, the empty
@@ -2534,21 +2691,25 @@ class BackendTestSuite(unittest.TestCase):
         for _ in range(2):
             x = self.json_req("PATCH", f"/api/queue/{black['id']}", {"outcome": "printed", "job": "s1", "grams": 30})[2]
         self.assertEqual(fake.used, [(2, 30.0)])
-        self.assertEqual(x["log"][-1]["spool"]["spoolman_id"], 2)
+        self.assertEqual(x["log"][-1]["spools"][0]["spoolman_id"], 2)
         fil = {r["spoolman_id"]: r for r in self.json_req("GET", "/api/filaments")[2]["filaments"]}
         self.assertEqual(fil[2]["left_g"], 20)
-        # changed to failed: given back the same way
+        # a printer's job changed to failed used its filament all the same: nothing goes back
         self.json_req("PATCH", f"/api/queue/{black['id']}", {"outcome": "failed", "relabel": True})
-        self.assertEqual(fake.used, [(2, 30.0), (2, -30.0)])
+        self.assertEqual(fake.used, [(2, 30.0)])
+        # one marked printed by hand and then failed: given back the same way
+        self.json_req("PATCH", f"/api/queue/{black['id']}", {"outcome": "printed", "grams": 30})
+        self.json_req("PATCH", f"/api/queue/{black['id']}", {"outcome": "failed", "relabel": True})
+        self.assertEqual(fake.used, [(2, 30.0), (2, 30.0), (2, -30.0)])
         it = next(i for i in self.json_req("GET", "/api/queue")[2]["items"] if i["id"] == black["id"])
-        self.assertNotIn("spool", it["log"][-1])
+        self.assertNotIn("spools", it["log"][-1])
         # the filament list was not touched
         self.assertNotIn("Left (g)", open(os.path.join(self.root, "Filaments.md"), encoding="utf-8").read())
 
         # the printer tells Spoolman itself: the site takes nothing off
         self._spoolman_on(fake.url, tracks=True)
         self.json_req("PATCH", f"/api/queue/{grey['id']}", {"outcome": "printed", "job": "s2"})
-        self.assertEqual(len(fake.used), 2)
+        self.assertEqual(len(fake.used), 3)
 
         # no spool with a known amount: nothing to compare
         for sp in fake.spools:
@@ -5258,6 +5419,50 @@ class SlicerAndProfilesTest(unittest.TestCase):
         kept, sets, how = qs._layout(tris, True, "1")
         self.assertIs(kept, tris)
         self.assertIn("enable_support=1", sets)
+
+    def test_turning_a_part_is_lean_and_the_same_in_any_slices(self):
+        import tracemalloc
+
+        import numpy as np
+        self._app_ready()
+        import membudget
+        import queue_service as qs
+        rng = np.random.default_rng(3)
+        n = 200_003
+        tris = (rng.random((n, 1, 3)) * [2, 60, 90] + rng.random((n, 3, 3)) * [0, .5, .5])       # a sheet on its edge
+        right = tris[:, :1, 0] > 1
+        tris[:, :, 0] = right * 2.0
+        a, b = tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+        wrong = ((a[:, 1] * b[:, 2] - a[:, 2] * b[:, 1]) > 0) != right[:, 0]
+        tris[wrong] = tris[wrong][:, ::-1]                                                       # every face looks out
+        tris = tris.astype(np.float32)
+        before = tris.copy()
+        self.addCleanup(setattr, qs, "_ORIENT_CHUNK", qs._ORIENT_CHUNK)
+        qs._ORIENT_CHUNK = 1 << 20
+        whole = qs.orient(tris)
+        self.assertIn("turned onto", whole[2])
+        qs._ORIENT_CHUNK = 4096
+        tracemalloc.start()
+        try:
+            sliced = qs.orient(tris)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(whole[1:], sliced[1:])
+        np.testing.assert_array_equal(whole[0], sliced[0])
+        np.testing.assert_array_equal(tris, before)
+        self.assertLess(peak + tris.nbytes, membudget.TURN_BYTES_PER_FACE * n)
+
+        # the biggest binary STL the site reads fits the memory Send may use, turning included
+        real, membudget.resolve = membudget.resolve, lambda rel: (rel, None)
+        self.addCleanup(setattr, membudget, "resolve", real)
+        tmp = tempfile.mkdtemp(prefix="spooldog-big-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        big = os.path.join(tmp, "big.stl")
+        with open(big, "wb") as f:                   # sparse: takes no room on the disk
+            f.write(b"big".ljust(80, b"\0") + (8_000_000).to_bytes(4, "little"))
+            f.truncate(84 + 50 * 8_000_000)
+        self.assertLess(membudget.guess_peak(big, turn=True), 1400 * membudget.MB)
 
     def test_no_slicer_guidance_and_send_toggle(self):
         tmp = self._app_ready()
@@ -9152,6 +9357,178 @@ class NameplateTest(unittest.TestCase):
         self.assertEqual(res_bold["thin_count"], 0)
         self.assertFalse(res_bold["thin_strokes"])
         self.assertEqual([w for w in res_bold["warnings"] if w.startswith(nameplate._THIN_STROKE_PREFIX)], [])
+
+
+class CostsTest(unittest.TestCase):
+    """What a print cost, on the demo library: made-up prices of $19.99 to $26.50 a kg and $0.04 an hour."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        for k in ("root", "data", "cache"):     # run on its own, nothing has set these yet
+            os.environ.setdefault("PRINTS_" + k.upper(), os.path.join(cls.tmp, "site", k))
+        import demo_library
+        import queue_service
+        import settings
+        import store
+        cls.qs, cls.store, cls.settings = queue_service, store, settings
+        root, data = demo_library.build(cls.tmp)
+        cls.was = (store.QUEUE_STORE.path, store.FILAMENT_STORE.path, settings.FILE)
+        store.QUEUE_STORE.path = os.path.join(data, "queue.json")
+        store.FILAMENT_STORE.path = cls.sheet = os.path.join(root, ".spooldog", "Filaments.md")
+        settings.FILE = os.path.join(data, "settings.json")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.store.QUEUE_STORE.path, cls.store.FILAMENT_STORE.path, cls.settings.FILE = cls.was
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def _put_back(self, text):
+        with open(self.sheet, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_a_job_a_list_and_a_month(self):
+        q = self.qs.q_list()
+        items = {i["title"]: i for i in q["items"]}
+        planter = items["Herb Planter"]["cost"]        # 140 g in 7 h, after one try that used 46 g in 2 h 10
+        self.assertEqual((planter["printed"], planter["failed"], planter["to_print"]), (3.64, 1.19, None))
+        self.assertEqual(items["Bird Feeder roof"]["cost"]["to_print"], 1.61)      # 62 g and 3 h 05, not printed yet
+        lst = q["lists"][0]["cost"]
+        self.assertEqual((lst["printed"], lst["failed"], lst["to_print"], lst["unknown"]), (10.38, 1.19, 1.61, 0))
+        months = self.qs.q_history()["months"]
+        self.assertEqual((months["2026-11"]["printed"], months["2026-11"]["failed"]), (9.37, 1.19))
+        self.assertEqual((months["2026-12"]["printed"], months["2026-12"]["failed"]), (1.0, 0))
+        self.assertIn(b"cost each", self.qs.history_csv())
+
+    def test_no_price_says_nothing_and_an_unsure_one_is_left_out(self):
+        with open(self.sheet, encoding="utf-8") as f:
+            orig = f.read()
+        self.addCleanup(self._put_back, orig)
+        rows = self.store.FILAMENT_STORE.parse()[0]
+        two = {"colours": [{"hex": "#1F2124"}, {"hex": "#2F6B3A"}]}         # black and green cost different amounts
+        self.assertIsNone(self.qs._per_gram(two, None, rows))
+        self.assertIsNone(self.qs._per_gram({"colours": [{"hex": "#2C5FA8"}]}, None, rows))       # no price typed
+        same = {"colours": [{"hex": "#1F2124"}, {"hex": "#ECEBE4"}]}
+        self.assertEqual(self.qs._per_gram(same, None, rows), 0.01999)
+        with open(self.sheet, "w", encoding="utf-8") as f:
+            f.write(re.sub(r"\d+\.\d\d / \d+ g", "", orig))
+        q = self.qs.q_list()
+        self.assertFalse([x for x in q["items"] + q["lists"] if "cost" in x])
+        self.assertEqual(self.qs.q_history()["months"], {})
+
+    def test_price_typed_in_the_spool_form(self):
+        with open(self.sheet, encoding="utf-8") as f:
+            orig = f.read()
+        self.addCleanup(self._put_back, orig)
+        fil = self.store.FILAMENT_STORE
+        blue = lambda: next(r for r in fil.parse()[0] if r["colour"] == "Harbour blue")  # noqa: E731
+        save = lambda **kw: fil.edit({"op": "save", "line": blue()["line"], "row": {**blue(), **kw},  # noqa: E731
+                                      "was": {"colour": "Harbour blue", "hex": blue()["hex"]}})
+        save(price="18,50", price_g=750)
+        self.assertEqual((blue()["price"], blue()["price_g"]), (18.5, 750))
+        with self.assertRaises(self.qs.ValidationError):
+            save(price="cheap", price_g=750)
+        with self.assertRaises(self.qs.ValidationError):
+            save(price="20", price_g="")
+        save(price="")
+        self.assertIsNone(blue()["per_g"])
+
+    def test_a_stopped_print_counts_only_what_it_used(self):
+        import printer
+        marked = []
+        job = {"job_id": "c1", "filename": "egg.gcode", "status": "error", "end_time": time.time() + 3600,
+               "print_duration": 600, "filament_used": 2500, "metadata": {"filament_weight_total": 40, "filament_total": 10000}}
+        item = {"id": "x", "gcode": "egg.gcode", "status": "uploaded", "added": "2026-12-01 10:00"}
+        with mock.patch.object(printer.QUEUE_STORE, "load", return_value={"items": [item]}):
+            printer.mark_finished([job], lambda qid, body: marked.append(body))
+        self.assertEqual((marked[0]["grams"], marked[0]["used_g"]), (40.0, 10.0))
+
+
+class TestWishPage(unittest.TestCase):
+    """The wish port: browse and ask only; a wish goes through OK and the queue to done."""
+
+    @classmethod
+    def setUpClass(cls):
+        import library
+        import server
+        import wishserver
+        _make_box_stl(os.path.join(os.environ["PRINTS_ROOT"], "Toys", "Wishbox", "source", "wishbox.stl"))
+        library.build_index()
+        handler = wishserver.make_handler(server.Handler, server.RateLimiter(rate_per_min=6000, burst=100),
+                                          server.send_thumb)
+        cls.servers = [ThreadingHTTPServer(("127.0.0.1", 0), h) for h in (server.Handler, handler)]
+        for s in cls.servers:
+            threading.Thread(target=s.serve_forever, daemon=True).start()
+        cls.site, cls.wish = (s.server_address[1] for s in cls.servers)
+
+    @classmethod
+    def tearDownClass(cls):
+        for s in cls.servers:
+            s.shutdown()
+            s.server_close()
+
+    def call(self, port, method, url, body=None, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+        c.request(method, url, None if body is None else json.dumps(body),
+                  {"Content-Type": "application/json", **(headers or {})})
+        r = c.getresponse()
+        raw = r.read()
+        c.close()
+        return r.status, json.loads(raw) if r.headers.get("Content-Type", "").startswith("application/json") else raw
+
+    def test_wish_from_page_to_done_and_nothing_else(self):
+        path = "Toys/Wishbox/source/wishbox.stl"
+        wish = {"path": path, "who": "Sam", "colour": None}
+        self.assertEqual(self.call(self.wish, "GET", "/")[0], 404)          # off until Setup says so
+        self.assertEqual(self.call(self.wish, "POST", "/api/wishes", wish)[0], 403)
+        self.assertEqual(self.call(self.site, "POST", "/api/settings", {"wishPage": True})[0], 200)
+        try:
+            self.assertEqual(self.call(self.wish, "GET", "/")[0], 200)
+            found = self.call(self.wish, "GET", "/api/models?q=wishbox")[1]
+            self.assertEqual([m["path"] for m in found["models"]], [path])
+
+            queue = self.call(self.site, "GET", "/api/queue")[1]["items"]
+            for method in ("POST", "PUT", "PATCH", "DELETE"):
+                for url in ("/api/queue", "/api/settings", "/api/delete", "/api/upload?name=a.stl", "/api/move",
+                            "/api/wishes/00000000", "/mcp", "/api/refs"):
+                    status, out = self.call(self.wish, method, url, {"path": path, "do": "ok", "wishPage": False})
+                    self.assertEqual((status, out.get("code")), (403, "wish_page_only"), (method, url))
+            for url in ("/api/queue", "/api/settings", "/api/list", "/raw?path=" + path, "/app.js", "/index.html",
+                        "/wish/../app.js", "/thumb?path=Toys/Wishbox"):
+                self.assertEqual(self.call(self.wish, "GET", url)[0], 404, url)
+            self.assertEqual(self.call(self.wish, "POST", "/api/wishes", wish, {"Origin": "http://elsewhere"})[0], 403)
+            self.assertEqual(self.call(self.wish, "POST", "/api/wishes", dict(wish, path="../x.stl"))[0], 400)
+            self.assertEqual(self.call(self.wish, "POST", "/api/wishes", dict(wish, who=" "))[0], 400)
+            self.assertEqual(self.call(self.site, "GET", "/api/queue")[1]["items"], queue)
+
+            def mine():
+                return self.call(self.wish, "GET", "/api/wishes")[1]["wishes"][0]
+
+            self.assertEqual(self.call(self.wish, "POST", "/api/wishes", wish)[0], 200)
+            self.assertEqual(mine()["state"], "asked")
+            wid = mine()["id"]
+            import library_changes
+            library_changes.repath(path, "Toys/Moved/wishbox.stl")      # a moved model keeps its wish
+            self.assertEqual(mine()["path"], "Toys/Moved/wishbox.stl")
+            library_changes.repath("Toys/Moved/wishbox.stl", path)
+            self.assertEqual(self.call(self.site, "POST", "/api/wishes/" + wid, {"do": "ok"})[0], 200)
+            self.assertEqual(self.call(self.site, "POST", "/api/wishes/" + wid, {"do": "ok"})[0], 400)   # once
+            item = [i for i in self.call(self.site, "GET", "/api/queue")[1]["items"] if i.get("by") == "wish"][-1]
+            self.assertEqual((item["path"], item["note"], mine()["state"]), (path, "Wish from Sam", "ok"))
+
+            photo = io.BytesIO()
+            Image.new("RGB", (40, 30), "red").save(photo, "PNG")
+            c = http.client.HTTPConnection("127.0.0.1", self.site, timeout=20)
+            c.request("POST", f"/api/queue/{item['id']}/photo", photo.getvalue(), {"Content-Type": "image/png"})
+            self.assertEqual(c.getresponse().status, 200)
+            c.close()
+            self.assertEqual(self.call(self.site, "POST", "/api/queue/" + item["id"], {"status": "printed"})[0], 200)
+            self.assertEqual((mine()["state"], mine()["photo"]), ("done", True))
+            status, jpg = self.call(self.wish, "GET", "/photo?id=" + wid)
+            self.assertEqual((status, jpg[:2]), (200, b"\xff\xd8"))
+        finally:
+            self.call(self.site, "POST", "/api/settings", {"wishPage": False})
+        self.assertEqual(self.call(self.wish, "GET", "/api/wishes")[0], 404)
 
 
 if __name__ == "__main__":

@@ -10,17 +10,21 @@ import { openNameplate, initNameplate } from './js/nameplate.js'; // the Namepla
 import { openDuplicates, initDuplicates } from './js/dupes.js'; // the Duplicates sheet
 import { initDetails } from './js/details.js';               // the details panel on wide screens
 import {
-  state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot,
+  state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot, seen,
 } from './js/api.js';
-import { toast, closePhoto, dismissPhoto, stepPhoto, initPhotoLightbox, initHeadMenu, applyBadges, qBadge } from './js/ui.js';
+import {
+  toast, closePhoto, dismissPhoto, stepPhoto, initPhotoLightbox, initHeadMenu, applyBadges, qBadge,
+  initKeyboard, escapeLayer,
+} from './js/ui.js';
 import { openQueue, nowTick } from './js/queue.js';
 import {
   openHistory, openCollections, openPrinter, renderPrinter, renderStrip, pollPrinter, openCatalog,
   saveCatalogScroll, initSheets,
 } from './js/sheets.js';
-import { openFilaments, initFilaments } from './js/filaments.js';
+import { openFilaments, refreshFilaments, initFilaments } from './js/filaments.js';
+import { openSpoolPage } from './js/spoollabel.js';
 import { crumbs, showDir, runSearch, bumpListToken, refreshHomeQueue, initBrowse } from './js/browse.js';
-import { initTags } from './js/tags.js';
+import { initTags, openQueueItem } from './js/tags.js';
 import { creditActive } from './js/credits.js';
 import { openCatalogPage, initCatalogs } from './js/catalogs.js';
 import { initOutcomeMenu } from './js/planner.js';
@@ -32,6 +36,7 @@ import {
 // Wire cross-module hooks
 hooks.onQueueLoaded = () => { qBadge(); applyBadges($('list')); refreshHomeQueue(); };
 hooks.route = route;
+hooks.queueItem = openQueueItem;
 hooks.showDir = showDir;
 hooks.openViewer = openViewer;
 hooks.closeViewer = closeViewer;
@@ -57,6 +62,7 @@ function parseHash() {
   if (h.startsWith('q/')) return { qitem: h.slice(2) };
   if (h.startsWith('g/')) return { catp: h.slice(2) };
   if (h === 'f') return { fil: true };
+  if (h.startsWith('l/')) return { spool: h.slice(2) };     // what a label's code opens
   if (h === 'queue') return { queue: true };
   if (h === 'c' || h.startsWith('c/')) return { coll: true };
   if (h === 'k' || h.startsWith('k?')) return { cat: new URLSearchParams(h.slice(2)) };
@@ -73,6 +79,7 @@ function parseHash() {
 }
 
 function setTab(t) {
+  $('searchBtn').setAttribute('aria-expanded', String(!$('searchBar').hidden));
   if ((state.searchMode || !$('searchBar').hidden) && t === 'browse') t = 'search';
   const map = [
     ['browse', 'tabBrowse'],
@@ -113,7 +120,7 @@ async function route() {
   const r = parseHash();
   saveCatalogScroll();
   for (const id of ['fil', 'queue', 'picker', 'coll', 'saveTo', 'printer', 'kcat', 'catp', 'more', 'hist', 'setup', 'whatsnew', 'approvals', 'help', 'np', 'dupes']) $(id).hidden = true;
-  setTab(r.queue ? 'queue' : r.hist ? 'hist' : r.printer ? 'printer' : r.fil ? 'fil' : r.coll ? 'coll' : r.cat || r.catp !== undefined ? 'cat' : r.setup || r.dupes ? 'setup' : r.news ? 'news' : r.approvals ? 'approvals' : r.help !== undefined ? 'help' : r.more ? 'more' : 'browse');
+  setTab(r.queue ? 'queue' : r.hist ? 'hist' : r.printer ? 'printer' : r.fil || r.spool !== undefined ? 'fil' : r.coll ? 'coll' : r.cat || r.catp !== undefined ? 'cat' : r.setup || r.dupes ? 'setup' : r.news ? 'news' : r.approvals ? 'approvals' : r.help !== undefined ? 'help' : r.more ? 'more' : 'browse');
 
   if (r.more) { closeViewer(); $('more').hidden = false; return; }
   if (r.np) { closeViewer(); openNameplate(); return; }
@@ -125,6 +132,7 @@ async function route() {
   if (r.cat) { closeViewer(); openCatalog(r.cat); return; }
   if (r.catp !== undefined) { closeViewer(); openCatalogPage(r.catp); return; }
   if (r.fil) { closeViewer(); openFilaments(); return; }
+  if (r.spool !== undefined) { closeViewer(); openSpoolPage(r.spool); return; }
   if (r.coll) { closeViewer(); openCollections(); return; }
   if (r.printer && !hasPrinter()) { location.hash = '#/'; return; }
   if (r.printer) { closeViewer(); openPrinter(); return; }
@@ -252,9 +260,9 @@ $('searchBtn').onclick = () => {
 };
 
 document.addEventListener('keydown', (e) => {
-  if (document.querySelector('dialog[open]')) return;
+  if (document.querySelector('dialog[open], .orca-backdrop')) return;
 
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !e.defaultPrevented) {
     if (!$('photo').hidden) { dismissPhoto(); return; }
     if (!$('saveTo').hidden) { $('saveTo').hidden = true; return; }
     if (!$('picker').hidden) { $('pkclose').click(); return; }
@@ -263,7 +271,8 @@ document.addEventListener('keydown', (e) => {
       $('vclose').click();
       return;
     }
-    if (!$('searchBar').hidden) { $('searchBtn').click(); return; }
+    if (escapeLayer()) return;
+    if (!$('searchBar').hidden) $('searchBtn').click();
     return;
   }
 
@@ -293,6 +302,7 @@ document.addEventListener('keydown', (e) => {
 window.addEventListener('hashchange', route);
 
 // ------------------------------------------------------------------ Bootstrap
+initKeyboard();
 initPhotoLightbox();
 initHeadMenu();
 initSheets();
@@ -341,3 +351,16 @@ Promise.all([loadSettings(), loadExtraSources(), loadWrite()]).then(() => {
   startScanWatch();
   if (hasPrinter()) pollPrinter();
 });
+
+// Read again when the connection is back or the page is looked at again, without pulling a form away.
+function catchUp() {
+  if (document.hidden || isTyping() || document.querySelector('dialog[open]')) return;
+  if (!$('queue').hidden) openQueue();
+  else if (seen.queue.lost) loadQueue();
+  if (!$('fil').hidden) refreshFilaments();
+  else if (seen.filaments.lost) loadFilaments(true);
+}
+// 'offline' too: the read fails at once, so the line shows without anyone tapping.
+for (const e of ['online', 'offline']) window.addEventListener(e, () => { catchUp(); if (hasPrinter()) pollPrinter(); });
+document.addEventListener('visibilitychange', catchUp);      // the printer has its own
+setInterval(() => { if (seen.queue.lost || seen.filaments.lost) catchUp(); }, 15000);   // a weak signal fires no event

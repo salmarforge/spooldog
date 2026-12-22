@@ -2,7 +2,8 @@
 
 import * as THREE from 'three';
 import { state } from '../api.js';
-import { $, fmtSize, enc, baseName, isMinis } from '../utils.js';
+import { $, fmtSize, enc, baseName, isMinis, isCad } from '../utils.js';
+import { clearMarks } from './marks.js';
 import { V } from './state.js';
 
 // ------------------------------------------------------------------ Mesh binary decode & fetch
@@ -24,7 +25,7 @@ function decode(buf) {
   return { ...head, pos };
 }
 
-async function fetchWithProgress(url, token) {
+async function fetchWithProgress(url, token, maxBytes = Infinity, tooBig = '') {
   const r = await fetch(url);
   if (!r.ok) {
     let m = r.status;
@@ -36,6 +37,7 @@ async function fetchWithProgress(url, token) {
   }
   const len = +r.headers.get('content-length') || 0;
   const reader = r.body.getReader();
+  if (len > maxBytes) { reader.cancel(); throw new Error(tooBig); }
   const chunks = [];
   let got = 0;
   for (;;) {
@@ -44,6 +46,7 @@ async function fetchWithProgress(url, token) {
     if (token !== V.loadToken) { reader.cancel(); return null; }
     chunks.push(value);
     got += value.length;
+    if (got > maxBytes) { reader.cancel(); throw new Error(tooBig); }
     if (len) $('vbar').firstChild.style.width = (100 * got / len).toFixed(0) + '%';
     $('vmsg').textContent = len ? `Loading… ${fmtSize(got)} of ${fmtSize(len)}` : `Loading… ${fmtSize(got)}`;
   }
@@ -60,14 +63,21 @@ export async function loadModel(path, token, draftKey = '') {
   $('vloadAct').innerHTML = '';
   $('vbar').firstChild.style.width = '0';
   $('vmsg').textContent = 'Preparing…';
-  const url = draftKey
-    ? ('/api/nameplate/mesh?key=' + enc(draftKey))
-    : ('/mesh?r=2&path=' + enc(path));
-  const buf = await fetchWithProgress(url, token);
-  if (!buf || token !== V.loadToken) return null;
-  $('vmsg').textContent = 'Building 3D view…';
-  await new Promise((r) => setTimeout(r, 0));
-  const m = decode(buf);
+  const cad = !draftKey && isCad(path);
+  let m;
+  if (cad) {
+    m = await (await import('./cad.js')).readCad(path, token, fetchWithProgress);
+    if (!m || token !== V.loadToken) return null;
+  } else {
+    const url = draftKey
+      ? ('/api/nameplate/mesh?key=' + enc(draftKey))
+      : ('/mesh?r=2&path=' + enc(path));
+    const buf = await fetchWithProgress(url, token);
+    if (!buf || token !== V.loadToken) return null;
+    $('vmsg').textContent = 'Building 3D view…';
+    await new Promise((r) => setTimeout(r, 0));
+    m = decode(buf);
+  }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(m.pos, 3));
   geo.computeVertexNormals();
@@ -93,6 +103,8 @@ export async function loadModel(path, token, draftKey = '') {
     root,
     mesh,
     groups: m.groups,
+    cad,
+    partial: !!m.partial,
     size,
     n: m.n,
     total: m.total,
@@ -110,6 +122,7 @@ export async function loadModel(path, token, draftKey = '') {
 
 export function disposeModel(md) {
   V.scene.remove(md.root);
+  clearMarks(md);
   if (md.xrayEdges) {
     md.xrayEdges.geometry.dispose();
     md.xrayEdges.material.dispose();
@@ -148,7 +161,7 @@ export function updatePrevNext(path) {
 
 const prefetched = new Set();
 export function prefetchMesh(p) {
-  if (!p || prefetched.has(p) || prefetched.size > 60) return;
+  if (!p || isCad(p) || prefetched.has(p) || prefetched.size > 60) return;
   prefetched.add(p);
   fetch('/mesh?r=2&path=' + enc(p)).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => prefetched.delete(p));
 }

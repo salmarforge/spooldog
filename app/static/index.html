@@ -31,7 +31,9 @@
 <link rel="stylesheet" href="/css/15-scan-duplicates.css">
 <link rel="stylesheet" href="/details.css"><!-- details panel and Help -->
 <link rel="stylesheet" href="/css/spools.css">
+<link rel="stylesheet" href="/css/canprint.css">
 <link rel="stylesheet" href="/css/timelapse.css">
+<link rel="stylesheet" href="/css/16-tablet.css">
 <script type="importmap">{"imports": {"three": "/vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -81,7 +83,7 @@
 <div id="searchBar" hidden>
   <div class="search-wrap">
     <svg class="search-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
-    <input id="q" type="search" placeholder="Search all prints (including inside zip, 7z and rar packs)" autocomplete="off" enterkeyhint="search" aria-label="Search all prints">
+    <input id="q" type="search" placeholder="Search all prints, also in zips" autocomplete="off" enterkeyhint="search" aria-label="Search all prints">
     <button id="qClear" class="search-clear" type="button" aria-label="Clear search" hidden>
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
     </button>
@@ -99,6 +101,7 @@
 </a>
 
 <main id="list" role="main"></main>
+<div id="printSay" class="sr-only" role="status" aria-live="polite"></div>
 
 <div id="selbar" hidden role="toolbar" aria-label="Selected cards">
   <span id="selCount" aria-live="polite"></span>
@@ -173,6 +176,10 @@
       <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M14.6 9.6a3.4 3.4 0 1 0 0 4.8"/></svg></i>
       Creator and licence…
     </button>
+    <button id="tPic" role="menuitem">
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5-8 8"/></svg></i>
+      Change picture…
+    </button>
     <button id="tOutcome" role="menuitem" hidden>
       <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.5l2.5 2.5 4.5-5.5"/></svg></i>
       Mark print outcome…
@@ -225,6 +232,8 @@
   </div>
 
   <div id="vinfo" aria-live="polite"></div>
+  <div id="vcan" aria-live="polite"></div>
+  <div id="vcad" role="note" hidden></div>
   <div id="vchips" hidden aria-label="Active view tools">
     <button id="chipCut" class="vchip" type="button" hidden></button>
     <button id="chipXray" class="vchip" type="button" hidden>X-ray ✕</button>
@@ -273,6 +282,11 @@
       <div id="slotTabs"></div>
       <div id="cname"></div>
       <div id="crow"></div>
+    </div>
+
+    <div id="pSimilar" class="pane" hidden>
+      <h3 class="simh">More like this</h3>
+      <div id="simRow"></div>
     </div>
 
     <div id="pSize" class="pane" hidden>
@@ -330,6 +344,7 @@
 
     <div id="pQueue" class="pane" hidden>
       <div id="qsummary"></div>
+      <div id="qcheck"></div>
       <div class="srow">
         <label class="num">Copies <input id="qcopies" type="number" min="1" max="100" value="1" inputmode="numeric" aria-label="Number of copies"></label>
         <span id="qstatusWrap"></span>
@@ -402,6 +417,7 @@
       AR
     </button>
     <button id="tQueue" type="button" aria-expanded="false">Queue</button>
+    <button id="tSimilar" type="button" aria-expanded="false" title="More like this: the closest models by shape">Similar</button>
   </div>
 </section>
 
@@ -412,7 +428,7 @@
     <button id="fclose" class="icon" aria-label="Close filaments">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
     </button>
-    <div class="ftitle">Filaments</div>
+    <div class="ftitle" id="filTitle">Filaments</div>
     <button id="filAddBtn" class="mini sendb head-act" type="button">+ Add spool</button>
   </header>
   <div id="filBody" class="sbody"></div>
@@ -529,7 +545,7 @@
 
 <section id="help" class="sheet" hidden aria-label="Help"><!-- Help: the guide's pages and the shortcuts -->
   <header class="fhead">
-    <button id="hclose" class="icon" aria-label="Close help">
+    <button id="helpclose" class="icon" aria-label="Close help">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
     </button>
     <div id="helpTitle" class="ftitle">Help</div>

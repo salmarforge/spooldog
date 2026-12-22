@@ -1,8 +1,36 @@
 # What's new
 
 ## 2026-12-22
+### New
+- **Spools keep count of what a print really used.** A print that stops part-way now takes off only what it used, and a print in several colours takes each colour off its own spool, the one you said is on that head first. The log says it: "Stopped at layer 48 of 120: 31 g off matte black, 4 g off white". When it can't be known, the log says so and you can weigh the spool. A finished print you mark as failed keeps its grams off, because the filament was used.
+- **Can I print this now?** Every model says, in its 3D view and in the side panel, whether the loaded spools will do, which spools on your shelf will, or what is missing (colour and grams). Filters has the same question for the whole library. Grams come from a sliced file when there is one, else they are marked as an estimate.
+- **Similar models.** "Similar" in the 3D view shows the closest models by shape, and a project's page ends with a row of them. It uses what Find duplicates reads, so run that once; nothing leaves your site.
+- **See what a print costs.** Type what you paid on a spool once (or keep prices in Spoolman) and prints, queue lists and each month in the history show the cost, with failed prints counted apart. Electricity can be added in Setup > Print costs. Where no price is known, nothing is shown.
+- **A check before you print.** The Queue pane in the 3D view and each queued item say in a line if a model is too big at that size, has loose floating pieces or walls too thin for the nozzle, looks saved in inches or metres, or barely touches the bed. Tap a line to see where. It only warns: nothing that is sent changes.
+- **AI suggestions for tags and descriptions.** Switch them on in Setup with any OpenAI-compatible address (off until you do), use Suggest tags on a model or Suggest for all, and approve what you like. Descriptions can be edited and are found by search.
+- **A wish page for others at home.** Switch it on in Setup: on its own address they browse, tap "Please print this", pick a colour and add their name. Each wish waits for your OK in the Queue, and they see asked, OK, printing and done with the photo. Nothing else can be changed from there.
+- **Fill in a new spool from a shared list.** In Add a spool, turn on the shared filament list (the public SpoolmanDB list, downloaded and kept here, off until you say so), type a maker, material or colour and tap your spool: its colour, weight and the maker's temperatures are filled in. The switch is in Setup too.
+- **A label with a code for every spool.** Open a spool and pick Print a label: a PDF or picture with its colour, name and a QR code, in common label sizes, or a two-colour tag from the nameplate maker. Scanning the code opens that spool on your phone, ready to weigh it or say which head it is on.
+- **Choose the picture a model shows.** "Change picture..." in a card's menu or the 3D view takes one of its pictures, a photo of your print or one from your device, with Undo; on a computer you can also drop a picture on a card. Setup can draw all pictures after a scan.
+- **A message when a print finishes, pauses or fails.** Setup > Print messages takes a Discord webhook or any other webhook address and sends one message with the model, time, grams and a camera photo. Off until you save an address; Test tries it right away.
+- **STEP files open in the 3D view.** They are listed, searched and counted with your models and marked STEP, with the file's own colours and parts, section cut, X-ray and measuring. They are for looking at: to print one, export it as 3MF or STL from your CAD program.
+- **Find duplicates looks in your extra folders too.** Copies in the read-only folders added under Setup > Sources are listed beside the ones in your library and never offered for the trash. The copy to keep says where it is, and when that is an extra folder, Keep recommended leaves your own copy alone until you choose.
+- **A sheet to take to the printer.** Beside a list's CSV, and above the history's, a PDF now prints the same rows on paper: the models with their pictures, copies done and left, the time and grams still to print and the due date; for the last 30 days of history, each print on its day and month with its photo.
+
+### Improved
+- **A tidier look.** The Home title sits where it should, spools on a tablet have room to read, the empty Catalogs page and the Setup page use plainer words, and the collections tip no longer looks like a link.
+- **Made for a tablet.** On a touch screen every button and field is big enough for a finger. Held sideways, the 3D view's panel stands beside the model, spools sit two to a row and the running print stays beside the queue.
+- **Send to printer takes big single parts again.** A plain part over about 115 MB was turned away with the advice to slice it yourself; now STL files up to 300 MB go from the site. Which side goes on the bed is chosen exactly as before.
+- **Use the whole site from the keyboard.** Arrow keys move between cards, Enter opens one and the Menu key shows its menu; pages, the 3D view and photos take the focus, close with Escape and put you back where you were, and Help lists the keys.
+- **Better on a phone with a weak signal.** Pages load with much less to send. Queue, Printer and Filaments keep what was last read, say since when, and refresh when the connection is back. Nothing waits for ever, and a tap on the queue counts once.
+- **Kinder to screen readers.** Buttons, switches and pictures say what they are and whether they are on, and a print's progress is read out quietly.
 
 ### Fixed
+- **Deleting a queued file says so at once.** Instead of asking first and then refusing, the site tells you it is in the print queue and offers to open it there.
+- **Undo after moving into a new folder** takes you back to where the files were, not to "That folder is not here".
+- **Category names on Home line up.** A category with something printed in it no longer shows its name higher than the others.
+- **Help's back button works.**
+- **A damaged file no longer costs its folder its picture.** A folder's card is drawn from the next file that can be drawn, and only the damaged file is listed under Setup > Scan issues, not the folder as well.
 - **Duplicates keep the copy a project would miss.** A copy sitting inside another project's pack is no longer the copy to keep: the copy filed in the project is kept instead, so a project is never left without its only model. When nothing else in the group could be moved to the trash one by one, the group is shown without a recommendation and Keep recommended leaves it alone.
 
 ## 2026-12-21

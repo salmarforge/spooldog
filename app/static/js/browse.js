@@ -1,5 +1,6 @@
 // Directory browsing, breadcrumbs, Home rows, search, uploads & drag-and-drop.
 
+import { cardForDrop, lightCard, dropOnCard } from './ownpic.js';
 import {
   $, enc, ROOT_NAME, cfg, inLib, inSource, noteHomeSources, catLib, inCatLib, ARCH_RE, UP_RE, parentOf, projName, baseName, stem,
   dirHash, viewHash, thumbUrl, fmtSize, fmtEst, qDescribe, printedAt,
@@ -12,6 +13,7 @@ import {
   TEXT, hidQ, hasAllTags, tagQuery, tally, toggleTag, chipRow,
   tb, tbGridOn, tbNarrowed, tbQuery, toolbar, counterText,
 } from './filters.js';
+import { canLine, canNote } from './canprint.js';
 import {
   CTEXT, creditActive, clearCredit, creditQuery, creditMatch, creditTitle, creditChipsFor, creditCards,
 } from './credits.js';
@@ -26,6 +28,7 @@ import { gcodeLine, openGcode } from './gcodesheet.js';
 import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './catalogs.js';
 import { saveSmart, collSelect } from './sheets.js';
 import { readmeBox, fileRows } from './packfiles.js';
+import { similarSection } from './similar.js';
 
 let listToken = 0;
 let searchTimer = null;
@@ -148,7 +151,7 @@ export function crumbs(path) {
   add(parts.length ? 'Home' : ROOT_NAME, '');
   parts.forEach((p, i) => add(p, parts.slice(0, i + 1).join('/')));
   requestAnimationFrame(showLastCrumb);
-  $('back').style.visibility = path ? 'visible' : 'hidden';
+  $('back').hidden = !path;
   const ro = inSource(path);
   const locked = state.write === 'readonly';
   $('roTag').hidden = !ro;
@@ -354,6 +357,7 @@ export function renderList(data) {
   creditCards(main, [...folders, ...data.models, ...data.archives]);
 
   if (p40 !== '' && data.files.length) main.append(section('Other files', fileRows(data.files), 'files'));
+  similarSection(main, data);
 
   rootEmpty = p40 === '' && !parts.length && !data.files.length;
   if (rootEmpty) {
@@ -912,6 +916,7 @@ function gridCard(m) {
     : card({ href: viewHash(m.path), thumb: m.thumb, name: m.name, sub, icon: 'model', path: m.path, kind: 'model', tagged: m.tags, hidden: m.hidden });
   c.title = m.path;
   if (m.printed === 'failed') c.classList.add('pfail');
+  if (m.can) c.append(canLine(m.can, true));
   return c;
 }
 
@@ -963,6 +968,7 @@ function pagedModels(main, data, urlAt, title, listPath) {
 
 function clearFilters() {
   tb.printed = 'any';
+  tb.can = 'any';
   tb.formats = [];
   tb.source = '';
 }
@@ -1044,13 +1050,14 @@ async function showGrid(path, opts = {}) {
     kind: 'dir',
   })));
   if (fs) main.append(fs);
+  canNote(main, data, () => showDir(path, { silent: true }));
   pagedModels(main, data, urlAt, tb.flat ? 'Every model in this folder' : 'Models', path);
   if (up !== undefined) {
     state.lastList.up = up;
     crumbs(path);      // the header's rename and delete act on the project, not on `source`
   }
   if (!data.total && !data.folders.length) {
-    if (tbNarrowed(false)) noMatch(main, () => showDir(path));
+    if (tbNarrowed(false)) { if (!data.checking) noMatch(main, () => showDir(path)); }
     else main.append(emptyState({ icon: 'folder', title: 'No models here', text: 'There are no model files under this folder.' }));
   }
   applyBadges(main);
@@ -1086,8 +1093,9 @@ async function searchGrid(q, sel, t) {
   counterText(count, data.total, data.bytes, true);
   const row = chipRow(tally(data.items.map((x) => ({ tagged: x.tags }))), (tg) => { toggleTag(tg); redo(); }, () => { state.tagSel.length = 0; redo(); });
   if (row) main.append(row);
+  canNote(main, data, redo);
   pagedModels(main, data, urlAt, !q && sel.length ? TEXT.tagMatches(sel) : !q && creditActive() ? creditTitle() : 'Matches', null);
-  if (!data.total) noMatch(main, redo);
+  if (!data.total && !data.checking) noMatch(main, redo);
   applyBadges(main);
   window.scrollTo(0, 0);
 }
@@ -1344,17 +1352,27 @@ export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveView
         : 'Drop pictures to add them as reference photos, or a model file to add a new version of this project.';
     $('drop').hidden = false;
   });
-  window.addEventListener('dragover', (e) => { if (hasFiles(e) && !dropBlocked()) e.preventDefault(); });
+  window.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    const card = cardForDrop(e);      // one picture over a card sets that card's picture
+    lightCard(card);
+    $('drop').hidden = !!card || dropBlocked();
+    if (card || !dropBlocked()) e.preventDefault();
+  });
   window.addEventListener('dragleave', (e) => {
     if (!hasFiles(e)) return;
     dragDepth = Math.max(0, dragDepth - 1);
     if (!dragDepth) $('drop').hidden = true;
+    if (!e.relatedTarget) lightCard(null);
   });
   window.addEventListener('drop', async (e) => {
     if (!hasFiles(e)) return;
     e.preventDefault();
     dragDepth = 0;
     $('drop').hidden = true;
+    const card = cardForDrop(e);
+    if (card) { dropOnCard(card, e.dataTransfer.files[0]); return; }
+    lightCard(null);
     if (dropBlocked()) return;
     const fs = [...e.dataTransfer.files];
     const pics = fs.filter((f) => /^image\//.test(f.type));

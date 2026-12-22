@@ -14,11 +14,13 @@ export const V = {
   lastSingle: null,
   pendingQueueItem: null,
   openPane: null,
+  wantMark: null,     // the print-check line tapped in the queue
   selSlotIdx: 0,
   draftClose: null,
   openView: null,     // the camera preset this model opened at (null = the usual top-isometric angle)
   gridBelow: null,    // true while the camera looks up from under the bed grid
   arJob: null,
+  stopCad: null,      // ends the STEP reader while it works
 };
 export const later = {};     // openPanel, renderPills
 

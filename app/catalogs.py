@@ -611,7 +611,7 @@ def mark_listing(out, show_hidden=False):
             m["catalog"] = cid
             if cid != own:
                 here.setdefault(cid, lv.cats[cid])
-        elif not m.get("hidden"):
+        elif not m.get("hidden") and ext_of(m["name"]) in MODEL_EXT:
             free.append(m["name"])
     cards = []
     for c in here.values():

@@ -4,10 +4,12 @@
 // Reads only the routes the viewer and the card menu already use: /mesh (its header has the size), /api/tags,
 // /api/credits, /api/catalogs/of and /cards, /api/history.
 
-import { $, enc, baseName, parentOf, dirHash, viewHash, thumbUrl, mm, STATUS_TEXT, isTyping } from './utils.js';
+import { $, enc, baseName, parentOf, dirHash, viewHash, thumbUrl, mm, STATUS_TEXT, isTyping, isCad } from './utils.js';
 import { go } from './api.js';
 import { svgIcon } from './ui.js';
+import { showCanLine } from './canprint.js';
 import { openTagEditor } from './tags.js';
+import { descriptionBox } from './aisuggest.js';
 import { CTEXT, openCreditEditor } from './credits.js';
 import { addToCatalog } from './catalogs.js';
 import { itemsFor, pickOutcome } from './planner.js';
@@ -139,7 +141,8 @@ function showDetails(card) {
   acts.append(action('Open in viewer', 'model', () => go(viewHash(path)), 'primary'));
   acts.append(action('Tags…', 'tag', () => openTagEditor([it])));
   acts.append(action(CTEXT.menu, 'licence', () => openCreditEditor([it], { onChange: () => showDetails(card) })));
-  acts.append(action('Add to catalog…', 'layers', () => addToCatalog([it])));
+  const cad = isCad(path);
+  if (!cad) acts.append(action('Add to catalog…', 'layers', () => addToCatalog([it])));
   const queued = itemsFor(path);
   if (queued.length) acts.append(action('Mark print outcome…', 'check', () => pickOutcome(queued)));
   const more = action('More…', 'queue', () => {
@@ -153,24 +156,29 @@ function showDetails(card) {
   facts.append(el('h3', '', 'Facts'));
   const sub = card.querySelector('.sub');
   const [fmt, bytes] = (sub ? sub.textContent : '').split(' · ');
-  const sizeV = el('span', 'dp-wait', 'Measuring…');
+  const sizeV = el('span', cad ? 'dp-none' : 'dp-wait', cad ? 'Shown in the viewer' : 'Measuring…');
   facts.append(row('Format', fmt || '—'), row('File size', bytes || '—'), row('Size', sizeV));
   const colRow = row('Colours', '');
   colRow.hidden = true;
   facts.append(colRow);
+  if (cad) facts.append(el('p', 'dp-none', 'Export it as 3MF or STL from your CAD program to print it.'));
 
   const [tagS, tagB] = block('Tags');
   const [credS, credB] = block('Creator and licence');
   const [catS, catB] = block('Catalog');
   const [histS, histB] = block('Queue and printed');
 
-  p.append(head, pic, where, acts, facts, tagS, credS, catS, histS);
+  const can = el('div');
+  if (!cad) showCanLine(can, path, () => t === token);
+  const descSlot = el('div');
+
+  p.append(head, pic, where, can, descSlot, acts, facts, tagS, credS, catS, histS);
   p.hidden = false;
   p.scrollTop = 0;
   document.body.classList.add('dp-on');
 
   const live = () => t === token;
-  sizeOf(path).then((s) => {
+  if (!cad) sizeOf(path).then((s) => {
     if (!live()) return;
     sizeV.className = '';
     sizeV.textContent = `${mm(s.x)} × ${mm(s.y)} × ${mm(s.z)} mm`;
@@ -179,6 +187,7 @@ function showDetails(card) {
 
   getJSON('/api/tags?path=' + enc(path)).then((d) => {
     if (!live()) return;
+    descSlot.append(descriptionBox(path, d.description || '').node);
     const chip = (tag, from) => {
       const c = el('span', 'dp-chip' + (from ? ' inh' : ''), tag);
       if (from) c.title = 'From the folder ' + from;

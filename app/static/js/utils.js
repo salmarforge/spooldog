@@ -98,6 +98,7 @@ export const isMinis = (p) => { const c = cfg.categories.find((x) => x.name === 
 export const catLib = () => (cfg.catalog ? cfg.catalog.path : '');
 export const inCatLib = (p) => !!cfg.catalog && under(p || '', cfg.catalog.path);
 export const ARCH_RE = /\.(zip|7z|rar|tar|tgz|tar\.gz)$/i;
+export const isCad = (path) => /\.(step|stp)$/i.test(path || '');
 export const UP_RE = /\.(stl|3mf|obj|amf|zip|7z|rar|tar|tgz|tar\.gz)$/i;
 
 export const STATUSES = ['queued', 'sliced', 'uploaded', 'printed'];
@@ -116,7 +117,20 @@ export const parentOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/'))
 export const projName = (p) => parentOf(p).replace(/\/source$/i, '').split('/').pop() || ROOT_NAME;
 export const baseName = (p) => p.split('/').pop();
 export const stem = (p) => baseName(p).replace(/\.[^.]+$/, '');
-export const thumbUrl = (p, v) => `/thumb?path=${enc(p)}&v=${enc(v || '')}`;
+// Pictures changed on this page get a new address, so no card goes on showing the old one.
+const changed = new Map();
+export const thumbUrl = (p, v) => `/thumb?path=${enc(p)}&v=${enc(v || '')}${changed.has(p) ? '&n=' + changed.get(p) : ''}`;
+export function freshThumb(path) {
+  const stamp = Date.now();
+  const hit = new Set(path.split('/').map((_, i, parts) => parts.slice(0, i + 1).join('/')));   // folder covers too
+  for (const p of hit) changed.set(p, stamp);
+  for (const im of document.querySelectorAll('img[src*="/thumb?"]')) {
+    const u = new URL(im.src);
+    if (!hit.has(u.searchParams.get('path'))) continue;
+    u.searchParams.set('n', stamp);
+    im.src = u.pathname + u.search;
+  }
+}
 export const dirHash = (p) => '#/' + enc(p).replace(/%2F/g, '/');
 export const viewHash = (p) => '#m/' + enc(p).replace(/%2F/g, '/');
 // a job's original: the place in the library that holds it (the pack itself, or the model's folder), so its neighbours show
@@ -148,6 +162,25 @@ export function fmtSize(n) {
 export function fmtMin(m) {
   m = Math.round(m);
   return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m` : `${m} m`;
+}
+
+// An amount of money with the sign or word typed in Setup: "$4.20", "4.20 kr", or just "4.20".
+export function fmtCost(n) {
+  const c = cfg.currency || '';
+  return /\p{L}$/u.test(c) ? `${n.toFixed(2)} ${c}` : c + n.toFixed(2);
+}
+
+// The server's cost of an item, a list or a month as short phrases; nothing when it sent none.
+export function costBits(c) {
+  if (!c) return [];
+  const bits = [];
+  const left = c.unknown + (c.to_print_unknown || 0);
+  if (c.printed) bits.push(`${fmtCost(c.printed)} on prints`);
+  if (c.failed) bits.push(`${fmtCost(c.failed)} on failed or cancelled`);
+  if (c.to_print != null) bits.push(`about ${fmtCost(c.to_print)} still to print`);
+  if (!bits.length) bits.push(fmtCost(0));
+  if (left) bits.push(`${left} without a known cost not counted`);
+  return bits;
 }
 
 export function fmtEst(e) {

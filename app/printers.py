@@ -13,6 +13,7 @@ A driver answers:
   loaded()      {"state", "heads": [{"head", "vendor", "type", "sub", "hex", "present", "nozzle"}]}
   camera()      one JPEG frame from the printer's own camera; raises when it has none
   has_file(n)   whether a job file of that name is still on the printer
+  read_file(n)  that job file as a stream of chunks (a download), or None when this printer can't give it
 
 A printer with no job list of its own (keeps_history False) gets one kept by the site: JobLog writes down each
 job the status watcher saw end.
@@ -38,6 +39,17 @@ def http_get(url, headers=None, timeout=4.0, max_bytes=5 * 1024 * 1024):
         if (r.headers.get("Content-Type") or "").lower().startswith("multipart/"):
             return _first_jpeg(r, max_bytes)        # an MJPEG stream: one frame of it is the picture
         return r.read(max_bytes)
+
+
+def http_chunks(url, headers=None, timeout=20.0):
+    """A file as a stream of chunks, never all of it in memory. The caller decides when it has had enough."""
+    req = urllib.request.Request(url, method="GET", headers=headers or {})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        while True:
+            c = r.read(1 << 18)
+            if not c:
+                return
+            yield c
 
 
 def _first_jpeg(r, max_bytes):
@@ -98,6 +110,9 @@ class Driver:
 
     def has_file(self, name):
         return False
+
+    def read_file(self, name):
+        return None
 
 
 # ---------- Klipper with Moonraker (Voron, Sovol, Qidi, Creality K, Snapmaker U1, any printer running Klipper)
@@ -198,6 +213,9 @@ class Moonraker(Driver):
         data = self.get_json("/server/files/metadata?filename=" + urllib.parse.quote(name))
         return bool(data.get("result", {}).get("size"))
 
+    def read_file(self, name):
+        return http_chunks(self.url + "/server/files/gcodes/" + urllib.parse.quote(name), self.headers())
+
 
 # ---------- OctoPrint (any printer on a Pi with OctoPrint)
 
@@ -259,6 +277,9 @@ class OctoPrint(Driver):
             return bool(self.get_json("/api/files/local/" + urllib.parse.quote(name)).get("name"))
         except Exception:
             return False
+
+    def read_file(self, name):
+        return http_chunks(self.url + "/downloads/files/local/" + urllib.parse.quote(name), self.headers())
 
 
 # ---------- PrusaLink (Prusa MK4, MK3.9, MINI, XL, Core One, and MK3 with a PrusaLink Pi)
@@ -492,6 +513,7 @@ class JobLog:
         j["print_duration"] = int(j["print_duration"] or (now - j["start_time"]))
         j["job_id"] = f"{j['filename']}|{j['end_time']}"[:64]
         j["metadata"] = {}
+        j["counted"] = j["filament_used"] > 0       # 0 from a printer that does not count its filament says nothing
         with self.lock:
             jobs = [j] + self._load()
             tmp = self.path + ".tmp"

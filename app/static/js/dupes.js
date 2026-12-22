@@ -1,4 +1,4 @@
-// Duplicates sheet (#dupes): find duplicate models, folders and packs in the main library,
+// Duplicates sheet (#dupes): find duplicate models, folders and packs in the library and extra folders,
 // review uncertain matches one by one, hide packs beside their own folder, bulk dismiss,
 // move extra copies or sides to the trash, and undo.
 
@@ -209,7 +209,8 @@ function recommendedPlan(groups) {
   const packOnlyHereNotes = [];
   const folderOnlyHereNotes = [];
   for (const g of groups || []) {
-    if (!isCertain(g) || !g.keep) continue;
+    // kept in a folder that is only read (a backup, a drive that can be away): only one by one, by hand
+    if (!isCertain(g) || !g.keep || g.keep_source) continue;
     if (isSideGroup(g)) {
       for (const s of g.sides) {
         if (!s || s.path === g.keep || !s.deletable) continue;
@@ -951,6 +952,7 @@ function render(d) {
   for (const id of [...selectedIds]) if (!visibleMainIds.has(id)) selectedIds.delete(id);
 
   const plan = recommendedPlan(visibleMain);
+  const byHand = visibleMain.some((g) => isCertain(g) && g.keep_source);
   if (plan.files.length > 0) {
     const totalBytes = plan.files.reduce((sum, f) => sum + fileBytes(f), 0);
     const keepBtn = el('button', {
@@ -963,7 +965,8 @@ function render(d) {
     body.append(el('div', { class: 'dup-keepall' },
       el('div', { class: 'dup-keepall-text' },
         el('b', {}, `${plan.files.length} extra ${plan.files.length === 1 ? 'copy' : 'copies'} (${fmtSize(totalBytes)})`),
-        el('small', {}, 'Moves the extra copies from clear matches to the trash and keeps the suggested one in each group.')),
+        el('small', {}, 'Moves the extra copies from clear matches to the trash and keeps the suggested one in each group.'
+          + (byHand ? ' Where the suggested copy is in a folder that is only read, you decide one by one.' : ''))),
       keepBtn));
   }
 
@@ -987,13 +990,13 @@ function render(d) {
       title: 'No duplicates found',
       text: dismissed > 0
         ? `Nothing left to review (${dismissed} ${dismissed === 1 ? 'group' : 'groups'} marked as not duplicates).`
-        : 'Every model in the main library looks unique.',
+        : 'Every model in your library looks unique.',
     }));
   } else if (groups.length === 0 && d.state === 'never') {
     body.append(emptyState({
       icon: 'model',
       title: 'Find duplicate models',
-      text: 'Analyze checks the main library for exact copies, matching meshes, similar shapes, and duplicate folders or packs. Nothing is moved or deleted until you ask.',
+      text: 'Analyze checks your library and any extra folders for exact copies, the same shape saved differently, similar shapes, and duplicate folders or packs. Nothing is moved or deleted until you ask.',
     }));
   }
 
