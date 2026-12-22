@@ -87,6 +87,7 @@ A new install starts with nothing set: every top-level folder counts as a catego
 | Queue priorities | your own names for the four queue priorities |
 | Agents | name, permissions, token; whether its changes wait for you (Ask me first / Trusted) and which folders it can see |
 | Integrations | paste an agent token and copy the setting that connects Claude Code, Codex or another MCP client to the site's /mcp address |
+| Print messages | a Discord webhook or any other webhook address that gets one message with the time, grams and a camera photo when a print finishes, pauses or stops with an error; a Test button. Off until an address is saved. The address is never shown again and is in no backup |
 | Backups | a schedule (off, every day, every week), how many to keep and whether they include print photos; back up now; restore from a file; download, restore or delete a saved one |
 | File list | a spreadsheet (CSV) of every file, or of one folder |
 

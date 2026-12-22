@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 ### New
+- **A message when a print finishes, pauses or fails.** Setup > Print messages takes a Discord webhook or any other webhook address and sends one message with the model, time, grams and a camera photo. Off until you save an address; Test tries it right away.
 - **STEP files open in the 3D view.** They are listed, searched and counted with your models and marked STEP, with the file's own colours and parts, section cut, X-ray and measuring. They are for looking at: to print one, export it as 3MF or STL from your CAD program.
 
 ### Improved
