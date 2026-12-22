@@ -318,6 +318,9 @@
   pointer-events: none;
   box-shadow: var(--shadow-sm);
 }
+#vtools #tKeep { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); font-weight: 650; white-space: nowrap; }
+#vtools #tKeep:disabled { opacity: .6; }
+
 /* one-time hint over the viewer after the welcome (welcome.js showViewerTip) */
 #vtip {
   position: absolute;

@@ -10,6 +10,7 @@ import { setCut, setXray } from './cut.js';
 import { disposeModel, updatePrevNext, loadModel, applyQueueItem, siblings, prefetchMesh } from './load.js';
 import { setKeysOpen } from './menu.js';
 import { takeWanted } from '../printcheck.js';
+import { localChrome, stepLocal } from './local.js';
 import { openPanel, refreshPanels, arHide } from './panels.js';
 import { offerDelete } from './photos.js';
 import { initGL, resize, loop, measureReset, setSpin, setMenuOpen, setMeasure } from './scene.js';
@@ -50,13 +51,19 @@ function setCadChrome(cad) {
 }
 
 // ------------------------------------------------------------------ Open / close viewer
+let localOpens = 0;
+let localUrl = '';
 export async function openViewer(path, opts = {}) {
   initGL();
   $('viewer').hidden = false;
   resize();
   if (!V.running) { V.running = true; loop(); }
-  const draftKey = opts.draft || '';
+  const local = opts.local || null;      // a file from this device: a draft that is not in the library
+  const draftKey = local ? 'local:' + (++localOpens) : (opts.draft || '');
   const isDraft = !!draftKey;
+  V.localFile = local;
+  if (localUrl) URL.revokeObjectURL(localUrl);
+  localUrl = local ? URL.createObjectURL(local) : '';
   if (V.models[0] && (isDraft ? V.models[0].draft === draftKey : (!V.models[0].draft && V.models[0].path === path)) && !opts.queueItem) return;
   if (V.stopCad) V.stopCad();
   V.draftClose = isDraft ? (typeof opts.onClose === 'function' ? opts.onClose : true) : null;
@@ -72,11 +79,12 @@ export async function openViewer(path, opts = {}) {
   V.active = 0;
   $('vpills').hidden = true;
   setDraftChrome(isDraft);
-  setCadChrome(!isDraft && isCad(path));
+  setCadChrome((!isDraft || !!local) && isCad(path));
+  localChrome(local);
   const displayName = isDraft ? (path || 'Nameplate.3mf') : baseName(path);
   const dlName = isDraft ? (/\.3mf$/i.test(displayName) ? displayName : displayName + '.3mf') : displayName;
   $('vtitle').textContent = displayName;
-  $('vdl').href = isDraft
+  $('vdl').href = local ? localUrl : isDraft
     ? ('/api/nameplate/draft?key=' + enc(draftKey) + '&name=' + enc(dlName))
     : ('/raw?path=' + enc(path));
   $('vdl').setAttribute('download', dlName);
@@ -96,11 +104,11 @@ export async function openViewer(path, opts = {}) {
     $('tOrig').hidden = true;
   }
   $('vinfo').textContent = '';
-  viewerCanLine(path);
+  viewerCanLine(local ? '' : path);
 
   let md;
   try {
-    md = await loadModel(path, token, draftKey);
+    md = await loadModel(path, token, draftKey, local);
   } catch (e) {
     const gone = e.code === 'not_found' || /not found/i.test(e.message);
     if (!isDraft && gone) forget(path);
@@ -116,6 +124,7 @@ export async function openViewer(path, opts = {}) {
       retry.className = 'mini sendb';
       retry.textContent = 'Try again';
       retry.onclick = () => openViewer(path, opts);
+      if (local) retry.hidden = true;
       const backBtn = document.createElement('button');
       backBtn.type = 'button';
       backBtn.className = 'mini';
@@ -155,7 +164,7 @@ export async function openViewer(path, opts = {}) {
   arHide();
   if (md.cad) {
     if (md.partial) $('vcad').textContent = 'Some surfaces could not be read. ' + $('vcad').textContent;
-    import('./cad.js').then((m) => m.sendPicture(md)).catch(() => {});     // no picture, the card keeps its placeholder
+    if (!local) import('./cad.js').then((m) => m.sendPicture(md)).catch(() => {});     // no picture, the card keeps its placeholder
   }
 
   if (!isDraft) {
@@ -174,8 +183,10 @@ export function closeViewer() {
   V.loadToken++;
   if (V.stopCad) V.stopCad();
   V.draftClose = null;
+  V.localFile = null;
   V.openView = null;
   setDraftChrome(false);
+  localChrome(null);
   setSpin(false);
   setCut(false);
   setXray(false);
@@ -191,6 +202,7 @@ export function closeViewer() {
 }
 
 export function stepModel(d) {
+  if (V.localFile) { stepLocal(d); return; }
   if (!V.models[0] || V.models[0].draft) return;
   const s = siblings();
   const i = s.indexOf(V.models[0].path);

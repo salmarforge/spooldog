@@ -141,7 +141,9 @@ export function openLayers(item) {
       }
     }
   };
-  worker.postMessage({ url: '/raw?path=' + encodeURIComponent(item.path), ...limits });
+  const own = item.file ? URL.createObjectURL(item.file) : '';
+  if (own) d.addEventListener('close', () => URL.revokeObjectURL(own));
+  worker.postMessage({ url: own || '/raw?path=' + encodeURIComponent(item.path), ...limits });
 }
 
 function note(r) {

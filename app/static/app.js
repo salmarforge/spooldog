@@ -6,6 +6,7 @@ import { startScanWatch } from './js/scan.js';
 import { openWhatsNew, initWhatsNew } from './js/whatsnew.js';
 import { openApprovals, initApprovals, paintApprovalsCount } from './js/approvals.js';
 import { openHelp, initHelp } from './js/help.js';           // Help: the guide and shortcuts
+import { initLocal, openedFile, showLocal } from './js/viewer/local.js';  // files opened from the device
 import { openNameplate, initNameplate } from './js/nameplate.js'; // the Nameplate sheet
 import { openDuplicates, initDuplicates } from './js/dupes.js'; // the Duplicates sheet
 import { initDetails } from './js/details.js';               // the details panel on wide screens
@@ -75,6 +76,7 @@ function parseHash() {
   if (h === 'help' || h.startsWith('help/')) return { help: h.slice(5) };     // Help
   if (h === 'a') return { approvals: true };
   if (h === 'np') return { np: true };
+  if (h === 'open') return { local: true };
   if (h === 'dupes') return { dupes: true };
   return { dir: h.replace(/^\/+/, '').replace(/\/+$/, '') };
 }
@@ -123,7 +125,18 @@ async function route() {
   for (const id of ['fil', 'queue', 'picker', 'coll', 'saveTo', 'printer', 'kcat', 'catp', 'more', 'hist', 'setup', 'whatsnew', 'approvals', 'help', 'np', 'dupes']) $(id).hidden = true;
   setTab(r.queue ? 'queue' : r.hist ? 'hist' : r.printer ? 'printer' : r.fil || r.spool !== undefined ? 'fil' : r.coll ? 'coll' : r.cat || r.catp !== undefined ? 'cat' : r.setup || r.dupes ? 'setup' : r.news ? 'news' : r.approvals ? 'approvals' : r.help !== undefined ? 'help' : r.more ? 'more' : 'browse');
 
-  if (r.more) { closeViewer(); $('more').hidden = false; return; }
+  if (r.more) {
+    closeViewer();
+    if (matchMedia('(min-width: 900px)').matches) { location.replace('#/'); return; }     // the rail shows it all there
+    $('more').hidden = false;
+    return;
+  }
+  if (r.local) {
+    if (!openedFile()) { location.replace('#/'); return; }      // a reload: the file is gone
+    if (state.current === null) await showDir('');
+    showLocal();
+    return;
+  }
   if (r.np) { closeViewer(); openNameplate(); return; }
   if (r.dupes) { closeViewer(); openDuplicates(); return; }
   if (r.setup) { closeViewer(); openSetup(); return; }
@@ -145,6 +158,11 @@ async function route() {
     const item = (await loadQueue()).items.find((i) => i.id === r.qitem);
     if (location.hash !== h0) return;
     if (!item) { location.hash = '#queue'; return; }
+    if (/\.(jpe?g|png|webp|gif)$/i.test(item.path)) {      // queued before pictures were refused: no 3D view of one
+      toast('This is a picture, not a model.', 4000);
+      location.replace('#queue');
+      return;
+    }
     if (state.current === null) await showDir(parentOf(item.path));
     if (location.hash !== h0) return;
     openViewer(item.path, { queueItem: item });
@@ -350,6 +368,7 @@ Promise.all([loadSettings(), loadExtraSources(), loadWrite()]).then(() => {
   loadColl();
   restoreSpot();
   route();
+  initLocal();
   startScanWatch();
   if (hasPrinter()) pollPrinter();
 });

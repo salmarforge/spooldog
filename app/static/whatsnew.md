@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 ### New
+- **Spooldog as an app.** Install it from Chrome or Edge and it can open STL, 3MF, OBJ, STEP and G-code files from your computer or Android's share menu in the 3D view, without uploading them. A single model dropped on the page opens the same way, with Add to library.
 - **Spools keep count of what a print really used.** A print that stops part-way now takes off only what it used, and a print in several colours takes each colour off its own spool, the one you said is on that head first. The log says it: "Stopped at layer 48 of 120: 31 g off matte black, 4 g off white". When it can't be known, the log says so and you can weigh the spool. A finished print you mark as failed keeps its grams off, because the filament was used.
 - **Can I print this now?** Every model says, in its 3D view and in the side panel, whether the loaded spools will do, which spools on your shelf will, or what is missing (colour and grams). Filters has the same question for the whole library. Grams come from a sliced file when there is one, else they are marked as an estimate.
 - **Similar models.** "Similar" in the 3D view shows the closest models by shape, and a project's page ends with a row of them. It uses what Find duplicates reads, so run that once; nothing leaves your site.
@@ -27,6 +28,7 @@
 - **Kinder to screen readers.** Buttons, switches and pictures say what they are and whether they are on, and a print's progress is read out quietly.
 
 ### Fixed
+- **Small faults.** The dog on the welcome card no longer covers text on a phone, the More page is no longer empty on a wide screen, a test site says before Send that nothing reaches the printer, and a picture in the queue no longer gives an error when opened.
 - **Backups keep folders called Secret, Token or Password.** A folder or file whose name ends in one of those words no longer loses its tags, own picture and description in a backup.
 - **Deleting a queued file says so at once.** Instead of asking first and then refusing, the site tells you it is in the print queue and offers to open it there.
 - **Undo after moving into a new folder** takes you back to where the files were, not to "That folder is not here".

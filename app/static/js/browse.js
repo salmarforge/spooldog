@@ -1,6 +1,7 @@
 // Directory browsing, breadcrumbs, Home rows, search, uploads & drag-and-drop.
 
 import { cardForDrop, lightCard, dropOnCard } from './ownpic.js';
+import { openLocal, OPENS } from './viewer/local.js';
 import {
   $, enc, ROOT_NAME, cfg, inLib, inSource, noteHomeSources, catLib, inCatLib, ARCH_RE, UP_RE, parentOf, projName, baseName, stem,
   dirHash, viewHash, thumbUrl, fmtSize, fmtEst, qDescribe, printedAt,
@@ -1348,7 +1349,7 @@ export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveView
     $('dropMsg').textContent = proj
       ? `Drop files to add them to this folder (${baseName(proj)}). Pictures become its reference photos.`
       : $('viewer').hidden
-        ? 'Drop STL, 3MF or zip files to add them as new uploads.'
+        ? 'Drop one model to look at it, or several files or a zip to add them.'
         : 'Drop pictures to add them as reference photos, or a model file to add a new version of this project.';
     $('drop').hidden = false;
   });
@@ -1392,6 +1393,11 @@ export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveView
       });
       if (v === null) return;
       if (v) { onViewerAddVersion(rest[0]); return; }
+    }
+    // One model or G-code file dropped on the library is looked at first; "Add to library" is in the viewer.
+    if (rest.length === 1 && fs.length === 1 && OPENS.test(rest[0].name) && !hereProject() && $('viewer').hidden) {
+      openLocal(rest);
+      return;
     }
     uploadFiles(rest);
   });
