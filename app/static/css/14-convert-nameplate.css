@@ -207,6 +207,12 @@ dialog.dlg .cvt-warn[hidden] { display: none; }
 .cvt-skip-title { margin: 10px 0 0; font-size: 13px; font-weight: 650; color: var(--text); }
 .cvt-skip-why { margin: 2px 0 0; font-size: 12.5px; line-height: 1.4; }
 .cvt-skip-on { color: var(--dim); }
+.cvt-plates { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; flex: none; }
+.cvt-plates legend { padding: 0; margin-bottom: 2px; color: var(--dim); font-size: 13px; }
+dialog.dlg label.cvt-plate { display: flex; flex-direction: row; align-items: center; gap: 10px; min-height: 44px; margin: 0; cursor: pointer; }
+dialog.dlg .cvt-plate input { width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; flex: none; }
+.cvt-plate span { min-width: 0; display: flex; flex-direction: column; color: var(--text); font-size: 14px; }
+.cvt-plate small { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cvt-foot { flex: none; margin-top: 4px; }
 @media (max-width: 560px) {
   dialog.dlg.cvt-dlg { width: calc(100vw - 16px); }
