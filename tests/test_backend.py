@@ -9451,6 +9451,255 @@ class NameplateTest(unittest.TestCase):
         self.assertEqual([w for w in res_bold["warnings"] if w.startswith(nameplate._THIN_STROKE_PREFIX)], [])
 
 
+    def _pocket_base(self):
+        return {
+            "lines": [{"text": "OAK RIDGE", "size_mm": 12}],
+            "shape": "rounded",
+            "plate_mm": 3.0,
+            "text_mm": 1.0,
+            "margin_mm": 6.0,
+            "corner_mm": 3.0,
+            "hole": None,
+            "nozzle_mm": 0.4,
+            "colours": {"plate": "#2B2B2E", "text": "#F0F0EA"},
+        }
+
+    @staticmethod
+    def _face_covered(px, py, verts, tris, z_face):
+        """True if (px, py) lies inside a cap triangle at z == z_face, whichever way the cap faces."""
+        for tri in tris:
+            a, b, c = verts[int(tri[0])], verts[int(tri[1])], verts[int(tri[2])]
+            if max(abs(float(a[2]) - z_face), abs(float(b[2]) - z_face), abs(float(c[2]) - z_face)) > 1e-3:
+                continue
+            ax, ay = float(a[0]), float(a[1])
+            bx, by = float(b[0]), float(b[1])
+            cx, cy = float(c[0]), float(c[1])
+            c1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+            c2 = (cx - bx) * (py - by) - (cy - by) * (px - bx)
+            c3 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx)
+            if (c1 >= -1e-6 and c2 >= -1e-6 and c3 >= -1e-6) or (c1 <= 1e-6 and c2 <= 1e-6 and c3 <= 1e-6):
+                return True
+        return False
+
+    def test_no_pockets_build_a_plain_back(self):
+        import numpy as np
+        import nameplate
+
+        plain = nameplate.build(self._pocket_base())
+        self.assertTrue(plain["ok"], plain)
+        self.assertIsNone(plain["pockets"], plain)
+        self.assertEqual(plain["warnings"], [], plain["warnings"])
+        for empty in (None, [], [""]):
+            res = nameplate.build(dict(self._pocket_base(), pockets=empty))
+            self.assertTrue(res["ok"], res)
+            self.assertIsNone(res["pockets"], res)
+            for body in ("plate", "text"):
+                self.assertTrue(np.array_equal(plain["bodies"][body][0], res["bodies"][body][0]), body)
+                self.assertTrue(np.array_equal(plain["bodies"][body][1], res["bodies"][body][1]), body)
+
+    def test_every_pocket_size_cuts_a_floored_recess_in_the_plate_back(self):
+        """Each magnet and NFC size is a recess open on the back of the plate, with a floor under it."""
+        import nameplate
+
+        for preset in nameplate._POCKET_PRESET_ORDER:
+            item_w, item_h, item_t = nameplate._POCKET_PRESETS[preset]["item_mm"]
+            for face_down in (False, True):
+                tag = f"{preset} {'face down' if face_down else 'face up'}"
+                res = nameplate.build(dict(self._pocket_base(), pockets=[preset], face_down=face_down))
+                self.assertTrue(res["ok"], res)
+                self._assert_watertight(*res["bodies"]["plate"], f"{tag} plate")
+                self._assert_watertight(*res["bodies"]["text"], f"{tag} text")
+
+                self.assertEqual(len(res["pockets"]), 1, res["pockets"])
+                info = res["pockets"][0]
+                self.assertEqual(info["preset"], preset, res["pockets"])
+                self.assertEqual(info["item_mm"], [item_w, item_h, item_t], res["pockets"])
+                self.assertEqual(info["count"], nameplate._POCKET_PRESETS[preset]["count"], res["pockets"])
+                self.assertEqual(len(info["centers_mm"]), info["count"], res["pockets"])
+                self.assertAlmostEqual(info["open_mm"][0], item_w + nameplate._POCKET_FIT_MM, 2, res["pockets"])
+                self.assertAlmostEqual(info["open_mm"][1], item_h + nameplate._POCKET_FIT_MM, 2, res["pockets"])
+                self.assertAlmostEqual(info["depth_mm"], item_t + nameplate._POCKET_FIT_MM, 2, res["pockets"])
+
+                verts, tris = res["bodies"]["plate"]
+                back = res["size_mm"][2] if face_down else 0.0
+                floor = back - info["depth_mm"] if face_down else info["depth_mm"]
+                zs = sorted({round(float(z), 3) for z in verts[:, 2]})
+                self.assertIn(round(floor, 3), zs, f"{tag}: no pocket floor level")
+                if face_down:
+                    self.assertGreaterEqual(floor, 1.0 - 1e-6, f"{tag}: the pocket cuts into the letters")
+                for cx, cy in info["centers_mm"]:
+                    where = f"{tag} pocket at ({round(cx, 2)}, {round(cy, 2)})"
+                    self.assertFalse(self._face_covered(cx, cy, verts, tris, back), f"{where} is not open on the back")
+                    self.assertTrue(self._face_covered(cx, cy, verts, tris, floor), f"{where} has no floor")
+
+                floor_left = res["size_mm"][2] - 1.0 - info["depth_mm"]
+                self.assertGreaterEqual(floor_left, nameplate._pocket_min_floor_mm(0.4) - 1e-6,
+                                        f"{tag}: only {floor_left:.2f} mm left under the pocket")
+
+
+    def test_pockets_keep_clear_of_holes_edges_and_the_code(self):
+        import nameplate
+
+        plate_w, plate_h = 140.0, 60.0
+        outer = nameplate._rounded_rect_contour(plate_w, plate_h, 3.0)
+        hx, hy = -0.5 * plate_w + 12.0, 0.0
+        hole = [[hx + px, hy + py] for px, py in nameplate._oval_contour(8.0, 8.0)]
+        grown_hole = nameplate._rect_grown(nameplate._qr_hole_bounds(hole), nameplate._POCKET_HOLE_CLEAR_MM)
+
+        placed = nameplate._pocket_places(outer, [grown_hole], [nameplate._pocket_block("nfc_25")], 0.0, 0.0, 25.0, 8.0)
+        self.assertIsNotNone(placed, "no room for the NFC pocket beside the hanging hole")
+        for block, _, centers in placed:
+            for cx, cy in centers:
+                rect = nameplate._pocket_rect(cx, cy, block["hw"], block["hh"])
+                self.assertFalse(nameplate._rects_touch(rect, grown_hole), f"the pocket sits on the hanging hole: {rect}")
+                for px, py in ((rect[0], rect[1]), (rect[2], rect[1]), (rect[2], rect[3]), (rect[0], rect[3])):
+                    self.assertTrue(nameplate._point_in_polygon(px, py, outer), f"pocket corner {(px, py)} outside the plate")
+                    self.assertGreaterEqual(nameplate._min_dist_to_contour(px, py, outer),
+                                            nameplate._POCKET_EDGE_CLEAR_MM - 1e-6,
+                                            f"pocket corner {(px, py)} too close to the plate edge")
+                    self.assertFalse(nameplate._point_in_polygon(px, py, hole), f"pocket corner {(px, py)} inside the hole")
+
+        res = nameplate.build(dict(self._pocket_base(), qr="https://example.com/p/7", pockets=["magnet_10x3"]))
+        self.assertTrue(res["ok"], res)
+        qx, qy = res["qr"]["center_mm"]
+        half = 0.5 * res["qr"]["side_mm"]
+        code = nameplate._rect_grown((qx - half, qy - half, qx + half, qy + half), nameplate._POCKET_QR_CLEAR_MM - 1e-6)
+        entry = res["pockets"][0]
+        hw, hh = 0.5 * entry["open_mm"][0], 0.5 * entry["open_mm"][1]
+        rects = [nameplate._pocket_rect(cx, cy, hw, hh) for cx, cy in entry["centers_mm"]]
+        for i, rect in enumerate(rects):
+            self.assertFalse(nameplate._rects_touch(rect, code), f"pocket {i} sits on the QR code: {rect} {code}")
+            for other in rects[i + 1:]:
+                self.assertFalse(
+                    nameplate._rects_touch(rect, nameplate._rect_grown(other, 0.5 * nameplate._POCKET_GAP_MM - 1e-6)),
+                    f"pockets {i} and {i + 1} are squashed together: {rect} {other}",
+                )
+
+    def test_a_plate_with_no_room_for_a_pocket_grows_and_says_so(self):
+        import nameplate
+
+        plain = nameplate.build(self._pocket_base())
+        self.assertTrue(plain["ok"], plain)
+        self.assertLess(plain["size_mm"][1], 30.0, plain["size_mm"])
+        for preset in nameplate._POCKET_PRESET_ORDER:
+            res = nameplate.build(dict(self._pocket_base(), pockets=[preset]))
+            tag = f"{preset}: {res}"
+            self.assertTrue(res["ok"], tag)
+            self._assert_watertight(*res["bodies"]["plate"], f"{preset} grown plate")
+            self.assertGreater(res["size_mm"][0] + res["size_mm"][1], plain["size_mm"][0] + plain["size_mm"][1], tag)
+            grew = res["size_mm"][0] - plain["size_mm"][0] + res["size_mm"][1] - plain["size_mm"][1]
+            self.assertLessEqual(grew, 2.0 * nameplate._POCKET_GROW_LIMIT_MM + 1e-6, tag)
+            self.assertTrue(any("pockets fit on the back" in w for w in res["warnings"]), tag)
+
+    def test_a_thin_plate_grows_thick_enough_to_keep_a_pocket_floor(self):
+        import nameplate
+
+        depth = nameplate._pocket_open_mm("magnet_10x3")[2]
+        res = nameplate.build(dict(self._pocket_base(), plate_mm=1.0, pockets=["magnet_10x3"]))
+        self.assertTrue(res["ok"], res)
+        self._assert_watertight(*res["bodies"]["plate"], "plate grown thick for a pocket")
+        floor_left = res["size_mm"][2] - 1.0 - depth
+        self.assertGreaterEqual(floor_left, nameplate._pocket_min_floor_mm(0.4) - 1e-6, res["size_mm"])
+        self.assertAlmostEqual(floor_left, nameplate._pocket_min_floor_mm(0.4), 1, res["size_mm"])
+        self.assertTrue(any("mm thick" in w and "floor" in w for w in res["warnings"]), res["warnings"])
+
+    def test_unknown_pockets_and_too_many_pockets_are_refused_plainly(self):
+        import nameplate
+
+        for pockets, expected in (
+            (["magnet-shape"], nameplate._POCKET_UNKNOWN_ERROR),
+            (["magnet_6x2", "magnet_8x2", "nfc_25"], nameplate._POCKET_TOO_MANY_ERROR),
+            ("magnet_8x2", "Pockets must be a list of pocket sizes."),
+        ):
+            res = nameplate.build(dict(self._pocket_base(), pockets=pockets))
+            self.assertFalse(res["ok"], res)
+            self.assertEqual(res["error"], expected, res)
+            tmpl, err = nameplate._normalize_template(dict(self._pocket_base(), pockets=pockets))
+            self.assertIsNone(tmpl, tmpl)
+            self.assertEqual(err, expected, err)
+
+        tmpl, err = nameplate._normalize_template(dict(self._pocket_base(), pockets=["NFC_25", "nfc_25"]))
+        self.assertIsNone(err, err)
+        self.assertEqual(tmpl["pockets"], ["nfc_25"], tmpl)
+
+        res = nameplate.build(dict(self._pocket_base(), pockets=["magnet_6x2", "nfc_25"]))
+        self.assertTrue(res["ok"], res)
+        self.assertEqual([e["preset"] for e in res["pockets"]], ["magnet_6x2", "nfc_25"], res["pockets"])
+
+    def test_batch_carries_pockets_to_every_plate(self):
+        import os
+        import shutil
+        import tempfile
+        import nameplate
+
+        td = tempfile.mkdtemp(prefix="spooldog-np-pocket-batch-")
+        self.addCleanup(shutil.rmtree, td, True)
+        batch = {
+            "batch": True,
+            "line_sizes": [12.0],
+            "printer": "Test 220",
+            "bed_origin": [0.0, 0.0],
+            "bed_known": True,
+            "bed_mm": [220.0, 220.0],
+            "shape": "rounded",
+            "plate_mm": 3.0,
+            "text_mm": 1.0,
+            "margin_mm": 6.0,
+            "corner_mm": 3.0,
+            "hole": None,
+            "colour_change": True,
+            "colours": {"plate": "#2B2B2E", "text": "#F0F0EA"},
+            "nozzle_mm": 0.4,
+            "pockets": ["magnet_8x2"],
+        }
+        res = nameplate.write_batch_3mf(dict(batch, names=["HELLO", "HELLO", "HELLO"]), os.path.join(td, "pockets.3mf"))
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["count"], 3, res)
+        self.assertEqual([e["preset"] for e in res.get("pockets") or []], ["magnet_8x2"], res)
+        self.assertEqual(len(res["pockets"][0]["centers_mm"]), 2, res["pockets"])
+        self.assertTrue(any("pockets fit on the back" in w for w in res["warnings"]), res["warnings"])
+
+        plain = nameplate.write_batch_3mf(dict(batch, pockets=None, names=["HELLO"]), os.path.join(td, "plain.3mf"))
+        self.assertTrue(plain["ok"], plain)
+        self.assertIsNone(plain.get("pockets"), plain)
+
+    def test_preview_reports_the_pockets_and_their_sizes(self):
+        import os
+        import tempfile
+        import nameplate
+
+        os.environ.setdefault("PRINTS_ROOT", tempfile.mkdtemp(prefix="spooldog-np-pk-r-"))
+        os.environ.setdefault("PRINTS_DATA", tempfile.mkdtemp(prefix="spooldog-np-pk-d-"))
+        os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-np-pk-c-"))
+        os.environ.setdefault("PRINTS_PRINTER_URL", "")
+
+        st, res = nameplate.api_preview(dict(self._pocket_base(), pockets=["magnet_8x2"]))
+        self.assertEqual(st, 200, res)
+        self.assertEqual([e["preset"] for e in res.get("pockets") or []], ["magnet_8x2"], res)
+        self.assertEqual(res["pockets"][0]["item_mm"], [8.0, 8.0, 2.0], res["pockets"])
+        self.assertEqual(res["pockets"][0]["open_mm"], [8.4, 8.4], res["pockets"])
+        self.assertEqual(res["pockets"][0]["count"], 2, res["pockets"])
+
+        st_again, again = nameplate.api_preview(dict(self._pocket_base(), pockets=["magnet_8x2"]))
+        self.assertEqual(st_again, 200, again)
+        self.assertEqual(again["key"], res["key"], again)
+        self.assertEqual(again["pockets"], res["pockets"], again)
+
+        st_other, other = nameplate.api_preview(dict(self._pocket_base(), pockets=["nfc_25"]))
+        self.assertEqual(st_other, 200, other)
+        self.assertNotEqual(other["key"], res["key"], "a different pocket size must split the cached preview")
+        self.assertEqual(other["pockets"][0]["item_mm"], [25.0, 25.0, 1.0], other["pockets"])
+        self.assertGreater(other["size_mm"][1], res["size_mm"][1], (other["size_mm"], res["size_mm"]))
+
+        st_none, none = nameplate.api_preview(self._pocket_base())
+        self.assertEqual(st_none, 200, none)
+        self.assertIsNone(none.get("pockets"), none)
+
+        st_bad, bad = nameplate.api_preview(dict(self._pocket_base(), pockets=["sticker"]))
+        self.assertEqual(st_bad, 400, bad)
+        self.assertEqual(bad["error"], nameplate._POCKET_UNKNOWN_ERROR, bad)
+
+
 class CostsTest(unittest.TestCase):
     """What a print cost, on the demo library: made-up prices of $19.99 to $26.50 a kg and $0.04 an hour."""
 
