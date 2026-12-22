@@ -1,6 +1,7 @@
 // Model viewer: the side panel, compare pills and the toolbar buttons.
 
 import { updateStar } from '../sheets.js';
+import { buildSimilarPane } from '../similar.js';
 import { $, stem, mm } from '../utils.js';
 import { buildColourPane } from './colours.js';
 import { updateCut } from './cut.js';
@@ -18,10 +19,11 @@ const PANES = {
   cut: ['pCut', null],
   refs: ['pRefs', 'tRefs'],
   queue: ['pQueue', 'tQueue'],
+  similar: ['pSimilar', 'tSimilar'],
 };
 
 export function openPanel(name) {
-  if (V.models[V.active] && V.models[V.active].draft && (name === 'refs' || name === 'queue')) return;
+  if (V.models[V.active] && V.models[V.active].draft && (name === 'refs' || name === 'queue' || name === 'similar')) return;
   V.openPane = V.openPane === name ? null : name;
   if (V.openPane) arHide();      // the AR sheet sits where the panel opens
   for (const [k, [pane, btn]] of Object.entries(PANES)) {
@@ -45,6 +47,7 @@ export function refreshPanels() {
   if (V.openPane === 'cut') updateCut();
   if (V.openPane === 'queue') buildQueuePane();
   if (V.openPane === 'refs') buildRefsPane();
+  if (V.openPane === 'similar' && V.models[V.active]) buildSimilarPane(V.models[V.active].path);
   refsBadge();
 }
 
@@ -92,6 +95,7 @@ later.renderPills = renderPills;
 export function wire() {
   $('tColour').onclick = () => openPanel('colour');
   $('tSize').onclick = () => openPanel('size');
+  $('tSimilar').onclick = () => openPanel('similar');
   $('tRefs').onclick = () => openPanel('refs');
   $('tAR').onclick = () => import('./ar.js').then((m) => m.startAR());
   $('arcancel').onclick = arHide;

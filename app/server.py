@@ -70,6 +70,7 @@ import profiles
 import proposals
 import scanner
 import settings
+import similar
 import sources
 import spoolman
 import spoollabel
@@ -706,6 +707,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(grid(
                     q("path"), q("flat") == "1", q("sort") or "name", q("printed") or "any", split("format"),
                     q("source"), split("tag"), q("q"), show_hidden, off, lim, printed_by_path()))
+            if u.path == "/api/similar":
+                return self.send_json(similar.similar(q("path"), show_hidden))
             if u.path == "/api/search":
                 snap = get_index()
                 return self.send_json({"results": catalogs.search(q("q"), show_hidden, q("scope")), "indexed": len(snap.entries)})
