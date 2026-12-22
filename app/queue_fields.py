@@ -7,12 +7,16 @@ import catalogs
 import membudget
 import meshio
 import settings
-from config import HEX_RE, STATUSES, ext_of, log, ValidationError
+from config import HEX_RE, IMAGE_EXT, STATUSES, ext_of, log, ValidationError
 from library import INDEX_WAKE, read_bytes, resolve, version_of
 from queue_spools import _give_back, _spools_of, _use_spool
 
 
 # ------------------------------------------------------------------ Queue helpers & CRUD
+
+PICTURE_REFUSED = "A picture can't be printed. Queue the model it belongs to."
+
+
 def _clean_colours(cs):
     if cs is None:
         cs = []
@@ -81,6 +85,8 @@ def _apply_fields(item, body, agent=None, new_fils=None):
     if body.get("path") and "id" in item:
         p = str(body["path"]).strip("/")
         resolve(p)
+        if p != item.get("path") and ext_of(p) in IMAGE_EXT:
+            raise ValidationError(PICTURE_REFUSED)
         if item.get("path") and item["path"] != p and not item.get("source") and "source" not in body:
             item["source"] = item["path"]      # the file it started from (library original) stays linked
         if item.get("path") != p and "scale" not in body:

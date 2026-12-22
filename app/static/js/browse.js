@@ -1,6 +1,7 @@
 // Directory browsing, breadcrumbs, Home rows, search, uploads & drag-and-drop.
 
 import { cardForDrop, lightCard, dropOnCard } from './ownpic.js';
+import { openLocal, OPENS, localShown } from './viewer/local.js';
 import {
   $, enc, ROOT_NAME, cfg, inLib, inSource, noteHomeSources, catLib, inCatLib, ARCH_RE, UP_RE, parentOf, projName, baseName, stem,
   dirHash, viewHash, thumbUrl, fmtSize, fmtEst, qDescribe, printedAt,
@@ -1383,8 +1384,10 @@ export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveView
     const proj = hereProject();
     $('dropMsg').textContent = proj
       ? `Drop files to add them to this folder (${baseName(proj)}). Pictures become its reference photos.`
-      : $('viewer').hidden
-        ? 'Drop STL, 3MF or zip files to add them as new uploads.'
+      : localShown()
+        ? 'Drop one model to look at it instead, or several files or a zip to add them.'
+        : $('viewer').hidden
+        ? 'Drop one model to look at it, or several files or a zip to add them.'
         : 'Drop pictures to add them as reference photos, or a model file to add a new version of this project.';
     $('drop').hidden = false;
   });
@@ -1412,14 +1415,18 @@ export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveView
     if (dropBlocked()) return;
     const fs = [...e.dataTransfer.files];
     const pics = fs.filter((f) => /^image\//.test(f.type));
-    if (pics.length && !$('viewer').hidden) {
+    const local = localShown();      // an opened file is not a project
+    if (pics.length && local) {
+      toast('Add the model to your library first, then add pictures to it.', 5000);
+      if (pics.length === fs.length) return;
+    } else if (pics.length && !$('viewer').hidden) {
       onViewerDropRefs(pics);
       if (pics.length === fs.length) return;
     }
     const rest = fs.filter((f) => !pics.includes(f) || $('viewer').hidden);
     const md = getActiveViewerModel();
     const rr = md && state.refsCache.get(md.path);
-    if (!$('viewer').hidden && rr && rr.can_add && rest.length === 1 && /\.(stl|3mf|obj|amf)$/i.test(rest[0].name)) {
+    if (!$('viewer').hidden && !local && rr && rr.can_add && rest.length === 1 && /\.(stl|3mf|obj|amf)$/i.test(rest[0].name)) {
       const v = await sure({
         title: 'Add as a new version?',
         text: `“${rest[0].name}” can join this project (${baseName(rr.dir.replace(/\/references$/, ''))}) and share its reference photos, or be added as a separate upload.`,
@@ -1428,6 +1435,11 @@ export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveView
       });
       if (v === null) return;
       if (v) { onViewerAddVersion(rest[0]); return; }
+    }
+    // One model or G-code file dropped on the library is looked at first; "Add to library" is in the viewer.
+    if (rest.length === 1 && (local || fs.length === 1) && OPENS.test(rest[0].name) && !hereProject() && ($('viewer').hidden || local)) {
+      openLocal(rest);
+      return;
     }
     uploadFiles(rest);
   });

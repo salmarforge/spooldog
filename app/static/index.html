@@ -76,7 +76,7 @@
 <div id="drop" hidden role="region" aria-live="polite">
   <div class="drop-card">
     <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0l-4 4m4-4l4 4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-    <div id="dropMsg">Drop STL, 3MF or zip files to add them</div>
+    <div id="dropMsg">Drop one model to look at it, or several files or a zip to add them</div>
   </div>
 </div>
 <input id="fileIn" type="file" multiple hidden>
@@ -409,6 +409,7 @@
   </div>
 
   <div id="vtools" role="toolbar" aria-label="Model tools">
+    <button id="tKeep" type="button" class="keep" hidden>Add to library</button>
     <button id="tColour" type="button" aria-expanded="false"><i id="swatch"></i>Colour</button>
     <button id="tSize" type="button" aria-expanded="false">
       <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>

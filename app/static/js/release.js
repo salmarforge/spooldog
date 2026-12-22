@@ -28,8 +28,8 @@ function countWrites() {
   };
 }
 
-// Setup, the nameplate and Duplicates hold choices that are not in the address
-const holds = (hash) => /^#(s|np|dupes)\b/.test(hash);
+// Setup, the nameplate, Duplicates and an opened file hold what is not in the address
+const holds = (hash) => /^#(s|np|dupes|open)\b/.test(hash);
 
 function quiet() {
   return !writes && !isTyping() && ($('toast').hidden || $('toast').textContent.startsWith(SAID)) && !document.body.classList.contains('selecting')

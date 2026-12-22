@@ -321,8 +321,8 @@ dialog.gsheet h3 { overflow-wrap: anywhere; }
 /* Colour tray with no spools yet: where to add them */
 .chint { align-self: center; max-width: 220px; margin-left: 12px; font-size: 13px; line-height: 1.35; color: var(--acc); text-decoration: none; white-space: normal; }
 /* The logo on the welcome card */
-.welcome { background-image: url("/logo-192.png"); background-repeat: no-repeat; background-position: right 14px top 12px; background-size: 84px auto; }
-.welcome h2 { padding-right: 96px; }
+/* floated, so every line beside it wraps instead of running under the dog */
+.welcome::before { content: ""; float: right; width: 84px; height: 84px; margin: -4px -2px 4px 12px; background: url("/logo-192.png") center / contain no-repeat; }
 
 
 /* Your own picture: the sheet, a card under a dragged picture, the offer on a queue card */
