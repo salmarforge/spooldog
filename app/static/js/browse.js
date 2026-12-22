@@ -12,7 +12,7 @@ import {
 } from './api.js';
 import {
   TEXT, hidQ, hasAllTags, tagQuery, tally, toggleTag, chipRow,
-  tb, tbGridOn, tbNarrowed, tbQuery, toolbar, counterText,
+  tb, tbGridOn, tbNarrowed, tbQuery, toolbar, counterText, matchCounts,
 } from './filters.js';
 import { canLine, canNote } from './canprint.js';
 import {
@@ -963,7 +963,7 @@ function pagedModels(main, data, urlAt, title, listPath) {
   state.lastList = { path: listPath, models };
   if (!data.items.length) return;
   const h = document.createElement('h2');
-  h.textContent = `${title} · ${data.total.toLocaleString('en-US')}`;
+  h.textContent = `${title} · ${listPath === null ? matchCounts(data.total) : data.total.toLocaleString('en-US')}`;
   const g = document.createElement('div');
   g.className = 'grid paged';
   g.append(...data.items.map(gridCard));
@@ -1126,8 +1126,7 @@ async function searchGrid(q, sel, t) {
   if (t !== listToken || !state.searchMode) return;
   const redo = () => runSearch();
   main.innerHTML = '';
-  const { count } = libToolbar(main, true);
-  counterText(count, data.total, data.bytes, true);
+  libToolbar(main, true);
   const row = chipRow(tally(data.items.map((x) => ({ tagged: x.tags }))), (tg) => { toggleTag(tg); redo(); }, () => { state.tagSel.length = 0; redo(); });
   if (row) main.append(row);
   canNote(main, data, redo);
@@ -1182,10 +1181,7 @@ export async function runSearch() {
   const res = (data.results || []).filter((x) => hasAllTags(x.tagged, sel) && creditMatch(x));
   main.innerHTML = '';
   const redo = () => runSearch();
-  if (data.indexed) {
-    const { count } = libToolbar(main, true);
-    fillCount(count, tbQuery({ flat: true, q: [q, ...creditQuery()].filter(Boolean).join(' '), tags: sel, search: true, limit: 1 }), true);
-  }
+  if (data.indexed) libToolbar(main, true);
   const row = data.indexed ? chipRow(tally(res), (t) => { toggleTag(t); redo(); }, () => { state.tagSel.length = 0; redo(); }) : null;
   if (data.indexed) main.append(scopeChip(redo));
   if (row) main.append(row);
@@ -1215,6 +1211,9 @@ export async function runSearch() {
   const title = !q && sel.length ? TEXT.tagMatches(sel) : !q && creditActive() ? creditTitle() : 'Matches';
   const s = section((data.results || []).length >= 200 ? 'First 200 matches' : title, res.map((x) => catalogResult(x) || resultCard(x)));
   if (s) {
+    const of = (...kinds) => res.filter((x) => kinds.includes(x.kind)).length;
+    const h = s.querySelector('h2');
+    h.textContent = h.textContent.replace(/[\d,]+$/, matchCounts(of('model'), of('gcode'), of('folder'), of('archive', 'catalog')));
     main.append(s);
     creditCards(main, res);
   } else if (creditActive()) {

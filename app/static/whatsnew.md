@@ -38,6 +38,7 @@
 - **More room for the layers on a phone.** The buttons under the G-code layer view stay on one line you can swipe, so the print is bigger.
 
 ### Fixed
+- **One count in search.** The heading over the results says what it counts, such as "4 models, 2 folders", instead of two numbers that differ.
 - **Small faults.** The dog on the welcome card no longer covers text on a phone, the More page is no longer empty on a wide screen, a test site says before Send that nothing reaches the printer, and a picture in the queue no longer gives an error when opened.
 - **Backups keep folders called Secret, Token or Password.** A folder or file whose name ends in one of those words no longer loses its tags, own picture and description in a backup.
 - **Deleting a queued file says so at once.** Instead of asking first and then refusing, the site tells you it is in the print queue and offers to open it there.
