@@ -21,6 +21,7 @@ import meshio
 import spoolmatch
 from config import CACHE, CAD_EXT, GCODE_EXT, MODEL_EXT, PRINTER_URL, Busy, ext_of, log
 from library import gcode_facts, read_bytes, version_of
+from library_read import path_exists
 from printer import printer_loaded
 from queue_service import spool_rows
 from store import QUEUE_STORE
@@ -31,6 +32,7 @@ DENSITY = 1.24                      # g/cm3, PLA
 SHELL_MM, INFILL = 0.84, 0.15       # two walls and 15 % infill
 RULES = 2                           # raise when the way needs are worked out changes
 TRIES, RETRY_S = 4, 3.0             # a read that fails for a passing reason: how often, and the pause
+GIVEN_UP_S = 600                    # and how long it is left alone after the last try
 
 _CACHE_FILE = os.path.join(CACHE, "canprint.json")
 _lock = threading.Condition()
@@ -39,6 +41,7 @@ _todo = deque()
 _queued = set()
 _after = {}                         # {path: not before}, for the ones to be tried again
 _failed = {}                        # {path: tries}
+_given_up = {}                      # {(path, version): until}, in memory only
 _thread = None
 
 
@@ -181,6 +184,8 @@ def _work():
             _failed.pop(path, None)
             if keep:
                 _load()[path] = [version, needs]
+            else:
+                _given_up[path, version] = time.monotonic() + GIVEN_UP_S
             _queued.discard(path)
             empty = not _todo
             _lock.notify_all()
@@ -196,7 +201,9 @@ def needs_for(files, wait=2.0, first=False):
     deadline = time.monotonic() + wait
     with _lock:
         known = _load()
-        missing = [(p, v) for p, v in files if (known.get(p) or [None])[0] != v]
+        now = time.monotonic()
+        left = {f for f in files if _given_up.get(f, 0) > now}
+        missing = [(p, v) for p, v in files if (known.get(p) or [None])[0] != v and (p, v) not in left]
         for p, v in reversed(missing) if first else missing:
             if p not in _queued:
                 _queued.add(p)
@@ -221,7 +228,7 @@ def needs_for(files, wait=2.0, first=False):
             hit = known.get(p)
             if hit and hit[0] == v:
                 out[p] = hit[1]
-            else:
+            elif _given_up.get((p, v), 0) <= time.monotonic():
                 pending += 1
     return out, pending
 
@@ -415,7 +422,8 @@ def _beside(path):
     stem = os.path.splitext(path)[0]
     for x in sorted(GCODE_EXT):
         try:
-            return stem + x, version_of(stem + x)
+            if path_exists(stem + x):       # version_of alone only looks at the zip around it
+                return stem + x, version_of(stem + x)
         except Exception:
             continue
     return None

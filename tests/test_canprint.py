@@ -17,7 +17,8 @@ os.environ.setdefault("PRINTS_PRINTER_URL", "")
 import numpy as np  # noqa: E402
 
 import canprint  # noqa: E402
-from config import Busy  # noqa: E402
+from config import ROOT, Busy  # noqa: E402
+from library import version_of  # noqa: E402
 
 
 def row(colour, hx, left, material="PLA", status="have", line=1):
@@ -96,7 +97,8 @@ class CanPrintTest(unittest.TestCase):
         self.reads(fake)
         got, pending = canprint.needs_for([("busy.stl", "1")], wait=5)
         self.assertEqual((pending, got["busy.stl"]["parts"][0]["g"], len(calls)), (0, 1, 2))
-        self.assertEqual(canprint.needs_for([("locked.stl", "1")], wait=5), ({}, 1))     # gives up, stores nothing
+        self.assertEqual(canprint.needs_for([("locked.stl", "1")], wait=5), ({}, 0))     # gives up, stores nothing
+        self.assertEqual(canprint.needs_for([("locked.stl", "1")], wait=5), ({}, 0))     # and leaves it alone
         self.assertEqual(calls.count("locked.stl"), canprint.TRIES)
         self.assertNotIn("locked.stl", canprint._load())
 
@@ -116,6 +118,16 @@ class CanPrintTest(unittest.TestCase):
         go.set()
         canprint.needs_for([("c.stl", "1")], wait=5)
         self.assertEqual(order, ["a.stl", "e.stl", "d.stl", "b.stl", "c.stl"])
+
+    def test_a_model_in_a_zip_with_no_gcode_beside_it(self):
+        os.makedirs(ROOT, exist_ok=True)
+        tri = "facet normal 0 0 0\nouter loop\nvertex 0 0 0\nvertex 20 0 0\nvertex 0 20 0\nendloop\nendfacet\n"
+        with zipfile.ZipFile(os.path.join(ROOT, "set.zip"), "w") as z:
+            z.writestr("coaster.stl", "solid c\n" + tri + "endsolid c\n")
+        path = "set.zip/coaster.stl"
+        got, pending = canprint.verdicts([(path, version_of(path))], [], ROWS, [], wait=5)
+        self.assertEqual(pending, 0)
+        self.assertIn("(estimate)", got[path]["text"])
 
     def test_grams_of_a_cube_and_a_sliced_3mf(self):
         q = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]) * 20.0
