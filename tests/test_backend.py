@@ -4409,6 +4409,50 @@ class BackupRestoreExportTest(unittest.TestCase):
         # the catalog column is filled in by the catalogs feature
         self.assertEqual(self.backup.csv_catalog_of("x", None), "")
 
+    def test_the_restore_list_gives_every_store_a_plain_name(self):
+        """Every JSON file the site writes to the data folder is listed in a person's words, and the many
+        nameplate drafts are one counted line, as time-lapses are."""
+        names = ["aisuggest.json", "catalogs.json", "credits.json", "dupes.json", "filament-list.json",
+                 "head_spools.json", "printer-jobs.json", "proposals.json", "wishes.json",
+                 "nameplates/06040eb1a2c34d5e8f90123456789abc.json",
+                 "nameplates/1a2b3c4d5e6f708192a3b4c5d6e7f809.json",
+                 "nameplates/9f8e7d6c5b4a39281706f5e4d3c2b1a0.json",
+                 "timelapses/2026-12-01/morning.json", "notes.json"]
+        docs = {
+            "aisuggest.json": {"version": 1, "day": "2026-12-22", "today": 2, "asked": {"Gadgets/a.stl": "2026-12-22"},
+                               "uploads": {"b.stl|123": "2026-12-22"}},
+            "catalogs.json": {"version": 1, "catalogs": [{"id": "d3c00001"}], "packs": {}, "fixes": {}, "dismissed": {}},
+            "credits.json": {"version": 1, "paths": {"Garden/a.stl": {"creator": "Fern & Co"}}, "catalogs": {}, "orphaned": []},
+            "dupes.json": {"state": "done", "groups": [{"id": "g1"}, {"id": "g2"}], "skipped": [], "dismissed": []},
+            "filament-list.json": {"version": 1, "items": [{"id": 1}, {"id": 2}, {"id": 3}]},
+            "head_spools.json": {"1": {"spool": "Acme Black"}, "2": {"spool": None}},
+            "printer-jobs.json": {"jobs": [{"id": "j1"}, {"id": "j2"}]},
+            "proposals.json": {"version": 1, "items": [{"id": "p1"}]},
+            "wishes.json": {"version": 1, "wishes": [{"id": "w1"}, {"id": "w2"}]},
+            "notes.json": {"notes": {"a": "b"}},
+        }
+        for n in names:
+            if n.startswith("nameplates/"):
+                docs[n] = {"version": 1}
+        rows = self.backup.areas(names, docs.get, None)
+        for r in rows:                                       # no file name and no id reaches the list
+            self.assertNotIn(".json", r["label"])
+            self.assertIsNone(re.search(r"[0-9a-f]{6,}", r["label"]), r["label"])
+        by_id = {r["id"]: r for r in rows}
+        self.assertEqual((by_id["nameplates"]["label"], by_id["nameplates"]["count"]), ("Nameplates", 3))
+        self.assertEqual((by_id["ai-suggestions"]["label"], by_id["ai-suggestions"]["count"]), ("AI suggestions", 2))
+        self.assertEqual((by_id["catalogs"]["label"], by_id["catalogs"]["count"]), ("Catalogs and packs", 1))
+        self.assertEqual((by_id["credits"]["label"], by_id["credits"]["count"]), ("Creator and licence notes", 1))
+        self.assertEqual((by_id["dupes"]["label"], by_id["dupes"]["count"]), ("Duplicate files found", 2))
+        self.assertEqual((by_id["filament-list"]["label"], by_id["filament-list"]["count"]),
+                         ("Filament list (downloaded copy)", 3))
+        self.assertEqual((by_id["head-spools"]["label"], by_id["head-spools"]["count"]), ("Spools on the printer heads", 2))
+        self.assertEqual((by_id["printer-jobs"]["label"], by_id["printer-jobs"]["count"]), ("Printer job log", 2))
+        self.assertEqual((by_id["proposals"]["label"], by_id["proposals"]["count"]), ("Proposals waiting for approval", 1))
+        self.assertEqual((by_id["wishes"]["label"], by_id["wishes"]["count"]), ("Wishes from the wish page", 2))
+        # a store this version does not know still gets a name worked out from its file
+        self.assertEqual((by_id["notes.json"]["label"], by_id["notes.json"]["count"]), ("Notes", 1))
+
 
 class CreatorLicenceTest(unittest.TestCase):
     """Creator and licence: set on one, many and a folder; read from a 3MF, a file name and a pack's readme;

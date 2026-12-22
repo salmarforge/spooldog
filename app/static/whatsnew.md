@@ -43,6 +43,7 @@
 - **Help's back button works.**
 - **A damaged file no longer costs its folder its picture.** A folder's card is drawn from the next file that can be drawn, and only the damaged file is listed under Setup > Scan issues, not the folder as well.
 - **Duplicates keep the copy a project would miss.** A copy sitting inside another project's pack is no longer the copy to keep: the copy filed in the project is kept instead, so a project is never left without its only model. When nothing else in the group could be moved to the trash one by one, the group is shown without a recommendation and Keep recommended leaves it alone.
+- **The backup list names every store in words.** What a backup holds is listed by what it is ("Creator and licence notes", "Duplicate files found"), never by a file name or an id, and the nameplate drafts are one counted line.
 
 ## 2026-12-21
 - **Duplicates: review similar models, duplicate folders and packs.** On the Duplicates sheet, moved or reshaped matches appear one pair at a time under Needs review, duplicate folders and packs show side by side with extra files noted, a switch hides packs sitting beside their own folder, you can tick several groups for Not duplicates at once, and Setup > Library scanning has a Quick shape check switch for big 3MF projects.
