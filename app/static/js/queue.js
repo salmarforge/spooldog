@@ -773,9 +773,10 @@ function nowRow(it) {
   const a = document.createElement('a');
   a.href = '#q/' + it.id;
   a.className = 'qthumb';
+  a.tabIndex = -1;                       // the title beside it is the same link
   const im = document.createElement('img');
   im.loading = 'lazy';
-  im.alt = '';
+  im.alt = it.title;
   im.src = thumbUrl(it.path, it.v);
   im.onerror = () => im.remove();
   a.append(im);
@@ -819,14 +820,17 @@ function queueRow(it, i, n) {
   const r = document.createElement('div');
   r.className = 'qrow' + (it.status === 'printed' ? ' dim' : '') + (it.wont_print ? ' wont' : '');
   if (it.status !== 'printed') { r.dataset.id = it.id; r.dataset.list = listOf(it); }
+  r.setAttribute('role', 'group');
+  r.setAttribute('aria-label', it.title);
   if (i >= 0 && n > 1) r.append(gripFor(r, it));
 
   const a = document.createElement('a');
   a.href = '#q/' + it.id;
   a.className = 'qthumb';
+  a.tabIndex = -1;                       // the title beside it is the same link
   const im = document.createElement('img');
   im.loading = 'lazy';
-  im.alt = '';
+  im.alt = it.title;
   im.src = thumbUrl(it.path, it.v);
   im.onerror = () => im.remove();
   a.append(im);

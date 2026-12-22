@@ -181,7 +181,10 @@ export function updateCut() {
   cut.capMat.needsUpdate = true;
   cut.cap.visible = true;
 
-  for (const a of CUT_AXES) $('cut' + a.toUpperCase()).classList.toggle('on', cut.axis === a);
+  for (const a of CUT_AXES) {
+    const b = $('cut' + a.toUpperCase());
+    b.setAttribute('aria-pressed', String(b.classList.toggle('on', cut.axis === a)));
+  }
   $('cutFlip').classList.toggle('on', cut.flip);
   $('cutFlip').setAttribute('aria-pressed', String(cut.flip));
   if (document.activeElement !== $('cutRange')) $('cutRange').value = Math.round(cut.frac * 1000);

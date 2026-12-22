@@ -1,8 +1,12 @@
 # What's new
 
 ## 2026-12-22
+### Improved
+- **Use the whole site from the keyboard.** Arrow keys move between cards, Enter opens one and the Menu key shows its menu; pages, the 3D view and photos take the focus, close with Escape and put you back where you were, and Help lists the keys.
+- **Kinder to screen readers.** Buttons, switches and pictures say what they are and whether they are on, and a print's progress is read out quietly.
 
 ### Fixed
+- **Help's back button works.**
 - **A damaged file no longer costs its folder its picture.** A folder's card is drawn from the next file that can be drawn, and only the damaged file is listed under Setup > Scan issues, not the folder as well.
 - **Duplicates keep the copy a project would miss.** A copy sitting inside another project's pack is no longer the copy to keep: the copy filed in the project is kept instead, so a project is never left without its only model. When nothing else in the group could be moved to the trash one by one, the group is shown without a recommendation and Keep recommended leaves it alone.
 
