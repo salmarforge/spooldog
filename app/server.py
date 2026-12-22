@@ -56,6 +56,7 @@ import convert3mf
 import credits
 import descriptions
 import dupesjob
+import filamentdb
 import headspool
 import catalogs
 import mcp
@@ -70,6 +71,7 @@ import scanner
 import settings
 import sources
 import spoolman
+import spoollabel
 import spoolmatch
 import tags
 import timelapse
@@ -415,6 +417,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/settings":
                 out = settings.update(self.body_json())
                 INDEX_WAKE.set()
+                filamentdb.on_change()        # turning the shared filament list on asks for it in the background
                 if settings.thumbs_all():
                     scanner.PICTURES_WANTED.set()
                 return self.send_json(out)
@@ -708,10 +711,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"path": q("path"), "text": descriptions.get(q("path"))})
             if u.path == "/api/ai":
                 return self.send_json(aisuggest.status())
+            if u.path == "/api/filament-list":     # the shared public filament list (SpoolmanDB), searched here
+                return self.send_json(filamentdb.listing(q("q"), q("limit")))
             if u.path == "/api/hidden":
                 return self.send_json(tags.hidden_public())
             if u.path == "/api/gcode":         # a G-code file's facts (time, filament, layer, nozzle, printer)
                 return self.send_json({"path": q("path"), "facts": gcode_facts(q("path"))})
+            if u.path == "/api/spool-label":
+                site = settings.site_url()
+                if not site:
+                    raise ValidationError("Give this site's address first, so the code knows where to go.")
+                code = q("code")
+                body, ctype = spoollabel.render(spoollabel.find(code, spool_rows()[0]), spoollabel.link(site, code),
+                                                q("size") or "50x30", q("format") or "png")
+                name = f"spool-label-{code}.{ctype.rsplit('/', 1)[-1]}"
+                return self.send_bytes(body, ctype, extra={"Content-Disposition": f'inline; filename="{name}"'})
             if u.path == "/api/filaments/prints":     # the prints one spool made, newest first
                 return self.send_json({"prints": spool_prints(q("line"), q("hex"))})
             if u.path == "/api/filaments":

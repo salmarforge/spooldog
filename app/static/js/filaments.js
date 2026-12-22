@@ -5,12 +5,13 @@ import { state, qpost, loadFilaments, back } from './api.js';
 import { dialog, sure, toast, toastAction, svgIcon, emptyState, errorState, skeletonRows } from './ui.js';
 import { colorPicker } from './colorpick.js';
 import { spoolPrints } from './spoolprints.js';
+import { labelDialog } from './spoollabel.js';
 import { wireHeadCard } from './headspool.js';
 import { MAKERS, SPOOL_SIZES, splitBrand, makerColours } from './filament-data.js';
 
 // ================================================================== Filaments helpers & sheet
 // The same spool in two lists: Spoolman spools by their id, this site's own list by its line.
-function sameSpool(a, b) {
+export function sameSpool(a, b) {
   if (!a || !b) return false;
   if (a.spoolman_id != null || b.spoolman_id != null) return a.spoolman_id === b.spoolman_id;
   return a.line != null && a.line === b.line;
@@ -287,6 +288,7 @@ export async function openFilaments(cached) {
   if (location.hash !== '#f') return;
   $('fil').hidden = false;
   $('filAddBtn').hidden = false;
+  $('filTitle').textContent = 'Filaments';
   const body = $('filBody');
   let data = cached;
   if (!data) {
@@ -486,7 +488,7 @@ export async function openFilaments(cached) {
           const ro = document.createElement('small');
           ro.className = 'fro';
           ro.textContent = 'change it in Spoolman';
-          right.append(weigh, ro);
+          right.append(weigh, rowButton('mini', 'Label', () => labelDialog(f)), ro);
           r.className = 'frow' + (!usable(f) ? ' dim' : '') + ' ro';
           r.append(sw, t, right);
           grp.append(r);
@@ -960,6 +962,7 @@ export function filForm(f, preset, undo) {
     btns.append(rowButton('mini', 'Mark as used up', () => { status.value = 'out'; submit(); }));
   }
   if (f && f.out) btns.append(rowButton('mini', 'Buy this again', () => filForm(null, againPreset(f))));
+  if (f) btns.append(rowButton('mini', 'Print a label', () => labelDialog(f)));
   if (f) {
     const again = document.createElement('button');
     again.type = 'button';
