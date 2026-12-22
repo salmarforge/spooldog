@@ -1,0 +1,192 @@
+// Model viewer: opening, closing and stepping between models.
+
+import { state, loadQueue, remember, forget, back } from '../api.js';
+import { updateStar } from '../sheets.js';
+import { toast } from '../ui.js';
+import { $, baseName, enc, srcHash, viewHash, dirHash, parentOf } from '../utils.js';
+import { applyColours } from './colours.js';
+import { setCut, setXray } from './cut.js';
+import { disposeModel, updatePrevNext, loadModel, applyQueueItem, siblings, prefetchMesh } from './load.js';
+import { setKeysOpen } from './menu.js';
+import { openPanel, refreshPanels, arHide } from './panels.js';
+import { offerDelete } from './photos.js';
+import { initGL, resize, loop, measureReset, setSpin, setMenuOpen, setMeasure } from './scene.js';
+import { layout } from './size.js';
+import { V } from './state.js';
+
+// What openViewer({view: …}) can start at. "under" is the usual angle turned upside down, for a model whose
+// interesting face is the one that sits on the bed (a face-down nameplate's flush letters).
+const OPEN_VIEWS = {
+  under: { dir: [-0.55, -1, -0.55], note: 'Looking at the underside — the face that prints against the bed' },
+  // straight at a QR code on the back of a nameplate, without grid lines across it
+  codeUnder: { dir: [0, -0.001, -1], note: 'Looking straight at the back', noGrid: true },
+  codeTop: { dir: [0, -0.001, 1], note: 'Looking straight at the back', noGrid: true },
+};
+
+function setDraftChrome(isDraft) {
+  for (const id of ['tStar', 'tRefs', 'tAR', 'tQueue', 'tTags', 'tCredit', 'vtags']) {
+    const el = $(id);
+    if (el) el.hidden = isDraft;
+  }
+  if (isDraft) {
+    for (const id of ['vdlAll', 'tOrig', 'tAddVer', 'tDelete', 'tDeleteNext', 'tOutcome', 'convertBtn', 'vprev', 'vnext', 'vcredit']) {
+      const el = $(id);
+      if (el) el.hidden = true;
+    }
+    $('vtags').innerHTML = '';
+    if (V.openPane === 'refs' || V.openPane === 'queue') openPanel(null);
+  }
+}
+
+// ------------------------------------------------------------------ Open / close viewer
+export async function openViewer(path, opts = {}) {
+  initGL();
+  $('viewer').hidden = false;
+  resize();
+  if (!V.running) { V.running = true; loop(); }
+  const draftKey = opts.draft || '';
+  const isDraft = !!draftKey;
+  if (V.models[0] && (isDraft ? V.models[0].draft === draftKey : (!V.models[0].draft && V.models[0].path === path)) && !opts.queueItem) return;
+  V.draftClose = isDraft ? (typeof opts.onClose === 'function' ? opts.onClose : true) : null;
+  V.openView = OPEN_VIEWS[opts.view] || null;
+  V.pendingQueueItem = isDraft ? null : (opts.queueItem || null);
+  const qLoad = !isDraft && !V.pendingQueueItem && !state.queueData ? loadQueue() : null;
+  const token = ++V.loadToken;
+  setCut(false);
+  setXray(false);
+  setKeysOpen(false);
+  for (const md of V.models) disposeModel(md);
+  V.models = [];
+  V.active = 0;
+  $('vpills').hidden = true;
+  setDraftChrome(isDraft);
+  const displayName = isDraft ? (path || 'Nameplate.3mf') : baseName(path);
+  const dlName = isDraft ? (/\.3mf$/i.test(displayName) ? displayName : displayName + '.3mf') : displayName;
+  $('vtitle').textContent = displayName;
+  $('vdl').href = isDraft
+    ? ('/api/nameplate/draft?key=' + enc(draftKey) + '&name=' + enc(dlName))
+    : ('/raw?path=' + enc(path));
+  $('vdl').setAttribute('download', dlName);
+  $('vdlAll').hidden = true;
+  $('tAddVer').hidden = true;
+  $('tDelete').hidden = $('tDeleteNext').hidden = true;
+  V.unloadedPath = '';
+  if (!isDraft) {
+    $('vdlAll').href = '/api/bundle?path=' + enc(path);
+    const job = ((state.queueData && state.queueData.items) || []).find((it) => it.path === path && it.source);
+    $('tOrig').hidden = !job;
+    if (job) $('tOrig').href = srcHash(job.source);
+    updatePrevNext(path);
+    remember(path);
+  } else {
+    $('tOrig').hidden = true;
+  }
+  $('vinfo').textContent = '';
+
+  let md;
+  try {
+    md = await loadModel(path, token, draftKey);
+  } catch (e) {
+    const gone = e.code === 'not_found' || /not found/i.test(e.message);
+    if (!isDraft && gone) forget(path);
+    if (token === V.loadToken) {
+      $('vbar').hidden = true;
+      $('vmsg').textContent = !isDraft && gone
+        ? 'This file is not there any more. It may have been moved or renamed.'
+        : 'Could not load this model: ' + e.message;
+      const act = $('vloadAct');
+      act.innerHTML = '';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'mini sendb';
+      retry.textContent = 'Try again';
+      retry.onclick = () => openViewer(path, opts);
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'mini';
+      backBtn.textContent = 'Go back';
+      backBtn.onclick = () => $('vclose').click();
+      act.append(retry, backBtn);
+      act.hidden = false;
+      if (!isDraft) offerDelete(path, token);
+    }
+    return;
+  }
+  if (qLoad) await qLoad;
+  if (!md || token !== V.loadToken) return;
+  if (!isDraft) {
+    if (!V.pendingQueueItem) {
+      V.pendingQueueItem = ((state.queueData && state.queueData.items) || [])
+        .find((i) => i.path === path && i.status !== 'printed') || null;
+    }
+    if (V.pendingQueueItem) {
+      applyQueueItem(md, V.pendingQueueItem);
+    } else {
+      $('qnote').value = '';
+      $('qcopies').value = 1;
+    }
+  }
+  V.models = [md];
+  V.scene.add(md.root);
+  applyColours(md);
+  layout(true, V.openView);
+  if (V.openView && V.openView.note) toast(V.openView.note, 2600);
+  $('vload').hidden = true;
+  refreshPanels();
+  measureReset();
+  if (!isDraft) updateStar(md.path);
+  arHide();
+
+  if (!isDraft) {
+    const sib = siblings();
+    const si = sib.indexOf(path);
+    if (si >= 0 && sib[si + 1]) {
+      setTimeout(() => { if (V.models[0] && V.models[0].path === path) prefetchMesh(sib[si + 1]); }, 1500);
+    }
+  }
+}
+
+export function closeViewer() {
+  if ($('viewer').hidden) return;
+  $('viewer').hidden = true;
+  V.running = false;
+  V.loadToken++;
+  V.draftClose = null;
+  V.openView = null;
+  setDraftChrome(false);
+  setSpin(false);
+  setCut(false);
+  setXray(false);
+  setKeysOpen(false);
+  openPanel(null);
+  for (const md of V.models) disposeModel(md);
+  V.models = [];
+  V.pendingQueueItem = null;
+  $('vpills').hidden = true;
+  setMenuOpen(false);
+  setMeasure(false);
+  arHide();
+}
+
+export function stepModel(d) {
+  if (!V.models[0] || V.models[0].draft) return;
+  const s = siblings();
+  const i = s.indexOf(V.models[0].path);
+  if (i < 0 || !s[i + d]) return;
+  history.replaceState(null, '', viewHash(s[i + d]));
+  openViewer(s[i + d]);
+}
+
+export function wire() {
+  $('vclose').onclick = () => {
+    if (V.draftClose) {
+      const cb = typeof V.draftClose === 'function' ? V.draftClose : null;
+      closeViewer();
+      if (cb) cb();
+      return;
+    }
+    back(dirHash(parentOf(V.models[0] ? V.models[0].path : '')));
+  };
+  $('vprev').onclick = () => stepModel(-1);
+  $('vnext').onclick = () => stepModel(1);
+}
