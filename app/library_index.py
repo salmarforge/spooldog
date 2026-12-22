@@ -9,6 +9,7 @@ import traceback
 import catalogs
 import credits
 import descriptions
+import index_cache
 import scanner
 import settings
 import sources
@@ -54,13 +55,41 @@ def build_index():
 # Index parts, one per source: the main library first, then each switched-on extra source in the order of the
 # list, read one at a time. A part keeps serving until its source is read again, so a slow source never holds
 # back the main library's changes (they are published as soon as the main library is read).
-_parts = {}                     # source id -> {"items", "recent", "notes", "stats", "found", "files"}
+_parts = {}                     # source id -> {"items", "recent", "notes", "stats", "found", "files", "read"}
 _main_cat = [{}, b'{"rows": null}', {}, None]       # catalog, its JSON, search tags, the read-only lib it is of
 _publish_lock = threading.RLock()
+_made_of = [None]               # what the current snapshot was made from (_ingredients)
+_saved = [None]                 # the snapshot index_cache has
 
 
-def _walk(base, pre, found):
-    """One source's files: library paths start with pre ("" for the main library, "<name>/" for a source)."""
+def _recent_kind(kind, p):
+    """As what a file on disk counts for the recent list; None for G-code and what is in the Archive."""
+    if kind == "gcode" or p.rpartition("/")[0].startswith("Archive"):
+        return None
+    return kind
+
+
+def _pack_ranges(items):
+    """{pack path: (first, end)} of what is inside each pack: it follows the pack in the items."""
+    out, cur, start = {}, None, 0
+    for i, (_kind, p, _v) in enumerate(items):
+        if cur is not None and not p.startswith(cur + "/"):
+            out[cur] = (start, i)
+            cur = None
+        if _kind == "archive":
+            cur, start = p, i + 1
+    if cur is not None:
+        out[cur] = (start, len(items))
+    return out
+
+
+def _walk(base, pre, found, old=None):
+    """One source's files: library paths start with pre ("" for the main library, "<name>/" for a source).
+    old: the part of the last pass; a pack or model that has not changed since is not opened again."""
+    old_items, old_stats, old_found = (old["items"], old["stats"], old["found"]) if old else ((), {}, {})
+    packs = _pack_ranges(old_items)
+    # times are whole seconds: what changed in the very seconds it was read may have changed again unseen
+    read, settled = int(time.time()), old["read"] - 1 if old else 0
     raw_items = []
     recent = []
     notes = []          # readme and licence files, for credits.scan
@@ -103,10 +132,18 @@ def _walk(base, pre, found):
             except OSError:
                 continue
             stats[p] = (st.st_size, int(st.st_mtime), int(st.st_ctime))
-            if not rel_dir.startswith("Archive") and x not in GCODE_EXT:
-                recent.append((st.st_mtime, p, "archive" if x in ARCH_EXT else "model", v))
-            if x in ARCH_EXT:
+            same = old_stats.get(p) == stats[p] and stats[p][2] < settled and p not in old_found
+            kind = "archive" if x in ARCH_EXT else "gcode" if x in GCODE_EXT else "model"
+            rk = _recent_kind(kind, p)
+            if rk:
+                recent.append((st.st_mtime, p, rk, v))
+            if kind == "archive":
                 raw_items.append(("archive", p, v))
+                if same and p in packs:
+                    for it in old_items[slice(*packs[p])]:
+                        raw_items.append(it)
+                        stats[it[1]] = old_stats[it[1]]
+                    continue
                 try:
                     tree = archive_index(full_f, st.st_mtime)
                     for d, node in tree.items():
@@ -119,39 +156,44 @@ def _walk(base, pre, found):
                 except Exception as e:
                     scanner.found(found, p, scanner.pack_reason(fn, e), v)
             else:
-                raw_items.append(("gcode" if x in GCODE_EXT else "model", p, v))
-                why = scanner.model_problem(full_f, st.st_mtime, st.st_ctime, st.st_size)
+                raw_items.append((kind, p, v))
+                why = None if same else scanner.model_problem(full_f, st.st_mtime, st.st_ctime, st.st_size)
                 if why:
                     scanner.found(found, p, why, v)
     files = sum(1 for k, _p, _v in raw_items if k != "folder")
-    return {"items": raw_items, "recent": recent, "notes": notes, "stats": stats, "found": found, "files": files}
+    return {"items": raw_items, "recent": recent, "notes": notes, "stats": stats, "found": found, "files": files,
+            "read": read}
 
 
 def _main_catalog():
     """Catalog of the read-only library that has one (settings); built after each read of the main library."""
-    cat = {}
-    catalog_json = b'{"rows": null}'
-    tags = {}
     cat_lib = settings.catalog_lib()
     if catalog is not None and cat_lib is not None:
         try:
             cat = catalog.build(ROOT, cat_lib["path"], catalog.load_definition(DATA))
-            rows = [
-                [
-                    p, e["name"], e["subtitle"], e["group"], e["subgroup"] or "", e["type"] or "",
-                    1 if e["flag"] else 0, 1 if "group?" in e["guessed"] else 0, e["size"],
-                ]
-                for p, e in sorted(cat.items(), key=lambda kv: kv[1]["name"].lower())
-            ]
-            catalog_json = json.dumps({"built": int(time.time()), "rows": rows}, ensure_ascii=False).encode()
-            tags = {
-                p: " ".join(x for x in (e["name"], e["subtitle"], e["group"], e["subgroup"] or "", e["type"] or "") if x).lower()
-                for p, e in cat.items()
-            }
-            log(f"catalog: {len(rows)} items")
+            if cat != _main_cat[0] or cat_lib != _main_cat[3]:
+                _set_catalog(cat, cat_lib)
+            log(f"catalog: {len(_main_cat[0])} items")
+            return
         except Exception:
             traceback.print_exc()
-    _main_cat[:] = [cat, catalog_json, tags, cat_lib]
+    if _main_cat[0] or cat_lib != _main_cat[3]:
+        _main_cat[:] = [{}, b'{"rows": null}', {}, cat_lib]
+
+
+def _set_catalog(cat, cat_lib):
+    rows = [
+        [
+            p, e["name"], e["subtitle"], e["group"], e["subgroup"] or "", e["type"] or "",
+            1 if e["flag"] else 0, 1 if "group?" in e["guessed"] else 0, e["size"],
+        ]
+        for p, e in sorted(cat.items(), key=lambda kv: kv[1]["name"].lower())
+    ]
+    tags = {
+        p: " ".join(x for x in (e["name"], e["subtitle"], e["group"], e["subgroup"] or "", e["type"] or "") if x).lower()
+        for p, e in cat.items()
+    }
+    _main_cat[:] = [cat, json.dumps({"built": int(time.time()), "rows": rows}, ensure_ascii=False).encode(), tags, cat_lib]
 
 
 def _build_index(found):
@@ -169,7 +211,11 @@ def _build_index(found):
                     _parts.pop(sid, None)
                 sources.read_done(sid, None)
                 continue
-            part = _walk(os.path.realpath(base), pre, {})
+            old = _parts.get(sid)
+            part = _walk(os.path.realpath(base), pre, {}, old)
+            if old and part == dict(old, read=part["read"]):
+                old["read"] = part["read"]
+                part = old          # nothing changed: _publish sees the same part and keeps the snapshot
             if sid == "main":
                 _main_catalog()
             with _publish_lock:
@@ -180,8 +226,46 @@ def _build_index(found):
                 _publish()          # the main library's changes show before the extra sources are read
         sources.pass_end()
         _publish(found)
+        _save_index()
     finally:
         sources.pass_end()
+
+
+def _places():
+    """[(source id, folder on disk, library path prefix)], the main library first."""
+    return [("main", os.path.realpath(ROOT), "")] + [
+        (s["id"], os.path.realpath(s["path"]), s["name"] + "/") for s in sources.extras() if sources.reachable(s["path"])]
+
+
+def _save_index():
+    try:
+        with _publish_lock:
+            snap, parts, cat, cat_lib = _index, dict(_parts), _main_cat[0], _main_cat[3]
+        if snap is not _saved[0]:
+            index_cache.save(_places(), parts, cat, cat_lib)
+            _saved[0] = snap
+    except Exception:           # a full or read-only cache: the next start reads the library first, as before
+        traceback.print_exc()
+
+
+def load_saved_index():
+    """At the start: serve the index of the last run until the first pass has read the library again."""
+    if _parts:
+        return False
+    try:
+        got = index_cache.load(_places(), _recent_kind)
+        if got is None:
+            return False
+        parts, cat, cat_lib = got
+        with _publish_lock:
+            _parts.update(parts)
+            if cat_lib is not None and cat_lib == settings.catalog_lib():
+                _set_catalog(cat, cat_lib)
+            _publish()
+        return True
+    except Exception:
+        traceback.print_exc()
+        return False
 
 
 def _still(sid, pre):
@@ -189,8 +273,26 @@ def _still(sid, pre):
     return bool(cur and cur["on"] and cur["name"] + "/" == pre)
 
 
+def _ingredients(parts):
+    """All a snapshot is made from. While it stays the same the snapshot is kept, and with it everything the pages
+    have worked out from it (tags, credits, catalogs), so a pass that finds nothing new costs nobody anything."""
+    try:
+        st = os.stat(settings.catalog_rules_file())
+        rules = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        rules = None
+    return (*parts, _main_cat[0]), [_main_cat[3], rules, settings.protected(),
+                                    [(s["id"], s["name"]) for s in sources.extras()]]
+
+
+def _same_ingredients(a, b):
+    """Parts are compared as objects: a pass that found nothing new keeps the old ones."""
+    return a is not None and a[1] == b[1] and len(a[0]) == len(b[0]) and all(x is y for x, y in zip(a[0], b[0]))
+
+
 def _publish(found=None):
-    """Swap in a snapshot made of every part; found (after a full pass) also settles issues, tags and credits."""
+    """Swap in a snapshot made of every part, unless nothing changed; found (after a full pass) also settles issues,
+    tags and credits."""
     global _index
     with _publish_lock:
         ids = ["main"] + [s["id"] for s in sources.extras()]
@@ -198,15 +300,21 @@ def _publish(found=None):
         for gone in [k for k in _parts if k not in ids]:
             del _parts[gone]
         cat, catalog_json, tags, cat_lib = _main_cat
-        raw_items, recent, notes, stats = [], [], [], {}
-        for part in parts:
-            raw_items += part["items"]
-            recent += part["recent"]
-            notes += part["notes"]
-            stats.update(part["stats"])
-            if found is not None:
+        notes = [n for part in parts for n in part["notes"]]
+        if found is not None:
+            for part in parts:
                 found.update(part["found"])
-        _index = _snapshot(raw_items, recent, stats, cat, catalog_json, tags, cat_lib)
+        made_of = _ingredients(parts)
+        if not _same_ingredients(_made_of[0], made_of) or catalogs.read_since_build():
+            raw_items, recent, stats = [], [], {}
+            for part in parts:
+                raw_items += part["items"]
+                recent += part["recent"]
+                stats.update(part["stats"])
+            _index = _snapshot(raw_items, recent, stats, cat, catalog_json, tags, cat_lib)
+            _made_of[0] = made_of
+        else:
+            _index.built = time.time()      # read again just now, and still right
     rss, peak = mem_mb()
     log(f"index: {len(_index.entries)} entries, memory {rss} MB (peak {peak} MB)")
     if found is None:
@@ -305,12 +413,14 @@ def source_renamed(sid, old, new):
     fix = lambda p: n + p[len(o):] if p.startswith(o) else p      # noqa: E731
     with _publish_lock:
         part = _parts.get(sid)
-        if part is not None:
-            part["items"] = [(k, fix(p), v) for k, p, v in part["items"]]
-            part["recent"] = [(t, fix(p), k, v) for t, p, k, v in part["recent"]]
-            part["notes"] = [fix(p) for p in part["notes"]]
-            part["stats"] = {fix(p): st for p, st in part["stats"].items()}
-            part["found"] = {fix(p): it for p, it in part["found"].items()}
+        if part is not None:        # a new part, never the old one changed in place: _publish tells them apart as objects
+            _parts[sid] = dict(
+                part,
+                items=[(k, fix(p), v) for k, p, v in part["items"]],
+                recent=[(t, fix(p), k, v) for t, p, k, v in part["recent"]],
+                notes=[fix(p) for p in part["notes"]],
+                stats={fix(p): st for p, st in part["stats"].items()},
+                found={fix(p): it for p, it in part["found"].items()})
     scanner.forget(o)
     repath(old, new)
 
@@ -334,6 +444,7 @@ def indexer(stop=None):
     """Read the index again every few minutes, when the app changed a file, or when the watcher saw a change
     (scanner.watch); never while scanning is paused."""
     stop = stop or threading.Event()
+    load_saved_index()
     threading.Thread(target=scanner.watch, args=(stop,), daemon=True).start()
     watchers = {}
     try:
