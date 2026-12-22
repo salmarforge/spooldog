@@ -18,6 +18,8 @@
 - **Kinder to screen readers.** Buttons, switches and pictures say what they are and whether they are on, and a print's progress is read out quietly.
 
 ### Fixed
+- **Deleting a queued file says so at once.** Instead of asking first and then refusing, the site tells you it is in the print queue and offers to open it there.
+- **Undo after moving into a new folder** takes you back to where the files were, not to "That folder is not here".
 - **Category names on Home line up.** A category with something printed in it no longer shows its name higher than the others.
 - **Help's back button works.**
 - **A damaged file no longer costs its folder its picture.** A folder's card is drawn from the next file that can be drawn, and only the damaged file is listed under Setup > Scan issues, not the folder as well.

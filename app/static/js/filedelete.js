@@ -1,11 +1,16 @@
 // Deleting one library file from the 3D view or the picture preview: the question, the request and the Undo toast.
 import { baseName } from './utils.js';
-import { qpost } from './api.js';
+import { qpost, hooks, go } from './api.js';
 import { sure, toast, toastAction } from './ui.js';
 
 let skipQuestion = false;     // ticked in the question; lasts until the page is loaded again
 
 export async function askDelete(path, warning = '') {
+  const queued = hooks.queueItem(path);     // the server would refuse after the question
+  if (queued) {
+    toastAction('This file is in the print queue. Take it out of the queue first.', 'Open in the queue', () => go('#q/' + queued.id), 9000);
+    return false;
+  }
   if (skipQuestion) return true;
   const tick = document.createElement('input');
   tick.type = 'checkbox';
