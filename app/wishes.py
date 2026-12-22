@@ -10,6 +10,7 @@ import settings
 import tags
 from config import CAD_EXT, DATA, NotFound, PHOTO_DIR, ValidationError, ext_of
 from library import get_index
+from names import path_fixer
 from printer import printer_status
 from queue_service import _file_filaments, q_add, spool_rows
 from store import QUEUE_STORE, JsonStore
@@ -99,6 +100,17 @@ def add(body):
                 break
             rows.remove(old)
         WISH_STORE.save(data)
+
+
+def repath(old, new=None):
+    """A model that was moved or renamed keeps its wishes, so a waiting one can still be queued."""
+    fix = path_fixer(old, new)
+    with WISH_STORE.lock:
+        data = WISH_STORE.load()
+        if any(fix(w["path"]) != w["path"] for w in data["wishes"]):
+            for w in data["wishes"]:
+                w["path"] = fix(w["path"])
+            WISH_STORE.save(data)
 
 
 def _running():

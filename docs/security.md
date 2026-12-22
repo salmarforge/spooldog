@@ -40,6 +40,20 @@ name or picture in a downloaded pack, can therefore try to steer that run.
 - Tick only the permissions it needs on the Setup page.
 - Use it only on a network where you trust everyone who can open the site.
 
+## The shared filament list (`filamentdb.py`)
+
+Off by default, and while it is off nothing is asked for anywhere. Switched on, the site makes one plain public
+request of its own — to `https://donkie.github.io/SpoolmanDB/filaments.json` — for a shared list of filament facts
+(maker, material, colour, weights, temperatures) that helps fill in a new spool. It asks once, then at most once a
+week, in the background.
+
+- Nothing about your install is sent: no file names, no library, no printer. It is the same request a browser
+  makes opening that page.
+- The answer is capped in size and checked entry by entry before anything is kept, as JSON in the data folder. A
+  broken, huge or unreachable answer is refused and the copy made before it stays.
+- Your own filament list is what the site uses; the shared list only fills in facts for a spool you are adding.
+- The list is [SpoolmanDB](https://donkie.github.io/SpoolmanDB/), under the MIT licence.
+
 ## Reporting a problem
 
 Please report security problems privately, not in a public issue: see [`SECURITY.md`](https://github.com/salmarforge/spooldog/blob/main/SECURITY.md).

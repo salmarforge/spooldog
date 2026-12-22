@@ -54,7 +54,7 @@ def make_handler(site, limiter, thumb):
                     return self.send_bytes(body, ctype, extra=_CSP)
                 if u.path == "/api/models":
                     offset = q("offset")
-                    return self.send_json(wishes.models(q("q")[:100], int(offset) if offset.isdigit() else 0))
+                    return self.send_json(wishes.models(q("q")[:100], int(offset) if offset.isdecimal() else 0))
                 if u.path == "/api/wishes":
                     rows = wishes.listing()
                     return self.send_json({"wishes": [{k: v for k, v in w.items() if k != "photo"}

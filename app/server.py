@@ -56,12 +56,14 @@ import convert3mf
 import credits
 import descriptions
 import dupesjob
+import filamentdb
 import headspool
 import catalogs
 import mcp
 import ownthumb
 import meshio
 import mover
+import notify
 import nameplate
 import profiles
 import proposals
@@ -69,11 +71,10 @@ import scanner
 import settings
 import sources
 import spoolman
+import spoollabel
 import spoolmatch
 import tags
 import timelapse
-import wishes
-import wishserver
 import wishes
 import wishserver
 from store import COLL_STORE, FILAMENT_STORE
@@ -93,7 +94,6 @@ _RE_COLL_ID = re.compile(r"^/api/collections/([0-9a-z]{3,8})$")
 _RE_PRESET_ID = re.compile(r"^/api/presets/([a-z0-9_-]{1,24})$")
 _RE_HEAD_SPOOLS = re.compile(r"^/api/printer/heads/([1-9][0-9]?)/spools$")
 _RE_HEAD_SPOOL = re.compile(r"^/api/printer/heads/([1-9][0-9]?)/spool$")
-_RE_WISH = re.compile(r"^/api/wishes/([0-9a-f]{8})$")
 _RE_WISH = re.compile(r"^/api/wishes/([0-9a-f]{8})$")
 _RE_PROPOSAL = re.compile(r"^/api/proposals/([0-9a-f]{8})/(approve|deny)$")
 _RE_AR_FILE = re.compile(r"^/ar/([0-9a-f]{20})\.(usdz|glb)$")
@@ -442,6 +442,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/settings":
                 out = settings.update(self.body_json())
                 INDEX_WAKE.set()
+                filamentdb.on_change()        # turning the shared filament list on asks for it in the background
                 if settings.thumbs_all():
                     scanner.PICTURES_WANTED.set()
                 return self.send_json(out)
@@ -454,7 +455,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(out)
             if u.path.startswith("/api/backup") and backup.handle_post(self, u.path, lambda: _heavy_limiter.check(ip)):
                 return None
-            if timelapse.handle_post(self, u.path):
+            if timelapse.handle_post(self, u.path) or notify.handle_post(self, u.path):
                 return None
             if u.path == "/api/firstrun/dismiss":
                 self.body_json()        # read it, or a kept-alive connection takes the body as its next request
@@ -738,10 +739,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"path": q("path"), "text": descriptions.get(q("path"))})
             if u.path == "/api/ai":
                 return self.send_json(aisuggest.status())
+            if u.path == "/api/filament-list":     # the shared public filament list (SpoolmanDB), searched here
+                return self.send_json(filamentdb.listing(q("q"), q("limit")))
             if u.path == "/api/hidden":
                 return self.send_json(tags.hidden_public())
             if u.path == "/api/gcode":         # a G-code file's facts (time, filament, layer, nozzle, printer)
                 return self.send_json({"path": q("path"), "facts": gcode_facts(q("path"))})
+            if u.path == "/api/spool-label":
+                site = settings.site_url()
+                if not site:
+                    raise ValidationError("Give this site's address first, so the code knows where to go.")
+                code = q("code")
+                body, ctype = spoollabel.render(spoollabel.find(code, spool_rows()[0]), spoollabel.link(site, code),
+                                                q("size") or "50x30", q("format") or "png")
+                name = f"spool-label-{code}.{ctype.rsplit('/', 1)[-1]}"
+                return self.send_bytes(body, ctype, extra={"Content-Disposition": f'inline; filename="{name}"'})
             if u.path == "/api/filaments/prints":     # the prints one spool made, newest first
                 return self.send_json({"prints": spool_prints(q("line"), q("hex"))})
             if u.path == "/api/filaments":
@@ -790,7 +802,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path.startswith(("/api/backup", "/api/files.csv")) and backup.handle_get(
                     self, u.path, q, SECURITY_HEADERS, lambda: _heavy_limiter.check(self._client_ip())):
                 return None
-            if timelapse.handle_get(self, u.path, lambda: _heavy_limiter.check(self._client_ip())):
+            if timelapse.handle_get(self, u.path, lambda: _heavy_limiter.check(self._client_ip())) or notify.handle_get(self, u.path):
                 return None
             if u.path == "/api/recent":
                 return self.send_json({"items": recent(show_hidden)})
