@@ -6,7 +6,7 @@
 | `orca/prints-estimate.py` | a container with OrcaSlicer | Watcher that slices estimate and send-to-printer jobs and uploads them with printing off |
 | `ask/` | the agent's machine | Helper behind an agent's Ask button, and `qapi`, a small command-line client for the site's API |
 | `tests/` | anywhere | Backend tests on a temporary library; no printer needed |
-| `docs/` | | First-run guide, example catalog definition, screenshots |
+| `docs/` | | This manual, its pictures (from the demo library) and an example catalog definition |
 | `Dockerfile`, `.github/` | | The image and its release workflow |
 
 ## The slicer helper (advanced)

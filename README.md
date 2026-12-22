@@ -2,8 +2,8 @@
   <img src="docs/logo.png" alt="Spooldog" width="220">
   <h1>Spooldog</h1>
   <p><b>Your 3D print library, queue and print log in one self-hosted page.</b><br>
-  See a model in your own filament colours before you print it,<br>
-  and keep a photo and a note of how every print turned out.</p>
+  Turn a model around in 3D, in your own filament colours,<br>
+  and stand it on your desk in AR before you print it.</p>
 
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-AGPL--3.0-22b573" alt="Licence: AGPL-3.0"></a>
   <a href="https://github.com/salmarforge/spooldog/pkgs/container/spooldog"><img src="https://img.shields.io/badge/image-ghcr.io-22b573" alt="Container image on ghcr.io"></a>
@@ -15,10 +15,17 @@
   <a href="#quickstart">Quickstart</a> ·
   <a href="#what-it-does">What it does</a> ·
   <a href="docs/first-run.md">First ten minutes</a> ·
-  <a href="#more">Docs</a>
+  <a href="https://spooldog.com/">Manual</a>
 </p>
 
-![A category in the library: one card per project, showing what is printed and what is on the printer](docs/screenshots/library-desktop.png)
+![A model in the 3D view, painted from the spools on the shelf](docs/screenshots/viewer-desktop.webp)
+
+**See it before you print it.** Open any model in the browser, on a phone or a computer. Paint it in the
+colours of your own spools, check it against your printer's bed, and stand it in your room in AR at real size.
+
+| In a spool you own | Size and bed fit | AR at real size |
+|:-:|:-:|:-:|
+| <img src="docs/screenshots/viewer-spools-phone.webp" width="230" alt="A model on a phone with a picker for each of its colours"> | <img src="docs/screenshots/viewer-size-phone.webp" width="230" alt="The Size pane: percentage, height in mm and whether it fits the printer bed"> | <img src="docs/screenshots/viewer-ar-phone.webp" width="230" alt="The AR sheet, with the files for iPhone and Android"> |
 
 ## Quickstart
 
@@ -52,42 +59,29 @@ top-level folders in the library.
 
 ## What it does
 
-No account, no cloud, no database. Your library stays a plain folder, and Spooldog never starts, pauses
-or stops a print.
+No account, no cloud, no database. Your library stays a plain folder, nothing leaves your server unless you
+switch it on, and Spooldog never starts, pauses or stops a print.
 
-### See it before you print it
+Some of this is new after version 1.5.0 and comes to `:latest` with the next release; each page says which
+parts.
 
-Open any model in the browser, on a phone or a desktop. Try it in the colours of your own spools, check
-its size against your printer's bed, and stand it on your desk in AR at real size.
+- **[The 3D view and AR](docs/viewer.md).** Your spools' colours, size, section cut, X-ray, measuring, sliced
+  files layer by layer, and STEP files.
+- **[The library](docs/library.md).** Search, tags, collections, moving files, duplicates and similar models,
+  over the folders you already have.
+- **[The queue](docs/queue.md).** What to print next, whether your spools will do, a check for likely trouble,
+  a sheet to take along, and a wish page for others at home.
+- **[Filaments](docs/filaments.md).** What is left on each spool, what a print costs, labels with a code, and
+  Spoolman if you use it.
+- **[While it prints](docs/printing.md).** The camera, a message when it is done, a time-lapse, and reminders
+  to look after the printer.
+- **[Nameplates](docs/nameplates.md)** and **[converting a project for your printer](docs/converter.md)**.
 
-| In a spool you own | Size and bed fit | AR at real size |
-|:-:|:-:|:-:|
-| <img src="docs/screenshots/viewer-spools-phone.png" width="250" alt="A model painted in four colours, with a picker for each colour"> | <img src="docs/screenshots/viewer-size-phone.png" width="250" alt="The size panel: scale, height in mm and whether it fits the printer bed"> | <img src="docs/screenshots/viewer-ar-phone.png" width="250" alt="The AR sheet on a phone, with the files for iPhone and Android"> |
+![The queue: what prints now, and what is next with time, grams and cost](docs/screenshots/queue-desktop.webp)
 
-### A print log that remembers
+Every print keeps its settings, photos and notes, so "which version worked?" has an answer.
 
-Every print keeps its settings, photos and notes, so "which version worked?" has an answer. With a
-printer connected, the camera takes a photo when a print finishes.
-
-![The Printed page: each print with its date, colour, notes and a place for photos](docs/screenshots/printed-desktop.png)
-
-### A queue for what is next
-
-Line up models with scale, copies and colours, and see how long the list will take.
-
-![The print queue with estimates and notes](docs/screenshots/queue-desktop.png)
-
-### A library that stays tidy
-
-Categories, search, tags and collections over the folders you already have. New uploads can be filed by
-rules you set, packs open without unpacking, and a big collection can be marked read-only.
-
-**More than one folder.** A library spread over drives can be one library. Mount the other folder into the
-container (read-only is best), for example `- /path/on/host:/mnt/second:ro` under `volumes:` in your Compose
-file, then add it on Setup with a name and the path inside the container (`/mnt/second`). It shows as one
-top-level folder named after it. Spooldog only reads an extra source, never writes to it, and reads the folders
-one at a time, so a slow drive is not hammered. A drive that is not mounted is shown as missing and read again
-when it is back.
+![The Printed page: each print with its photos, note and cost](docs/screenshots/printed-desktop.webp)
 
 ## Optional extras
 
@@ -98,6 +92,7 @@ Everything above works with just the container and your folder. These need a lit
 | A printer | live status and camera, photos at finish, prints ticked off by themselves | Klipper (Moonraker), OctoPrint, PrusaLink or Bambu Lab: [Printers and cameras](docs/printers.md) |
 | A slicer helper | grams and time for unsliced models, and Send to printer | OrcaSlicer helper (`PRINTS_ESTIMATE`) with universal dynamic profiles and saved presets: [Slicers and profiles](docs/slicer.md) |
 | An AI assistant (MCP) | Claude Code, Codex or another MCP client looks through your library and asks for tags, collections, queue items and notes, which wait for your approval | a token from Setup: [AI assistants](docs/assistants.md) |
+| AI suggestions | tags, a short description, and a place for uploads filing can't tell, which wait for your approval | any OpenAI-compatible address, also one at home: [AI suggestions](docs/assistants.md#suggestions-for-tags-and-descriptions) |
 | An AI helper | an **Ask** button on queue items: say what you want changed and get the prepared job back | an assistant you connect yourself: [`ask/`](ask/), and read [Security](docs/security.md) first |
 
 ## Security
@@ -109,10 +104,14 @@ proxy that adds sign-in. The AI helper can run commands on its machine and needs
 
 ## More
 
+The whole manual is at [spooldog.com](https://spooldog.com/), and inside the site under **Help**.
+
 - [The first ten minutes](docs/first-run.md)
+- [Setup, backup and updating](docs/setup.md)
 - [Installing and configuring](docs/configuration.md): folders, versions, every setting
 - [Printers and cameras](docs/printers.md)
 - [Slicers and profiles](docs/slicer.md)
+- [AI and assistants](docs/assistants.md)
 - [Security](docs/security.md)
 - [How it is built, and development](docs/development.md)
 
@@ -125,4 +124,4 @@ over a network, you must offer them its source code under the same licence.
 [three.js](https://threejs.org/) is included under its MIT licence (`app/static/vendor/three-LICENSE`).
 STEP files are read in the browser by [meshStep](https://github.com/CNCKitchen/meshStep), included with its source
 under the AGPL-3.0 (`app/static/vendor/meshstep/`).
-The screenshots show a real library; the models in them belong to their designers. The first-run pictures show the built-in demo library.
+The screenshots show the built-in demo library: every model in it is made up.

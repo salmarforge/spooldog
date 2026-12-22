@@ -1,5 +1,10 @@
 # Installing and configuring Spooldog
 
+**New after version 1.5.0:** in the Setup table, Library scanning, Sources, This site's address, Print costs,
+Shared filament list, AI suggestions, Wish page, Time-lapses and Print messages; also `SPOOLDOG_WATCH` and the
+wish page's settings. The [nightly version](#versions) has them first; the stable version gets them with its next
+release.
+
 ## Folders and user
 
 - `/models` is your print library. Mount it read-only (`:ro`) to only look; the site then files and
@@ -45,6 +50,8 @@ cd app && PRINTS_ROOT=/path/to/models PRINTS_DATA=/tmp/sp-data PRINTS_CACHE=/tmp
 | `SPOOLDOG_DEMO` | `1` to serve a made-up demo library built in the cache folder; your real folders are never read or written (default off) |
 | `PRINTS_SITE_NAME` | the name in the page title and menu (default `Spooldog`) |
 | `PRINTS_FILER` | `1` to file new uploads automatically (default off) |
+| `PRINTS_WISH_PORT` | the wish page's own port (default `8081`, `0` for none) |
+| `PRINTS_WISH_URL` | the wish page's address, when it is not this site's host with that port. Default none |
 | `PRINTS_PRINTER_URL` | the printer's address, e.g. `http://printer.lan:7125`. Empty: no printer features |
 | `PRINTS_PRINTER_KIND` | `moonraker` (default), `octoprint`, `prusalink` or `bambu` |
 | `PRINTS_PRINTER_KEY` | API key (OctoPrint, PrusaLink; optional for Moonraker) or the access code (Bambu). Default none |
@@ -77,20 +84,24 @@ A new install starts with nothing set: every top-level folder counts as a catego
 | Section | What you set |
 |---|---|
 | This site | what the site is set up with (printer, build space, OrcaSlicer helper) and a button to start catalog rules from your folder names |
-| Library scanning | pause or resume scanning, the quick shape check for big 3MF projects, and buttons to the Duplicates page and to files the scan could not read |
+| Library scanning | pause or resume scanning, the quick shape check for big 3MF projects, drawing all pictures after a scan, and buttons to the Duplicates page and to files the scan could not read |
 | Sources | the folders Spooldog reads models from: add extra read-only folders (a name and a path inside the container), switch one off, rename or remove it; Find duplicates looks in them too and never offers their files for the trash |
 | Print presets (OrcaSlicer) | saved named presets (nozzle, layer, walls, infill, supports, notes); All settings… opens every OrcaSlicer option for one preset |
 | Categories | folder, short label, whether it holds figures |
 | Read-only libraries | folder, name, inbox for matching uploads, where its prints become projects, catalog page on or off; whether videos inside packs play on the site |
 | Filing | file by itself when sure or always ask; rules learned from your choices; a box to try a file name; typed pattern rules under Advanced |
+| This site's address | the address the codes on spool labels open |
 | Spoolman | its address (empty = off and your filament list is used); whether your printer already tells Spoolman what it used; a Test button |
 | Print costs | the currency sign shown beside amounts, and what an hour of printing costs in electricity (empty = not counted). Spool prices are typed on the Filaments page, or come from Spoolman |
 | Shared filament list | on or off: the public list of filament facts (SpoolmanDB) that fills in a new spool; off by default |
+| AI suggestions | on or off, the address, model name and key, how many requests a day, whether the picture is sent, and whether suggestions are accepted by themselves; a Test button. Off by default |
 | Queue priorities | your own names for the four queue priorities |
+| Wish page | on or off, and its address |
 | Agents | name, permissions, token; whether its changes wait for you (Ask me first / Trusted) and which folders it can see |
 | Integrations | paste an agent token and copy the setting that connects Claude Code, Codex or another MCP client to the site's /mcp address |
+| Time-lapses | record every print or not, and how many to keep |
 | Print messages | a Discord webhook or any other webhook address that gets one message with the time, grams and a camera photo when a print finishes, pauses or stops with an error; a Test button. Off until an address is saved. The address is never shown again and is in no backup |
-| Backups | a schedule (off, every day, every week), how many to keep and whether they include print photos; back up now; restore from a file; download, restore or delete a saved one |
+| Backups | a schedule (off, every day, every week), how many to keep and whether they include print photos and time-lapses; back up now; restore from a file; download, restore or delete a saved one |
 | File list | a spreadsheet (CSV) of every file, or of one folder |
 
 ### The shared filament list
@@ -106,7 +117,7 @@ It fills in a new spool — how much a full one holds and what temperatures its 
 to `Filaments.md` when you save them: `Full (g)` and `Temps` (`210 / 60`, nozzle and bed). A spool added with a
 full weight and no amount left starts full.
 
-The catalog's own rules live next to it in `<PRINTS_DATA>/catalog.json`.
+The catalog's own rules live in `<PRINTS_DATA>/catalog.json`.
 
 ## The wish page
 

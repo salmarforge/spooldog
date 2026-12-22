@@ -15,9 +15,8 @@ queue item off when its print is done. Spooldog only ever reads from a printer.
 passes tests against a stand-in, but nobody has yet run it on the real machine. If you try one, an issue
 saying what worked is very welcome.
 
-**Looking after it.** The Printer page adds up the hours of the finished jobs and reminds you to clean the plate,
-grease the rods and check the nozzle. Change the hours, add your own and tap Done; Home shows one line when
-something is due. It only reminds: the printer is never touched.
+What you can do with it once it is connected (messages, time-lapses, care reminders) is under
+[While it prints](printing.md).
 
 **Any camera.** `PRINTS_CAMERA_URL` takes any address that answers with one picture or an MJPEG stream,
 and replaces the printer's own camera: a webcam server such as crowsnest, ustreamer or mjpg-streamer
