@@ -11,8 +11,9 @@ What comes back is the list a person chooses from: each file's size and time, wh
 and whether it could be moved to the trash at all - asked with library.why_not_deletable, the same questions
 delete_file asks, so the page never offers to delete something the site would refuse. Which copy to keep is
 decided here, for certain groups only: a copy inside a pack when its pack sits in the same project as a loose
-copy, else the copy filed in a project folder, else the oldest, and no copy at all when the rest could not be
-moved to the trash one by one. A "moved" or "shape" group
+copy, else the copy filed in a project folder - ahead of an older copy lying outside any project - else the
+oldest, and no copy at all when what is left over is only a pack member inside another project's pack.
+A "moved" or "shape" group
 (only alike) is "certain": false and has no copy to keep, so Keep recommended never touches it; it carries
 "how" (and "score" for shape) from dupes.py. A file the person deleted in the meantime is left
 out when the list is read again, and a group that has one file left disappears with it.
@@ -210,25 +211,28 @@ def _keeper(files):
     A copy inside a pack is kept only when that pack sits in the same project as a loose copy: the pack and
     the project it repeats belong together, and the pack can be moved to the trash whole. A pack in another
     project is left alone, because the copy it holds is not the one that project would be left with - the
-    copy filed in the project is kept instead, so the project keeps a model of its own. And when nothing
-    else in the group could be moved to the trash one by one, no copy is kept at all: the group is shown
+    copy filed in the project is kept instead, so the project keeps a model of its own. Of the loose copies
+    the filed one comes first too, ahead of an older copy lying outside any project. And when the only copy
+    left over is a pack member inside another project's pack, no copy is kept at all: the group is shown
     without a recommendation, and Keep recommended leaves it alone."""
     if not any(f["deletable"] for f in files):
         return None, NOTHING_KEEP
     loose = [f for f in files if not f["in_pack"]]
     packed = [f for f in files if f["in_pack"]]
-    filed = {_project_of(f["path"]) for f in loose} - {None}
-    near = [f for f in packed if _project_of(f["path"]) in filed]      # the pack repeats a project it sits in
+    projects = {_project_of(f["path"]) for f in loose} - {None}
+    near = [f for f in packed if _project_of(f["path"]) in projects]   # the pack repeats a project it sits in
     far = [f for f in packed if f not in near]
+    filed = [f for f in loose if _project_of(f["path"])]
     if near:
         keep, why = _oldest(near), PACK_KEEP
     elif loose:
-        keep = _oldest(loose)
-        why = FILED_KEEP if far and _project_of(keep["path"]) else OLDEST_KEEP
+        keep = _oldest(filed or loose)
+        outside = len(filed) < len(loose)               # an older copy lay outside every project
+        why = FILED_KEEP if _project_of(keep["path"]) and (far or outside) else OLDEST_KEEP
     else:
         keep, why = _oldest(packed), PACK_KEEP
-    if not any(f is not keep and f["deletable"] for f in files):
-        return None, OTHER_PACK_KEEP if far else NOTHING_KEEP
+    if far and not any(f is not keep and f["deletable"] for f in files):
+        return None, OTHER_PACK_KEEP
     return keep["path"], why
 
 

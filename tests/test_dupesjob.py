@@ -1,6 +1,7 @@
 """Checks for app/dupesjob.py: what /api/dupes answers, one run at a time, pause and resume, a run the site
-lost to a restart, hiding a group and bringing it back, which copy is kept and why a file cannot be moved to
-the trash, and /api/delete refusing a file that changed since the list was made.
+lost to a restart, hiding a group and bringing it back, which copy is kept (some groups are asked straight of
+the picker, with copies that were never planted), why a file cannot be moved to the trash, and /api/delete
+refusing a file that changed since the list was made.
 
 Runs against an isolated temp PRINTS_ROOT/DATA/CACHE and an in-process ThreadingHTTPServer, on a small
 made-up library planted on purpose: the same model in three projects, a copy inside a pack in its own
@@ -355,6 +356,30 @@ class DupesJobTest(unittest.TestCase):
         self.assertTrue(self.file(g, EXPORT_OBJ)["deletable"])
         self.assertFalse(self.file(g, EXPORT_PACK)["deletable"])
 
+    def test_the_copy_filed_in_a_project_is_kept_over_an_older_copy_outside_one(self):
+        # (asked straight of the picker: it only needs to know where each copy is and whether it could move)
+        outside = "Kitchen/clip.stl"                          # older, lying outside any project
+        top = "clip.stl"                                      # the same, at the top of the library
+        filed = "Kitchen/Bag/source/clip.stl"                 # the only copy the Bag project holds
+        pack_copy = "Workshop/Spare/Spare.zip/clip.stl"       # a copy in another project's pack
+        keep, why = self.dupesjob._keeper([self._copy(outside), self._copy(filed, NEW_T),
+                                           self._copy(pack_copy, in_pack=True, deletable=False)])
+        self.assertEqual((keep, why), (filed, "Filed copy"))
+        keep, why = self.dupesjob._keeper([self._copy(top), self._copy(filed, NEW_T),
+                                           self._copy(pack_copy, in_pack=True, deletable=False)])
+        self.assertEqual((keep, why), (filed, "Filed copy"))
+        keep, why = self.dupesjob._keeper([self._copy(outside), self._copy(filed, NEW_T)])
+        self.assertEqual((keep, why), (filed, "Filed copy"))
+        # and when no copy here belongs to a project, the oldest of them is still the one kept
+        keep, why = self.dupesjob._keeper([self._copy(outside, NEW_T), self._copy("Workshop/clip.stl")])
+        self.assertEqual((keep, why), ("Workshop/clip.stl", "Oldest copy"))
+
+    def test_a_group_with_a_read_only_copy_still_gets_a_copy_to_keep(self):
+        filed = "Kitchen/Bag/source/clip.stl"                         # older, can be moved to the trash
+        read_only = "Library/Read-only shelf/Book/source/clip.stl"   # newer, and only read
+        keep, why = self.dupesjob._keeper([self._copy(filed), self._copy(read_only, NEW_T, deletable=False)])
+        self.assertEqual((keep, why), (filed, "Oldest copy"))
+
     def test_a_likely_group_is_not_certain_and_has_no_copy_to_keep(self):
         out = self.scan()
         found = [g for g in out["groups"] if TRAY_TURNED in {f["path"] for f in g["files"]}]
@@ -523,6 +548,11 @@ class DupesJobTest(unittest.TestCase):
         self.assertNotIn(y, paths)                                  # a group with one file left is gone
         self.assertTrue(os.path.isfile(os.path.join(self.root, y)))
         self.assertIn(TRAY, paths)
+
+    def _copy(self, rel, when=OLD_T, deletable=True, in_pack=False):
+        """One copy of a group as the picker sees it, without planting a file for it."""
+        return {"path": rel, "bytes": 100, "mtime": when, "in_pack": in_pack, "deletable": deletable,
+                "why_not": None if deletable else "This library is only read"}
 
     def _plant_pair(self, a, b, w, d, h, extra=None):
         data = _stl(*_box(w, d, h))
