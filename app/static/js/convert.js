@@ -135,7 +135,6 @@ export function openConvertSheet(path) {
         material,
         finish,
         spool,
-        proposedSpoolId: spool ? String(spool.id) : '',
         used,
         profile_ok,
         hex: (spool && spool.hex) || m.hex || origHex,
@@ -189,8 +188,7 @@ export function openConvertSheet(path) {
 
     const rowSpoolLabel = (r) => {
       if (!r.spool) return 'Original colour';
-      const fin = r.spool.finish || (String(r.spool.id) === r.proposedSpoolId ? r.finish : '');
-      return colourWithFinish(r.spool.name, fin);
+      return colourWithFinish(r.spool.name, r.spool.finish);
     };
 
     // Inline error and status areas
@@ -220,7 +218,8 @@ export function openConvertSheet(path) {
       const origSw = el('i', 'cvt-sw');
       origSw.style.background = swatchBg(row.origHex);
       const origMeta = el('div', 'cvt-meta');
-      origMeta.append(el('b', null, `Colour ${row.slot}`), el('small', null, row.material));
+      origMeta.append(el('b', null, `Colour ${row.slot}`),
+        el('small', null, row.finish ? `${row.finish} ${row.material}` : row.material));
       origSide.append(origSw, origMeta);
 
       const arrow = el('span', 'cvt-arrow', '→');
@@ -256,7 +255,8 @@ export function openConvertSheet(path) {
       for (const sp of opts) {
         const opt = document.createElement('option');
         opt.value = String(sp.id);
-        opt.textContent = sp.open === false ? `${sp.name} (sealed)` : sp.name;
+        const label = colourWithFinish(sp.name, sp.finish);
+        opt.textContent = sp.open === false ? `${label} (sealed)` : label;
         pick.append(opt);
       }
       const keepOpt = document.createElement('option');
@@ -394,22 +394,19 @@ export function openConvertSheet(path) {
     const keptLine = kept === 1 ? '1 setting kept' : `${kept} settings kept`;
     box.append(el('p', 'cvt-kept', keptLine));
 
-    const skipped = Array.isArray(report.skipped) ? report.skipped : [];
+    const groups = Array.isArray(report.left_out) ? report.left_out : [];
+    const count = groups.reduce((n, g) => n + g.items.length, 0);
     const det = el('details', 'cvt-skipped');
-    det.append(el('summary', null, `Left out (${skipped.length})`));
-    if (skipped.length) {
+    det.append(el('summary', null, count ? `Not carried over (${count})` : 'Everything was carried over'));
+    for (const group of groups) {
+      det.append(el('h4', 'cvt-skip-title', group.title), el('p', 'cvt-skip-why', group.why));
       const ul = el('ul', 'cvt-skip-list');
-      for (const item of skipped) {
-        const li = el('li');
-        if (item && item.key) {
-          li.append(el('code', 'cvt-skip-key', String(item.key)), document.createTextNode(' — '));
-        }
-        li.append(document.createTextNode((item && item.why) ? String(item.why) : ''));
+      for (const item of group.items) {
+        const li = el('li', null, item.value ? `${item.name}: ${item.value}` : item.name);
+        if (item.object) li.append(el('span', 'cvt-skip-on', ` (only on ${item.object})`));
         ul.append(li);
       }
       det.append(ul);
-    } else {
-      det.append(el('p', 'cvt-skip-none', 'Nothing was left out.'));
     }
     det.ontoggle = () => { if (det.open) det.scrollIntoView({ block: 'nearest' }); };
     box.append(det);
