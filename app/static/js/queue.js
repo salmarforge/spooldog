@@ -13,6 +13,7 @@ import {
   PRIOS, prioNames, prioOf, prioRank, prioritySelect, toggleWont, outcomeBadge, pickOutcome, listCsvLink,
 } from './planner.js';
 import { printAgain, lastTime } from './again.js';
+import { wishCard } from './wishes.js';
 
 export const PREP_HELP = {
   send: 'Prints the model as it is, in one colour. Ready on the printer in a few minutes.',
@@ -1048,6 +1049,7 @@ export async function openQueue() {
   const firstLoad = !state.queueData;
   if (firstLoad) { body.innerHTML = ''; body.append(skeletonRows(4)); }
   const data = await loadQueue();
+  const wishes = await wishCard(openQueue);
   if (qDragging || location.hash !== '#queue') return;
   const wasOpen = new Set([...body.querySelectorAll('details[open]')].map(detKey));
   body.innerHTML = '';
@@ -1061,6 +1063,7 @@ export async function openQueue() {
   openQueue.lists = data.lists && data.lists.length ? lists : [];
 
   const h2 = (t) => { const h = document.createElement('h2'); h.textContent = t; return h; };
+  if (wishes) body.append(wishes);
   if (now) {
     body.append(h2(state.printerData.state === 'paused' ? 'Paused on the printer' : 'Printing now'));
     body.append(nowRow(now));

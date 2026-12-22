@@ -72,6 +72,10 @@ import spoolman
 import spoolmatch
 import tags
 import timelapse
+import wishes
+import wishserver
+import wishes
+import wishserver
 from store import COLL_STORE, FILAMENT_STORE
 
 # Compiled route regexes
@@ -89,6 +93,8 @@ _RE_COLL_ID = re.compile(r"^/api/collections/([0-9a-z]{3,8})$")
 _RE_PRESET_ID = re.compile(r"^/api/presets/([a-z0-9_-]{1,24})$")
 _RE_HEAD_SPOOLS = re.compile(r"^/api/printer/heads/([1-9][0-9]?)/spools$")
 _RE_HEAD_SPOOL = re.compile(r"^/api/printer/heads/([1-9][0-9]?)/spool$")
+_RE_WISH = re.compile(r"^/api/wishes/([0-9a-f]{8})$")
+_RE_WISH = re.compile(r"^/api/wishes/([0-9a-f]{8})$")
 _RE_PROPOSAL = re.compile(r"^/api/proposals/([0-9a-f]{8})/(approve|deny)$")
 _RE_AR_FILE = re.compile(r"^/ar/([0-9a-f]{20})\.(usdz|glb)$")
 _RE_PHOTO_FILE = re.compile(r"^/photo/([0-9a-f]{8}-[0-9a-f]{6})\.jpg$")
@@ -137,6 +143,7 @@ class RateLimiter:
 
 _write_limiter = RateLimiter(rate_per_min=180, burst=60)
 _heavy_limiter = RateLimiter(rate_per_min=45, burst=15)
+_wish_limiter = RateLimiter(rate_per_min=10, burst=8)
 
 
 def firstrun():
@@ -164,6 +171,27 @@ def showcase_model():
         import demo_library
         return demo_library.SHOWCASE
     return next((r["path"] for r in recent() if r["kind"] == "model"), None)
+
+
+def send_thumb(h, path, v):
+    """A model's picture; 204 when the site cannot draw one (the card shows its placeholder)."""
+    try:
+        p = make_thumb(path)
+    except AppError:
+        raise
+    except Exception:       # a model the site cannot read has no picture
+        p = None
+    if not p:
+        return h.send_bytes(b"", "image/webp", status=204)
+    # an address without the current v is asked again each time, so a changed picture shows at once
+    if ownthumb.current(path, v):
+        cc, extra = "public, max-age=31536000, immutable", None
+    else:
+        cc, extra = "private, no-cache", {"ETag": '"' + os.path.basename(p)[:-5] + '"'}
+        if h.headers.get("If-None-Match") == extra["ETag"]:
+            return h.send_bytes(b"", "image/webp", cc, status=304, extra=extra)
+    with open(p, "rb") as f:
+        return h.send_bytes(f.read(), "image/webp", cc, extra=extra)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -432,6 +460,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.body_json()        # read it, or a kept-alive connection takes the body as its next request
                 settings.update({"firstrunDismissed": True})
                 return self.send_json(firstrun())
+            m = _RE_WISH.match(u.path)
+            if m:
+                return self.send_json(wishes.decide(m.group(1), self.body_json().get("do")))
             if u.path == "/api/queue":
                 return self.send_json(q_add(self.body_json()))
             if u.path == "/api/queue/lists":
@@ -715,6 +746,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"prints": spool_prints(q("line"), q("hex"))})
             if u.path == "/api/filaments":
                 return self.send_json(self._filaments(*FILAMENT_STORE.parse()))
+            if u.path == "/api/wishes":
+                return self.send_json({"on": wishes.is_on(), "wishes": wishes.listing()})
             if u.path == "/api/queue":
                 out = q_list()
                 ag = self.agent()
@@ -813,23 +846,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise NotFound(u.path)
                 return self.send_file(p, "image/jpeg", {})
             if u.path == "/thumb":
-                try:
-                    p = make_thumb(q("path"))
-                except AppError:
-                    raise
-                except Exception:       # a model the site cannot read has no picture; the card shows its placeholder
-                    p = None
-                if not p:
-                    return self.send_bytes(b"", "image/webp", status=204)
-                # an address without the current v is asked again each time, so a changed picture shows at once
-                if ownthumb.current(q("path"), q("v")):
-                    cc, extra = "public, max-age=31536000, immutable", None
-                else:
-                    cc, extra = "private, no-cache", {"ETag": '"' + os.path.basename(p)[:-5] + '"'}
-                    if self.headers.get("If-None-Match") == extra["ETag"]:
-                        return self.send_bytes(b"", "image/webp", cc, status=304, extra=extra)
-                with open(p, "rb") as f:
-                    return self.send_bytes(f.read(), "image/webp", cc, extra=extra)
+                return send_thumb(self, q("path"), q("v"))
             if u.path == "/mesh":
                 # revalidated on every open: a file replaced in place must never show its old mesh
                 # (was max-age=86400 with no version in the address)
@@ -959,6 +976,7 @@ def main():
 
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
+    wishserver.start(wishserver.make_handler(Handler, _wish_limiter, send_thumb))
 
     def _shutdown(signum, _frame):
         log(f"received signal {signum}, shutting down")

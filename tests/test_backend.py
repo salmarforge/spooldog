@@ -9188,5 +9188,88 @@ class NameplateTest(unittest.TestCase):
         self.assertEqual([w for w in res_bold["warnings"] if w.startswith(nameplate._THIN_STROKE_PREFIX)], [])
 
 
+class TestWishPage(unittest.TestCase):
+    """The wish port: browse and ask only; a wish goes through OK and the queue to done."""
+
+    @classmethod
+    def setUpClass(cls):
+        import library
+        import server
+        import wishserver
+        _make_box_stl(os.path.join(os.environ["PRINTS_ROOT"], "Toys", "Wishbox", "source", "wishbox.stl"))
+        library.build_index()
+        handler = wishserver.make_handler(server.Handler, server.RateLimiter(rate_per_min=6000, burst=100),
+                                          server.send_thumb)
+        cls.servers = [ThreadingHTTPServer(("127.0.0.1", 0), h) for h in (server.Handler, handler)]
+        for s in cls.servers:
+            threading.Thread(target=s.serve_forever, daemon=True).start()
+        cls.site, cls.wish = (s.server_address[1] for s in cls.servers)
+
+    @classmethod
+    def tearDownClass(cls):
+        for s in cls.servers:
+            s.shutdown()
+            s.server_close()
+
+    def call(self, port, method, url, body=None, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+        c.request(method, url, None if body is None else json.dumps(body),
+                  {"Content-Type": "application/json", **(headers or {})})
+        r = c.getresponse()
+        raw = r.read()
+        c.close()
+        return r.status, json.loads(raw) if r.headers.get("Content-Type", "").startswith("application/json") else raw
+
+    def test_wish_from_page_to_done_and_nothing_else(self):
+        path = "Toys/Wishbox/source/wishbox.stl"
+        wish = {"path": path, "who": "Sam", "colour": None}
+        self.assertEqual(self.call(self.wish, "GET", "/")[0], 404)          # off until Setup says so
+        self.assertEqual(self.call(self.wish, "POST", "/api/wishes", wish)[0], 403)
+        self.assertEqual(self.call(self.site, "POST", "/api/settings", {"wishPage": True})[0], 200)
+        try:
+            self.assertEqual(self.call(self.wish, "GET", "/")[0], 200)
+            found = self.call(self.wish, "GET", "/api/models?q=wishbox")[1]
+            self.assertEqual([m["path"] for m in found["models"]], [path])
+
+            queue = self.call(self.site, "GET", "/api/queue")[1]["items"]
+            for method in ("POST", "PUT", "PATCH", "DELETE"):
+                for url in ("/api/queue", "/api/settings", "/api/delete", "/api/upload?name=a.stl", "/api/move",
+                            "/api/wishes/00000000", "/mcp", "/api/refs"):
+                    status, out = self.call(self.wish, method, url, {"path": path, "do": "ok", "wishPage": False})
+                    self.assertEqual((status, out.get("code")), (403, "wish_page_only"), (method, url))
+            for url in ("/api/queue", "/api/settings", "/api/list", "/raw?path=" + path, "/app.js", "/index.html",
+                        "/wish/../app.js", "/thumb?path=Toys/Wishbox"):
+                self.assertEqual(self.call(self.wish, "GET", url)[0], 404, url)
+            self.assertEqual(self.call(self.wish, "POST", "/api/wishes", wish, {"Origin": "http://elsewhere"})[0], 403)
+            self.assertEqual(self.call(self.wish, "POST", "/api/wishes", dict(wish, path="../x.stl"))[0], 400)
+            self.assertEqual(self.call(self.wish, "POST", "/api/wishes", dict(wish, who=" "))[0], 400)
+            self.assertEqual(self.call(self.site, "GET", "/api/queue")[1]["items"], queue)
+
+            def mine():
+                return self.call(self.wish, "GET", "/api/wishes")[1]["wishes"][0]
+
+            self.assertEqual(self.call(self.wish, "POST", "/api/wishes", wish)[0], 200)
+            self.assertEqual(mine()["state"], "asked")
+            wid = mine()["id"]
+            self.assertEqual(self.call(self.site, "POST", "/api/wishes/" + wid, {"do": "ok"})[0], 200)
+            self.assertEqual(self.call(self.site, "POST", "/api/wishes/" + wid, {"do": "ok"})[0], 400)   # once
+            item = [i for i in self.call(self.site, "GET", "/api/queue")[1]["items"] if i.get("by") == "wish"][-1]
+            self.assertEqual((item["path"], item["note"], mine()["state"]), (path, "Wish from Sam", "ok"))
+
+            photo = io.BytesIO()
+            Image.new("RGB", (40, 30), "red").save(photo, "PNG")
+            c = http.client.HTTPConnection("127.0.0.1", self.site, timeout=20)
+            c.request("POST", f"/api/queue/{item['id']}/photo", photo.getvalue(), {"Content-Type": "image/png"})
+            self.assertEqual(c.getresponse().status, 200)
+            c.close()
+            self.assertEqual(self.call(self.site, "POST", "/api/queue/" + item["id"], {"status": "printed"})[0], 200)
+            self.assertEqual((mine()["state"], mine()["photo"]), ("done", True))
+            status, jpg = self.call(self.wish, "GET", "/photo?id=" + wid)
+            self.assertEqual((status, jpg[:2]), (200, b"\xff\xd8"))
+        finally:
+            self.call(self.site, "POST", "/api/settings", {"wishPage": False})
+        self.assertEqual(self.call(self.wish, "GET", "/api/wishes")[0], 404)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

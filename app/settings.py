@@ -42,7 +42,7 @@ import secrets
 import threading
 import time
 
-from config import BED, CAMERA_URL, DATA, DEMO, PRINTER_KIND, PRINTER_NAME, PRINTER_URL, ROOT, SLICER_DOC_URL, ForbiddenError, ValidationError, catalog
+from config import BED, CAMERA_URL, DATA, DEMO, PRINTER_KIND, PRINTER_NAME, PRINTER_URL, ROOT, SLICER_DOC_URL, WISH_PORT, WISH_URL, ForbiddenError, ValidationError, catalog
 import profiles
 
 FILE = os.path.join(DATA, "settings.json")
@@ -79,7 +79,7 @@ def load():
             for k in out:
                 if isinstance(d.get(k), list):
                     out[k] = [x for x in d[k] if isinstance(x, dict)]
-            for k in ("firstrunDismissed", "catalogAll", "pack_videos", "thumbs_all"):
+            for k in ("firstrunDismissed", "catalogAll", "pack_videos", "thumbs_all", "wishPage"):
                 if d.get(k) is True:
                     out[k] = True
             if isinstance(d.get("spoolmanUrl"), str):
@@ -498,6 +498,9 @@ def public():
         "spoolmanUrl": spoolman()["url"],
         "spoolmanTracksPrints": spoolman()["tracks"],
         "pack_videos": pack_videos(),
+        "wishPage": bool(load().get("wishPage")),
+        "wishPort": WISH_PORT,
+        "wishUrl": WISH_URL,
         "thumbs_all": thumbs_all(),
         "dupes_fast_shape": dupes_fast_shape(),
         "ai": _ai_public(),
@@ -617,6 +620,11 @@ def update(body):
                 d["thumbs_all"] = True
             else:
                 d.pop("thumbs_all", None)
+        if "wishPage" in body:
+            if body["wishPage"] is True:
+                d["wishPage"] = True
+            else:
+                d.pop("wishPage", None)
         if "pack_videos" in body:
             if body["pack_videos"] is True:
                 d["pack_videos"] = True
