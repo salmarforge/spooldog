@@ -40,7 +40,7 @@ function stateLine(s) {
   if (s.state === 'working') return 'Working…';
   if (s.state === 'capped') return 'Today’s limit is reached.';
   if (s.state === 'failed') return `Stopped. ${s.message}`;
-  return s.message || 'Waiting for you.';
+  return s.message || 'Not running.';
 }
 
 function runBlock(el) {
