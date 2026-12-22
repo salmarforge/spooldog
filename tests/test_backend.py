@@ -5293,6 +5293,50 @@ class SlicerAndProfilesTest(unittest.TestCase):
         self.assertIs(kept, tris)
         self.assertIn("enable_support=1", sets)
 
+    def test_turning_a_part_is_lean_and_the_same_in_any_slices(self):
+        import tracemalloc
+
+        import numpy as np
+        self._app_ready()
+        import membudget
+        import queue_service as qs
+        rng = np.random.default_rng(3)
+        n = 200_003
+        tris = (rng.random((n, 1, 3)) * [2, 60, 90] + rng.random((n, 3, 3)) * [0, .5, .5])       # a sheet on its edge
+        right = tris[:, :1, 0] > 1
+        tris[:, :, 0] = right * 2.0
+        a, b = tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+        wrong = ((a[:, 1] * b[:, 2] - a[:, 2] * b[:, 1]) > 0) != right[:, 0]
+        tris[wrong] = tris[wrong][:, ::-1]                                                       # every face looks out
+        tris = tris.astype(np.float32)
+        before = tris.copy()
+        self.addCleanup(setattr, qs, "_ORIENT_CHUNK", qs._ORIENT_CHUNK)
+        qs._ORIENT_CHUNK = 1 << 20
+        whole = qs.orient(tris)
+        self.assertIn("turned onto", whole[2])
+        qs._ORIENT_CHUNK = 4096
+        tracemalloc.start()
+        try:
+            sliced = qs.orient(tris)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(whole[1:], sliced[1:])
+        np.testing.assert_array_equal(whole[0], sliced[0])
+        np.testing.assert_array_equal(tris, before)
+        self.assertLess(peak + tris.nbytes, membudget.TURN_BYTES_PER_FACE * n)
+
+        # the biggest binary STL the site reads fits the memory Send may use, turning included
+        real, membudget.resolve = membudget.resolve, lambda rel: (rel, None)
+        self.addCleanup(setattr, membudget, "resolve", real)
+        tmp = tempfile.mkdtemp(prefix="spooldog-big-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        big = os.path.join(tmp, "big.stl")
+        with open(big, "wb") as f:                   # sparse: takes no room on the disk
+            f.write(b"big".ljust(80, b"\0") + (8_000_000).to_bytes(4, "little"))
+            f.truncate(84 + 50 * 8_000_000)
+        self.assertLess(membudget.guess_peak(big, turn=True), 1400 * membudget.MB)
+
     def test_no_slicer_guidance_and_send_toggle(self):
         tmp = self._app_ready()
         import config
