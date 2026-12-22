@@ -11,7 +11,7 @@ time under the heavy lock:
 """
 import argparse
 import cProfile
-import io
+import gzip
 import json
 import os
 import pstats
@@ -32,6 +32,7 @@ sys.path.insert(0, HERE)
 import make_big_library as maker
 
 REPS = 10            # calls per page in each block
+CYCLES = 60          # most rescans spent on collecting the busy calls
 PROF_REPS = 5        # calls per page under cProfile
 SEARCH3 = "gear bracket stand"
 
@@ -58,6 +59,14 @@ class Site:
         with urllib.request.urlopen(self.base + path, timeout=timeout) as r:
             return r.status, r.read()
 
+    def fetch(self, path):
+        """As a browser asks, gzip accepted: (bytes sent, bytes unpacked)."""
+        req = urllib.request.Request(self.base + path, headers={"Accept-Encoding": "gzip"})
+        with urllib.request.urlopen(req, timeout=300) as r:
+            body = r.read()
+            packed = r.headers.get("Content-Encoding") == "gzip"
+        return len(body), len(gzip.decompress(body)) if packed else len(body)
+
     def get_json(self, path, timeout=300):
         return json.loads(self.get(path, timeout)[1])
 
@@ -67,10 +76,12 @@ class Site:
         with urllib.request.urlopen(req, timeout=60) as r:
             return r.status, r.read()
 
-    def call(self, path):
+    def call(self, paths):
+        """One page: its calls one after another; (ms, bytes sent, bytes unpacked)."""
         t0 = time.perf_counter()
-        _s, body = self.get(path)
-        return (time.perf_counter() - t0) * 1000, len(body)
+        sizes = [self.fetch(p) for p in paths]
+        ms = (time.perf_counter() - t0) * 1000
+        return ms, sum(x[0] for x in sizes), sum(x[1] for x in sizes)
 
     def scan(self):
         return self.get_json("/api/scan")
@@ -96,19 +107,45 @@ def wait_for(site, fn, what, timeout, interval=0.1, soft=False):
     raise SystemExit(f"{what}: nothing after {timeout:.0f}s; last scan: {site.scan()}")
 
 
+# what the page asks for when Home opens
+HOME = ["/api/settings", "/api/sources", "/api/firstrun", "/api/list?path=", "/api/catalogs/cards", "/api/tags",
+        "/api/collections", "/api/queue", "/api/recent", "/api/filaments", "/api/uploads", "/api/proposals",
+        "/api/hidden", "/api/credits"]
+
+
 def endpoints(big_folder):
     return [
-        ("home (root list)", "/api/list?path="),
-        (f"big folder ({big_folder})", "/api/library/grid?path=" + urllib.parse.quote(big_folder)),
-        ("flat library", "/api/library/grid?flat=1"),
-        ("search one letter", "/api/search?q=a"),
-        ("search three words", "/api/search?q=" + urllib.parse.quote(SEARCH3)),
-        ("tags", "/api/tags"),
-        ("collections", "/api/collections"),
-        ("queue", "/api/queue"),
-        ("history", "/api/queue/history"),
-        ("dupes status", "/api/dupes"),
+        ("home (all its calls)", HOME),
+        (f"big folder ({big_folder})", ["/api/library/grid?path=" + urllib.parse.quote(big_folder)]),
+        ("flat library", ["/api/library/grid?flat=1"]),
+        ("search one letter", ["/api/search?q=a"]),
+        ("search three words", ["/api/search?q=" + urllib.parse.quote(SEARCH3)]),
+        ("tags", ["/api/tags"]),
+        ("collections", ["/api/collections"]),
+        ("queue", ["/api/queue"]),
+        ("history", ["/api/queue/history"]),
+        ("dupes status", ["/api/dupes"]),
     ]
+
+
+def busy_block(site, eps):
+    """Rescan again and again and call the pages in turn while each pass runs, until each has REPS calls."""
+    busy = {name: [] for name, _p in eps}
+    took, turn, cycles = [], 0, 0
+    while cycles < CYCLES and min(len(v) for v in busy.values()) < REPS:
+        before = site.scan()["last_done"]
+        site.post("/api/scan/rescan", {})
+        wait_for(site, lambda: True if (st := site.scan())["state"] == "scanning" or st["last_done"] != before
+                 else None, "index pass to start", 60, interval=0.01)
+        while site.scan()["state"] == "scanning":
+            name, paths = eps[turn % len(eps)]
+            turn += 1
+            if len(busy[name]) < REPS:
+                busy[name].append(site.call(paths)[0])
+        wait_for(site, lambda: True if site.scan()["last_done"] != before else None, "index pass to finish", 900)
+        took.append(site.scan()["last_took_s"])
+        cycles += 1
+    return busy, took, cycles
 
 
 def server_env(tmp, port):
@@ -116,7 +153,7 @@ def server_env(tmp, port):
                 PRINTS_ROOT=os.path.join(tmp, "root"), PRINTS_DATA=os.path.join(tmp, "data"),
                 PRINTS_CACHE=os.path.join(tmp, "cache"), PRINTS_PORT=str(port),
                 PRINTS_PRINTER_URL="", PRINTS_ESTIMATE="/nonexistent", PRINTS_FILER="0",
-                PRINTS_WARM="0", SPOOLDOG_DEMO="0", PYTHONPATH="lib")
+                PRINTS_WARM="0", PRINTS_WISH_PORT="0", SPOOLDOG_DEMO="0", PYTHONPATH="lib")
 
 
 def main():
@@ -154,9 +191,9 @@ def main():
 
         eps = endpoints(stats["big_folder"])
         idle = {}
-        for name, path in eps:
-            times = [site.call(path)[0] for _ in range(REPS)]
-            idle[name] = (times, len(site.get(path)[1]))
+        for name, paths in eps:
+            calls = [site.call(paths) for _ in range(REPS)]
+            idle[name] = ([c[0] for c in calls], calls[-1][1], calls[-1][2])
 
         if site.post("/api/scan/rescan", {})[0] != 202:
             raise SystemExit("rescan did not answer 202")
@@ -168,20 +205,7 @@ def main():
         wall2 = time.perf_counter() - t2
         h2 = site.health()
 
-        site.post("/api/scan/rescan", {})
-        prev3 = site.scan()["last_done"]
-        seen, _ = wait_for(site, lambda: "scanning" if site.scan()["state"] == "scanning" else None,
-                           "third index pass to start", 60, interval=0.02, soft=True)
-        t3 = time.perf_counter()
-        busy = {}
-        for name, path in eps:
-            busy[name] = [site.call(path)[0] for _ in range(REPS)]
-        t_block = time.perf_counter() - t3
-        finished_during = site.scan()["last_done"] != prev3
-        wait_for(site, lambda: site.scan()["last_done"] if site.scan()["last_done"] != prev3 else None,
-                 "third index pass to finish", 900)
-        took3 = site.scan()["last_took_s"]
-
+        busy, took3, cycles = busy_block(site, eps)
         proc.terminate()
         try:
             proc.wait(timeout=15)
@@ -195,21 +219,22 @@ def main():
               f"rss after {h1['rss_mb']} MB (peak {h1['peak_mb']} MB)")
         print(f"index pass 2 (rescan, no changes): server took {st2['last_took_s']:.1f}s "
               f"(wall {wall2:.1f}s incl. the settle), rss after {h2['rss_mb']} MB (peak {h2['peak_mb']} MB)")
-        print(f"index pass 3 (rescan before the busy block): server took {took3:.1f}s; the block ran "
-              f"{t_block:.1f}s; pass seen running before the block: {'yes' if seen else 'no'}; "
-              f"pass finished during the block: {'yes' if finished_during else 'no'}")
+        print(f"busy calls: {cycles} more rescans, those passes took {min(took3):.1f}-{max(took3):.1f}s; "
+              "a call counts when a pass was running as it started")
         print(f"index lines in the server log: {len(entries)}" + (f", last: {entries[-1]} entries" if entries else ""))
         print()
-        head = f"{'page':38} {'idle med':>9} {'idle worst':>10} {'busy med':>9} {'busy worst':>10} {'size':>8}"
+        head = (f"{'page':38} {'idle med':>9} {'idle worst':>10} {'busy med':>9} {'busy worst':>10} "
+                f"{'busy n':>6} {'size':>9} {'gzipped':>8}")
         print(head)
         print("-" * len(head))
-        for name, _path in eps:
-            it, size = idle[name]
+        for name, _paths in eps:
+            it, sent, size = idle[name]
             bt = busy[name]
-            print(f"{name:38} {med(it):8.1f}ms {max(it):9.1f}ms {med(bt):8.1f}ms "
-                  f"{max(bt):9.1f}ms {size / 1024:7.1f}KB")
+            b_med, b_max = (f"{med(bt):.1f}ms", f"{max(bt):.1f}ms") if bt else ("-", "-")
+            print(f"{name:38} {med(it):7.1f}ms {max(it):8.1f}ms {b_med:>9} {b_max:>10} {len(bt):6} "
+                  f"{size / 1024:7.1f}KB {sent / 1024:6.1f}KB")
         print("\nfive slowest (idle median):")
-        for name, _path in sorted(eps, key=lambda np_: -med(idle[np_[0]][0]))[:5]:
+        for name, _paths in sorted(eps, key=lambda np_: -med(idle[np_[0]][0]))[:5]:
             print(f"  {name:38} {med(idle[name][0]):8.1f}ms")
 
         if not a.no_profile:
@@ -237,14 +262,15 @@ def profile_phase(tmp, stats):
     import dupesjob
     from store import COLL_STORE
 
-    t0 = time.time()
-    library.build_index()
-    print(f"  in-process index build: {time.time() - t0:.1f}s")
+    print("\n  index pass, first then again:")
+    for label in ("first index pass", "second index pass"):
+        profiled(label, library.build_index, 1)
     snap = library.get_index()
     catalogs.live()
     big = stats["big_folder"]
     fns = [
-        ("home (root list)", lambda: library.list_dir("", False)),
+        ("home: list", lambda: library.list_dir("", False)),
+        ("home: recent", library.recent),
         (f"big folder ({big})",
          lambda: library.grid(big, False, "name", "any", [], "", [], "", False, 0, 120,
                               queue_service.printed_by_path())),
@@ -261,25 +287,33 @@ def profile_phase(tmp, stats):
     ]
     for name, fn in fns:
         fn()
-        pr = cProfile.Profile()
-        pr.enable()
-        for _ in range(PROF_REPS):
-            fn()
-        pr.disable()
-        s = io.StringIO()
-        pstats.Stats(pr, stream=s).sort_stats("tottime").print_stats(8)
-        out, grab = [], False
-        for ln in s.getvalue().splitlines():
-            if "ncalls" in ln and "tottime" in ln:
-                grab = True
-                out.append(ln)
-            elif grab:
-                if not ln.strip():
-                    break
-                out.append(ln)
-        print(f"\n  {name} (tottime per call = the total divided by {PROF_REPS}):")
-        for ln in out:
-            print("   " + ln)
+        profiled(name, fn, PROF_REPS)
+
+
+def profiled(name, fn, reps):
+    """Print the time per call, the three functions with the most own time, and who asked for the deep copies."""
+    pr = cProfile.Profile()
+    pr.enable()
+    for _ in range(reps):
+        fn()
+    pr.disable()
+    st = pstats.Stats(pr)
+
+    def label(f):
+        return f"{os.path.basename(f[0])}:{f[2]}" if f[0] != "~" else f[2]
+
+    print(f"\n  {name}: {st.total_tt / reps * 1000:.1f}ms per call under the profiler")
+    for f, v in sorted(st.stats.items(), key=lambda kv: -kv[1][2])[:3]:
+        print(f"     own time {v[2] / reps * 1000:7.1f}ms  {label(f)}")
+    callers = {}
+    for f, v in st.stats.items():
+        if f[2] == "deepcopy" and f[0].endswith("copy.py"):
+            for c, cv in v[4].items():
+                if not c[0].endswith("copy.py"):
+                    callers[label(c)] = callers.get(label(c), 0) + cv[3]
+    for c, t in sorted(callers.items(), key=lambda kv: -kv[1])[:3]:
+        if t / reps >= 0.001:
+            print(f"     deepcopy {t / reps * 1000:7.1f}ms  asked for by {c}")
 
 
 if __name__ == "__main__":
