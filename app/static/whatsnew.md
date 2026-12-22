@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 ### New
+- **Similar models.** "Similar" in the 3D view shows the closest models by shape, and a project's page ends with a row of them. It uses what Find duplicates reads, so run that once; nothing leaves your site.
 - **See what a print costs.** Type what you paid on a spool once (or keep prices in Spoolman) and prints, queue lists and each month in the history show the cost, with failed prints counted apart. Electricity can be added in Setup > Print costs. Where no price is known, nothing is shown.
 - **A check before you print.** The Queue pane in the 3D view and each queued item say in a line if a model is too big at that size, has loose floating pieces or walls too thin for the nozzle, looks saved in inches or metres, or barely touches the bed. Tap a line to see where. It only warns: nothing that is sent changes.
 - **AI suggestions for tags and descriptions.** Switch them on in Setup with any OpenAI-compatible address (off until you do), use Suggest tags on a model or Suggest for all, and approve what you like. Descriptions can be edited and are found by search.

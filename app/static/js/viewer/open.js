@@ -26,7 +26,7 @@ const OPEN_VIEWS = {
 };
 
 function setDraftChrome(isDraft) {
-  for (const id of ['tStar', 'tRefs', 'tAR', 'tQueue', 'tTags', 'tCredit', 'vtags']) {
+  for (const id of ['tStar', 'tRefs', 'tAR', 'tQueue', 'tSimilar', 'tTags', 'tCredit', 'vtags']) {
     const el = $(id);
     if (el) el.hidden = isDraft;
   }
@@ -36,16 +36,16 @@ function setDraftChrome(isDraft) {
       if (el) el.hidden = true;
     }
     $('vtags').innerHTML = '';
-    if (V.openPane === 'refs' || V.openPane === 'queue') openPanel(null);
+    if (V.openPane === 'refs' || V.openPane === 'queue' || V.openPane === 'similar') openPanel(null);
   }
 }
 
 // A CAD file is only looked at: nothing that queues, estimates or sends it, and one line that says why.
 function setCadChrome(cad) {
-  if (cad) for (const id of ['tQueue', 'tAR', 'tOutcome']) $(id).hidden = true;     // setDraftChrome shows them again
+  if (cad) for (const id of ['tQueue', 'tAR', 'tSimilar', 'tOutcome']) $(id).hidden = true;     // setDraftChrome shows them again
   $('vcad').hidden = !cad;
   $('vcad').textContent = cad ? 'Export it as 3MF or STL from your CAD program to print it.' : '';
-  if (cad && V.openPane === 'queue') openPanel(null);
+  if (cad && (V.openPane === 'queue' || V.openPane === 'similar')) openPanel(null);
 }
 
 // ------------------------------------------------------------------ Open / close viewer

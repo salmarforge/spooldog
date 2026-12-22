@@ -1306,6 +1306,41 @@ class BackendTestSuite(unittest.TestCase):
         finally:
             self.json_req("POST", "/api/settings", {"dupes_fast_shape": True})
 
+    def test_similar_models_are_the_closest_shapes_and_never_copies(self):
+        import time
+        folder = os.path.join(self.root, "Home & Office/Likeness")
+        os.makedirs(folder)
+        try:
+            for name, size in (("cube", (30, 30, 30)), ("cube_copy", (30, 30, 30)), ("near_cube", (30, 30, 34)),
+                               ("rod", (4, 4, 90))):
+                _make_box_stl(os.path.join(folder, name + ".stl"), *size)
+            pack = "Home & Office/Likeness/pack.zip"
+            _make_box_stl(os.path.join(folder, "packed.stl"), 30, 30, 32)
+            with zipfile.ZipFile(os.path.join(self.root, pack), "w") as z:
+                z.write(os.path.join(folder, "packed.stl"), "packed.stl")
+            os.remove(os.path.join(folder, "packed.stl"))
+            self.json_req("POST", "/api/dupes/analyze", {})
+            for _ in range(200):
+                if self.json_req("GET", "/api/dupes")[2]["state"] == "done":
+                    break
+                time.sleep(0.05)
+            url = "/api/similar?path=" + urllib.parse.quote("Home & Office/Likeness/cube.stl")
+            st, _, got = self.json_req("GET", url)
+            self.assertEqual((st, got["state"]), (200, "ok"))
+            names = [i["name"] for i in got["items"]]
+            self.assertNotIn("cube.stl", names)
+            self.assertNotIn("cube_copy.stl", names)
+            self.assertLess(names.index("near_cube.stl"), (names + ["rod.stl"]).index("rod.stl"))
+            self.assertEqual(self.json_req("GET", "/api/similar?path=../outside.stl")[0], 404)
+            self.assertIn("packed.stl", names)
+            self.json_req("POST", "/api/hidden", {"paths": [pack]})
+            names = [i["name"] for i in self.json_req("GET", url)[2]["items"]]
+            self.assertNotIn("packed.stl", names, "a model in a hidden pack is hidden too")
+            self.json_req("POST", "/api/hidden", {"paths": [pack], "hide": False})
+        finally:
+            shutil.rmtree(folder)
+            self.library.build_index()
+
     def test_tgz_pack_lists_and_thumbs_like_a_zip(self):
         import tarfile
         folder = os.path.join(self.root, "Home & Office/Tar Pack")
