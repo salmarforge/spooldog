@@ -2,6 +2,10 @@
    Prints — Design System & Layout
    Dark studio workshop theme: layered slate surfaces, crisp hairlines,
    emerald green primary accent, tabular metrics, iOS Safari + desktop ready.
+
+   Widths: 600 (phone, max-width), 900 (side navigation; below it bottom tabs),
+   1100 (details panel beside the grid). Use these for new or changed rules.
+   Touch is not a width: ask for (pointer: coarse), see 16-tablet.css.
    ========================================================================== */
 
 :root {
