@@ -2,7 +2,9 @@
 
 ## 2026-12-22
 ### New
+- **Similar models.** "Similar" in the 3D view shows the closest models by shape, and a project's page ends with a row of them. It uses what Find duplicates reads, so run that once; nothing leaves your site.
 - **See what a print costs.** Type what you paid on a spool once (or keep prices in Spoolman) and prints, queue lists and each month in the history show the cost, with failed prints counted apart. Electricity can be added in Setup > Print costs. Where no price is known, nothing is shown.
+- **A check before you print.** The Queue pane in the 3D view and each queued item say in a line if a model is too big at that size, has loose floating pieces or walls too thin for the nozzle, looks saved in inches or metres, or barely touches the bed. Tap a line to see where. It only warns: nothing that is sent changes.
 - **AI suggestions for tags and descriptions.** Switch them on in Setup with any OpenAI-compatible address (off until you do), use Suggest tags on a model or Suggest for all, and approve what you like. Descriptions can be edited and are found by search.
 - **A wish page for others at home.** Switch it on in Setup: on its own address they browse, tap "Please print this", pick a colour and add their name. Each wish waits for your OK in the Queue, and they see asked, OK, printing and done with the photo. Nothing else can be changed from there.
 - **Fill in a new spool from a shared list.** In Add a spool, turn on the shared filament list (the public SpoolmanDB list, downloaded and kept here, off until you say so), type a maker, material or colour and tap your spool: its colour, weight and the maker's temperatures are filled in. The switch is in Setup too.
@@ -19,6 +21,8 @@
 - **Kinder to screen readers.** Buttons, switches and pictures say what they are and whether they are on, and a print's progress is read out quietly.
 
 ### Fixed
+- **Deleting a queued file says so at once.** Instead of asking first and then refusing, the site tells you it is in the print queue and offers to open it there.
+- **Undo after moving into a new folder** takes you back to where the files were, not to "That folder is not here".
 - **Category names on Home line up.** A category with something printed in it no longer shows its name higher than the others.
 - **Help's back button works.**
 - **A damaged file no longer costs its folder its picture.** A folder's card is drawn from the next file that can be drawn, and only the damaged file is listed under Setup > Scan issues, not the folder as well.

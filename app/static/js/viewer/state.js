@@ -14,6 +14,7 @@ export const V = {
   lastSingle: null,
   pendingQueueItem: null,
   openPane: null,
+  wantMark: null,     // the print-check line tapped in the queue
   selSlotIdx: 0,
   draftClose: null,
   openView: null,     // the camera preset this model opened at (null = the usual top-isometric angle)

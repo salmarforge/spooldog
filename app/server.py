@@ -61,6 +61,7 @@ import headspool
 import catalogs
 import mcp
 import ownthumb
+import printcheck
 import meshio
 import mover
 import notify
@@ -69,6 +70,7 @@ import profiles
 import proposals
 import scanner
 import settings
+import similar
 import sources
 import spoolman
 import spoollabel
@@ -705,6 +707,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(grid(
                     q("path"), q("flat") == "1", q("sort") or "name", q("printed") or "any", split("format"),
                     q("source"), split("tag"), q("q"), show_hidden, off, lim, printed_by_path()))
+            if u.path == "/api/similar":
+                return self.send_json(similar.similar(q("path"), show_hidden))
             if u.path == "/api/search":
                 snap = get_index()
                 return self.send_json({"results": catalogs.search(q("q"), show_hidden, q("scope")), "indexed": len(snap.entries)})
@@ -843,6 +847,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(ar_status(q("key")))
             if u.path == "/api/estimate":
                 return self.send_json(estimate_get(q("id")))
+            if u.path == "/api/check":
+                return self.send_json(printcheck.check(q("path"), q("scale", "100")))
             m = _RE_AR_FILE.match(u.path)
             if m:
                 key, ext = m.group(1), m.group(2)

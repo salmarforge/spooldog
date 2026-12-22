@@ -229,7 +229,7 @@ function openMenu(el, x, y) {
 }
 
 const IN_PACK = /\.(zip|7z|rar|tar|tgz|tar\.gz)\//i;      // a file inside a pack: the pack is its catalog
-const openQueueItem = (path) => ((state.queueData && state.queueData.items) || []).find((i) => i.path === path && i.status !== 'printed');
+export const openQueueItem = (path) => ((state.queueData && state.queueData.items) || []).find((i) => i.path === path && i.status !== 'printed');
 
 async function queueOne(it) {
   try {
