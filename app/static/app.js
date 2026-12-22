@@ -21,7 +21,7 @@ import {
   openHistory, openCollections, openPrinter, renderPrinter, renderStrip, pollPrinter, openCatalog,
   saveCatalogScroll, initSheets,
 } from './js/sheets.js';
-import { openFilaments, initFilaments } from './js/filaments.js';
+import { openFilaments, refreshFilaments, initFilaments } from './js/filaments.js';
 import { openSpoolPage } from './js/spoollabel.js';
 import { crumbs, showDir, runSearch, bumpListToken, refreshHomeQueue, initBrowse } from './js/browse.js';
 import { initTags, openQueueItem } from './js/tags.js';
@@ -357,7 +357,7 @@ function catchUp() {
   if (document.hidden || isTyping() || document.querySelector('dialog[open]')) return;
   if (!$('queue').hidden) openQueue();
   else if (seen.queue.lost) loadQueue();
-  if (!$('fil').hidden) openFilaments();
+  if (!$('fil').hidden) refreshFilaments();
   else if (seen.filaments.lost) loadFilaments(true);
 }
 // 'offline' too: the read fails at once, so the line shows without anyone tapping.

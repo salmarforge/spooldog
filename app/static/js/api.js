@@ -75,15 +75,16 @@ export function nowPrintingId() {
 // A read that hears nothing for this long is dropped and tried once more. A write is sent once only.
 const READ_MS = 15000;
 const WRITE_MS = 60000;
+const LONG_WRITE_MS = 600000;      // a backup, a restore or a model test answers only when it is done
 export const NO_ANSWER = 'No answer. Check before you try again';
 
 // fetch that always ends. The time limit is on silence, so a big list still arrives on a slow line.
-export async function request(url, opts = {}) {
+export async function request(url, opts = {}, writeMs = WRITE_MS) {
   const read = !opts.method || opts.method === 'GET';
   for (let tries = read ? 2 : 1; ; tries--) {
     const stop = new AbortController();
     let timer = 0;
-    const wait = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), read ? READ_MS : WRITE_MS); };
+    const wait = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), read ? READ_MS : writeMs); };
     try {
       wait();
       const r = await fetch(url, { ...opts, signal: stop.signal });
@@ -142,7 +143,7 @@ export async function qpost(url, body, method = 'POST') {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
-  });
+  }, url.startsWith('/api/queue') ? WRITE_MS : LONG_WRITE_MS);
   let j = {};
   try { j = await r.json(); } catch { /* non-JSON error */ }
   if (!r.ok) throw new Error(j.message || j.error || `Request failed (${r.status})`);

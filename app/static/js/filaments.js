@@ -115,19 +115,25 @@ async function change(payload) {
   return state.filaments;
 }
 
-async function showList() {
+// What #filBody shows: 'list', 'form', 'shopping' or 'spool'. An answer that comes late redraws only the list.
+const onList = () => $('filBody').dataset.view === 'list';
+
+// `from` is what was on screen when a change was started: it goes back to the list unless something else was opened.
+function showList(from) {
+  if (!onList() && $('filBody').firstChild !== from) return;
   const y = $('fil').scrollTop;
-  await openFilaments(state.filaments);
+  openFilaments(state.filaments);
   $('fil').scrollTop = y;
 }
 
 const setStatus = (f, status) => change({ op: 'save', ...spoolRef(f), row: { ...rowOf(f), status } });
 
 async function markUsedUp(f) {
+  const from = $('filBody').firstChild;
   if (!await setStatus(f, 'out')) return;
-  await showList();
+  showList(from);
   toastAction(`${f.colour} moved to Used up.`, 'Undo', async () => {
-    if (await setStatus(f, f.status === 'unopened' ? 'unopened' : 'have')) await showList();
+    if (await setStatus(f, f.status === 'unopened' ? 'unopened' : 'have')) showList(from);
   });
 }
 
@@ -287,21 +293,35 @@ function usedShelf(spools) {
   return shelf;
 }
 
-export async function openFilaments(cached) {
-  if (location.hash !== '#f') return;
+// Show the list: what is known at once, then what a new read says.
+export function openFilaments(cached) {
+  if (location.hash !== '#f') return undefined;
   $('fil').hidden = false;
+  const known = cached || state.filaments;
+  if (known) drawList(known);
+  else {
+    listHead();
+    $('filBody').innerHTML = '';
+    $('filBody').append(skeletonRows(4));
+  }
+  return cached ? undefined : refreshFilaments();
+}
+
+// Read again. A form or the shopping list stays as it is; only the "No connection" line follows.
+export async function refreshFilaments() {
+  const data = await loadFilaments(true);
+  if (location.hash === '#f' && onList()) drawList(data);
+}
+
+function listHead() {
   $('filAddBtn').hidden = false;
   $('filTitle').textContent = 'Filaments';
+  $('filBody').dataset.view = 'list';
+}
+
+function drawList(data) {
+  listHead();
   const body = $('filBody');
-  let data = cached;
-  if (!data) {
-    if (!state.filaments) {
-      body.innerHTML = '';
-      body.append(skeletonRows(4));
-    } else if (!body.childElementCount) openFilaments(state.filaments);       // the last list while the new one loads
-    data = await loadFilaments(true);
-    if (location.hash !== '#f') return;
-  }
   body.innerHTML = '';
   paintStale('filaments');
   if (data.error) {
@@ -404,7 +424,7 @@ export async function openFilaments(cached) {
         c.title = [q.textContent, f.why].filter(Boolean).join(' · ');
       }
       c.append(sw, txt);
-      if (h.present) wireHeadCard(c, h, f, () => openFilaments(data));
+      if (h.present) wireHeadCard(c, h, f, () => { if (onList()) openFilaments(data); });
       if (h.present && !f.matched && !fromSm) {
         const add = document.createElement('button');
         add.type = 'button';
@@ -484,7 +504,7 @@ export async function openFilaments(cached) {
         const right = document.createElement('em');
         const weigh = f.left_g === 0
           ? rowButton('fweigh', 'Mark as used up', () => markUsedUp(f))
-          : rowButton('fweigh', 'Weigh', async () => { if (await weighSpool(f)) await showList(); });
+          : rowButton('fweigh', 'Weigh', async () => { if (await weighSpool(f)) showList(); });
         if (f.left_g !== 0) {
           weigh.setAttribute('aria-label', `Weigh ${f.colour}`);
           weigh.hidden = !canWeigh();
@@ -556,12 +576,13 @@ export function openShopping(list) {
   const body = $('filBody');
   const y = $('fil').scrollTop;
   $('filAddBtn').hidden = true;
+  body.dataset.view = 'shopping';
   body.innerHTML = '';
   const back = document.createElement('button');
   back.type = 'button';
   back.className = 'mini fshopback';
   back.textContent = '‹ All spools';
-  back.onclick = async () => { await openFilaments(); $('fil').scrollTop = y; };
+  back.onclick = () => { openFilaments(); $('fil').scrollTop = y; };
   const h = document.createElement('h2');
   h.textContent = 'Shopping list';
   body.append(back, h);
@@ -638,6 +659,7 @@ export function filForm(f, preset, undo) {
   const body = $('filBody');
   const y = $('fil').scrollTop;
   $('filAddBtn').hidden = true;
+  body.dataset.view = 'form';
   body.innerHTML = '';
   const h = document.createElement('h2');
   h.textContent = f ? 'Change spool' : 'Add a spool';
@@ -1023,6 +1045,7 @@ export function filForm(f, preset, undo) {
       save.disabled = false;
       return;
     }
+    if (!form.isConnected) return;       // something else was opened while it saved
     if (after) {
       const rows = state.filaments.filaments || [];
       const r = rows.find((x) => x.line === f.line && x.colour === payload.row.colour)
@@ -1030,7 +1053,7 @@ export function filForm(f, preset, undo) {
       toast(after.stay);
       if (r) { filForm(r, null, after.undo); return; }
     }
-    await openFilaments();
+    openFilaments();
     $('fil').scrollTop = y;
   };
 
@@ -1044,7 +1067,7 @@ export function filForm(f, preset, undo) {
   cancel.type = 'button';
   cancel.className = 'mini';
   cancel.textContent = 'Cancel';
-  cancel.onclick = async () => { await openFilaments(); $('fil').scrollTop = y; };
+  cancel.onclick = () => { openFilaments(); $('fil').scrollTop = y; };
   btns.append(save, cancel);
   if (f && f.left_g === 0 && !f.out) {
     btns.append(rowButton('mini', 'Mark as used up', () => { status.value = 'out'; submit(); }));
