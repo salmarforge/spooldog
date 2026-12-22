@@ -7,6 +7,7 @@
 import { $, enc, baseName, parentOf, dirHash, viewHash, thumbUrl, mm, STATUS_TEXT, isTyping, isCad } from './utils.js';
 import { go } from './api.js';
 import { svgIcon } from './ui.js';
+import { showCanLine } from './canprint.js';
 import { openTagEditor } from './tags.js';
 import { CTEXT, openCreditEditor } from './credits.js';
 import { addToCatalog } from './catalogs.js';
@@ -166,7 +167,10 @@ function showDetails(card) {
   const [catS, catB] = block('Catalog');
   const [histS, histB] = block('Queue and printed');
 
-  p.append(head, pic, where, acts, facts, tagS, credS, catS, histS);
+  const can = el('div');
+  if (!cad) showCanLine(can, path, () => t === token);
+
+  p.append(head, pic, where, can, acts, facts, tagS, credS, catS, histS);
   p.hidden = false;
   p.scrollTop = 0;
   document.body.classList.add('dp-on');

@@ -52,6 +52,7 @@ from queue_service import (
 )
 import aisuggest
 import backup
+import canprint
 import convert3mf
 import credits
 import descriptions
@@ -673,7 +674,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValidationError("Offset and limit are whole numbers.")
                 return self.send_json(grid(
                     q("path"), q("flat") == "1", q("sort") or "name", q("printed") or "any", split("format"),
-                    q("source"), split("tag"), q("q"), show_hidden, off, lim, printed_by_path()))
+                    q("source"), split("tag"), q("q"), show_hidden, off, lim, printed_by_path(),
+                    q("can") or "any", canprint.check))
+            if u.path == "/api/canprint":
+                return self.send_json(canprint.one(q("path")))
             if u.path == "/api/search":
                 snap = get_index()
                 return self.send_json({"results": catalogs.search(q("q"), show_hidden, q("scope")), "indexed": len(snap.entries)})

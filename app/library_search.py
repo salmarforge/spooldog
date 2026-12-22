@@ -213,12 +213,16 @@ def _query_hits(snap, q):
 
 
 def grid(path="", flat=False, sort="name", printed="any", formats=None, source="", tag=None, q="",
-         show_hidden=False, offset=0, limit=120, printed_of=None):
+         show_hidden=False, offset=0, limit=120, printed_of=None,
+         can="any", can_of=None):
     """Models of a folder (or of everything under it with flat), filtered, sorted and in pages, from the index.
 
     printed_of: {path: "printed" | "failed"} from the queue's history. Answers the toolbar's listing contract:
     total/bytes of the filtered set, library for the whole library (no hidden, no Archive), items, folders
-    (their models and bytes), next."""
+    (their models and bytes), next.
+
+    can keeps what can be printed ("loaded", "shelf" which includes loaded) or what is "missing" something;
+    can_of(files) is canprint.check."""
     snap = get_index()
     path = (path or "").strip("/")
     if sort not in GRID_SORTS:
@@ -247,6 +251,12 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
     want_tags = [t.strip().lower() for t in (tag or ()) if t.strip()]
     hits = _query_hits(snap, q) if (q or "").strip() else None
 
+    verdicts, checking = {}, 0
+    if can != "any":
+        if can not in ("loaded", "shelf", "missing"):
+            raise ValidationError("Can print is one of any, loaded, shelf, missing.")
+        verdicts, checking = can_of([(e[1], e[5]) for e in snap.entries
+                                     if e[0] in ("model", "gcode") and e[1].startswith(pre)])
     lib_n = lib_b = 0
     picked, folders = [], {}
     for e in snap.entries:
@@ -277,6 +287,10 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
         pr = printed_of.get(p, "never")
         if printed != "any" and pr != printed:
             continue
+        if can != "any":
+            state = (verdicts.get(p) or {}).get("state")
+            if state != can and not (can == "shelf" and state == "loaded"):
+                continue
         rest = p[len(pre):]
         if not flat and "/" in rest:
             sub = rest.split("/", 1)[0]
@@ -310,8 +324,10 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
             "printed": pr, "thumb": f"/thumb?path={urllib.parse.quote(p, safe='')}&v={urllib.parse.quote(v + ownthumb.suffix(p), safe='')}",
             "project": proj, "hidden": h,
         })
+        if can != "any":
+            items[-1]["can"] = verdicts[p]
     out_folders = [] if flat else [
         {"path": pre + n, "name": n, "models": c[0], "bytes": c[1]} for n, c in sorted(folders.items(), key=lambda kv: kv[0].lower())]
     nxt = offset + limit
     return {"total": total, "bytes": nbytes, "library": {"models": lib_n, "bytes": lib_b},
-            "items": items, "folders": out_folders, "next": nxt if nxt < total else None}
+            "items": items, "folders": out_folders, "next": nxt if nxt < total else None, "checking": checking}

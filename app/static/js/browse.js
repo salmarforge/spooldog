@@ -13,6 +13,7 @@ import {
   TEXT, hidQ, hasAllTags, tagQuery, tally, toggleTag, chipRow,
   tb, tbGridOn, tbNarrowed, tbQuery, toolbar, counterText,
 } from './filters.js';
+import { canLine, canNote } from './canprint.js';
 import {
   CTEXT, creditActive, clearCredit, creditQuery, creditMatch, creditTitle, creditChipsFor, creditCards,
 } from './credits.js';
@@ -913,6 +914,7 @@ function gridCard(m) {
     : card({ href: viewHash(m.path), thumb: m.thumb, name: m.name, sub, icon: 'model', path: m.path, kind: 'model', tagged: m.tags, hidden: m.hidden });
   c.title = m.path;
   if (m.printed === 'failed') c.classList.add('pfail');
+  if (m.can) c.append(canLine(m.can, true));
   return c;
 }
 
@@ -964,6 +966,7 @@ function pagedModels(main, data, urlAt, title, listPath) {
 
 function clearFilters() {
   tb.printed = 'any';
+  tb.can = 'any';
   tb.formats = [];
   tb.source = '';
 }
@@ -1045,13 +1048,14 @@ async function showGrid(path, opts = {}) {
     kind: 'dir',
   })));
   if (fs) main.append(fs);
+  canNote(main, data, () => showDir(path, { silent: true }));
   pagedModels(main, data, urlAt, tb.flat ? 'Every model in this folder' : 'Models', path);
   if (up !== undefined) {
     state.lastList.up = up;
     crumbs(path);      // the header's rename and delete act on the project, not on `source`
   }
   if (!data.total && !data.folders.length) {
-    if (tbNarrowed(false)) noMatch(main, () => showDir(path));
+    if (tbNarrowed(false)) { if (!data.checking) noMatch(main, () => showDir(path)); }
     else main.append(emptyState({ icon: 'folder', title: 'No models here', text: 'There are no model files under this folder.' }));
   }
   applyBadges(main);
@@ -1087,8 +1091,9 @@ async function searchGrid(q, sel, t) {
   counterText(count, data.total, data.bytes, true);
   const row = chipRow(tally(data.items.map((x) => ({ tagged: x.tags }))), (tg) => { toggleTag(tg); redo(); }, () => { state.tagSel.length = 0; redo(); });
   if (row) main.append(row);
+  canNote(main, data, redo);
   pagedModels(main, data, urlAt, !q && sel.length ? TEXT.tagMatches(sel) : !q && creditActive() ? creditTitle() : 'Matches', null);
-  if (!data.total) noMatch(main, redo);
+  if (!data.total && !data.checking) noMatch(main, redo);
   applyBadges(main);
   window.scrollTo(0, 0);
 }
