@@ -389,6 +389,11 @@ check(used(f1, t1, "failed", mm=0, layer=1)["grams"] == layer1["grams"],
 check(used(f1, None, "failed", mm=0, progress=0.5)["grams"] == share["grams"],
       "and the same from its progress")
 check(used(f1, t1, "failed", mm=0)["grams"] == {}, "a counted length of nothing is nothing, not a guess")
+check(used(f1, t1, "failed", layer=0, progress=0.5) == used(f1, t1, "failed", progress=0.5),
+      "layer 0 beside a progress number means the printer was not told its layers")
+check(used(f1, t1, "failed", layer=0, mm=t1["total_mm"] / 2) == used(f1, t1, "failed", mm=t1["total_mm"] / 2),
+      "layer 0 beside a counted length leaves the length to answer")
+check(used(f1, t1, "failed", layer=float("nan"))["how"] == "unknown", "a layer of nan is not a number")
 
 none = used(f1, t1, "failed")
 check(none["grams"] == {} and none["how"] == "unknown" and none["why"],

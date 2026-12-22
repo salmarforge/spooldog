@@ -10,6 +10,7 @@ no density table is needed, and a print whose usage cannot be worked out comes b
 words saying why. Slots follow the slicer: tool `T0` is slot 1 and `T15` is slot 16, the numbering `gcode.parse`
 reports.
 """
+import math
 import re
 
 MAX_SLOTS = 16              # T0 .. T15
@@ -43,9 +44,10 @@ def _lines(chunks):
 
 def _number(text):
     try:
-        return float(text)
+        value = float(text)
     except (TypeError, ValueError):
         return None
+    return value if math.isfinite(value) else None
 
 
 def _args(body):
@@ -374,6 +376,8 @@ def used(facts, table, outcome, *, mm=None, layer=None, layers=None, progress=No
     mm, layer, progress = _number(mm), _number(layer), _number(progress)
     if mm is not None and mm <= 0 and ((layer or 0) > 0 or (progress or 0) > 0):
         mm = None          # some drivers report 0 mm meaning "not counted", not "nothing used yet"
+    if layer is not None and layer <= 0 and ((mm or 0) > 0 or (progress or 0) > 0):
+        layer = None       # the same for layer 0: a file that never tells the printer its layers
 
     if mm is None and layer is None:
         if progress is None:
