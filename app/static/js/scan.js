@@ -209,6 +209,15 @@ export function scanCard({ el, section, save }) {
       if (typeof cfg.dupes_fast_shape === 'boolean') fastShape.checked = cfg.dupes_fast_shape;
     };
     s.append(el('label', { class: 'scheck sc-dupes-opt' }, fastShape, 'Quick shape check for big 3MF projects'));
+
+    const drawAll = el('input', { type: 'checkbox', checked: cfg.thumbs_all === true });
+    drawAll.onchange = async () => {
+      const on = drawAll.checked;
+      await save({ thumbs_all: on }, on ? 'All pictures will be drawn after a scan' : 'Pictures are drawn as you browse');
+      if (typeof cfg.thumbs_all === 'boolean') drawAll.checked = cfg.thumbs_all;
+      load();
+    };
+    s.append(el('label', { class: 'scheck sc-dupes-opt' }, drawAll, 'Draw all pictures after a scan'));
   }
 
   let pollTimer = 0;
@@ -216,7 +225,7 @@ export function scanCard({ el, section, save }) {
 
   function schedulePoll(st) {
     clearTimeout(pollTimer);
-    if (st && st.state === 'scanning') {
+    if (st && (st.state === 'scanning' || st.pictures)) {
       pollTimer = setTimeout(() => {
         if (s.isConnected && !$('setup').hidden) load();
       }, 2500);
@@ -230,6 +239,8 @@ export function scanCard({ el, section, save }) {
       el('i', { class: 'sc-dot ' + st, 'aria-hidden': 'true' }),
       el('span', {}, scanStateText(d)));
     body.append(statusLine);
+    const left = d.pictures && d.pictures.left;
+    if (left) body.append(el('p', { class: 'sline sc-note' }, `Drawing pictures: ${left} left`));
     if (d.watch_note) body.append(el('p', { class: 'sline sc-note' }, d.watch_note));
     if (d.since_start) body.append(el('p', { class: 'snote sc-since' }, d.since_start));
 
