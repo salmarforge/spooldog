@@ -1,4 +1,4 @@
-// "Convert for my printer" sheet: inspects a saved Orca-family 3MF project,
+// "Convert for my printer" sheet: inspects a saved Orca-family or PrusaSlicer 3MF project,
 // lets the user pick the target printer and spool per colour, and saves a
 // converted copy beside the original.
 
@@ -84,6 +84,7 @@ export function openConvertSheet(path) {
   let busy = false;
   let currentData = null;
   let currentTarget = '';
+  let chosenPlates = null;
   let rows = [];
 
   const renderFoot = (primaryBtn) => {
@@ -135,7 +136,6 @@ export function openConvertSheet(path) {
         material,
         finish,
         spool,
-        proposedSpoolId: spool ? String(spool.id) : '',
         used,
         profile_ok,
         hex: (spool && spool.hex) || m.hex || origHex,
@@ -180,6 +180,38 @@ export function openConvertSheet(path) {
     }
     if (targetWrap.childNodes.length) body.append(targetWrap);
 
+    // Which plates to bring along, when there are several
+    const plates = Array.isArray(project.plates) ? project.plates : [];
+    const plateBoxes = [];
+    if (plates.length > 1) {
+      const set = el('fieldset', 'cvt-plates');
+      set.append(el('legend', null, 'Plates to bring along'));
+      const picked = new Set(project.selected_plates || plates.map((p) => p.n));
+      for (const plate of plates) {
+        const lbl = el('label', 'cvt-plate');
+        const box = el('input');
+        box.type = 'checkbox';
+        box.value = String(plate.n);
+        box.checked = picked.has(plate.n);
+        box.onchange = () => {
+          if (busy) return;
+          const now = plateBoxes.filter((b) => b.checked).map((b) => Number(b.value));
+          if (!now.length) {
+            box.checked = true;
+            return;
+          }
+          chosenPlates = now.length === plates.length ? null : now;
+          loadInspect(currentTarget);
+        };
+        const text = el('span');
+        text.append(el('b', null, `Plate ${plate.n}`), el('small', null, (plate.objects || []).join(', ')));
+        lbl.append(box, text);
+        plateBoxes.push(box);
+        set.append(lbl);
+      }
+      body.append(set);
+    }
+
     // Server note (e.g. project has more colours than the printer has heads)
     const noteText = String(data.note || '').trim();
     const noteBox = el('p', 'cvt-warn cvt-note', noteText);
@@ -189,8 +221,7 @@ export function openConvertSheet(path) {
 
     const rowSpoolLabel = (r) => {
       if (!r.spool) return 'Original colour';
-      const fin = r.spool.finish || (String(r.spool.id) === r.proposedSpoolId ? r.finish : '');
-      return colourWithFinish(r.spool.name, fin);
+      return colourWithFinish(r.spool.name, r.spool.finish);
     };
 
     // Inline error and status areas
@@ -220,7 +251,8 @@ export function openConvertSheet(path) {
       const origSw = el('i', 'cvt-sw');
       origSw.style.background = swatchBg(row.origHex);
       const origMeta = el('div', 'cvt-meta');
-      origMeta.append(el('b', null, `Colour ${row.slot}`), el('small', null, row.material));
+      origMeta.append(el('b', null, `Colour ${row.slot}`),
+        el('small', null, row.finish ? `${row.finish} ${row.material}` : row.material));
       origSide.append(origSw, origMeta);
 
       const arrow = el('span', 'cvt-arrow', '→');
@@ -256,7 +288,8 @@ export function openConvertSheet(path) {
       for (const sp of opts) {
         const opt = document.createElement('option');
         opt.value = String(sp.id);
-        opt.textContent = sp.open === false ? `${sp.name} (sealed)` : sp.name;
+        const label = colourWithFinish(sp.name, sp.finish);
+        opt.textContent = sp.open === false ? `${label} (sealed)` : label;
         pick.append(opt);
       }
       const keepOpt = document.createElement('option');
@@ -324,7 +357,7 @@ export function openConvertSheet(path) {
       busy = on;
       convertBtn.disabled = on;
       if (targetSelect) targetSelect.disabled = on;
-      for (const s of rowSelects) s.disabled = on;
+      for (const s of [...rowSelects, ...plateBoxes]) s.disabled = on;
     };
 
     convertBtn.onclick = async () => {
@@ -345,7 +378,7 @@ export function openConvertSheet(path) {
       }));
 
       try {
-        const res = await convertProject(path, currentTarget, payloadMapping);
+        const res = await convertProject(path, currentTarget, payloadMapping, chosenPlates);
         if (!d.open) return;
         runBox.hidden = true;
         const resNote = String((res && (res.note || (res.report && res.report.note))) || '').trim();
@@ -364,7 +397,7 @@ export function openConvertSheet(path) {
         setDisabled(false);
         // Keep pickers disabled after conversion so the saved summary stays clear
         if (targetSelect) targetSelect.disabled = true;
-        for (const s of rowSelects) s.disabled = true;
+        for (const s of [...rowSelects, ...plateBoxes]) s.disabled = true;
         openBtn.focus();
       } catch (err) {
         if (!d.open) return;
@@ -394,22 +427,19 @@ export function openConvertSheet(path) {
     const keptLine = kept === 1 ? '1 setting kept' : `${kept} settings kept`;
     box.append(el('p', 'cvt-kept', keptLine));
 
-    const skipped = Array.isArray(report.skipped) ? report.skipped : [];
+    const groups = Array.isArray(report.left_out) ? report.left_out : [];
+    const count = groups.reduce((n, g) => n + g.items.length, 0);
     const det = el('details', 'cvt-skipped');
-    det.append(el('summary', null, `Left out (${skipped.length})`));
-    if (skipped.length) {
+    det.append(el('summary', null, count ? `Not carried over (${count})` : 'Everything was carried over'));
+    for (const group of groups) {
+      det.append(el('h4', 'cvt-skip-title', group.title), el('p', 'cvt-skip-why', group.why));
       const ul = el('ul', 'cvt-skip-list');
-      for (const item of skipped) {
-        const li = el('li');
-        if (item && item.key) {
-          li.append(el('code', 'cvt-skip-key', String(item.key)), document.createTextNode(' — '));
-        }
-        li.append(document.createTextNode((item && item.why) ? String(item.why) : ''));
+      for (const item of group.items) {
+        const li = el('li', null, item.value ? `${item.name}: ${item.value}` : item.name);
+        if (item.object) li.append(el('span', 'cvt-skip-on', ` (only on ${item.object})`));
         ul.append(li);
       }
       det.append(ul);
-    } else {
-      det.append(el('p', 'cvt-skip-none', 'Nothing was left out.'));
     }
     det.ontoggle = () => { if (det.open) det.scrollIntoView({ block: 'nearest' }); };
     box.append(det);
@@ -424,14 +454,16 @@ export function openConvertSheet(path) {
     } else {
       // Updating for a newly picked target printer
       busy = true;
-      for (const ctrl of body.querySelectorAll('select')) ctrl.disabled = true;
+      for (const ctrl of body.querySelectorAll('select, input')) ctrl.disabled = true;
       for (const btn of foot.querySelectorAll('button.go')) btn.disabled = true;
     }
     try {
-      const data = await convertInspect(path, target);
+      const data = await convertInspect(path, target, chosenPlates);
       if (myReq !== reqId || !d.open) return;
       busy = false;
+      const at = body.scrollTop;
       renderInspect(data);
+      body.scrollTop = at;
     } catch (err) {
       if (myReq !== reqId || !d.open) return;
       busy = false;

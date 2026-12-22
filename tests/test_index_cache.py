@@ -127,6 +127,23 @@ class IndexCache(unittest.TestCase):
         library.build_index()
         self.assertTrue(os.path.exists(index_cache.FILE))
 
+    def test_a_renamed_source_shows_its_new_name(self):
+        """Also when a pass publishes after the new name is saved and before the paths have moved to it."""
+        src = {"id": "s1", "name": "New", "path": _tmp, "on": True}
+        li._parts["s1"] = {"items": [("model", "Old/a.stl", "1-1")], "recent": [(1.0, "Old/a.stl", "model", "1-1")],
+                           "notes": [], "stats": {"Old/a.stl": (1, 1, 1)}, "found": {}, "files": 1, "read": 0}
+        try:
+            with mock.patch.object(li.sources, "extras", lambda: [src]), mock.patch.object(li, "repath"):
+                li._publish()
+                li.source_renamed("s1", "Old", "New")
+                li._publish()
+                paths = {e[1] for e in li.get_index().entries}
+            self.assertIn("New/a.stl", paths)
+            self.assertNotIn("Old/a.stl", paths)
+        finally:
+            li._parts.pop("s1", None)
+            li._publish()
+
     def test_untagged_files_do_not_read_the_tags_again(self):
         tags.change_tags({"paths": ["Toys/Boat"], "add": ["water"]}, library.path_exists)
         ov = tags.overlay(li.get_index())

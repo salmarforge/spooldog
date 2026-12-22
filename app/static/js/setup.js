@@ -595,11 +595,17 @@ function presetsCard() {
   return s;
 }
 
+function installCard() {
+  const s = section('Install as an app', 'In Chrome or Edge, use the install button in the address bar (on Android: menu, then Add to home screen). The app can then open STL, 3MF, OBJ, STEP and G-code files from your computer, and take them from Android’s share menu.');
+  if (!window.isSecureContext) s.append(el('p', { class: 'snote' }, 'This address is plain http, so the browser will not offer it. Installing needs HTTPS.'));
+  return s;
+}
+
 function render() {
   const body = $('setupBody');
   const y = $('setup').scrollTop;
   body.innerHTML = '';
-  body.append(topCard(), scanCard({ el, section, save }), sourcesCard({ el, section, onChange }), presetsCard(), categoriesCard(), librariesCard(), filingCard(), siteCard(), spoolmanCard(), costsCard(), filamentListCard({ el, section }), aiCard({ el, section, save, render }), priorityCard({ el, section, save, render }), wishSetupCard({ el, section, save, render }), agentsCard(), integrationsCard(), timelapseCard({ el, section }), notifyCard({ el, section, field }));
+  body.append(topCard(), installCard(), scanCard({ el, section, save }), sourcesCard({ el, section, onChange }), presetsCard(), categoriesCard(), librariesCard(), filingCard(), siteCard(), spoolmanCard(), costsCard(), filamentListCard({ el, section }), aiCard({ el, section, save, render }), priorityCard({ el, section, save, render }), wishSetupCard({ el, section, save, render }), agentsCard(), integrationsCard(), timelapseCard({ el, section }), notifyCard({ el, section, field }));
   body.append(backupCard({ el, section, changed: () => { onChange(); render(); } }), fileListCard({ el, section }));
   body.append(el('p', { class: 'snote' }, `Spooldog ${cfg.version || ''}`));
   $('setup').scrollTop = y;

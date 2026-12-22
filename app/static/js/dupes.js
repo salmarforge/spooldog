@@ -2,6 +2,7 @@
 // review uncertain matches one by one, hide packs beside their own folder, bulk dismiss,
 // move extra copies or sides to the trash, and undo.
 
+import { changeVersions } from './versions.js';
 import { $, baseName, parentOf, dirHash, viewHash, thumbUrl, fmtSize } from './utils.js';
 import { state, back, forget } from './api.js';
 import { sure, toast, toastAction, svgIcon, emptyState, errorState } from './ui.js';
@@ -693,7 +694,20 @@ function renderNeedsReview(reviewGroups) {
     if (latest) render(latest);
   };
 
-  const foot = el('div', { class: 'dup-review-foot' }, notDupBtn, skipBtn);
+  // The oldest is taken for the original; the toast's Undo and "Made from..." put a wrong guess right.
+  const [first, ...rest] = [...files].sort((a, b) => String(a.mtime).localeCompare(String(b.mtime), undefined, { numeric: true })
+    || a.path.length - b.path.length);
+  const linkBtn = el('button', { type: 'button', class: 'mini dup-link', textContent: 'Link as versions' });
+  linkBtn.onclick = async () => {
+    linkBtn.disabled = true;
+    const done = await changeVersions({ paths: rest.map((f) => f.path), of: first.path },
+      `Linked: the newer one is made from ${baseName(first.path)}.`);
+    if (!done) { linkBtn.disabled = false; return; }
+    skippedReview.add(g.id);
+    if (latest) render(latest);
+  };
+
+  const foot = el('div', { class: 'dup-review-foot' }, rest.length ? linkBtn : null, notDupBtn, skipBtn);
 
   return el('section', { class: 'dup-review-sec', 'aria-label': 'Needs review' },
     head,

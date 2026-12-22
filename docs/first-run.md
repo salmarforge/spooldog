@@ -1,5 +1,8 @@
 # Your first ten minutes with Spooldog
 
+**New after version 1.5.0:** installing it as an app. The [nightly version](configuration.md#versions) has them first;
+the stable version gets them with its next release.
+
 Plain steps, in the order most people take them. Nothing here needs a printer.
 
 ## 1. Look around with the demo (two minutes)
@@ -7,7 +10,7 @@ Plain steps, in the order most people take them. Nothing here needs a printer.
 Start Spooldog with `SPOOLDOG_DEMO=1` and no models folder (see the [quickstart](index.md#quickstart)). It builds a
 made-up library inside its own cache folder and puts a small "Demo" label in the page header.
 
-![Home page of the demo library](screenshots/home-phone.png)
+![Home page of the demo library](screenshots/home-phone.webp){ .phone }
 
 - **Home** shows your categories, what was added this week and any loose files.
 - Tap a category, then a project. A project is a folder with the models, pictures and notes for one thing.
@@ -23,7 +26,7 @@ Nothing in the demo touches your own files, and it goes away when you stop using
 Point Spooldog at a folder of models (`/models` in the Docker command). The first time you open the site, a
 **welcome card** lists the top-level folders it found, with how many models and projects each holds.
 
-![The welcome card on a new folder](screenshots/welcome-phone.png)
+![The welcome card on a new folder](screenshots/welcome-phone.webp){ .phone }
 
 - **Use these folders as categories** turns each of them into a category in one tap.
 - **Not now** hides the card for this visit; **Don't show again** hides it for good.
@@ -35,7 +38,7 @@ Models that sit directly in the top level of your folder (not inside a folder) s
 
 Open **Setup** (More, then Setup, on a phone).
 
-![Setup](screenshots/setup-phone.png)
+![Setup](screenshots/setup-phone.webp){ .phone }
 
 - The top card says what this install is set up with. The **Printer** line tells you whether a printer address
   is set. With none, it says so, and that is fine.
@@ -51,7 +54,13 @@ filing rules; if Spooldog is unsure it asks you with one tap instead of guessing
 
 If you mounted the folder read-only, Spooldog only looks and never moves anything.
 
-## 5. With no printer
+## 5. Install it as an app
+
+In Chrome or Edge, use the install button in the address bar (on Android: menu, then Add to home screen). The app can
+then open STL, 3MF, OBJ, STEP and G-code files with a double-click, or take them from Android's share menu, without
+uploading them. Installing needs the site on **HTTPS**; on a plain http address the browser does not offer it.
+
+## 6. With no printer
 
 Leave the printer address empty. Then:
 
@@ -61,4 +70,10 @@ Leave the printer address empty. Then:
 - When you do get a printer, set `PRINTS_PRINTER_URL` to its address and the printer pages
   light up. Spooldog still never starts, pauses or stops a print; that button stays on the printer.
 
-Next: [installing and configuring](configuration.md) covers filing rules, agents and every setting; [printers and cameras](printers.md) and [security](security.md) have their own pages.
+## 7. Where to go from here
+
+- [The 3D view and AR](viewer.md): colours, size, looking inside a model.
+- [The library](library.md): tags, moving, duplicates.
+- [The queue](queue.md) and [filaments](filaments.md): what to print next, and whether you have the filament.
+
+For the server side: [installing and configuring](configuration.md) covers filing rules, agents and every setting; [printers and cameras](printers.md) and [security](security.md) have their own pages.

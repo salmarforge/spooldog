@@ -14,6 +14,7 @@ import scanner
 import settings
 import sources
 import tags
+import versions
 from config import (
     ARCH_EXT, CACHE, CAD_EXT, DATA, GCODE_EXT, MODEL_EXT, ROOT, AppError, catalog, ext_of, is_junk, log, mem_mb,
 )
@@ -412,12 +413,14 @@ def source_renamed(sid, old, new):
     fix = lambda p: n + p[len(o):] if p.startswith(o) else p      # noqa: E731
     with _publish_lock:
         part = _parts.get(sid)
-        if part is not None:
-            part["items"] = [(k, fix(p), v) for k, p, v in part["items"]]
-            part["recent"] = [(t, fix(p), k, v) for t, p, k, v in part["recent"]]
-            part["notes"] = [fix(p) for p in part["notes"]]
-            part["stats"] = {fix(p): st for p, st in part["stats"].items()}
-            part["found"] = {fix(p): it for p, it in part["found"].items()}
+        if part is not None:        # a new part, never the old one changed in place: _publish tells them apart as objects
+            _parts[sid] = dict(
+                part,
+                items=[(k, fix(p), v) for k, p, v in part["items"]],
+                recent=[(t, fix(p), k, v) for t, p, k, v in part["recent"]],
+                notes=[fix(p) for p in part["notes"]],
+                stats={fix(p): st for p, st in part["stats"].items()},
+                found={fix(p): it for p, it in part["found"].items()})
     scanner.forget(o)
     repath(old, new)
 
@@ -432,6 +435,7 @@ def _sweep_tags(entries):
             tags.sweep(lambda p: p in known or path_exists(p))
             credits.sweep(lambda p: p in known or path_exists(p))
             descriptions.sweep(lambda p: p in known or path_exists(p))
+            versions.sweep(lambda p: p in known or path_exists(p))
     except Exception:
         traceback.print_exc()
 

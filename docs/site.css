@@ -10,3 +10,7 @@
 .md-typeset .hero h1 { margin-bottom: .4em; }
 .md-typeset .md-button:not(.md-button--primary) { color: #22b573; border-color: #22b573; }
 .md-typeset .md-button:not(.md-button--primary):hover { background-color: #22b573; color: #0b0d10; }
+.md-typeset img[src*="screenshots/"] { border-radius: 8px; border: 1px solid #2a2f38; }
+.md-typeset img.phone, .md-typeset td img { width: 230px; }
+.md-typeset img.narrow { width: 420px; }
+.md-typeset img.logo { width: 200px; }
