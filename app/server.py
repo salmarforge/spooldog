@@ -82,6 +82,7 @@ import spoollabel
 import spoolmatch
 import tags
 import timelapse
+import versions
 import wishes
 import wishserver
 from store import COLL_STORE, FILAMENT_STORE
@@ -552,6 +553,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(ar_prepare(self.body_json()))
             if u.path == "/api/collections":
                 return self.send_json(c_change(None, self.body_json()))
+            if u.path == "/api/versions":
+                return self.send_json(versions.change(self.body_json(), path_exists))
             if u.path == "/api/tags":
                 return self.send_json(tags.change_tags(self.body_json(), path_exists))
             if u.path == "/api/description":
@@ -730,6 +733,10 @@ class Handler(BaseHTTPRequestHandler):
                     q("can") or "any", canprint.check))
             if u.path == "/api/canprint":
                 return self.send_json(canprint.one(q("path")))
+            if u.path == "/api/versions":
+                if q("path"):
+                    return self.send_json(versions.family(q("path"), path_exists, printed_by_path()))
+                return self.send_json(versions.overview(path_exists, printed_by_path()))
             if u.path == "/api/similar":
                 return self.send_json(similar.similar(q("path"), show_hidden))
             if u.path == "/api/search":

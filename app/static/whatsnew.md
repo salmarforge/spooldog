@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 ### New
+- **An original and its versions know each other.** A converted copy, a new version, a nameplate saved again under the same name and a file an assistant makes are linked by themselves; for the rest pick "Made from..." in a card's menu or the 3D view, or "Link as versions" in Find duplicates. Cards, search and the 3D view lead from one to the other, across folders and read-only libraries, with Undo.
 - **Spooldog as an app.** Install it from Chrome or Edge and it can open STL, 3MF, OBJ, STEP and G-code files from your computer or Android's share menu in the 3D view, without uploading them. A single model dropped on the page opens the same way, with Add to library.
 - **AI helps file an upload nobody could place.** With AI suggestions on, a new upload that filing can't place gets a suggested folder or new project and a few words why, on Home and in Approvals. Approve or deny it, and Undo takes it back.
 - **Spools keep count of what a print really used.** A print that stops part-way now takes off only what it used, and a print in several colours takes each colour off its own spool, the one you said is on that head first. The log says it: "Stopped at layer 48 of 120: 31 g off matte black, 4 g off white". When it can't be known, the log says so and you can weigh the spool. A finished print you mark as failed keeps its grams off, because the filament was used.
