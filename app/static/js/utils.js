@@ -164,6 +164,25 @@ export function fmtMin(m) {
   return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m` : `${m} m`;
 }
 
+// An amount of money with the sign or word typed in Setup: "$4.20", "4.20 kr", or just "4.20".
+export function fmtCost(n) {
+  const c = cfg.currency || '';
+  return /\p{L}$/u.test(c) ? `${n.toFixed(2)} ${c}` : c + n.toFixed(2);
+}
+
+// The server's cost of an item, a list or a month as short phrases; nothing when it sent none.
+export function costBits(c) {
+  if (!c) return [];
+  const bits = [];
+  const left = c.unknown + (c.to_print_unknown || 0);
+  if (c.printed) bits.push(`${fmtCost(c.printed)} on prints`);
+  if (c.failed) bits.push(`${fmtCost(c.failed)} on failed or cancelled`);
+  if (c.to_print != null) bits.push(`about ${fmtCost(c.to_print)} still to print`);
+  if (!bits.length) bits.push(fmtCost(0));
+  if (left) bits.push(`${left} without a known cost not counted`);
+  return bits;
+}
+
 export function fmtEst(e) {
   if (!e || typeof e !== 'object') return '';
   const bits = [];

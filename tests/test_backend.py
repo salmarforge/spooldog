@@ -8,6 +8,7 @@ import http.client
 import io
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -16,6 +17,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.parse
 import zipfile
 from http.server import ThreadingHTTPServer
@@ -9230,6 +9232,91 @@ class NameplateTest(unittest.TestCase):
         self.assertEqual(res_bold["thin_count"], 0)
         self.assertFalse(res_bold["thin_strokes"])
         self.assertEqual([w for w in res_bold["warnings"] if w.startswith(nameplate._THIN_STROKE_PREFIX)], [])
+
+
+class CostsTest(unittest.TestCase):
+    """What a print cost, on the demo library: made-up prices of $19.99 to $26.50 a kg and $0.04 an hour."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        for k in ("root", "data", "cache"):     # run on its own, nothing has set these yet
+            os.environ.setdefault("PRINTS_" + k.upper(), os.path.join(cls.tmp, "site", k))
+        import demo_library
+        import queue_service
+        import settings
+        import store
+        cls.qs, cls.store, cls.settings = queue_service, store, settings
+        root, data = demo_library.build(cls.tmp)
+        cls.was = (store.QUEUE_STORE.path, store.FILAMENT_STORE.path, settings.FILE)
+        store.QUEUE_STORE.path = os.path.join(data, "queue.json")
+        store.FILAMENT_STORE.path = cls.sheet = os.path.join(root, ".spooldog", "Filaments.md")
+        settings.FILE = os.path.join(data, "settings.json")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.store.QUEUE_STORE.path, cls.store.FILAMENT_STORE.path, cls.settings.FILE = cls.was
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def _put_back(self, text):
+        with open(self.sheet, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_a_job_a_list_and_a_month(self):
+        q = self.qs.q_list()
+        items = {i["title"]: i for i in q["items"]}
+        planter = items["Herb Planter"]["cost"]        # 140 g in 7 h, after one try that used 46 g in 2 h 10
+        self.assertEqual((planter["printed"], planter["failed"], planter["to_print"]), (3.64, 1.19, None))
+        self.assertEqual(items["Bird Feeder roof"]["cost"]["to_print"], 1.61)      # 62 g and 3 h 05, not printed yet
+        lst = q["lists"][0]["cost"]
+        self.assertEqual((lst["printed"], lst["failed"], lst["to_print"], lst["unknown"]), (10.38, 1.19, 1.61, 0))
+        months = self.qs.q_history()["months"]
+        self.assertEqual((months["2026-11"]["printed"], months["2026-11"]["failed"]), (9.37, 1.19))
+        self.assertEqual((months["2026-12"]["printed"], months["2026-12"]["failed"]), (1.0, 0))
+        self.assertIn(b"cost each", self.qs.history_csv())
+
+    def test_no_price_says_nothing_and_an_unsure_one_is_left_out(self):
+        with open(self.sheet, encoding="utf-8") as f:
+            orig = f.read()
+        self.addCleanup(self._put_back, orig)
+        rows = self.store.FILAMENT_STORE.parse()[0]
+        two = {"colours": [{"hex": "#1F2124"}, {"hex": "#2F6B3A"}]}         # black and green cost different amounts
+        self.assertIsNone(self.qs._per_gram(two, None, rows))
+        self.assertIsNone(self.qs._per_gram({"colours": [{"hex": "#2C5FA8"}]}, None, rows))       # no price typed
+        same = {"colours": [{"hex": "#1F2124"}, {"hex": "#ECEBE4"}]}
+        self.assertEqual(self.qs._per_gram(same, None, rows), 0.01999)
+        with open(self.sheet, "w", encoding="utf-8") as f:
+            f.write(re.sub(r"\d+\.\d\d / \d+ g", "", orig))
+        q = self.qs.q_list()
+        self.assertFalse([x for x in q["items"] + q["lists"] if "cost" in x])
+        self.assertEqual(self.qs.q_history()["months"], {})
+
+    def test_price_typed_in_the_spool_form(self):
+        with open(self.sheet, encoding="utf-8") as f:
+            orig = f.read()
+        self.addCleanup(self._put_back, orig)
+        fil = self.store.FILAMENT_STORE
+        blue = lambda: next(r for r in fil.parse()[0] if r["colour"] == "Harbour blue")  # noqa: E731
+        save = lambda **kw: fil.edit({"op": "save", "line": blue()["line"], "row": {**blue(), **kw},  # noqa: E731
+                                      "was": {"colour": "Harbour blue", "hex": blue()["hex"]}})
+        save(price="18,50", price_g=750)
+        self.assertEqual((blue()["price"], blue()["price_g"]), (18.5, 750))
+        with self.assertRaises(self.qs.ValidationError):
+            save(price="cheap", price_g=750)
+        with self.assertRaises(self.qs.ValidationError):
+            save(price="20", price_g="")
+        save(price="")
+        self.assertIsNone(blue()["per_g"])
+
+    def test_a_stopped_print_counts_only_what_it_used(self):
+        import printer
+        marked = []
+        job = {"job_id": "c1", "filename": "egg.gcode", "status": "error", "end_time": time.time() + 3600,
+               "print_duration": 600, "filament_used": 2500, "metadata": {"filament_weight_total": 40, "filament_total": 10000}}
+        item = {"id": "x", "gcode": "egg.gcode", "status": "uploaded", "added": "2026-12-01 10:00"}
+        with mock.patch.object(printer.QUEUE_STORE, "load", return_value={"items": [item]}):
+            printer.mark_finished([job], lambda qid, body: marked.append(body))
+        self.assertEqual((marked[0]["grams"], marked[0]["used_g"]), (40.0, 10.0))
 
 
 if __name__ == "__main__":

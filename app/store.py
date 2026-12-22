@@ -7,6 +7,7 @@ import shutil
 import threading
 import time
 
+import costs
 from config import CACHE, DATA, DEMO, FILAMENT_FILE, HEX_RE, ROOT, ValidationError, log
 
 FIL_COLS = ("colour", "hex", "material", "finish", "brand", "spool", "status", "notes")
@@ -18,6 +19,8 @@ WEIGHED_COL = "weighed"     # optional column: the day it was last put on the sc
 WEIGHED_HEAD = "Weighed"
 OUT_COL = "out on"          # optional column: the day the spool ran out
 OUT_HEAD = "Out on"
+PRICE_COL = "price"         # optional column: what was paid, "24.99 / 1000 g"
+PRICE_HEAD = "Price"
 LOW_G = 100                 # a spool with less than this many grams left is running low
 
 
@@ -222,6 +225,8 @@ class FilamentStore:
                 row["empty_g"] = left_grams(row.get(EMPTY_COL))
                 row["weighed"] = weighed_value(row.get(WEIGHED_COL))
                 row["out_on"] = day_text(row.get(OUT_COL))
+                row["price"], row["price_g"] = costs.price_cell(row.get(PRICE_COL), row.get("spool"))
+                row["per_g"] = costs.per_gram(row["price"], row["price_g"])
                 row["low"] = row["left_g"] is not None and row["left_g"] < LOW_G
             for row in rows:      # the empty weight a weighing of this one can borrow
                 g, src = empty_weight(rows, row)
@@ -283,6 +288,15 @@ class FilamentStore:
                     vals[EMPTY_COL] = "" if g is None else str(g)
                     if g is not None:
                         self._add_column(lines, EMPTY_COL, EMPTY_HEAD)
+                if "price" in r:        # not sent leaves the cell as it is, empty clears it
+                    paid, grams = costs.money(r["price"]), left_grams(r.get("price_g"))
+                    if paid is None and r["price"] not in (None, ""):
+                        raise ValidationError("The price is a number, like 24.99, or empty.")
+                    if paid is not None and not grams:
+                        raise ValidationError("How many grams of filament did that price buy?")
+                    vals[PRICE_COL] = "" if paid is None else f"{paid:.2f} / {grams} g"
+                    if paid is not None and rows:
+                        self._add_column(lines, PRICE_COL, PRICE_HEAD)
                 if vals["status"] == "out":     # a spool saved as used up carries the day it ran out
                     self._add_column(lines, OUT_COL, OUT_HEAD)
                     vals[OUT_COL] = (day_text(cur.get(OUT_COL)) if cur else None) or time.strftime("%Y-%m-%d")

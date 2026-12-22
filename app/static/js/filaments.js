@@ -226,6 +226,8 @@ export function againPreset(f) {
     again: true,
     spool: f.spool,
     empty_g: f.empty_g ?? (f.empty_hint ? f.empty_hint.g : null),
+    price: f.price,
+    price_g: f.price_g,
     status: 'unopened',
   };
 }
@@ -871,6 +873,27 @@ export function filForm(f, preset, undo) {
     form.append(b);
   }
   if (canWeigh()) field('Empty spool weighs, g (optional)', emptyG);
+  // What was paid and how many grams that bought: what each print's cost is worked out from.
+  const num = (label, val, ph) => {
+    const i = document.createElement('input');
+    i.type = 'number';
+    i.inputMode = 'decimal';
+    i.min = '0';
+    i.step = 'any';
+    i.placeholder = ph;
+    i.value = String(val ?? '');
+    return field(label, i);
+  };
+  const price = num(`Price paid${cfg.currency ? `, ${cfg.currency}` : ''} (optional)`, f ? f.price : p0.price, 'not known');
+  const sizeG = () => {
+    const m = /^([\d.]+)\s*(k?g)(?:\s*x\s*(\d+))?$/i.exec(spool.value.trim());
+    return m ? Math.round(m[1] * (m[2].toLowerCase() === 'kg' ? 1000 : 1) * (m[3] || 1)) : null;
+  };
+  const priceG = num('Grams that price bought', (f ? f.price_g : p0.price_g) ?? sizeG(), 'e.g. 1000');
+  const priceWas = f ? [price.value, priceG.value] : ['', ''];
+  let gramsTyped = !!(f && f.price_g);     // until then the spool size fills it in
+  priceG.oninput = () => { gramsTyped = true; };
+  spool.onchange = () => { if (!gramsTyped) priceG.value = String(sizeG() ?? ''); };
   const notes = text('Notes', f && f.notes, '');
 
   // The maker's own named colours for this line, when the table has them: one tap sets name and colour.
@@ -1000,6 +1023,11 @@ export function filForm(f, preset, undo) {
       left_g: left.value.trim() === '' ? '' : Math.max(0, Math.round(Number(left.value))),
     };
     if (emptyG.value !== emptyWas) row.empty_g = emptyG.value === '' ? '' : Math.max(0, Math.round(Number(emptyG.value)));
+    if (price.value !== priceWas[0] || (price.value && priceG.value !== priceWas[1])) {
+      if (price.value && !priceG.value) { toast('How many grams did that price buy?'); priceG.focus(); return; }
+      row.price = price.value;
+      row.price_g = priceG.value;
+    }
     send(f ? { op: 'save', line: f.line, was: { colour: f.colour, hex: f.hex }, row } : { op: 'add', row }, after);
   }
   body.append(form);
