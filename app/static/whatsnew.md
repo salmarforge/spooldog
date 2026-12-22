@@ -3,6 +3,7 @@
 ## 2026-12-22
 
 ### Fixed
+- **A damaged file no longer costs its folder its picture.** A folder's card is drawn from the next file that can be drawn, and only the damaged file is listed under Setup > Scan issues, not the folder as well.
 - **Duplicates keep the copy a project would miss.** A copy sitting inside another project's pack is no longer the copy to keep: the copy filed in the project is kept instead, so a project is never left without its only model. When nothing else in the group could be moved to the trash one by one, the group is shown without a recommendation and Keep recommended leaves it alone.
 
 ## 2026-12-21
