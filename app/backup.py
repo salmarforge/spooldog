@@ -132,9 +132,11 @@ def data_files(pictures=True, timelapses=False):
 
 
 def scrub(obj):
-    """A copy of a JSON value without anything that looks like a secret (keys ending in token, secret, …)."""
+    """A copy of a JSON value without anything that looks like a secret (keys ending in token, secret, …).
+    The keys of an object stored under "paths" are library paths, not names of settings: those are all kept."""
     if isinstance(obj, dict):
-        return {k: scrub(v) for k, v in obj.items() if not SECRET_KEY_RE.search(str(k))}
+        return {k: {p: scrub(x) for p, x in v.items()} if k == "paths" and isinstance(v, dict) else scrub(v)
+                for k, v in obj.items() if not SECRET_KEY_RE.search(str(k))}
     if isinstance(obj, list):
         return [scrub(v) for v in obj]
     return obj
@@ -154,6 +156,9 @@ def keep_secrets(new, cur):
         for k, v in cur.items():
             if SECRET_KEY_RE.search(str(k)):
                 new[k] = v
+            elif k == "paths" and isinstance(v, dict) and isinstance(new.get(k), dict):
+                for p in v.keys() & new[k].keys():      # library paths, whatever they end in
+                    keep_secrets(new[k][p], v[p])
             elif k in new:
                 keep_secrets(new[k], v)
     elif isinstance(new, list) and isinstance(cur, list):
