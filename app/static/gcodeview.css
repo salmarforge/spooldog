@@ -50,3 +50,8 @@ dialog.gview[open] { display: flex; flex-direction: column; }
 .gv-slide { display: flex; align-items: center; gap: 10px; }
 .gv-slide input { flex: 1; min-width: 0; height: 44px; margin: 0; accent-color: var(--acc); }
 .gv-step { width: 44px; height: 44px; flex: none; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); font-size: 22px; cursor: pointer; }
+@media (max-width: 600px), (max-height: 500px) {
+  .gv-legend, .gv-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none; }
+  .gv-legend::-webkit-scrollbar, .gv-tools::-webkit-scrollbar { display: none; }
+  .gv-legend .gv-chip, .gv-tools .gv-chip { flex: none; white-space: nowrap; }
+}
