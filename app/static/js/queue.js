@@ -1098,10 +1098,10 @@ export async function openQueue() {
   const data = await loadQueue();
   const wishes = await wishCard(openQueue);
   if (qDragging || location.hash !== '#queue') return;
-  drawQueue(data);
+  drawQueue(data, wishes);
 }
 
-function drawQueue(data) {
+function drawQueue(data, wishes = null) {
   const body = $('queueBody');
   if (data.error) {          // never read: an empty queue would be a lie
     body.innerHTML = '';
