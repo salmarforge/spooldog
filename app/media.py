@@ -20,10 +20,10 @@ import settings
 import sources
 from config import (
     AR_FACES, AR_KEY_RE, AR_SCENE_FACES, CACHE, GCODE_EXT, HERE, HEX_RE, IMAGE_EXT,
-    MAX_FACES, MESH_CACHE_MB, MESH_MEM_MB, MESH_VERSION, MODEL_EXT, AppError, ModelTooBig, NotFound,
+    CAD_EXT, CAD_REFUSED, MAX_FACES, MESH_CACHE_MB, MESH_MEM_MB, MESH_VERSION, MODEL_EXT, AppError, ModelTooBig, NotFound,
     ValidationError, arscene, ext_of, log, release_memory,
 )
-from library import gcode_head_tail, get_index, list_dir, read_bytes, resolve, version_of
+from library import gcode_head_tail, get_index, list_dir, path_exists, read_bytes, resolve, version_of
 
 heavy = threading.BoundedSemaphore(2)       # thumbnail jobs at once (memory)
 heavy_view = threading.BoundedSemaphore(2)  # viewer jobs: never blocked by thumbnails
@@ -38,6 +38,8 @@ ar_lock = threading.Lock()
 
 MB = 1024 * 1024
 CHILD_FROM = 64 * MB        # a preview whose read may hold more than this runs in a helper process (meshjob.py)
+MAX_DRAWN_BYTES = 600_000   # the picture a browser sends of a CAD file
+MAX_DRAWN_EDGE = 1024
 CHILD_TIMEOUT_S = 900
 CHILD_LOG_MB = 300
 REFUSED_MSG = "This model is too big to preview here."
@@ -253,19 +255,20 @@ def cover_for(rel, depth=0):
     if pics:
         pref = [p for p in pics if any(k in p["name"].lower() for k in ("preview", "render", "cover", "main"))]
         return [p["path"] for p in (pref or pics)[:3]]
-    if lst["models"]:
-        small = sorted(lst["models"], key=lambda m: m["size"])
+    models = [m for m in lst["models"] if ext_of(m["path"]) not in CAD_EXT]
+    if models:
+        small = sorted(models, key=lambda m: m["size"])
         mid = [m for m in small if m["size"] > 50_000] or small
         return [m["path"] for m in mid[:3]]
     if lst["gcode"]:
         return [lst["gcode"][0]["path"]]
-    if depth >= 3:
-        return []
-    for sub in (lst["folders"] + lst["archives"])[:6]:
-        c = cover_for(sub["path"], depth + 1)
-        if c:
-            return c
-    return []
+    if depth < 3:
+        for sub in (lst["folders"] + lst["archives"])[:6]:
+            c = cover_for(sub["path"], depth + 1)
+            if c:
+                return c
+    # only CAD files here: one has a picture once it has been opened
+    return [m["path"] for m in lst["models"] if ext_of(m["path"]) in CAD_EXT and _has_thumb(m["path"])][:3]
 
 
 def thumb_key(rel, size):
@@ -288,7 +291,7 @@ def make_thumb(rel, size=320):
     is_container = (
         (inner is None and os.path.isdir(disk))
         or (inner == "")
-        or (inner and ext_of(inner) not in MODEL_EXT | IMAGE_EXT | GCODE_EXT)
+        or (inner and ext_of(inner) not in MODEL_EXT | CAD_EXT | IMAGE_EXT | GCODE_EXT)
     )
     if is_container:
         failed = None
@@ -320,6 +323,8 @@ def make_thumb(rel, size=320):
         return None
 
     x = ext_of(target)
+    if x in CAD_EXT:           # only the browser can draw it (save_drawn_thumb)
+        return None
     if x not in GCODE_EXT and is_refused(target):
         raise ModelTooBig(REFUSED_MSG)
     with heavy:
@@ -383,6 +388,25 @@ def _save_thumb(im, path):
     return path
 
 
+def save_drawn_thumb(rel, raw):
+    """Keep the picture a browser drew of a CAD file, in the cache only: it is drawn again if the cache is emptied."""
+    rel = str(rel or "").strip("/")
+    if ext_of(rel) not in CAD_EXT or not path_exists(rel):
+        raise NotFound("There is no CAD file at that path.")
+    try:
+        im = Image.open(io.BytesIO(raw), formats=["PNG", "WEBP"])
+        if im.width > MAX_DRAWN_EDGE or im.height > MAX_DRAWN_EDGE:
+            raise ValueError("too big")
+        im = im.convert("RGBA")
+    except Exception:
+        raise ValidationError("That is not a small picture.")
+    im.thumbnail((320, 320), Image.LANCZOS)
+    key = thumb_key(rel, 320)
+    if not ownthumb.picture(rel):          # a picture someone chose stays
+        _save_thumb(im, os.path.join(CACHE, "thumbs", key[:2], key + ".webp"))
+    return {"ok": True}
+
+
 def _has_thumb(rel):
     key = thumb_key(rel, 320)
     return os.path.exists(os.path.join(CACHE, "thumbs", key[:2], key + ".webp"))
@@ -392,7 +416,7 @@ def _warm_one(rel):
     """Draw one missing thumbnail -> 1 if it was tried."""
     scanner.wait_unpaused()     # paused: no new picture starts until resumed
     try:
-        if is_refused(rel) or _has_thumb(rel):
+        if ext_of(rel) in CAD_EXT or is_refused(rel) or _has_thumb(rel):
             return 0
         make_thumb(rel)
         time.sleep(0.05)
@@ -436,7 +460,7 @@ def draw_all():
     missing = []
     for e in get_index().entries:
         try:
-            if not is_refused(e[1]) and not _has_thumb(e[1]):
+            if ext_of(e[1]) not in CAD_EXT and not is_refused(e[1]) and not _has_thumb(e[1]):
                 missing.append(e[1])
         except Exception:
             continue
@@ -493,6 +517,8 @@ def load_simplified(rel, max_faces):
 
 
 def make_mesh(rel, max_faces=MAX_FACES):
+    if ext_of(rel) in CAD_EXT:
+        raise ValidationError(CAD_REFUSED)
     try:
         mf = int(max_faces)
     except (TypeError, ValueError):
@@ -555,6 +581,8 @@ def _usdz_bytes(rel, sc, colours):
 
 
 def make_usdz(rel, scale, cspec):
+    if ext_of(rel) in CAD_EXT:
+        raise ValidationError(CAD_REFUSED)
     colours = _usdz_colours(cspec)
     try:
         sc = float(scale or 100)
