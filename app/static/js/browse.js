@@ -1,5 +1,6 @@
 // Directory browsing, breadcrumbs, Home rows, search, uploads & drag-and-drop.
 
+import { cardForDrop, lightCard, dropOnCard } from './ownpic.js';
 import {
   $, enc, ROOT_NAME, cfg, inLib, inSource, noteHomeSources, catLib, inCatLib, ARCH_RE, UP_RE, parentOf, projName, baseName, stem,
   dirHash, viewHash, thumbUrl, fmtSize, fmtEst, qDescribe, printedAt,
@@ -1344,17 +1345,27 @@ export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveView
         : 'Drop pictures to add them as reference photos, or a model file to add a new version of this project.';
     $('drop').hidden = false;
   });
-  window.addEventListener('dragover', (e) => { if (hasFiles(e) && !dropBlocked()) e.preventDefault(); });
+  window.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    const card = cardForDrop(e);      // one picture over a card sets that card's picture
+    lightCard(card);
+    $('drop').hidden = !!card || dropBlocked();
+    if (card || !dropBlocked()) e.preventDefault();
+  });
   window.addEventListener('dragleave', (e) => {
     if (!hasFiles(e)) return;
     dragDepth = Math.max(0, dragDepth - 1);
     if (!dragDepth) $('drop').hidden = true;
+    if (!e.relatedTarget) lightCard(null);
   });
   window.addEventListener('drop', async (e) => {
     if (!hasFiles(e)) return;
     e.preventDefault();
     dragDepth = 0;
     $('drop').hidden = true;
+    const card = cardForDrop(e);
+    if (card) { dropOnCard(card, e.dataTransfer.files[0]); return; }
+    lightCard(null);
     if (dropBlocked()) return;
     const fs = [...e.dataTransfer.files];
     const pics = fs.filter((f) => /^image\//.test(f.type));

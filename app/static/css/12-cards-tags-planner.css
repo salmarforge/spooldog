@@ -314,3 +314,20 @@ dialog.gsheet h3 { overflow-wrap: anywhere; }
 .welcome { background-image: url("/logo-192.png"); background-repeat: no-repeat; background-position: right 14px top 12px; background-size: 84px auto; }
 .welcome h2 { padding-right: 96px; }
 
+
+/* Your own picture: the sheet, a card under a dragged picture, the offer on a queue card */
+dialog.dlg.own-sheet { width: min(560px, calc(100vw - 16px)); }
+dialog.dlg .own-name { overflow-wrap: anywhere; }
+.own-body { display: flex; flex-direction: column; gap: 14px; max-height: 52vh; overflow-y: auto; }
+.own-body small { display: block; margin-bottom: 6px; color: var(--dim); }
+.own-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.own-grid button { aspect-ratio: 1; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-3); cursor: pointer; }
+.own-grid button:hover, .own-grid button:focus-visible { border-color: var(--acc); }
+.own-grid img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dlg .own-btns { flex-wrap: wrap; }
+a.card.droppic .img { outline: 3px solid var(--acc); outline-offset: 2px; }
+.qrow:has(.own-offer) { flex-wrap: wrap; }
+.qrow:has(.own-offer) .qmid { flex: 1 1 0; min-width: 0; }
+.own-offer { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.own-offer img { width: 44px; height: 44px; object-fit: cover; border-radius: var(--r-sm); }
+.scheck.sc-dupes-opt { display: flex; }

@@ -116,7 +116,20 @@ export const parentOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/'))
 export const projName = (p) => parentOf(p).replace(/\/source$/i, '').split('/').pop() || ROOT_NAME;
 export const baseName = (p) => p.split('/').pop();
 export const stem = (p) => baseName(p).replace(/\.[^.]+$/, '');
-export const thumbUrl = (p, v) => `/thumb?path=${enc(p)}&v=${enc(v || '')}`;
+// Pictures changed on this page get a new address, so no card goes on showing the old one.
+const changed = new Map();
+export const thumbUrl = (p, v) => `/thumb?path=${enc(p)}&v=${enc(v || '')}${changed.has(p) ? '&n=' + changed.get(p) : ''}`;
+export function freshThumb(path) {
+  const stamp = Date.now();
+  const hit = new Set(path.split('/').map((_, i, parts) => parts.slice(0, i + 1).join('/')));   // folder covers too
+  for (const p of hit) changed.set(p, stamp);
+  for (const im of document.querySelectorAll('img[src*="/thumb?"]')) {
+    const u = new URL(im.src);
+    if (!hit.has(u.searchParams.get('path'))) continue;
+    u.searchParams.set('n', stamp);
+    im.src = u.pathname + u.search;
+  }
+}
 export const dirHash = (p) => '#/' + enc(p).replace(/%2F/g, '/');
 export const viewHash = (p) => '#m/' + enc(p).replace(/%2F/g, '/');
 // a job's original: the place in the library that holds it (the pack itself, or the model's folder), so its neighbours show

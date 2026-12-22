@@ -1,6 +1,8 @@
 # What's new
 
 ## 2026-12-22
+### New
+- **Choose the picture a model shows.** "Change picture..." in a card's menu or the 3D view takes one of its pictures, a photo of your print or one from your device, with Undo; on a computer you can also drop a picture on a card. Setup can draw all pictures after a scan.
 ### Improved
 - **Use the whole site from the keyboard.** Arrow keys move between cards, Enter opens one and the Menu key shows its menu; pages, the 3D view and photos take the focus, close with Escape and put you back where you were, and Help lists the keys.
 - **Kinder to screen readers.** Buttons, switches and pictures say what they are and whether they are on, and a print's progress is read out quietly.

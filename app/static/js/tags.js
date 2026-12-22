@@ -15,6 +15,7 @@ import { rescanFolder } from './scan.js';
 import { CTEXT, openCreditEditor, initCredits } from './credits.js';
 import { addToCatalog, takeOut, canTakeOut, queuePicked, onCatalogPage } from './catalogs.js';
 import { canMove, openMove } from './move.js';
+import { openPictureSheet, initOwnPictures } from './ownpic.js';
 
 const CARD_SEL = 'a.card[data-path], a.card[data-gcode], [data-coll]';
 const LONG_MS = 480;
@@ -34,7 +35,7 @@ function cardAt(t) {
 
 
 // ------------------------------------------------------------------ Refreshing what is on screen
-function refresh() {
+export function refresh() {
   state.recentFiles = null;
   state.catRows = null;       // the catalog view shows tags and leaves hidden ones out
   viewerTags();
@@ -191,6 +192,9 @@ function openMenu(el, x, y) {
   if (it.path && el.dataset.kind === 'dir') {
     menu.append(menuItem('Rescan this folder', 'refresh', () => rescanFolder(it.path)));
     menu.append(menuItem('File list (CSV)', 'down', () => downloadFileList(it.path)));
+  }
+  if (it.path && /^(model|dir)$/.test(el.dataset.kind || '') && !it.path.startsWith('@')) {
+    menu.append(menuItem('Change picture…', 'camera', () => openPictureSheet(it.path, it.name)));
   }
   const file = it.path || el.dataset.gcode;
   if (canMove(file)) menu.append(menuItem('Move to…', 'folder', () => openMove([file], { folders: el.dataset.kind === 'dir' && !ARCH_RE.test(file) ? 1 : 0 })));
@@ -549,6 +553,7 @@ export function initTags({ getActiveModel }) {
   hiddenList().then((h) => { state.hiddenPaths = new Set(h.paths || []); }).catch(() => {});
   activeModel = getActiveModel;
   initCredits({ getActiveModel, refresh });
+  initOwnPictures(getActiveModel);
   setEye(state.showHidden, false);
   $('eyeBtn').onclick = () => setEye(!state.showHidden, true);
   new MutationObserver(viewerTags).observe($('vtitle'), { childList: true, characterData: true, subtree: true });
