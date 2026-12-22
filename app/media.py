@@ -167,6 +167,9 @@ def child_job(req):
     if job == "ar":
         _ar_files(req["spec"], req["key"])
         return {}
+    if job == "check":
+        import printcheck
+        return printcheck.child(req)
     if job == "timelapse":
         import timelapse
         timelapse.encode(req["frames"], req["out"])

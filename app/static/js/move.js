@@ -142,13 +142,13 @@ export function openMove(paths, { folders = 0, done } = {}) {
 async function undo(id) {
   try {
     const r = await qpost('/api/move', { undo: id });
-    await follow(r.moved);
+    await follow(r.moved, projectFolder(parentOf(r.moved[0].to)));
     toast('Put back.');
   } catch (e) { toast(e.message, 7000); }
 }
 
 // moved: [{from, to}]. No reload: forget what was read, then show the same place (or where it went).
-async function follow(moved) {
+async function follow(moved, back) {
   const fix = (p) => {
     const m = moved.find((x) => p === x.from || p.startsWith(x.from + '/'));
     return m ? m.to + p.slice(m.from.length) : p;
@@ -179,7 +179,9 @@ async function follow(moved) {
   if (state.searchMode) { runSearch(); return; }
   if (state.current === null) return;
   const y = window.scrollY;
-  const here = fix(state.current);
+  let here = fix(state.current);
+  // Undo takes a folder that the move made away again.
+  if (back && (await fetch('/api/list?path=' + enc(here)).catch(() => null))?.status === 404) here = back;
   if (here !== state.current) history.replaceState(null, '', dirHash(here));
   state.current = null;
   await showDir(here);

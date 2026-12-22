@@ -3,7 +3,7 @@
 import { pictureOffer } from './ownpic.js';
 import {
   $, enc, cfg, inCatLib, parentOf, projName, baseName, stem, dirHash, viewHash, srcHash, thumbUrl, fmtSize,
-  fmtMin, fmtEst, qDescribe, isTyping, busyPrinter, stripText, printedAt, hasPrinter,
+  fmtMin, fmtEst, costBits, qDescribe, isTyping, busyPrinter, stripText, printedAt, hasPrinter,
 } from './utils.js';
 import { state, hooks, qpost, loadQueue, loadColl, loadCatalog, nowPrintingId, back, request, mark, paintStale, seen } from './api.js';
 import {
@@ -145,6 +145,11 @@ export async function openHistory(keep) {
     ].filter(Boolean).join(' · ');
 
     c.append(stripNav(pics), t, sub);
+    if (it.cost) {
+      const money = document.createElement('small');
+      money.textContent = `Cost: ${costBits(it.cost).join(' · ')}`;
+      c.append(money);
+    }
     if (it.source) {
       const o = document.createElement('a');
       o.className = 'qfolder';

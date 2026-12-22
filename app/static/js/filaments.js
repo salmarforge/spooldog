@@ -8,6 +8,7 @@ import { spoolPrints } from './spoolprints.js';
 import { labelDialog } from './spoollabel.js';
 import { wireHeadCard } from './headspool.js';
 import { MAKERS, SPOOL_SIZES, splitBrand, makerColours } from './filament-data.js';
+import { filamentSearch, listFinish } from './filamentlist.js';
 
 // ================================================================== Filaments helpers & sheet
 // The same spool in two lists: Spoolman spools by their id, this site's own list by its line.
@@ -227,6 +228,8 @@ export function againPreset(f) {
     again: true,
     spool: f.spool,
     empty_g: f.empty_g ?? (f.empty_hint ? f.empty_hint.g : null),
+    price: f.price,
+    price_g: f.price_g,
     status: 'unopened',
   };
 }
@@ -623,6 +626,9 @@ export function likePreset(f) {
     material: f.material,
     finish: f.finish,
     brand: f.brand,
+    full_g: f.full_g,
+    nozzle_c: f.nozzle_c,
+    bed_c: f.bed_c,
   };
 }
 
@@ -745,6 +751,7 @@ export function filForm(f, preset, undo) {
   };
 
   const p0 = (!f && preset) || {};
+  if (!f) form.append(filamentSearch((item) => fillListed(item)));
   // What is loaded in the printer now: one tap fills the form from that head.
   const heads = !f && !p0.like && hasPrinter() && state.filaments && state.filaments.printer && state.filaments.printer.heads
     ? state.filaments.printer.heads.filter((x) => x.present && x.hex) : [];
@@ -845,6 +852,16 @@ export function filForm(f, preset, undo) {
   left.placeholder = 'not known';
   left.value = f && f.left_g != null ? String(f.left_g) : '';
   field('Grams left (optional)', left);
+  const number = (val) => {
+    const i = document.createElement('input');
+    i.type = 'number';
+    i.inputMode = 'numeric';
+    i.min = '0';
+    i.step = '1';
+    i.placeholder = 'not known';
+    i.value = String(val ?? '');
+    return i;
+  };
   const weighNote = document.createElement('small');
   weighNote.className = 'fweighnote';
   const noteWeighed = () => {
@@ -876,6 +893,44 @@ export function filForm(f, preset, undo) {
     form.append(b);
   }
   if (canWeigh()) field('Empty spool weighs, g (optional)', emptyG);
+  // What was paid and how many grams that bought: what each print's cost is worked out from.
+  const num = (label, val, ph) => {
+    const i = document.createElement('input');
+    i.type = 'number';
+    i.inputMode = 'decimal';
+    i.min = '0';
+    i.step = 'any';
+    i.placeholder = ph;
+    i.value = String(val ?? '');
+    return field(label, i);
+  };
+  const price = num(`Price paid${cfg.currency ? `, ${cfg.currency}` : ''} (optional)`, f ? f.price : p0.price, 'not known');
+  const sizeG = () => {
+    const m = /^([\d.]+)\s*(k?g)(?:\s*x\s*(\d+))?$/i.exec(spool.value.trim());
+    return m ? Math.round(m[1] * (m[2].toLowerCase() === 'kg' ? 1000 : 1) * (m[3] || 1)) : null;
+  };
+  const priceG = num('Grams that price bought', (f ? f.price_g : p0.price_g) ?? sizeG(), 'e.g. 1000');
+  const priceWas = f ? [price.value, priceG.value] : ['', ''];
+  let gramsTyped = !!(f && f.price_g);     // until then the spool size fills it in
+  priceG.oninput = () => { gramsTyped = true; };
+  spool.onchange = () => { if (!gramsTyped) priceG.value = String(sizeG() ?? ''); };
+  // A server with the shared list also keeps these three; a preset's values count as changes, so they are saved.
+  const src = f || p0;
+  const full = number(src.full_g);
+  const nozzle = number(src.nozzle_c);
+  const bed = number(src.bed_c);
+  const was = f ? { full: full.value, nozzle: nozzle.value, bed: bed.value } : { full: '', nozzle: '', bed: '' };
+  field('A new spool holds, g (optional)', full);
+  const temps = document.createElement('div');
+  temps.className = 'ftemps';
+  for (const [name, input] of [['Nozzle °C', nozzle], ['Bed °C', bed]]) {
+    const l = document.createElement('label');
+    const s = document.createElement('span');
+    s.textContent = name;
+    l.append(s, input);
+    temps.append(l);
+  }
+  block('Temperatures (optional)', temps);
   const notes = text('Notes', f && f.notes, '');
 
   // The maker's own named colours for this line, when the table has them: one tap sets name and colour.
@@ -914,6 +969,7 @@ export function filForm(f, preset, undo) {
     rb.checked = false;
     dual.checked = false;
     kinds();
+    full.value = nozzle.value = bed.value = '';
     hex.set(p.hex);
     setPick(material, p.material);
     setPick(finish, p.finish);
@@ -925,6 +981,35 @@ export function filForm(f, preset, undo) {
     offer();
     colour.focus();
     toast('Filled in from the printer. Give it a name and check the maker.');
+  }
+
+  // Every fact of the list's entry replaces what was there, so a second pick leaves nothing of the first behind.
+  function fillListed(item) {
+    rb.checked = false;
+    dual.checked = !!item.hex2;
+    kinds();
+    hex.set(item.hex || '#808080');
+    if (item.hex2) hex2.set(item.hex2);
+    maker.value = item.maker || '';
+    line.value = '';
+    setPick(material, item.material);
+    setPick(finish, listFinish(item));
+    colour.value = item.colour || item.material || '';
+    const g = item.weight_g;
+    spool.value = !g ? '' : g >= 1000 && g % 1000 === 0 ? `${g / 1000} kg` : `${g} g`;
+    left.value = full.value = String(g ?? '');
+    emptyG.value = String(item.empty_g ?? '');
+    if (item.empty_g != null && !emptyG.isConnected) full.parentElement.before(emptyLabel());
+    nozzle.value = String(item.nozzle_c ?? '');
+    bed.value = String(item.bed_c ?? '');
+    offer();
+  }
+  function emptyLabel() {
+    const l = document.createElement('label');
+    const s = document.createElement('span');
+    s.textContent = 'Empty spool weighs, g (optional)';
+    l.append(s, emptyG);
+    return l;
   }
 
   // after: { stay: toast text, undo } keeps the form open on the saved spool instead of going back to the list.
@@ -1006,6 +1091,14 @@ export function filForm(f, preset, undo) {
       left_g: left.value.trim() === '' ? '' : Math.max(0, Math.round(Number(left.value))),
     };
     if (emptyG.value !== emptyWas) row.empty_g = emptyG.value === '' ? '' : Math.max(0, Math.round(Number(emptyG.value)));
+    if (price.value !== priceWas[0] || (price.value && priceG.value !== priceWas[1])) {
+      if (price.value && !priceG.value) { toast('How many grams did that price buy?'); priceG.focus(); return; }
+      row.price = price.value;
+      row.price_g = priceG.value;
+    }
+    const whole = (i) => (i.value.trim() === '' ? '' : Math.max(0, Math.round(Number(i.value))));
+    if (full.value !== was.full) row.full_g = whole(full);
+    if (nozzle.value !== was.nozzle || bed.value !== was.bed) Object.assign(row, { nozzle_c: whole(nozzle), bed_c: whole(bed) });
     send(f ? { op: 'save', line: f.line, was: { colour: f.colour, hex: f.hex }, row } : { op: 'add', row }, after);
   }
   body.append(form);

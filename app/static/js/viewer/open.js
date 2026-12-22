@@ -9,6 +9,7 @@ import { applyColours } from './colours.js';
 import { setCut, setXray } from './cut.js';
 import { disposeModel, updatePrevNext, loadModel, applyQueueItem, siblings, prefetchMesh } from './load.js';
 import { setKeysOpen } from './menu.js';
+import { takeWanted } from '../printcheck.js';
 import { openPanel, refreshPanels, arHide } from './panels.js';
 import { offerDelete } from './photos.js';
 import { initGL, resize, loop, measureReset, setSpin, setMenuOpen, setMeasure } from './scene.js';
@@ -144,7 +145,9 @@ export async function openViewer(path, opts = {}) {
   layout(true, V.openView);
   if (V.openView && V.openView.note) toast(V.openView.note, 2600);
   $('vload').hidden = true;
-  refreshPanels();
+  V.wantMark = isDraft ? null : takeWanted(path);
+  if (V.wantMark && V.openPane !== 'queue') openPanel('queue');
+  else refreshPanels();
   measureReset();
   if (!isDraft) updateStar(md.path);
   arHide();

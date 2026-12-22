@@ -3,7 +3,7 @@
 import { pictureOffer } from './ownpic.js';
 import {
   $, enc, STATUSES, STATUS_TEXT, parentOf, dirHash, srcHash, thumbUrl, swatchBg, colourWithFinish,
-  fmtMin, fmtEst, doneAt, qDescribe, isPack, multiColour, isTyping, stripText, hasPrinter, hasSlicer, canSend,
+  fmtMin, fmtEst, costBits, doneAt, qDescribe, isPack, multiColour, isTyping, stripText, hasPrinter, hasSlicer, canSend,
 } from './utils.js';
 import {
   state, hooks, qpost, loadQueue, nowPrintingId, addList, changeList, deleteList, moveToList, copyDone,
@@ -14,6 +14,8 @@ import {
   PRIOS, prioNames, prioOf, prioRank, prioritySelect, toggleWont, outcomeBadge, pickOutcome, listCsvLink,
 } from './planner.js';
 import { printAgain, lastTime } from './again.js';
+import { checkBox, want } from './printcheck.js';
+import { wishCard } from './wishes.js';
 
 // One tap is one action: a write is busy until its answer has been drawn. aria-disabled, not disabled, so
 // keyboard focus stays where it is.
@@ -507,6 +509,12 @@ function listHeader(lst, count, only) {
   }
   h.append(top);
   if (t) h.append(totalLine(t, 'qlt'));
+  if (lst.cost) {
+    const c = document.createElement('div');
+    c.className = 'qlt';
+    c.textContent = `Cost: ${costBits(lst.cost).join(' · ')}`;
+    h.append(c);
+  }
   const sl = stockLine(lst);
   if (sl) h.append(sl);
   if (t && t.late) {
@@ -941,6 +949,12 @@ function queueRow(it, i, n) {
       + (it.copies > 1 ? ` each · ${Math.round(it.estimate.grams * it.copies)} g · ${fmtMin(it.estimate.minutes * it.copies)} for ${it.copies}` : '');
     mid.append(nn);
   }
+  if (it.cost) {
+    const nn = document.createElement('div');
+    nn.className = 'qinfo';
+    nn.textContent = `Cost: ${costBits(it.cost).join(' · ')}`;
+    mid.append(nn);
+  }
   if (it.spool_warn) {      // the server's plain sentence: the estimate needs more than the spool has left
     const nn = document.createElement('div');
     nn.className = 'qinfo';
@@ -957,6 +971,10 @@ function queueRow(it, i, n) {
     mid.append(dt);
   }
   if (it.status !== 'printed' && !it.wont_print) {
+    mid.append(checkBox(it.path, it.scale, {
+      version: it.v,
+      onTap: (n) => { want(it.path, n.kind); location.hash = '#q/' + it.id; },
+    }));
     const actions = document.createElement('div');
     actions.className = 'qactions';
     const sb = sendBox(it, () => openQueue());
@@ -1078,6 +1096,7 @@ export async function openQueue() {
   if (firstLoad) { body.innerHTML = ''; body.append(skeletonRows(4)); }
   else if (!body.childElementCount) drawQueue(state.queueData);      // the last list while the new one loads
   const data = await loadQueue();
+  const wishes = await wishCard(openQueue);
   if (qDragging || location.hash !== '#queue') return;
   drawQueue(data);
 }
@@ -1102,6 +1121,7 @@ function drawQueue(data) {
   openQueue.lists = data.lists && data.lists.length ? lists : [];
 
   const h2 = (t) => { const h = document.createElement('h2'); h.textContent = t; return h; };
+  if (wishes) body.append(wishes);
   if (now) {
     body.append(h2(state.printerData.state === 'paused' ? 'Paused on the printer' : 'Printing now'));
     body.append(nowRow(now));

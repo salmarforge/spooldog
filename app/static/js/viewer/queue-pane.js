@@ -7,6 +7,7 @@ import { $, enc, qDescribe, stem, mm, swatchBg, colourWithFinish, isPack } from 
 import { queueColours, applyColours } from './colours.js';
 import { showEstimate, estFor } from './estimate.js';
 import { applyQueueItem } from './load.js';
+import { showCheck } from './marks.js';
 import { layout } from './size.js';
 import { V, scaledSize, later } from './state.js';
 
@@ -68,6 +69,7 @@ export function buildQueuePane() {
     cs.append(w);
   }
   sum.append(t, d, cs);
+  showCheck($('qcheck'), md);
 
   const qi = V.pendingQueueItem && V.pendingQueueItem.path === md.path ? V.pendingQueueItem : null;
   // Filament for the list it is on (or goes to: the first list), as the Queue page shows it. Nothing without spools.

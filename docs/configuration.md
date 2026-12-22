@@ -84,6 +84,7 @@ A new install starts with nothing set: every top-level folder counts as a catego
 | Read-only libraries | folder, name, inbox for matching uploads, where its prints become projects, catalog page on or off; whether videos inside packs play on the site |
 | Filing | file by itself when sure or always ask; rules learned from your choices; a box to try a file name; typed pattern rules under Advanced |
 | Spoolman | its address (empty = off and your filament list is used); whether your printer already tells Spoolman what it used; a Test button |
+| Print costs | the currency sign shown beside amounts, and what an hour of printing costs in electricity (empty = not counted). Spool prices are typed on the Filaments page, or come from Spoolman |
 | Shared filament list | on or off: the public list of filament facts (SpoolmanDB) that fills in a new spool; off by default |
 | Queue priorities | your own names for the four queue priorities |
 | Agents | name, permissions, token; whether its changes wait for you (Ask me first / Trusted) and which folders it can see |
@@ -106,3 +107,11 @@ to `Filaments.md` when you save them: `Full (g)` and `Temps` (`210 / 60`, nozzle
 full weight and no amount left starts full.
 
 The catalog's own rules live next to it in `<PRINTS_DATA>/catalog.json`.
+
+## The wish page
+
+A page of its own for others at home: they browse, ask for a print, pick a colour and follow it. Switch it on in
+Setup. It listens on its own port, `PRINTS_WISH_PORT` (default 8081, `0` for none); publish that port beside the
+site's. Set `PRINTS_WISH_URL` when its address is not this site's host with that port. The wish port answers only
+the wish page's requests and refuses every other change. The main site has no password, so give others only the
+wish page's address.
