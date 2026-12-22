@@ -18,6 +18,7 @@
 - **A sheet to take to the printer.** Beside a list's CSV, and above the history's, a PDF now prints the same rows on paper: the models with their pictures, copies done and left, the time and grams still to print and the due date; for the last 30 days of history, each print on its day and month with its photo.
 
 ### Improved
+- **A converted copy that is easier to check.** What could not be carried over to your printer is now listed in groups, each with a line saying why and the old value of every setting. Spools are suggested with their own matte or silk finish, a close colour comes before a matching finish on a far one, and the line under a spool says when you have no such finish.
 - **A tidier look.** The Home title sits where it should, spools on a tablet have room to read, the empty Catalogs page and the Setup page use plainer words, and the collections tip no longer looks like a link.
 - **Made for a tablet.** On a touch screen every button and field is big enough for a finger. Held sideways, the 3D view's panel stands beside the model, spools sit two to a row and the running print stays beside the queue.
 - **Send to printer takes big single parts again.** A plain part over about 115 MB was turned away with the advice to slice it yourself; now STL files up to 300 MB go from the site. Which side goes on the bed is chosen exactly as before.

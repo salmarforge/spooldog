@@ -713,6 +713,25 @@ def _row_finish(row: dict) -> str:
     return _extract_finish(row.get("colour"))
 
 
+_EFFECT_FINISHES = frozenset(name for _pat, name in _FINISH_PATTERNS) - {"matte"}
+
+
+def _shown_finish(row: dict) -> str:
+    """A spool's finish worth naming beside it; '' for plain."""
+    f = _row_finish(row)
+    return "" if f in ("plain", "basic") else f
+
+
+def _rank_for_slot(material: str, hx: str, rows: list, finish: str) -> list:
+    """rank_spools, but a spool near the colour beats any far one, and a plain or matte colour isn't given a silk or
+    other effect spool while a near ordinary one is there."""
+    ranked = spoolmatch.rank_spools(material, hx, rows, finish=finish, finish_of=_row_finish)
+    ranked.sort(key=lambda c: (c[1] > spoolmatch.CAP_FINISH,
+                               finish not in _EFFECT_FINISHES and _row_finish(c[2]) in _EFFECT_FINISHES,
+                               c[0]))
+    return ranked
+
+
 def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = None) -> list[dict]:
     """Propose one filament per colour slot: same material, then same finish, then open before
     sealed, then nearest colour (reusing spoolmatch.rank_spools).
@@ -788,7 +807,7 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
             })
             continue
 
-        candidates = spoolmatch.rank_spools(mat, src_hex, rows, finish=finish, finish_of=_row_finish)
+        candidates = _rank_for_slot(mat, src_hex, rows, finish)
 
         if candidates:
             key, d, best = candidates[0]
@@ -798,6 +817,10 @@ def propose_mapping(project: dict, rows, target: dict = None, overrides: dict = 
             parts = [mat]
             if same_finish:
                 parts.append(f"same finish ({finish})")
+            elif finish and any(c[0][0] == 0 for c in candidates):
+                parts.append(f"your {finish} {mat} is another colour")
+            elif finish:
+                parts.append(f"no {finish} {mat} on hand")
             parts.append("open spool" if open_flag else "sealed spool (no open one on hand)")
             parts.append(how)
             reason = ", ".join(parts)
@@ -925,6 +948,8 @@ def _rewrite_model_settings(raw: bytes, slot_map: dict[int, int],
                         el.remove(md)
                         obj_skipped.append({
                             "key": f"{oname}: {k}",
+                            "object": oname,
+                            "setting": k,
                             "value": v,
                             "reason": _skip_reason(k, same_machine, diff_nozzle),
                         })
@@ -1177,6 +1202,103 @@ def convert(path: str, target: dict, mapping=None, out_path: str = None, base_co
     }
 
 
+# ------------------------------------------------------------------ what was not carried over, in words
+
+_LEFT_OUT_GROUPS = (
+    ("check", "Check these in the slicer", "The copy is saved, but these may need a choice from you."),
+    ("speed", "Speed and acceleration", "Tuned to the old printer. Yours prints at its own speeds."),
+    ("layers", "Layers and line widths", "Tied to the old printer and nozzle. Your profile's sizes are used."),
+    ("fit", "Fit and tolerance corrections",
+     "Small size corrections measured on the old printer. Test the fit if parts must slot together."),
+    ("heat", "Temperatures and flow", "Set for the old printer and its filament. Your filament profile is used."),
+    ("retract", "Retraction", "Depends on the old printer's extruder. Yours keeps its own."),
+    ("gcode", "Printer commands (G-code)", "Written for the old printer. Yours uses its own."),
+    ("printer", "Other settings of the old printer", "These describe the old machine, not your print."),
+    ("other", "Not available on your printer", "Your printer's slicer profile has no such setting."),
+)
+
+_SETTING_NAMES = {
+    "elefant_foot_compensation": "Elephant foot compensation",
+    "xy_hole_compensation": "Hole size correction",
+    "xy_contour_compensation": "Outline size correction",
+    "sparse_infill_speed": "Infill speed",
+    "initial_layer_speed": "First layer speed",
+    "initial_layer_print_height": "First layer height",
+    "support_top_z_distance": "Gap above supports",
+    "support_bottom_z_distance": "Gap below supports",
+    "filament_flow_ratio": "Flow ratio",
+    "hot_plate_temp": "Bed temperature",
+    "machine_start_gcode": "Printer start G-code",
+    "machine_end_gcode": "Printer end G-code",
+}
+
+
+def _left_out_group(key: str, reason: str) -> str:
+    if key in ("colours", "base_profile") or key.startswith("filament profile ("):
+        return "check"
+    if "gcode" in key:
+        return "gcode"
+    if key in _FILAMENT_THERMAL_KEYS or "temperature" in key or key.endswith("_temp"):
+        return "heat"
+    if any(t in key for t in ("speed", "accel", "jerk")):
+        return "speed"
+    if any(t in key for t in ("line_width", "layer_height", "layer_print_height", "support_top_z",
+                              "support_bottom_z")):
+        return "layers"
+    if "compensation" in key:
+        return "fit"
+    if "retraction" in key or "z_hop" in key:
+        return "retract"
+    return "printer" if reason.startswith("setting of the original printer") else "other"
+
+
+def _setting_value(key: str, value) -> str:
+    """The old value with its unit; '' for G-code and anything too long to read."""
+    if "gcode" in key:
+        return ""
+    parts = value if isinstance(value, list) else [value]
+    text = ", ".join(dict.fromkeys(str(v).strip() for v in parts if str(v if v is not None else "").strip()))
+    if not text or len(text) > 40:
+        return ""
+    if re.fullmatch(r"-?\d+(\.\d+)?", text):
+        if "accel" in key:
+            return f"{text} mm/s²"
+        if "speed" in key and "fan" not in key:
+            return f"{text} mm/s"
+        if any(t in key for t in ("line_width", "layer_height", "layer_print_height", "compensation", "_z_distance",
+                                  "retraction_length", "z_hop")):
+            return f"{text} mm"
+        if "temperature" in key or key.endswith("_temp"):
+            return f"{text} °C"
+    return text
+
+
+def describe_left_out(skipped: list) -> list[dict]:
+    """The left-out list grouped by why, each setting named in words with its old value."""
+    items = {}
+    no_profile = {}  # material -> colour numbers, said once
+    for s in skipped:
+        key = str(s.get("setting") or s.get("key") or "")
+        reason = str(s.get("reason") or "")
+        group = _left_out_group(key, reason)
+        if key.startswith("filament profile ("):
+            no_profile.setdefault(str(s.get("value")), []).append(key.rstrip(")").rsplit(" ", 1)[-1])
+            continue
+        if group == "check":
+            name = "More colours than print heads" if key == "colours" else (
+                "No slicing helper is set up, so the copy may estimate in one colour only")
+            item = {"name": name, "value": "", "object": ""}
+        else:
+            name = _SETTING_NAMES.get(key) or key.replace("_", " ").capitalize()
+            item = {"name": name, "value": _setting_value(key, s.get("value")), "object": str(s.get("object") or "")}
+        items.setdefault(group, []).append(item)
+    for material, slots in no_profile.items():
+        which = f"colour {slots[0]}" if len(slots) == 1 else f"colours {', '.join(slots[:-1])} and {slots[-1]}"
+        items.setdefault("check", []).append({"name": f"No {material} profile for {which}", "value": "", "object": ""})
+    return [{"title": title, "why": why, "items": items[gid]}
+            for gid, title, why in _LEFT_OUT_GROUPS if gid in items]
+
+
 # ------------------------------------------------------------------ HTTP API helpers
 
 def _spool_id(row: dict) -> str:
@@ -1203,6 +1325,7 @@ def _api_spool(row: dict | None) -> dict | None:
         "name": _spool_name(row),
         "hex": _norm_hex(row.get("hex")),
         "material": str(row.get("material") or "").strip(),
+        "finish": _shown_finish(row),
         "open": bool(spoolmatch.is_open(row)),
     }
 
@@ -1452,6 +1575,7 @@ def _build_choices(project: dict, usable_rows: list[dict]) -> dict[str, list[dic
             "id": _spool_id(r),
             "name": _spool_name(r),
             "hex": _norm_hex(r.get("hex")),
+            "finish": _shown_finish(r),
             "open": bool(spoolmatch.is_open(r)),
         })
     for key in choices:
@@ -1700,12 +1824,13 @@ def api_convert(body: dict) -> tuple[int, dict]:
 
     library.INDEX_WAKE.set()
     rel_out = os.path.relpath(rep["out_path"], config.ROOT).replace(os.sep, "/")
-    skipped_out = [{"key": s["key"], "why": s["reason"]} for s in rep["skipped"]]
+    skipped = list(rep["skipped"])
     if selected.get("base_config") is None:
-        skipped_out.append({
+        skipped.append({
             "key": "base_profile",
-            "why": "Slicing helper is not set up; the copy may only estimate in one colour until the slicing helper is set up.",
+            "reason": "Slicing helper is not set up; the copy may only estimate in one colour until the slicing helper is set up.",
         })
+    skipped_out = [{"key": s["key"], "why": s["reason"]} for s in skipped]
     return 200, {
         "ok": True,
         "path": rel_out,
@@ -1717,6 +1842,7 @@ def api_convert(body: dict) -> tuple[int, dict]:
             "mapping": api_mapping,
             "kept": rep["kept"],
             "skipped": skipped_out,
+            "left_out": describe_left_out(skipped),
             "dropped_files": rep["dropped_files"],
         },
     }
