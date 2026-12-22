@@ -13,6 +13,7 @@ import scanner
 import settings
 import sources
 import tags
+import versions
 from config import (
     ARCH_EXT, CACHE, CAD_EXT, DATA, GCODE_EXT, MODEL_EXT, ROOT, AppError, catalog, ext_of, is_junk, log, mem_mb,
 )
@@ -324,6 +325,7 @@ def _sweep_tags(entries):
             tags.sweep(lambda p: p in known or path_exists(p))
             credits.sweep(lambda p: p in known or path_exists(p))
             descriptions.sweep(lambda p: p in known or path_exists(p))
+            versions.sweep(lambda p: p in known or path_exists(p))
     except Exception:
         traceback.print_exc()
 

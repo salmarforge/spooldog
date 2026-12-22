@@ -103,12 +103,13 @@ def pending():
 
 class Suggest(unittest.TestCase):
     def setUp(self):
-        for f in ("settings.json", "proposals.json", "aisuggest.json", "tags.json", "descriptions.json", "hidden.json"):
+        for f in ("settings.json", "proposals.json", "aisuggest.json", "tags.json", "descriptions.json", "hidden.json", "filer.json"):
             try:
                 os.remove(os.path.join(os.environ["PRINTS_DATA"], f))
             except OSError:
                 pass
         settings._cache.update(mtime=None)
+        aisuggest._upload_wait = ("", 0.0)
         STUB.update(answer=GOOD, status=200, seen=[])
 
     def test_off_makes_no_request(self):
@@ -181,6 +182,52 @@ class Suggest(unittest.TestCase):
         self.assertEqual(req("GET", "/api/tags?path=" + MODELS[0])[1]["own"], ["a", "b", "c", "d", "e"])
         self.assertEqual(req("GET", "/api/description?path=" + MODELS[0])[1]["text"], "")
         self.assertEqual(aisuggest.parse(json.dumps({"description": "y" * 201})), ([], ""))
+
+    def test_file_an_upload_nobody_could_place(self):
+        name = "zzqx.stl"
+        full = os.path.join(library.ROOT, name)
+        with open(full, "w") as f:
+            f.write(STL)
+        os.utime(full, (time.time() - 600,) * 2)
+
+        def ask(**answer):
+            aisuggest.STORE.mutate(lambda d: d.pop("uploads", None))
+            STUB["answer"] = json.dumps(dict({"category": "Garden", "why": "it hangs things"}, **answer))
+            aisuggest.file_pass()
+            finished()
+            return pending()
+
+        aisuggest.file_pass()
+        configure(on=False)
+        aisuggest.file_pass()
+        self.assertEqual(STUB["seen"], [])
+        configure()
+        for bad in ({"category": "Nowhere"}, {"project": "Shed"}, {"category": "../x"}):
+            self.assertEqual(ask(**bad), [], bad)
+        [p] = ask(project="Pot")
+        self.assertEqual(p["summary"], "File zzqx.stl into Garden › Pot")
+        aisuggest.file_pass()                       # asked once
+        finished()
+        self.assertEqual(len(STUB["seen"]), 4)
+        self.assertEqual(req("GET", "/api/uploads")[1]["pending"][0]["ai"]["id"], p["id"])
+        done = req("POST", f"/api/proposals/{p['id']}/approve", {})[1]
+        self.assertEqual(done["state"], "approved")
+        self.assertTrue(os.path.isfile(os.path.join(library.ROOT, "Garden/Pot/source/Zzqx.stl")))
+        req("POST", "/api/uploads/undo", {"id": done["change"]["filed"]})
+        self.assertTrue(os.path.isfile(full))
+        os.utime(full, (time.time() - 600,) * 2)
+        aisuggest.STORE.mutate(lambda d: d.pop("uploads", None))
+        aisuggest.file_pass()                       # an undone filing is left alone
+        finished()
+        self.assertEqual(len(STUB["seen"]), 4)
+        os.remove(os.path.join(os.environ["PRINTS_DATA"], "filer.json"))
+        configure(auto=True)
+        aisuggest.FILER_ON = True                   # the server files by itself
+        self.addCleanup(setattr, aisuggest, "FILER_ON", False)
+        ask(new_project="Wall Hanger")
+        dst = os.path.join(library.ROOT, "Garden/Wall Hanger/source/Wall Hanger.stl")
+        self.assertTrue(os.path.isfile(dst))
+        shutil.rmtree(os.path.join(library.ROOT, "Garden/Wall Hanger"))
 
     def test_key_stays_here(self):
         out = configure()[1]["ai"]

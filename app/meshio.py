@@ -331,6 +331,7 @@ def _read_3mf(data: bytes):
             except Exception:
                 fil_colors = []
     extruder = {}   # (object id, part id or None) -> extruder
+    helpers = set()  # (object id, part id) of modifiers, negative volumes and support shapes: not the model
     if "Metadata/model_settings.config" in names:
         try:
             ms = ET.fromstring(_read_zip_bounded(z, "Metadata/model_settings.config", 16 * 1024 * 1024))
@@ -340,6 +341,8 @@ def _read_3mf(data: bytes):
                     if md.get("key") == "extruder":
                         extruder[(oid, None)] = int(md.get("value"))
                 for part in ob.iter("part"):
+                    if part.get("subtype", "normal_part") != "normal_part":
+                        helpers.add((oid, part.get("id")))
                     for md in part.findall("metadata"):
                         if md.get("key") == "extruder":
                             extruder[(oid, part.get("id"))] = int(md.get("value"))
@@ -390,7 +393,7 @@ def _read_3mf(data: bytes):
 
     def emit(file, oid, mat, top_id, depth=0):
         e = objects.get((file, oid))
-        if e is None or depth > 8:
+        if e is None or depth > 8 or (top_id, oid) in helpers:
             return
         if e["mesh"] is not None and len(e["mesh"][1]):
             v, f, paint = e["mesh"]

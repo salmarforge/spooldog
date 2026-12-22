@@ -9,14 +9,14 @@ from PIL import Image, ImageOps
 
 import settings
 from config import (
-    CAD_EXT, CAD_REFUSED, MAX_PHOTO_BYTES, MODEL_EXT, PHOTO_DIR, ext_of, log, NotFound, PayloadTooLarge, stem_of,
+    CAD_EXT, CAD_REFUSED, IMAGE_EXT, MAX_PHOTO_BYTES, MODEL_EXT, PHOTO_DIR, ext_of, log, NotFound, PayloadTooLarge, stem_of,
     ValidationError,
 )
 from library import resolve, version_of
 from store import QUEUE_STORE
 from queue_ask import ask_agents
 from queue_spools import _known_spools, _spool_warnings, list_stock
-from queue_fields import _apply_fields, _file_filaments
+from queue_fields import PICTURE_REFUSED, _apply_fields, _file_filaments
 from queue_lists import _check_list, queue_totals
 from queue_history import _cost_of, _cost_parts, _price_rows
 from queue_estimate import _fine_nozzle, estimate_get, estimate_start, file_estimate
@@ -60,6 +60,8 @@ def q_add(body):
     resolve(path)
     if ext_of(path) in CAD_EXT:
         raise ValidationError(CAD_REFUSED)
+    if ext_of(path) in IMAGE_EXT:
+        raise ValidationError(PICTURE_REFUSED)
     item = {
         "id": secrets.token_hex(4),
         "path": path,

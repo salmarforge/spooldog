@@ -42,6 +42,12 @@ export async function readCad(path, token, fetchWithProgress) {
   return read(buf);
 }
 
+export async function readLocalCad(file) {
+  if (file.size > MAX_BYTES) throw new Error(MESSAGES['too big']);
+  $('vmsg').textContent = 'Reading the CAD file…';
+  return read(await file.arrayBuffer());
+}
+
 // The card's picture: drawn once, from the file's own colours, and kept by the server.
 export async function sendPicture(md) {
   const url = thumbUrl(md.path, '');
