@@ -28,6 +28,7 @@ import { gcodeLine, openGcode } from './gcodesheet.js';
 import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './catalogs.js';
 import { saveSmart, collSelect } from './sheets.js';
 import { readmeBox, fileRows } from './packfiles.js';
+import { similarSection } from './similar.js';
 
 let listToken = 0;
 let searchTimer = null;
@@ -356,6 +357,7 @@ export function renderList(data) {
   creditCards(main, [...folders, ...data.models, ...data.archives]);
 
   if (p40 !== '' && data.files.length) main.append(section('Other files', fileRows(data.files), 'files'));
+  similarSection(main, data);
 
   rootEmpty = p40 === '' && !parts.length && !data.files.length;
   if (rootEmpty) {

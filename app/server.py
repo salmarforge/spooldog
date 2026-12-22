@@ -71,6 +71,7 @@ import profiles
 import proposals
 import scanner
 import settings
+import similar
 import sources
 import spoolman
 import spoollabel
@@ -710,6 +711,8 @@ class Handler(BaseHTTPRequestHandler):
                     q("can") or "any", canprint.check))
             if u.path == "/api/canprint":
                 return self.send_json(canprint.one(q("path")))
+            if u.path == "/api/similar":
+                return self.send_json(similar.similar(q("path"), show_hidden))
             if u.path == "/api/search":
                 snap = get_index()
                 return self.send_json({"results": catalogs.search(q("q"), show_hidden, q("scope")), "indexed": len(snap.entries)})
