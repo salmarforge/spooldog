@@ -316,6 +316,8 @@ select:focus {
 }
 .empty-state .mini { margin-top: 8px; }
 
+.stale { margin: 0 0 10px; font-size: 13px; color: var(--dim); }
+[data-write][aria-busy="true"] { opacity: 0.5; cursor: progress; }
 .err {
   color: var(--danger);
   background: var(--danger-soft);

@@ -10,7 +10,7 @@ import { openNameplate, initNameplate } from './js/nameplate.js'; // the Namepla
 import { openDuplicates, initDuplicates } from './js/dupes.js'; // the Duplicates sheet
 import { initDetails } from './js/details.js';               // the details panel on wide screens
 import {
-  state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot,
+  state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot, seen,
 } from './js/api.js';
 import {
   toast, closePhoto, dismissPhoto, stepPhoto, initPhotoLightbox, initHeadMenu, applyBadges, qBadge,
@@ -347,3 +347,15 @@ Promise.all([loadSettings(), loadExtraSources(), loadWrite()]).then(() => {
   startScanWatch();
   if (hasPrinter()) pollPrinter();
 });
+
+// Read again when the connection is back or the page is looked at again, without pulling a form away.
+function catchUp() {
+  if (document.hidden || isTyping() || document.querySelector('dialog[open]')) return;
+  if (!$('queue').hidden) openQueue();
+  else if (seen.queue.lost) loadQueue();
+  if (!$('fil').hidden) openFilaments();
+  else if (seen.filaments.lost) loadFilaments(true);
+}
+window.addEventListener('online', () => { catchUp(); if (hasPrinter()) pollPrinter(); });
+document.addEventListener('visibilitychange', catchUp);      // the printer has its own
+setInterval(() => { if (seen.queue.lost || seen.filaments.lost) catchUp(); }, 15000);   // a weak signal fires no event

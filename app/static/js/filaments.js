@@ -1,7 +1,7 @@
 // The Filaments sheet: the spools on the printer's heads, the spool list, the shopping list and the spool form.
 
 import { $, cfg, hexDist, swatchBg, usable, hasPrinter } from './utils.js';
-import { state, qpost, loadFilaments, back } from './api.js';
+import { state, qpost, loadFilaments, back, paintStale } from './api.js';
 import { dialog, sure, toast, toastAction, svgIcon, emptyState, errorState, skeletonRows } from './ui.js';
 import { colorPicker } from './colorpick.js';
 import { spoolPrints } from './spoolprints.js';
@@ -290,14 +290,17 @@ export async function openFilaments(cached) {
   const body = $('filBody');
   let data = cached;
   if (!data) {
-    body.innerHTML = '';
-    body.append(skeletonRows(4));
+    if (!state.filaments) {
+      body.innerHTML = '';
+      body.append(skeletonRows(4));
+    } else if (!body.childElementCount) openFilaments(state.filaments);       // the last list while the new one loads
     data = await loadFilaments(true);
     if (location.hash !== '#f') return;
   }
   body.innerHTML = '';
   if (data.error) {
     body.append(errorState('Could not load the filament list right now.', () => openFilaments()));
+    paintStale('filaments');
     return;
   }
 

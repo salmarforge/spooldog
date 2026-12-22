@@ -6,6 +6,7 @@
 
 ### Improved
 - **Use the whole site from the keyboard.** Arrow keys move between cards, Enter opens one and the Menu key shows its menu; pages, the 3D view and photos take the focus, close with Escape and put you back where you were, and Help lists the keys.
+- **Better on a phone with a weak signal.** Pages load with much less to send. Queue, Printer and Filaments keep what was last read, say since when, and refresh when the connection is back. Nothing waits for ever, and a tap on the queue counts once.
 - **Kinder to screen readers.** Buttons, switches and pictures say what they are and whether they are on, and a print's progress is read out quietly.
 
 ### Fixed
