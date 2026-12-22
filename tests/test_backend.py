@@ -2273,6 +2273,33 @@ class BackendTestSuite(unittest.TestCase):
         self.assertNotIn("spool", x["log"][-1])
         self.assertEqual(open(fpath, encoding="utf-8").read(), before)
 
+    def test_spool_label_code_stays_with_its_spool_and_draws_a_label(self):
+        fpath = os.path.join(self.root, "Filaments.md")
+        with open(fpath, encoding="utf-8") as f:
+            orig = f.read()
+        self.addCleanup(lambda: open(fpath, "w", encoding="utf-8").write(orig))
+        self.addCleanup(lambda: self.json_req("POST", "/api/settings", {"siteUrl": ""}))
+        fil = lambda: {r["colour"]: r for r in self.json_req("GET", "/api/filaments")[2]["filaments"]}  # noqa: E731
+        op = lambda name, r, **kw: self.json_req("POST", "/api/filaments", {  # noqa: E731
+            "op": name, "line": r["line"], "was": {"colour": r["colour"], "hex": r["hex"]}, **kw})
+        self.assertEqual(op("code", fil()["Grey"])[0], 200)
+        code = fil()["Grey"]["label code"]
+        self.assertRegex(code, r"^[0-9a-f]{6}$")
+        op("code", fil()["Grey"])                                      # asked again: the same code
+        op("save", fil()["Grey"], row={**fil()["Grey"], "colour": "Slate", "label code": ""})
+        self.assertEqual(fil()["Slate"]["label code"], code)           # a change keeps it
+        st, _, err = self.req("GET", f"/api/spool-label?code={code}")
+        self.assertEqual(st, 400)                                      # no address yet
+        self.assertEqual(self.json_req("POST", "/api/settings", {"siteUrl": "spooldog.local"})[0], 400)
+        st, _, out = self.json_req("POST", "/api/settings", {"siteUrl": "http://spooldog.local:8080/#f"})
+        self.assertEqual((st, out["siteUrl"]), (200, "http://spooldog.local:8080"))
+        for fmt, magic in (("png", b"\x89PNG"), ("pdf", b"%PDF")):
+            for size in ("40x30", "89x36", "a4"):
+                st, _, body = self.req("GET", f"/api/spool-label?code={code}&size={size}&format={fmt}")
+                self.assertEqual((st, body[:4]), (200, magic))
+        self.assertEqual(self.req("GET", "/api/spool-label?code=000000")[0], 404)
+        self.assertEqual(self.req("GET", f"/api/spool-label?code={code}&size=9x9")[0], 400)
+
     def test_weighing_a_spool_fills_in_what_is_left_and_when(self):
         """An old Filaments.md is untouched until something new is saved; weighing writes the amount, the empty
         weight and the day, and borrows the empty weight of another spool of the same maker."""
