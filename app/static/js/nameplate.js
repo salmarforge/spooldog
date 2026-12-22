@@ -686,7 +686,10 @@ async function render() {
   const has = (f) => f && options.some((o) => sameColour(o, f));
   const byLum = [...options].sort((a, b) => lum(a.hex) - lum(b.hex));
   if (!has(form.plate)) form.plate = byLum[0];
-  if (!has(form.text)) form.text = byLum[byLum.length - 1];
+  if (!has(form.text)) {
+    const [dark, light] = [byLum[0], byLum[byLum.length - 1]];
+    form.text = Math.abs(lum(light.hex) - lum(form.plate.hex)) >= Math.abs(lum(dark.hex) - lum(form.plate.hex)) ? light : dark;
+  }
 
   const text = textCard();
 
@@ -752,6 +755,15 @@ async function render() {
   body.innerHTML = '';
   body.append(el('div', { class: 'np-grid' }, text, el('div', { class: 'np-side' }, plate, iconCard(), colours)));
   built = true;
+}
+
+// A spool's two-colour tag: its name on a plate of its own colour, the label's code on the back.
+export function tagForSpool(spool, url) {
+  const texts = [spool.colour, [spool.material, spool.finish === 'plain' ? '' : spool.finish].filter(Boolean).join(' '), spool.brand];
+  form.lines = [10, 7, 6].map((size, i) => ({ text: String(texts[i] || '').slice(0, 40), size }));
+  Object.assign(form, { many: false, fixing: 'keyring', icon_side: 'none', qr: url, plate: hexOk(spool.hex) ? spool : null, text: null });
+  draft = null;
+  go('#np');
 }
 
 export async function openNameplate() {

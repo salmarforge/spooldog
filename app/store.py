@@ -3,6 +3,7 @@ import copy
 import json
 import os
 import re
+import secrets
 import shutil
 import threading
 import time
@@ -22,6 +23,8 @@ WEIGHED_COL = "weighed"     # optional column: the day it was last put on the sc
 WEIGHED_HEAD = "Weighed"
 OUT_COL = "out on"          # optional column: the day the spool ran out
 OUT_HEAD = "Out on"
+CODE_COL = "label code"    # optional column: what a printed label's QR code names the spool by
+CODE_HEAD = "Label code"
 LOW_G = 100                 # a spool with less than this many grams left is running low
 
 
@@ -268,7 +271,7 @@ class FilamentStore:
             lines = self._read_lines()
             rows = self._parse_lines(lines)
             cur = None
-            if op in ("save", "delete", "weigh"):
+            if op in ("save", "delete", "weigh", "code"):
                 was = body.get("was") or {}
                 cur = next((r for r in rows if r["line"] == body.get("line")), None)
                 if cur is None or cur.get("colour") != was.get("colour") or cur.get("hex") != was.get("hex"):
@@ -362,6 +365,14 @@ class FilamentStore:
                 vals = {LEFT_COL: str(left), EMPTY_COL: str(empty),
                         WEIGHED_COL: weighed_cell(time.strftime("%Y-%m-%d"), info["drift_g"])}
                 lines[cur["line"]] = self._row_text(lines, rows, vals, _cells(lines[cur["line"]]))
+            elif op == "code":      # the first label of a spool gives its row a code, which it keeps
+                if not re.fullmatch(r"[0-9a-f]{6}", cur.get(CODE_COL) or ""):
+                    taken = {r.get(CODE_COL) for r in rows}
+                    code = secrets.token_hex(3)
+                    while code in taken:
+                        code = secrets.token_hex(3)
+                    self._add_column(lines, CODE_COL, CODE_HEAD)
+                    lines[cur["line"]] = self._row_text(lines, rows, {CODE_COL: code}, _cells(lines[cur["line"]]))
             elif op == "delete":
                 del lines[cur["line"]]
             else:

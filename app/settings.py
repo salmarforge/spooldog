@@ -84,6 +84,8 @@ def load():
             for k in ("firstrunDismissed", "catalogAll", "pack_videos", "thumbs_all", "filament_list"):
                 if d.get(k) is True:
                     out[k] = True
+            if isinstance(d.get("siteUrl"), str):
+                out["siteUrl"] = d["siteUrl"]
             if isinstance(d.get("spoolmanUrl"), str):
                 out["spoolmanUrl"] = d["spoolmanUrl"]
             if d.get("spoolmanTracksPrints") is True:
@@ -476,6 +478,11 @@ def delete_preset(pid):
     return {"ok": True, "profiles": profiles.catalog(cur_list)}
 
 
+def site_url():
+    """The address people open this site on, for the codes on spool labels; "" until it is saved."""
+    return load().get("siteUrl") or ""
+
+
 def public():
     """What the page gets: no token hashes."""
     return {
@@ -502,6 +509,7 @@ def public():
         "filer": _filer_on(),
         "filing_mode": filing_mode(),
         "priorities": priorities(),
+        "siteUrl": site_url(),
         "spoolmanUrl": spoolman()["url"],
         "spoolmanTracksPrints": spoolman()["tracks"],
         "pack_videos": pack_videos(),
@@ -606,6 +614,13 @@ def update(body):
                     else:
                         names.pop(k, None)      # empty: back to the default name
             d["priorityNames"] = names
+        if "siteUrl" in body:
+            u = str(body["siteUrl"] or "").strip().split("#")[0].rstrip("/")
+            if u and not re.fullmatch(r"https?://[^\s/?]+(/[^\s?]*)?", u, re.I):
+                raise ValidationError("The site's address starts with http:// or https://, like http://spooldog.local:8080")
+            if len(u) > 80:
+                raise ValidationError("That address is too long for a code on a label (80 characters at most).")
+            d["siteUrl"] = u
         if "spoolmanUrl" in body:
             u = str(body["spoolmanUrl"] or "").strip().rstrip("/")[:300]
             if u and not re.match(r"^https?://[^\s/]+", u, re.I):
