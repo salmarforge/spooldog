@@ -2248,6 +2248,33 @@ class BackendTestSuite(unittest.TestCase):
         self.assertNotIn("spool", x["log"][-1])
         self.assertEqual(open(fpath, encoding="utf-8").read(), before)
 
+    def test_spool_label_code_stays_with_its_spool_and_draws_a_label(self):
+        fpath = os.path.join(self.root, "Filaments.md")
+        with open(fpath, encoding="utf-8") as f:
+            orig = f.read()
+        self.addCleanup(lambda: open(fpath, "w", encoding="utf-8").write(orig))
+        self.addCleanup(lambda: self.json_req("POST", "/api/settings", {"siteUrl": ""}))
+        fil = lambda: {r["colour"]: r for r in self.json_req("GET", "/api/filaments")[2]["filaments"]}  # noqa: E731
+        op = lambda name, r, **kw: self.json_req("POST", "/api/filaments", {  # noqa: E731
+            "op": name, "line": r["line"], "was": {"colour": r["colour"], "hex": r["hex"]}, **kw})
+        self.assertEqual(op("code", fil()["Grey"])[0], 200)
+        code = fil()["Grey"]["label code"]
+        self.assertRegex(code, r"^[0-9a-f]{6}$")
+        op("code", fil()["Grey"])                                      # asked again: the same code
+        op("save", fil()["Grey"], row={**fil()["Grey"], "colour": "Slate", "label code": ""})
+        self.assertEqual(fil()["Slate"]["label code"], code)           # a change keeps it
+        st, _, err = self.req("GET", f"/api/spool-label?code={code}")
+        self.assertEqual(st, 400)                                      # no address yet
+        self.assertEqual(self.json_req("POST", "/api/settings", {"siteUrl": "spooldog.local"})[0], 400)
+        st, _, out = self.json_req("POST", "/api/settings", {"siteUrl": "http://spooldog.local:8080/#f"})
+        self.assertEqual((st, out["siteUrl"]), (200, "http://spooldog.local:8080"))
+        for fmt, magic in (("png", b"\x89PNG"), ("pdf", b"%PDF")):
+            for size in ("40x30", "89x36", "a4"):
+                st, _, body = self.req("GET", f"/api/spool-label?code={code}&size={size}&format={fmt}")
+                self.assertEqual((st, body[:4]), (200, magic))
+        self.assertEqual(self.req("GET", "/api/spool-label?code=000000")[0], 404)
+        self.assertEqual(self.req("GET", f"/api/spool-label?code={code}&size=9x9")[0], 400)
+
     def test_weighing_a_spool_fills_in_what_is_left_and_when(self):
         """An old Filaments.md is untouched until something new is saved; weighing writes the amount, the empty
         weight and the day, and borrows the empty weight of another spool of the same maker."""
@@ -5292,6 +5319,50 @@ class SlicerAndProfilesTest(unittest.TestCase):
         kept, sets, how = qs._layout(tris, True, "1")
         self.assertIs(kept, tris)
         self.assertIn("enable_support=1", sets)
+
+    def test_turning_a_part_is_lean_and_the_same_in_any_slices(self):
+        import tracemalloc
+
+        import numpy as np
+        self._app_ready()
+        import membudget
+        import queue_service as qs
+        rng = np.random.default_rng(3)
+        n = 200_003
+        tris = (rng.random((n, 1, 3)) * [2, 60, 90] + rng.random((n, 3, 3)) * [0, .5, .5])       # a sheet on its edge
+        right = tris[:, :1, 0] > 1
+        tris[:, :, 0] = right * 2.0
+        a, b = tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+        wrong = ((a[:, 1] * b[:, 2] - a[:, 2] * b[:, 1]) > 0) != right[:, 0]
+        tris[wrong] = tris[wrong][:, ::-1]                                                       # every face looks out
+        tris = tris.astype(np.float32)
+        before = tris.copy()
+        self.addCleanup(setattr, qs, "_ORIENT_CHUNK", qs._ORIENT_CHUNK)
+        qs._ORIENT_CHUNK = 1 << 20
+        whole = qs.orient(tris)
+        self.assertIn("turned onto", whole[2])
+        qs._ORIENT_CHUNK = 4096
+        tracemalloc.start()
+        try:
+            sliced = qs.orient(tris)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(whole[1:], sliced[1:])
+        np.testing.assert_array_equal(whole[0], sliced[0])
+        np.testing.assert_array_equal(tris, before)
+        self.assertLess(peak + tris.nbytes, membudget.TURN_BYTES_PER_FACE * n)
+
+        # the biggest binary STL the site reads fits the memory Send may use, turning included
+        real, membudget.resolve = membudget.resolve, lambda rel: (rel, None)
+        self.addCleanup(setattr, membudget, "resolve", real)
+        tmp = tempfile.mkdtemp(prefix="spooldog-big-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        big = os.path.join(tmp, "big.stl")
+        with open(big, "wb") as f:                   # sparse: takes no room on the disk
+            f.write(b"big".ljust(80, b"\0") + (8_000_000).to_bytes(4, "little"))
+            f.truncate(84 + 50 * 8_000_000)
+        self.assertLess(membudget.guess_peak(big, turn=True), 1400 * membudget.MB)
 
     def test_no_slicer_guidance_and_send_toggle(self):
         tmp = self._app_ready()
@@ -9186,6 +9257,93 @@ class NameplateTest(unittest.TestCase):
         self.assertEqual(res_bold["thin_count"], 0)
         self.assertFalse(res_bold["thin_strokes"])
         self.assertEqual([w for w in res_bold["warnings"] if w.startswith(nameplate._THIN_STROKE_PREFIX)], [])
+
+
+class TestWishPage(unittest.TestCase):
+    """The wish port: browse and ask only; a wish goes through OK and the queue to done."""
+
+    @classmethod
+    def setUpClass(cls):
+        import library
+        import server
+        import wishserver
+        _make_box_stl(os.path.join(os.environ["PRINTS_ROOT"], "Toys", "Wishbox", "source", "wishbox.stl"))
+        library.build_index()
+        handler = wishserver.make_handler(server.Handler, server.RateLimiter(rate_per_min=6000, burst=100),
+                                          server.send_thumb)
+        cls.servers = [ThreadingHTTPServer(("127.0.0.1", 0), h) for h in (server.Handler, handler)]
+        for s in cls.servers:
+            threading.Thread(target=s.serve_forever, daemon=True).start()
+        cls.site, cls.wish = (s.server_address[1] for s in cls.servers)
+
+    @classmethod
+    def tearDownClass(cls):
+        for s in cls.servers:
+            s.shutdown()
+            s.server_close()
+
+    def call(self, port, method, url, body=None, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+        c.request(method, url, None if body is None else json.dumps(body),
+                  {"Content-Type": "application/json", **(headers or {})})
+        r = c.getresponse()
+        raw = r.read()
+        c.close()
+        return r.status, json.loads(raw) if r.headers.get("Content-Type", "").startswith("application/json") else raw
+
+    def test_wish_from_page_to_done_and_nothing_else(self):
+        path = "Toys/Wishbox/source/wishbox.stl"
+        wish = {"path": path, "who": "Sam", "colour": None}
+        self.assertEqual(self.call(self.wish, "GET", "/")[0], 404)          # off until Setup says so
+        self.assertEqual(self.call(self.wish, "POST", "/api/wishes", wish)[0], 403)
+        self.assertEqual(self.call(self.site, "POST", "/api/settings", {"wishPage": True})[0], 200)
+        try:
+            self.assertEqual(self.call(self.wish, "GET", "/")[0], 200)
+            found = self.call(self.wish, "GET", "/api/models?q=wishbox")[1]
+            self.assertEqual([m["path"] for m in found["models"]], [path])
+
+            queue = self.call(self.site, "GET", "/api/queue")[1]["items"]
+            for method in ("POST", "PUT", "PATCH", "DELETE"):
+                for url in ("/api/queue", "/api/settings", "/api/delete", "/api/upload?name=a.stl", "/api/move",
+                            "/api/wishes/00000000", "/mcp", "/api/refs"):
+                    status, out = self.call(self.wish, method, url, {"path": path, "do": "ok", "wishPage": False})
+                    self.assertEqual((status, out.get("code")), (403, "wish_page_only"), (method, url))
+            for url in ("/api/queue", "/api/settings", "/api/list", "/raw?path=" + path, "/app.js", "/index.html",
+                        "/wish/../app.js", "/thumb?path=Toys/Wishbox"):
+                self.assertEqual(self.call(self.wish, "GET", url)[0], 404, url)
+            self.assertEqual(self.call(self.wish, "POST", "/api/wishes", wish, {"Origin": "http://elsewhere"})[0], 403)
+            self.assertEqual(self.call(self.wish, "POST", "/api/wishes", dict(wish, path="../x.stl"))[0], 400)
+            self.assertEqual(self.call(self.wish, "POST", "/api/wishes", dict(wish, who=" "))[0], 400)
+            self.assertEqual(self.call(self.site, "GET", "/api/queue")[1]["items"], queue)
+
+            def mine():
+                return self.call(self.wish, "GET", "/api/wishes")[1]["wishes"][0]
+
+            self.assertEqual(self.call(self.wish, "POST", "/api/wishes", wish)[0], 200)
+            self.assertEqual(mine()["state"], "asked")
+            wid = mine()["id"]
+            import library_changes
+            library_changes.repath(path, "Toys/Moved/wishbox.stl")      # a moved model keeps its wish
+            self.assertEqual(mine()["path"], "Toys/Moved/wishbox.stl")
+            library_changes.repath("Toys/Moved/wishbox.stl", path)
+            self.assertEqual(self.call(self.site, "POST", "/api/wishes/" + wid, {"do": "ok"})[0], 200)
+            self.assertEqual(self.call(self.site, "POST", "/api/wishes/" + wid, {"do": "ok"})[0], 400)   # once
+            item = [i for i in self.call(self.site, "GET", "/api/queue")[1]["items"] if i.get("by") == "wish"][-1]
+            self.assertEqual((item["path"], item["note"], mine()["state"]), (path, "Wish from Sam", "ok"))
+
+            photo = io.BytesIO()
+            Image.new("RGB", (40, 30), "red").save(photo, "PNG")
+            c = http.client.HTTPConnection("127.0.0.1", self.site, timeout=20)
+            c.request("POST", f"/api/queue/{item['id']}/photo", photo.getvalue(), {"Content-Type": "image/png"})
+            self.assertEqual(c.getresponse().status, 200)
+            c.close()
+            self.assertEqual(self.call(self.site, "POST", "/api/queue/" + item["id"], {"status": "printed"})[0], 200)
+            self.assertEqual((mine()["state"], mine()["photo"]), ("done", True))
+            status, jpg = self.call(self.wish, "GET", "/photo?id=" + wid)
+            self.assertEqual((status, jpg[:2]), (200, b"\xff\xd8"))
+        finally:
+            self.call(self.site, "POST", "/api/settings", {"wishPage": False})
+        self.assertEqual(self.call(self.wish, "GET", "/api/wishes")[0], 404)
 
 
 if __name__ == "__main__":

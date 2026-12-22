@@ -10,6 +10,7 @@ import threading
 import time
 import traceback
 
+import notify
 import printers
 import timelapse
 from config import PRINTER_URL, STATIC, log
@@ -303,6 +304,7 @@ def finish_cam(on_photo):
                 except Exception:
                     traceback.print_exc()
             timelapse.RECORDER.observe(st, lambda f: item_for_gcode(QUEUE_STORE.load()["items"], f))
+            notify.WATCH.observe(st, lambda f: item_for_gcode(QUEUE_STORE.load()["items"], f), frames)
             state, fname = st.get("state"), st.get("file") or ""
             z = st.get("z")
             prog = st.get("progress") or 0

@@ -3,10 +3,16 @@
 ## 2026-12-22
 ### New
 - **AI suggestions for tags and descriptions.** Switch them on in Setup with any OpenAI-compatible address (off until you do), use Suggest tags on a model or Suggest for all, and approve what you like. Descriptions can be edited and are found by search.
+- **A wish page for others at home.** Switch it on in Setup: on its own address they browse, tap "Please print this", pick a colour and add their name. Each wish waits for your OK in the Queue, and they see asked, OK, printing and done with the photo. Nothing else can be changed from there.
+- **Fill in a new spool from a shared list.** In Add a spool, turn on the shared filament list (the public SpoolmanDB list, downloaded and kept here, off until you say so), type a maker, material or colour and tap your spool: its colour, weight and the maker's temperatures are filled in. The switch is in Setup too.
+- **A label with a code for every spool.** Open a spool and pick Print a label: a PDF or picture with its colour, name and a QR code, in common label sizes, or a two-colour tag from the nameplate maker. Scanning the code opens that spool on your phone, ready to weigh it or say which head it is on.
 - **Choose the picture a model shows.** "Change picture..." in a card's menu or the 3D view takes one of its pictures, a photo of your print or one from your device, with Undo; on a computer you can also drop a picture on a card. Setup can draw all pictures after a scan.
+- **A message when a print finishes, pauses or fails.** Setup > Print messages takes a Discord webhook or any other webhook address and sends one message with the model, time, grams and a camera photo. Off until you save an address; Test tries it right away.
 - **STEP files open in the 3D view.** They are listed, searched and counted with your models and marked STEP, with the file's own colours and parts, section cut, X-ray and measuring. They are for looking at: to print one, export it as 3MF or STL from your CAD program.
+- **Find duplicates looks in your extra folders too.** Copies in the read-only folders added under Setup > Sources are listed beside the ones in your library and never offered for the trash. The copy to keep says where it is, and when that is an extra folder, Keep recommended leaves your own copy alone until you choose.
 
 ### Improved
+- **Send to printer takes big single parts again.** A plain part over about 115 MB was turned away with the advice to slice it yourself; now STL files up to 300 MB go from the site. Which side goes on the bed is chosen exactly as before.
 - **Use the whole site from the keyboard.** Arrow keys move between cards, Enter opens one and the Menu key shows its menu; pages, the 3D view and photos take the focus, close with Escape and put you back where you were, and Help lists the keys.
 - **Kinder to screen readers.** Buttons, switches and pictures say what they are and whether they are on, and a print's progress is read out quietly.
 

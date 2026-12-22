@@ -32,6 +32,8 @@ hand and there is no agent.
               address it was entered for.
   dupes_fast_shape  false: the duplicate finder signs large 3MF projects from all their triangles (slower);
                     on (the default, nothing stored) it uses part of them.
+  filament_list     true: the site reads the shared public filament list (filamentdb.py) to fill in a new spool.
+                    Off by default, and while it is off nothing is asked for anywhere.
 """
 import hashlib
 import hmac
@@ -42,7 +44,7 @@ import secrets
 import threading
 import time
 
-from config import BED, CAMERA_URL, DATA, DEMO, PRINTER_KIND, PRINTER_NAME, PRINTER_URL, ROOT, SLICER_DOC_URL, ForbiddenError, ValidationError, catalog
+from config import BED, CAMERA_URL, DATA, DEMO, PRINTER_KIND, PRINTER_NAME, PRINTER_URL, ROOT, SLICER_DOC_URL, WISH_PORT, WISH_URL, ForbiddenError, ValidationError, catalog
 import profiles
 
 FILE = os.path.join(DATA, "settings.json")
@@ -79,9 +81,11 @@ def load():
             for k in out:
                 if isinstance(d.get(k), list):
                     out[k] = [x for x in d[k] if isinstance(x, dict)]
-            for k in ("firstrunDismissed", "catalogAll", "pack_videos", "thumbs_all"):
+            for k in ("firstrunDismissed", "catalogAll", "pack_videos", "thumbs_all", "filament_list", "wishPage"):
                 if d.get(k) is True:
                     out[k] = True
+            if isinstance(d.get("siteUrl"), str):
+                out["siteUrl"] = d["siteUrl"]
             if isinstance(d.get("spoolmanUrl"), str):
                 out["spoolmanUrl"] = d["spoolmanUrl"]
             if d.get("spoolmanTracksPrints") is True:
@@ -121,6 +125,11 @@ def thumbs_all():
 def dupes_fast_shape():
     """Whether the duplicate finder compares large 3MF projects the fast way (Setup; on by default)."""
     return load().get("dupes_fast_shape") is not False
+
+
+def filament_list():
+    """Whether the shared public filament list is used (Setup; off by default, and nothing is asked for while off)."""
+    return bool(load().get("filament_list"))
 
 
 def _save(d):
@@ -469,6 +478,11 @@ def delete_preset(pid):
     return {"ok": True, "profiles": profiles.catalog(cur_list)}
 
 
+def site_url():
+    """The address people open this site on, for the codes on spool labels; "" until it is saved."""
+    return load().get("siteUrl") or ""
+
+
 def public():
     """What the page gets: no token hashes."""
     return {
@@ -495,11 +509,16 @@ def public():
         "filer": _filer_on(),
         "filing_mode": filing_mode(),
         "priorities": priorities(),
+        "siteUrl": site_url(),
         "spoolmanUrl": spoolman()["url"],
         "spoolmanTracksPrints": spoolman()["tracks"],
         "pack_videos": pack_videos(),
+        "wishPage": bool(load().get("wishPage")),
+        "wishPort": WISH_PORT,
+        "wishUrl": WISH_URL,
         "thumbs_all": thumbs_all(),
         "dupes_fast_shape": dupes_fast_shape(),
+        "filament_list": filament_list(),
         "ai": _ai_public(),
     }
 
@@ -598,6 +617,13 @@ def update(body):
                     else:
                         names.pop(k, None)      # empty: back to the default name
             d["priorityNames"] = names
+        if "siteUrl" in body:
+            u = str(body["siteUrl"] or "").strip().split("#")[0].rstrip("/")
+            if u and not re.fullmatch(r"https?://[^\s/?]+(/[^\s?]*)?", u, re.I):
+                raise ValidationError("The site's address starts with http:// or https://, like http://spooldog.local:8080")
+            if len(u) > 80:
+                raise ValidationError("That address is too long for a code on a label (80 characters at most).")
+            d["siteUrl"] = u
         if "spoolmanUrl" in body:
             u = str(body["spoolmanUrl"] or "").strip().rstrip("/")[:300]
             if u and not re.match(r"^https?://[^\s/]+", u, re.I):
@@ -617,6 +643,11 @@ def update(body):
                 d["thumbs_all"] = True
             else:
                 d.pop("thumbs_all", None)
+        if "wishPage" in body:
+            if body["wishPage"] is True:
+                d["wishPage"] = True
+            else:
+                d.pop("wishPage", None)
         if "pack_videos" in body:
             if body["pack_videos"] is True:
                 d["pack_videos"] = True
@@ -627,6 +658,11 @@ def update(body):
                 d["dupes_fast_shape"] = False
             else:
                 d.pop("dupes_fast_shape", None)
+        if "filament_list" in body:
+            if body["filament_list"] is True:
+                d["filament_list"] = True
+            else:
+                d.pop("filament_list", None)
         if "catalogAll" in body:
             if body["catalogAll"] is True:
                 d["catalogAll"] = True
