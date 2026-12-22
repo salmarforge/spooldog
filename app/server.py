@@ -71,6 +71,7 @@ import scanner
 import settings
 import sources
 import spoolman
+import spoollabel
 import spoolmatch
 import tags
 import timelapse
@@ -716,6 +717,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(tags.hidden_public())
             if u.path == "/api/gcode":         # a G-code file's facts (time, filament, layer, nozzle, printer)
                 return self.send_json({"path": q("path"), "facts": gcode_facts(q("path"))})
+            if u.path == "/api/spool-label":
+                site = settings.site_url()
+                if not site:
+                    raise ValidationError("Give this site's address first, so the code knows where to go.")
+                code = q("code")
+                body, ctype = spoollabel.render(spoollabel.find(code, spool_rows()[0]), spoollabel.link(site, code),
+                                                q("size") or "50x30", q("format") or "png")
+                name = f"spool-label-{code}.{ctype.rsplit('/', 1)[-1]}"
+                return self.send_bytes(body, ctype, extra={"Content-Disposition": f'inline; filename="{name}"'})
             if u.path == "/api/filaments/prints":     # the prints one spool made, newest first
                 return self.send_json({"prints": spool_prints(q("line"), q("hex"))})
             if u.path == "/api/filaments":
