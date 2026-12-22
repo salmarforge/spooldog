@@ -300,9 +300,9 @@ export async function openFilaments(cached) {
     if (location.hash !== '#f') return;
   }
   body.innerHTML = '';
+  paintStale('filaments');
   if (data.error) {
     body.append(errorState('Could not load the filament list right now.', () => openFilaments()));
-    paintStale('filaments');
     return;
   }
 

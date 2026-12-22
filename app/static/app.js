@@ -359,6 +359,7 @@ function catchUp() {
   if (!$('fil').hidden) openFilaments();
   else if (seen.filaments.lost) loadFilaments(true);
 }
-window.addEventListener('online', () => { catchUp(); if (hasPrinter()) pollPrinter(); });
+// 'offline' too: the read fails at once, so the line shows without anyone tapping.
+for (const e of ['online', 'offline']) window.addEventListener(e, () => { catchUp(); if (hasPrinter()) pollPrinter(); });
 document.addEventListener('visibilitychange', catchUp);      // the printer has its own
 setInterval(() => { if (seen.queue.lost || seen.filaments.lost) catchUp(); }, 15000);   // a weak signal fires no event
