@@ -44,6 +44,7 @@ import secrets
 import threading
 import time
 
+import costs
 from config import BED, CAMERA_URL, DATA, DEMO, PRINTER_KIND, PRINTER_NAME, PRINTER_URL, ROOT, SLICER_DOC_URL, WISH_PORT, WISH_URL, ForbiddenError, ValidationError, catalog
 import profiles
 
@@ -90,6 +91,10 @@ def load():
                 out["spoolmanUrl"] = d["spoolmanUrl"]
             if d.get("spoolmanTracksPrints") is True:
                 out["spoolmanTracksPrints"] = True
+            if isinstance(d.get("currency"), str):
+                out["currency"] = d["currency"]
+            if isinstance(d.get("powerPerHour"), (int, float)):
+                out["powerPerHour"] = d["powerPerHour"]
             if d.get("dupes_fast_shape") is False:
                 out["dupes_fast_shape"] = False
             if d.get("filing_mode") in FILING_MODES:
@@ -138,6 +143,11 @@ def _save(d):
         json.dump(d, f, indent=1, ensure_ascii=False)
     os.replace(tmp, FILE)
     _cache["mtime"] = None
+
+
+def power_per_hour():
+    """What an hour of printing costs in electricity; 0 when not set."""
+    return load().get("powerPerHour") or 0
 
 
 def spoolman():
@@ -509,6 +519,8 @@ def public():
         "filer": _filer_on(),
         "filing_mode": filing_mode(),
         "priorities": priorities(),
+        "currency": str(load().get("currency") or ""),
+        "powerPerHour": power_per_hour(),
         "siteUrl": site_url(),
         "spoolmanUrl": spoolman()["url"],
         "spoolmanTracksPrints": spoolman()["tracks"],
@@ -634,6 +646,17 @@ def update(body):
                 d["spoolmanTracksPrints"] = True
             else:
                 d.pop("spoolmanTracksPrints", None)
+        if "currency" in body:
+            d["currency"] = re.sub(r"[\x00-\x1f<>]", "", str(body["currency"] or "")).strip()[:5]
+        if "powerPerHour" in body:
+            v = body["powerPerHour"]
+            n = costs.money(v)
+            if v not in (None, "") and (n is None or str(v).strip().startswith("-")):
+                raise ValidationError("Electricity per hour is a number, like 0.05, or empty.")
+            if n:
+                d["powerPerHour"] = n
+            else:
+                d.pop("powerPerHour", None)
         if "ai" in body:
             d["ai"] = _ai_update(d.get("ai") or {}, body["ai"])
         if body.get("firstrunDismissed") is True:

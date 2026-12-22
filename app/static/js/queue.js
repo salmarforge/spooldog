@@ -3,7 +3,7 @@
 import { pictureOffer } from './ownpic.js';
 import {
   $, enc, STATUSES, STATUS_TEXT, parentOf, dirHash, srcHash, thumbUrl, swatchBg, colourWithFinish,
-  fmtMin, fmtEst, doneAt, qDescribe, isPack, multiColour, isTyping, stripText, hasPrinter, hasSlicer, canSend,
+  fmtMin, fmtEst, costBits, doneAt, qDescribe, isPack, multiColour, isTyping, stripText, hasPrinter, hasSlicer, canSend,
 } from './utils.js';
 import {
   state, hooks, qpost, loadQueue, nowPrintingId, addList, changeList, deleteList, moveToList, copyDone,
@@ -487,6 +487,12 @@ function listHeader(lst, count, only) {
   }
   h.append(top);
   if (t) h.append(totalLine(t, 'qlt'));
+  if (lst.cost) {
+    const c = document.createElement('div');
+    c.className = 'qlt';
+    c.textContent = `Cost: ${costBits(lst.cost).join(' · ')}`;
+    h.append(c);
+  }
   const sl = stockLine(lst);
   if (sl) h.append(sl);
   if (t && t.late) {
@@ -916,6 +922,12 @@ function queueRow(it, i, n) {
     nn.textContent = `Estimate: ${fmtEst(it.estimate)}`
       + (it.status !== 'printed' && it.estimate.minutes ? ` · started now, done about ${doneAt(it.estimate.minutes * (it.copies || 1))}` : '')
       + (it.copies > 1 ? ` each · ${Math.round(it.estimate.grams * it.copies)} g · ${fmtMin(it.estimate.minutes * it.copies)} for ${it.copies}` : '');
+    mid.append(nn);
+  }
+  if (it.cost) {
+    const nn = document.createElement('div');
+    nn.className = 'qinfo';
+    nn.textContent = `Cost: ${costBits(it.cost).join(' · ')}`;
     mid.append(nn);
   }
   if (it.spool_warn) {      // the server's plain sentence: the estimate needs more than the spool has left
