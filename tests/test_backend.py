@@ -7,6 +7,7 @@ import concurrent.futures
 import http.client
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -3972,6 +3973,27 @@ class DemoModeTest(unittest.TestCase):
         self.assertEqual((by["Vases"]["models"], by["Vases"]["projects"], by["Vases"]["direct"]), (1, 0, 1))
         self.assertEqual(sorted(cats), ["Tools", "Vases"])
         self.assertEqual(sorted(os.listdir(root)), ["Tools", "Vases", "loose one.stl", "loose two.stl", "pack.zip"])
+
+    def test_the_demo_toadstool_footer_counts_its_own_paths(self):
+        """The demo file's filament figures are the sum of the paths it writes, worked out per filament."""
+        import demo_library
+        raw = demo_library.toadstool_gcode().decode()
+        took, tool = [0.0, 0.0], 0
+        for ln in raw.split("\n"):
+            if ln.startswith("T") and ln[1:].isdigit():
+                tool = int(ln[1:])
+            elif ln.startswith("G1 "):
+                m = re.search(r"\bE([\d.]+)", ln)
+                if m:
+                    took[tool] += float(m.group(1))
+        g_per_mm = math.pi * (1.75 / 2) ** 2 * 1.24 / 1000        # grams of PLA per millimetre of 1.75 mm filament
+        mm = re.search(r"; filament used \[mm\] = ([\d.]+), ([\d.]+)", raw)
+        g = re.search(r"; filament used \[g\] = ([\d.]+), ([\d.]+)", raw)
+        total = re.search(r"; total filament used \[g\] = ([\d.]+)", raw)
+        self.assertTrue(mm and g and total)
+        self.assertEqual([float(mm.group(1)), float(mm.group(2))], [round(t, 2) for t in took])
+        self.assertEqual([float(g.group(1)), float(g.group(2))], [round(t * g_per_mm, 2) for t in took])
+        self.assertEqual(float(total.group(1)), round(sum(took) * g_per_mm, 2))
 
 
 class BackupRestoreExportTest(unittest.TestCase):
