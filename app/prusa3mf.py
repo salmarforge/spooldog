@@ -55,6 +55,9 @@ _PLAIN_KEYS = {
     "elefant_foot_compensation": "elefant_foot_compensation",
     "xy_size_compensation": "xy_contour_compensation",
 }
+_SUPPORT_KEYS = ("support_material_auto", "support_material_style")
+_BRIM_KEYS = ("brim_type", "brim_width")
+_BRIMS = ("no_brim", "outer_only", "inner_only", "outer_and_inner")
 _VOLUME_META = {"name", "volume_type", "matrix", "extruder", "modifier", "source_file", "source_object_id",
                 "source_volume_id", "source_offset_x", "source_offset_y", "source_offset_z", "source_in_inches",
                 "source_in_meters"}
@@ -132,12 +135,6 @@ def map_setting(key: str, value: str) -> dict | None:
     if key == "fill_pattern":
         pattern = _PATTERNS.get(value) or (value if value in _SAME_PATTERNS else None)
         return {"sparse_infill_pattern": pattern} if pattern else None
-    if key == "brim_width":
-        try:
-            wide = float(value) > 0
-        except ValueError:
-            return None
-        return {"brim_width": value, "brim_type": "outer_only" if wide else "no_brim"}
     if key == "seam_position":
         seam = {"nearest": "nearest", "aligned": "aligned", "rear": "back", "random": "random"}.get(value)
         return {"seam_position": seam} if seam else None
@@ -148,6 +145,41 @@ def map_setting(key: str, value: str) -> dict | None:
     if key == "support_material_threshold":
         return {"support_threshold_angle": value} if value not in ("", "0") else None
     return None
+
+
+def map_settings(own: dict, project: dict) -> tuple:
+    """(the Orca settings for `own`, the keys of `own` with no counterpart). Support type and brim each need two
+    keys, so `project` supplies the one that `own` does not set."""
+    out, unknown = {}, []
+    for key, value in own.items():
+        if key in _SUPPORT_KEYS or key in _BRIM_KEYS:
+            continue
+        mapped = map_setting(key, value)
+        if mapped is None:
+            unknown.append(key)
+        else:
+            out.update(mapped)
+    both = {**project, **own}
+    if any(k in own for k in _SUPPORT_KEYS):
+        style = both.get("support_material_style") or "grid"
+        if style in ("grid", "snug", "organic"):
+            manual = both.get("support_material_auto") == "0"
+            out["support_type"] = ("tree" if style == "organic" else "normal") + ("(manual)" if manual else "(auto)")
+        else:
+            unknown += [k for k in _SUPPORT_KEYS if k in own]
+    if any(k in own for k in _BRIM_KEYS):
+        kind = both.get("brim_type") or "outer_only"
+        try:
+            width = float(both.get("brim_width") or "nan")
+        except ValueError:
+            width = math.nan
+        if kind in _BRIMS:
+            out["brim_type"] = "no_brim" if width <= 0 else kind
+            if "brim_width" in own:
+                out["brim_width"] = own["brim_width"]
+        else:
+            unknown += [k for k in _BRIM_KEYS if k in own]
+    return out, unknown
 
 
 def _matrix(text):
@@ -232,29 +264,27 @@ def _object_config(zf, names) -> dict:
     return out
 
 
-def _find_beds(boxes: list, bed: tuple) -> list:
-    """The bed (column, row) each footprint stands on. The file records only positions, so the spacing of the beds
-    is taken as the one that puts the most footprints wholly on a bed."""
+def _find_beds(boxes: list, bed: tuple) -> tuple:
+    """(the bed (column, row) each footprint stands on, the gap between beds in mm per axis, whether a spacing
+    PrusaSlicer is known to use puts every footprint on a bed). The file records only positions."""
     x0, y0, w, d = bed
 
-    def cells(gap):
+    def cells(gx, gy):
         out, inside = [], 0
         for lo_x, lo_y, hi_x, hi_y in boxes:
-            px, py = w * (1 + gap), d * (1 + gap)
-            i = round(((lo_x + hi_x) / 2 - x0 - w / 2) / px)
-            j = round(((lo_y + hi_y) / 2 - y0 - d / 2) / py)
+            i = round(((lo_x + hi_x) / 2 - x0 - w / 2) / (w + gx))
+            j = round(((lo_y + hi_y) / 2 - y0 - d / 2) / (d + gy))
             out.append((i, j))
-            inside += (lo_x >= x0 + i * px - 1 and hi_x <= x0 + i * px + w + 1
-                       and lo_y >= y0 + j * py - 1 and hi_y <= y0 + j * py + d + 1)
+            left, front = x0 + i * (w + gx), y0 + j * (d + gy)
+            inside += lo_x >= left - 1 and hi_x <= left + w + 1 and lo_y >= front - 1 and hi_y <= front + d + 1
         return inside, out
 
-    best_inside, best, best_gap = -1, [], 0.0
-    # PrusaSlicer's usual spacings first, so they win a tie.
-    for gap in [0.3, 0.2] + [g / 100 for g in range(0, 101)]:
-        inside, found = cells(gap)
-        if inside > best_inside:
-            best_inside, best, best_gap = inside, found, gap
-    return [(i, j, best_gap) for i, j in best]
+    now = min(100.0, 0.3 * math.hypot(w, d))
+    known = [(now, now), (0.2 * w, 0.2 * d)]
+    # max() keeps the first of equals, so the known spacings win a tie.
+    tried = [(cells(*gap), gap) for gap in known + [(g, g) for g in range(0, int(max(w, d)) + 1)]]
+    (_, found), gap = max(tried, key=lambda t: t[0][0])
+    return found, gap, any(t[0][0] == len(boxes) for t in tried[:len(known)])
 
 
 def translate(path: str, out, dest_bed: tuple = None) -> dict:
@@ -314,9 +344,11 @@ def translate(path: str, out, dest_bed: tuple = None) -> dict:
         lo, hi = at.min(axis=0), at.max(axis=0)
         boxes.append((lo[0], lo[1], hi[0], hi[1]))
 
-    cells = _find_beds(boxes, source_bed)
+    cells, (gap_x, gap_y), sure = _find_beds(boxes, source_bed)
+    if not sure:
+        notes.append(("Which bed each thing stands on is a guess here: check the places on the beds", ""))
     # Bed 1 first, then outwards ring by ring, as they were added.
-    order = sorted({(i, j) for i, j, _ in cells}, key=lambda c: (max(abs(c[0]), abs(c[1])), abs(c[1]), -c[1], c[0]))
+    order = sorted(set(cells), key=lambda c: (max(abs(c[0]), abs(c[1])), abs(c[1]), -c[1], c[0]))
 
     resources, build, plates = [], [], [[] for _ in order]
     settings_root = ET.Element("config")
@@ -346,20 +378,20 @@ def translate(path: str, out, dest_bed: tuple = None) -> dict:
         solid = [_int(v.get("extruder")) or own for _, v, kind in parts if kind == "normal_part"]
         _md(ob, "name", name)
         _md(ob, "extruder", solid[0] if solid else own)
-        _write_settings(ob, meta, name, object_skipped)
+        _write_settings(ob, meta, cfg, name, object_skipped)
         for number, (pid, vmeta, kind) in enumerate(parts, 1):
             part = ET.SubElement(ob, "part", id=str(pid), subtype=kind)
             _md(part, "name", vmeta.get("name", "").strip() or f"{name} {number}")
             extruder = _int(vmeta.get("extruder")) or (own if kind == "normal_part" else 0)
             if extruder:
                 _md(part, "extruder", extruder)
-            _write_settings(part, vmeta, name, object_skipped)
+            _write_settings(part, vmeta, {**cfg, **meta}, name, object_skipped)
 
-    for (oid, mat, printable), box, (i, j, gap) in zip(items, boxes, cells):
+    for (oid, mat, printable), box, (i, j) in zip(items, boxes, cells):
         parent, name = parents[oid]
         plate = order.index((i, j))
-        bed_x = source_bed[0] + i * source_bed[2] * (1 + gap)
-        bed_y = source_bed[1] + j * source_bed[3] * (1 + gap)
+        bed_x = source_bed[0] + i * (source_bed[2] + gap_x)
+        bed_y = source_bed[1] + j * (source_bed[3] + gap_y)
         # Keep each thing as far from the middle of the bed as it was.
         dx = target_bed[0] + target_bed[2] / 2 - (bed_x + source_bed[2] / 2)
         dy = target_bed[1] + target_bed[3] / 2 - (bed_y + source_bed[3] / 2)
@@ -424,16 +456,12 @@ def _md(parent, key, value):
     ET.SubElement(parent, "metadata", key=key, value=str(value))
 
 
-def _write_settings(el, meta: dict, name: str, skipped: list):
-    for key, value in meta.items():
-        if key in _VOLUME_META:
-            continue
-        mapped = map_setting(key, value)
-        if mapped is None:
-            skipped.append((name, key, value))
-            continue
-        for k, v in mapped.items():
-            _md(el, k, v)
+def _write_settings(el, meta: dict, inherited: dict, name: str, skipped: list):
+    own = {k: v for k, v in meta.items() if k not in _VOLUME_META}
+    mapped, unknown = map_settings(own, inherited)
+    skipped.extend((name, k, own[k]) for k in unknown)
+    for k, v in mapped.items():
+        _md(el, k, v)
 
 
 def _project_settings(cfg: dict, bed: tuple):
@@ -454,9 +482,7 @@ def _project_settings(cfg: dict, bed: tuple):
         "filament_type": types,
         "filament_settings_id": _strings(cfg.get("filament_settings_id", "")),
     }
-    changed = {}
-    for key, value in cfg.items():
-        changed.update(map_setting(key, value) or {})
+    changed, _ = map_settings(cfg, {})
     project.update(changed)
     project["different_settings_to_system"] = [";".join(changed)]
     notes = []
