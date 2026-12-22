@@ -406,6 +406,40 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual((r["items"], r["ignored"]), ([], 0))
         self.assertEqual(scanner._ignored_map(), {})
 
+    def test_folder_picture_from_the_next_drawable_file_and_only_the_file_listed(self):
+        """One damaged file next to a good one: the folder's card picture is drawn from the good file, and only
+        the damaged file is listed under Scan issues, never the folder itself."""
+        import media
+        import scanner
+        folder = "Garden/Herb Planter"
+        fdir = os.path.join(self.root, folder)
+        os.makedirs(fdir, exist_ok=True)
+        with open(os.path.join(fdir, "a.stl"), "wb") as f:
+            f.write(b"this is no stl")     # damaged, and the smallest, so the cover tries it first
+        _make_box_stl(os.path.join(fdir, "b.stl"), 40, 40, 40)
+        try:
+            self.library.build_index()
+            st, hdrs, raw = self.req("GET", "/thumb?path=" + urllib.parse.quote(folder))
+            self.assertEqual(st, 200)
+            self.assertEqual(hdrs.get("Content-Type"), "image/webp")
+            self.assertTrue(raw[:4] == b"RIFF")
+            media._warm_one(folder)             # the warmer pass over the folder and over the damaged file
+            media._warm_one(folder + "/a.stl")
+            paths = [i["path"] for i in self.json_req("GET", "/api/scan/issues")[2]["items"]]
+            self.assertIn(folder + "/a.stl", paths)
+            self.assertNotIn(folder, paths)
+            pack = folder + "/bad.zip"          # a pack with nothing drawable inside is still listed itself
+            with zipfile.ZipFile(os.path.join(self.root, pack), "w") as z:
+                z.writestr("a.stl", b"this is no stl")
+            media._warm_one(pack)
+            self.assertIn(pack, [i["path"] for i in self.json_req("GET", "/api/scan/issues")[2]["items"]])
+        finally:
+            shutil.rmtree(fdir, ignore_errors=True)
+            with scanner._lock:
+                for p in [p for p in scanner._issues if p.startswith(folder)]:
+                    scanner._issues.pop(p, None)
+            self.library.build_index()
+
     def test_scan_status_pause_rescan(self):
         """GET /api/scan after a scan; pause survives a reload and makes rescan answer 409; rescan checks the folder."""
         import scanner
@@ -5258,6 +5292,50 @@ class SlicerAndProfilesTest(unittest.TestCase):
         kept, sets, how = qs._layout(tris, True, "1")
         self.assertIs(kept, tris)
         self.assertIn("enable_support=1", sets)
+
+    def test_turning_a_part_is_lean_and_the_same_in_any_slices(self):
+        import tracemalloc
+
+        import numpy as np
+        self._app_ready()
+        import membudget
+        import queue_service as qs
+        rng = np.random.default_rng(3)
+        n = 200_003
+        tris = (rng.random((n, 1, 3)) * [2, 60, 90] + rng.random((n, 3, 3)) * [0, .5, .5])       # a sheet on its edge
+        right = tris[:, :1, 0] > 1
+        tris[:, :, 0] = right * 2.0
+        a, b = tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+        wrong = ((a[:, 1] * b[:, 2] - a[:, 2] * b[:, 1]) > 0) != right[:, 0]
+        tris[wrong] = tris[wrong][:, ::-1]                                                       # every face looks out
+        tris = tris.astype(np.float32)
+        before = tris.copy()
+        self.addCleanup(setattr, qs, "_ORIENT_CHUNK", qs._ORIENT_CHUNK)
+        qs._ORIENT_CHUNK = 1 << 20
+        whole = qs.orient(tris)
+        self.assertIn("turned onto", whole[2])
+        qs._ORIENT_CHUNK = 4096
+        tracemalloc.start()
+        try:
+            sliced = qs.orient(tris)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(whole[1:], sliced[1:])
+        np.testing.assert_array_equal(whole[0], sliced[0])
+        np.testing.assert_array_equal(tris, before)
+        self.assertLess(peak + tris.nbytes, membudget.TURN_BYTES_PER_FACE * n)
+
+        # the biggest binary STL the site reads fits the memory Send may use, turning included
+        real, membudget.resolve = membudget.resolve, lambda rel: (rel, None)
+        self.addCleanup(setattr, membudget, "resolve", real)
+        tmp = tempfile.mkdtemp(prefix="spooldog-big-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        big = os.path.join(tmp, "big.stl")
+        with open(big, "wb") as f:                   # sparse: takes no room on the disk
+            f.write(b"big".ljust(80, b"\0") + (8_000_000).to_bytes(4, "little"))
+            f.truncate(84 + 50 * 8_000_000)
+        self.assertLess(membudget.guess_peak(big, turn=True), 1400 * membudget.MB)
 
     def test_no_slicer_guidance_and_send_toggle(self):
         tmp = self._app_ready()

@@ -22,7 +22,7 @@ import library
 import settings
 import sources
 from config import (
-    ARCH_EXT, DATA, FILAMENT_FILE, GCODE_EXT, IMAGE_EXT, MODEL_EXT, ROOT, AppError, NotFound, ValidationError, ext_of,
+    ARCH_EXT, CAD_EXT, DATA, FILAMENT_FILE, GCODE_EXT, IMAGE_EXT, MODEL_EXT, ROOT, AppError, NotFound, ValidationError, ext_of,
     filer, is_junk, log, stem_of,
 )
 from names import clip_name, path_fixer
@@ -152,7 +152,7 @@ def _plan(paths, to, dest):
             continue                    # its folder is in the list too: it goes along
         if is_dir and (to == p or to.startswith(p + "/")):
             raise ValidationError(f"{_name(p)} can't be moved into itself.")
-        into = models if has_models and not is_dir and ext_of(p) in MODEL_EXT | ARCH_EXT else dest
+        into = models if has_models and not is_dir and ext_of(p) in MODEL_EXT | CAD_EXT | ARCH_EXT else dest
         if into == _parent(p):
             continue                    # already there
         new = f"{into}/{_name(p)}"
@@ -186,7 +186,7 @@ def _pictures(project):
 def _has_models(project):
     for _dir, dirs, names in os.walk(_disk(project)):
         dirs[:] = [d for d in dirs if not d.startswith(".")]
-        if any(ext_of(n) in MODEL_EXT | ARCH_EXT | GCODE_EXT and not is_junk(n) for n in names):
+        if any(ext_of(n) in MODEL_EXT | CAD_EXT | ARCH_EXT | GCODE_EXT and not is_junk(n) for n in names):
             return True
     return False
 
@@ -196,7 +196,7 @@ def _pictures_to_carry(items):
     out, seen = [], set()
     for old, new in items:
         is_dir = os.path.isdir(_disk(new))
-        if not is_dir and ext_of(new) not in MODEL_EXT | ARCH_EXT | GCODE_EXT:
+        if not is_dir and ext_of(new) not in MODEL_EXT | CAD_EXT | ARCH_EXT | GCODE_EXT:
             continue
         was, now = _project(old, is_dir), _project(new, is_dir)
         if not was or not now or was == now or was in seen:

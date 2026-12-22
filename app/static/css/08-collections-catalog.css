@@ -59,7 +59,7 @@
 .ccrumbs a, .ccrumbs .cur { flex: none; padding: 8px 4px; border-radius: var(--r-xs); }
 .ccrumbs a { color: var(--dim); font-weight: 550; text-decoration: none; }
 .ccrumbs a:hover { color: var(--text); background: var(--surface-2); }
-.ccrumbs .sep { flex: none; margin: 0 2px; opacity: 0.45; font-weight: 400; user-select: none; }
+.ccrumbs .sep { flex: none; margin: 0 2px; opacity: 0.85; font-weight: 400; user-select: none; }
 .cacts { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 14px; }
 .cacts .mini, .crule .mini { text-transform: none; letter-spacing: 0; font-size: 12.5px; min-height: 34px; padding: 4px 11px; }
 .chead2 .chead { margin: 2px 0 4px; font-size: 20px; }

@@ -7,6 +7,7 @@ import { priorityCard } from './planner.js';
 import { backupCard, fileListCard } from './backup.js';
 import { scanCard, sourcesCard } from './scan.js';
 import { timelapseCard } from './timelapse.js';
+import { notifyCard } from './notify.js';
 import { openOrcaModal } from './orca-modal.js';
 import { collSelect } from './sheets.js';
 
@@ -570,7 +571,7 @@ function render() {
   const body = $('setupBody');
   const y = $('setup').scrollTop;
   body.innerHTML = '';
-  body.append(topCard(), scanCard({ el, section, save }), sourcesCard({ el, section, onChange }), presetsCard(), categoriesCard(), librariesCard(), filingCard(), spoolmanCard(), priorityCard({ el, section, save, render }), agentsCard(), integrationsCard(), timelapseCard({ el, section }));
+  body.append(topCard(), scanCard({ el, section, save }), sourcesCard({ el, section, onChange }), presetsCard(), categoriesCard(), librariesCard(), filingCard(), spoolmanCard(), priorityCard({ el, section, save, render }), agentsCard(), integrationsCard(), timelapseCard({ el, section }), notifyCard({ el, section, field }));
   body.append(backupCard({ el, section, changed: () => { onChange(); render(); } }), fileListCard({ el, section }));
   body.append(el('p', { class: 'snote' }, `Spooldog ${cfg.version || ''}`));
   $('setup').scrollTop = y;

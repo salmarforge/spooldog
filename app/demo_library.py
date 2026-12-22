@@ -678,6 +678,8 @@ def build(folder, final=None):
                                                       ("spare_clip.stl", same("Kitchen/Bag Clip/source/bag_clip.stl"))]))
     put("Garden/Feeder Spare/source/feeder_roof.stl", same("Garden/Bird Feeder/source/feeder_roof.stl"))
     put("Toys & Games/Tabletop Terrain/source/pine_tree.stl", same("Tabletop Minis/Warband Library/Scenery/Trees/pine_tree.stl"))
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "demo_stand.step"), "rb") as f:
+        put("Workshop/Pin Stand/source/pin_stand.step", f.read())     # two parts, two colours: opens in the 3D view
     put("Home & Office/Cable Comb/source/cable_comb.obj", obj_bytes(comb()))
     put("Home & Office/Cable Comb/source/cable_comb_wide.stl", stl_bytes(comb(6, 62)))
     # and the likely copies, never deleted by Keep recommended: a model turned a quarter, one printed at

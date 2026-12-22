@@ -7,6 +7,10 @@ import { V, measure, cut, xray, isSideDrawer, canvas } from './state.js';
 
 export function syncToolButtons() {
   const spinOn = !!(V.controls && V.controls.autoRotate);
+  for (const [id, on] of [['tSpin', spinOn], ['tMeasure', measure.on], ['tCut', cut.on], ['tXray', xray.on]]) {
+    $(id).setAttribute('role', 'menuitemcheckbox');
+    $(id).setAttribute('aria-checked', String(!!on));
+  }
   $('tSpin').classList.toggle('on', spinOn);
   $('tMeasure').classList.toggle('on', measure.on);
   $('tCut').classList.toggle('on', cut.on);

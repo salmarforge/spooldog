@@ -1,5 +1,6 @@
 // Print queue sheet: lists with due dates and totals, copies done, drag-to-reorder, sorting, Send to printer, Ask <agent>, and print log photos.
 
+import { pictureOffer } from './ownpic.js';
 import {
   $, enc, STATUSES, STATUS_TEXT, parentOf, dirHash, srcHash, thumbUrl, swatchBg, colourWithFinish,
   fmtMin, fmtEst, doneAt, qDescribe, isPack, multiColour, isTyping, stripText, hasPrinter, hasSlicer, canSend,
@@ -170,6 +171,8 @@ export function printPhotos(it, { links = [], after } = {}) {
   acts.className = 'qnowacts';
   acts.append(addPhotosBtn(it, after), ...links);
   box.append(acts);
+  const offer = pictureOffer(it);
+  if (offer) box.append(offer);
   return box;
 }
 
@@ -773,9 +776,10 @@ function nowRow(it) {
   const a = document.createElement('a');
   a.href = '#q/' + it.id;
   a.className = 'qthumb';
+  a.tabIndex = -1;                       // the title beside it is the same link
   const im = document.createElement('img');
   im.loading = 'lazy';
-  im.alt = '';
+  im.alt = it.title;
   im.src = thumbUrl(it.path, it.v);
   im.onerror = () => im.remove();
   a.append(im);
@@ -819,14 +823,17 @@ function queueRow(it, i, n) {
   const r = document.createElement('div');
   r.className = 'qrow' + (it.status === 'printed' ? ' dim' : '') + (it.wont_print ? ' wont' : '');
   if (it.status !== 'printed') { r.dataset.id = it.id; r.dataset.list = listOf(it); }
+  r.setAttribute('role', 'group');
+  r.setAttribute('aria-label', it.title);
   if (i >= 0 && n > 1) r.append(gripFor(r, it));
 
   const a = document.createElement('a');
   a.href = '#q/' + it.id;
   a.className = 'qthumb';
+  a.tabIndex = -1;                       // the title beside it is the same link
   const im = document.createElement('img');
   im.loading = 'lazy';
-  im.alt = '';
+  im.alt = it.title;
   im.src = thumbUrl(it.path, it.v);
   im.onerror = () => im.remove();
   a.append(im);
@@ -1027,6 +1034,8 @@ function queueRow(it, i, n) {
   });
   side.append(btns);
   r.append(a, mid, side);
+  const offer = pictureOffer(it);
+  if (offer) r.append(offer);
   return r;
 }
 

@@ -106,30 +106,41 @@ def _pack_contents(dirpath, name, rel):
     return models, other, nested
 
 
-def _layout(root):
+def _layout(root, extra=()):
     """(folders, packs): every folder holding models of its own (its path, its models, its other files)
     and every pack holding models (its path, its models, its other files, the packs inside it)."""
     folders, packs = {}, {}
+    _layout_tree(root, "", {name for name, _path in extra}, folders, packs)
+    for name, path in extra:
+        _layout_tree(path, name, (), folders, packs)
+    return folders, packs
+
+
+def _layout_tree(root, name, leave, folders, packs):
+    """_layout for one folder, whose paths start with name; leave: folders right under it to pass by."""
     for dirpath, dirnames, filenames in os.walk(root, onerror=lambda err: None):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
         here = os.path.relpath(dirpath, root).replace(os.sep, "/")
-        here = "" if here == "." else here
+        if here == ".":
+            here = name
+            dirnames[:] = [d for d in dirnames if d not in leave]
+        elif name:
+            here = name + "/" + here
         models, other = [], []
-        for name in sorted(filenames):
-            if is_junk(name):
+        for fn in sorted(filenames):
+            if is_junk(fn):
                 continue
-            rel = (here + "/" + name).strip("/")
-            if ext_of(name) == PACK_EXT:
-                got = _pack_contents(dirpath, name, rel)
+            rel = (here + "/" + fn).strip("/")
+            if ext_of(fn) == PACK_EXT:
+                got = _pack_contents(dirpath, fn, rel)
                 if got is not None:
                     packs[rel] = got
-            elif ext_of(name) in MODEL_EXT:
+            elif ext_of(fn) in MODEL_EXT:
                 models.append(rel)
             else:
                 other.append(rel)
         if models:
             folders[here] = (models, other)
-    return folders, packs
 
 
 def _units(kind, path, models):
@@ -143,12 +154,15 @@ def _side(path, kind, models, other):
             "count": len(models)}
 
 
-def _bytes(root, side):
+def _bytes(root, side, extra=()):
     """What the files a side stands for take up: its loose models, or the pack file as a whole."""
     total = 0
+    top, _, _rest = side["path"].partition("/")
+    base = dict(extra).get(top)
     for rel in side["units"]:
         try:
-            total += os.path.getsize(os.path.join(root, rel))
+            total += os.path.getsize(os.path.join(root, rel) if base is None
+                                     else os.path.join(base, rel[len(top) + 1:]))
         except OSError:
             pass
     return total
@@ -215,16 +229,16 @@ def _sig(same, models):
     return tuple(sorted(counts.items()))
 
 
-def fold(root, groups, skipped=None):
+def fold(root, groups, skipped=None, extra=()):
     """(groups, skipped) - the same groups dupes.py found, with the ones that are really a whole folder or
     a whole pack folded into cards, and any pack found inside a pack added to skipped.
 
     groups is what dupes.py's find_duplicates returned: a list of {"tier", "files", "bytes"} dicts, in
     which "files" are library-relative paths. Only exact and mesh groups of models are folded; everything
-    else is passed through as it was. The list is returned sorted by tier, then by size."""
+    else is passed through as it was. extra is the (name, folder) list find_duplicates was given. The list is returned sorted by tier, then by size."""
     root = os.path.abspath(root)
     skipped = list(skipped if skipped is not None else [])
-    folders, packs = _layout(root)
+    folders, packs = _layout(root, extra)
 
     same = _Same()
     models = []                       # (position in groups, group) for the groups that hold models
@@ -254,7 +268,7 @@ def fold(root, groups, skipped=None):
             sides.append(_side(path, "pack", own, other))
     for side in sides:
         side["sig"] = _sig(same, side["models"])
-        side["bytes"] = _bytes(root, side)
+        side["bytes"] = _bytes(root, side, extra)
 
     folded = set()                    # side paths already part of a card
     taken = set()                     # groups already folded into a card

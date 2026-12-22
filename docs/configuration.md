@@ -78,7 +78,7 @@ A new install starts with nothing set: every top-level folder counts as a catego
 |---|---|
 | This install | what the site is set up with (printer, build space, OrcaSlicer helper) and a button to start catalog rules from your folder names |
 | Library scanning | pause or resume scanning, the quick shape check for big 3MF projects, and buttons to the Duplicates page and to files the scan could not read |
-| Sources | the folders Spooldog reads models from: add extra read-only folders (a name and a path inside the container), switch one off, rename or remove it |
+| Sources | the folders Spooldog reads models from: add extra read-only folders (a name and a path inside the container), switch one off, rename or remove it; Find duplicates looks in them too and never offers their files for the trash |
 | Print presets (OrcaSlicer) | saved named presets (nozzle, layer, walls, infill, supports, notes); All settings… opens every OrcaSlicer option for one preset |
 | Categories | folder, short label, whether it holds figures |
 | Read-only libraries | folder, name, inbox for matching uploads, where its prints become projects, catalog page on or off; whether videos inside packs play on the site |
@@ -88,6 +88,7 @@ A new install starts with nothing set: every top-level folder counts as a catego
 | Queue priorities | your own names for the four queue priorities |
 | Agents | name, permissions, token; whether its changes wait for you (Ask me first / Trusted) and which folders it can see |
 | Integrations | paste an agent token and copy the setting that connects Claude Code, Codex or another MCP client to the site's /mcp address |
+| Print messages | a Discord webhook or any other webhook address that gets one message with the time, grams and a camera photo when a print finishes, pauses or stops with an error; a Test button. Off until an address is saved. The address is never shown again and is in no backup |
 | Backups | a schedule (off, every day, every week), how many to keep and whether they include print photos; back up now; restore from a file; download, restore or delete a saved one |
 | File list | a spreadsheet (CSV) of every file, or of one folder |
 

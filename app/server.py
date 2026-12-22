@@ -39,7 +39,7 @@ from library import (
     refs_add, refs_bundle, refs_delete, refs_list, rename_project, resolve,
     read_head, save_upload, undelete_file, unpacked, upload_file, upload_undo, uploads, learn_rule, learned_rules, filing_try,
 )
-from media import ar_path, ar_prepare, ar_status, make_mesh, make_thumb, make_usdz, warmer
+from media import MAX_DRAWN_BYTES, ar_path, ar_prepare, ar_status, make_mesh, make_thumb, make_usdz, save_drawn_thumb, warmer
 from printer import (
     finish_cam, page_versions, printer_cam, printer_history, printer_loaded, printer_status,
     printer_watch,
@@ -63,6 +63,7 @@ import mcp
 import ownthumb
 import meshio
 import mover
+import notify
 import nameplate
 import profiles
 import proposals
@@ -428,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(out)
             if u.path.startswith("/api/backup") and backup.handle_post(self, u.path, lambda: _heavy_limiter.check(ip)):
                 return None
-            if timelapse.handle_post(self, u.path):
+            if timelapse.handle_post(self, u.path) or notify.handle_post(self, u.path):
                 return None
             if u.path == "/api/firstrun/dismiss":
                 self.body_json()        # read it, or a kept-alive connection takes the body as its next request
@@ -452,6 +453,10 @@ class Handler(BaseHTTPRequestHandler):
                     n = self._content_length(MAX_PHOTO_BYTES)
                     return self.send_json(ownthumb.upload(qs["path"][0], self._read_exact(n)))
                 return self.send_json(ownthumb.change(self.body_json()))
+            if u.path == "/api/thumb/drawn":
+                qs = urllib.parse.parse_qs(u.query)
+                n = self._content_length(MAX_DRAWN_BYTES)
+                return self.send_json(save_drawn_thumb(qs.get("path", [""])[0], self._read_exact(n)))
             if u.path == "/api/rename-project":
                 b = self.body_json()
                 return self.send_json(rename_project(b.get("path", ""), b.get("name", "")))
@@ -757,7 +762,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path.startswith(("/api/backup", "/api/files.csv")) and backup.handle_get(
                     self, u.path, q, SECURITY_HEADERS, lambda: _heavy_limiter.check(self._client_ip())):
                 return None
-            if timelapse.handle_get(self, u.path, lambda: _heavy_limiter.check(self._client_ip())):
+            if timelapse.handle_get(self, u.path, lambda: _heavy_limiter.check(self._client_ip())) or notify.handle_get(self, u.path):
                 return None
             if u.path == "/api/recent":
                 return self.send_json({"items": recent(show_hidden)})

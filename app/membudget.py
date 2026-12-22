@@ -16,7 +16,7 @@ WAIT_S = 60
 GREW_LOG_MB = 300
 BUSY_MSG = "The site is busy with another big model; try again in a minute."
 TOO_BIG_MSG = "This model is too big to send from the site; slice it in OrcaSlicer."
-TURN_BYTES_PER_FACE = 480
+TURN_BYTES_PER_FACE = 110
 _ASSUMED_RATIO = 8      # a 3MF or zipped AMF inside a pack whose directory can't be read: its XML is about this much bigger
 
 
@@ -75,8 +75,9 @@ def _probe(disk, inner, full, fn):
 def guess_peak(rel, turn=False):
     """Bytes a full read of this model will hold at its peak: binary STL about 3x the file, text STL and OBJ about
     6x, 3MF and AMF about 3x their uncompressed model part (plus the file); a file inside a pack is read into memory
-    first, so one more copy of it. turn: Send will also turn the part onto its best side, which holds about
-    TURN_BYTES_PER_FACE for each face (measured: 10x a binary STL in all)."""
+    first, so one more copy of it. turn: Send will also turn the part onto its best side. That starts when the file
+    itself has been let go, and holds up to TURN_BYTES_PER_FACE for each face, the mesh included: less than reading a
+    binary STL took, so it only counts when it is the bigger of the two."""
     disk, inner = resolve(rel)
     x = ext_of(rel)
     full = None
@@ -100,7 +101,7 @@ def guess_peak(rel, turn=False):
         peak, faces = size + 3 * unc, unc // 60
     else:
         peak, faces = 3 * size, 0
-    return peak + extra + (TURN_BYTES_PER_FACE * faces if turn else 0)
+    return max(peak + extra, TURN_BYTES_PER_FACE * faces if turn else 0)
 
 
 class Budget:
