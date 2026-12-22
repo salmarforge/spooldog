@@ -11,6 +11,7 @@
 - **Nameplate icons sit on the plate.** An icon or logo beside the name is now centred with the name instead of hanging over one edge of the plate and leaving a wide empty gap on the other.
 
 ### New
+- **Move files and folders.** Choose Move to… on a card, a folder, a selection or in the 3D view, pick the folder (or make a new one there), and Undo if it was the wrong one.
 - **A time-lapse of every print.** While a print runs, the camera takes a picture a minute. Play it on the Printed page, in the History or on the Printer page, save it as a file, and choose in Setup how many to keep.
 - **Delete and go to next.** In the 3D view's menu, delete a file and carry straight on to the next one in the folder; the question can be switched off for the visit. Pictures can be deleted from their preview the same way.
 - **Weigh a spool, and a shelf for used-up ones.** Tap Weigh on a spool, type what the scale reads and see what is left and how far the count was off. Used-up spools fold away under Used up with how long each lasted, and Buy this again fills in a new one.

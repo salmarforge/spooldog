@@ -31,6 +31,8 @@ export const canAR = (() => {
 export const isAndroid = /Android/i.test(navigator.userAgent);
 
 export const getActiveModel = () => (V.models[V.active] && !V.models[V.active].draft ? V.models[V.active] : null);
+// The library file on screen, '' for a draft or when nothing is open.
+export const shownModel = () => (V.models[V.active] ? (V.models[V.active].draft ? '' : V.models[V.active].path) : V.unloadedPath);
 export const hasOpenPanel = () => !!V.openPane;
 export const CUT_AXES = ['x', 'y', 'z'];
 

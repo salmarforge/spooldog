@@ -57,6 +57,7 @@ import dupesjob
 import headspool
 import catalogs
 import mcp
+import ownthumb
 import meshio
 import mover
 import nameplate
@@ -258,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(chunk)
 
     def send_json(self, obj, status=200):
-        self.send_bytes(json.dumps(obj, ensure_ascii=False).encode(), "application/json", status=status)
+        self.send_bytes(json.dumps(ownthumb.mark(obj), ensure_ascii=False).encode(), "application/json", status=status)
 
     def body_json(self):
         n = self._content_length(MAX_JSON_BYTES)
@@ -411,6 +412,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/settings":
                 out = settings.update(self.body_json())
                 INDEX_WAKE.set()
+                if settings.thumbs_all():
+                    scanner.PICTURES_WANTED.set()
                 return self.send_json(out)
             if u.path == "/api/catalog/suggest":
                 out = settings.suggest_catalog(self.body_json().get("replace") is True)
@@ -439,6 +442,12 @@ class Handler(BaseHTTPRequestHandler):
                 n = self._content_length(MAX_PHOTO_BYTES)
                 qs = urllib.parse.parse_qs(u.query)
                 return self.send_json(q_photo(m.group(1), self._read_exact(n), qs.get("note", [""])[0]))
+            if u.path == "/api/thumb/own":
+                qs = urllib.parse.parse_qs(u.query)
+                if "path" in qs:        # the picture itself is the body
+                    n = self._content_length(MAX_PHOTO_BYTES)
+                    return self.send_json(ownthumb.upload(qs["path"][0], self._read_exact(n)))
+                return self.send_json(ownthumb.change(self.body_json()))
             if u.path == "/api/rename-project":
                 b = self.body_json()
                 return self.send_json(rename_project(b.get("path", ""), b.get("name", "")))
@@ -795,9 +804,15 @@ class Handler(BaseHTTPRequestHandler):
                     p = None
                 if not p:
                     return self.send_bytes(b"", "image/webp", status=204)
+                # an address without the current v is asked again each time, so a changed picture shows at once
+                if ownthumb.current(q("path"), q("v")):
+                    cc, extra = "public, max-age=31536000, immutable", None
+                else:
+                    cc, extra = "private, no-cache", {"ETag": '"' + os.path.basename(p)[:-5] + '"'}
+                    if self.headers.get("If-None-Match") == extra["ETag"]:
+                        return self.send_bytes(b"", "image/webp", cc, status=304, extra=extra)
                 with open(p, "rb") as f:
-                    cc = "public, max-age=31536000, immutable" if q("v") else "private, max-age=300"
-                    return self.send_bytes(f.read(), "image/webp", cc)
+                    return self.send_bytes(f.read(), "image/webp", cc, extra=extra)
             if u.path == "/mesh":
                 # revalidated on every open: a file replaced in place must never show its old mesh
                 # (was max-age=86400 with no version in the address)

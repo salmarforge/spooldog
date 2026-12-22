@@ -12,7 +12,7 @@ import { wire as wireDelete } from './viewer/delete.js';
 import { wire as wirePhotos } from './viewer/photos.js';
 import { wire as wireLoad } from './viewer/load.js';
 
-export { getActiveModel, hasOpenPanel } from './viewer/state.js';
+export { getActiveModel, hasOpenPanel, shownModel } from './viewer/state.js';
 export { handleViewerEscape, handleViewerKey } from './viewer/menu.js';
 export { resize } from './viewer/scene.js';
 export { openViewer, closeViewer, stepModel } from './viewer/open.js';

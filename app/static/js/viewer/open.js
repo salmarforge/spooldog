@@ -4,6 +4,7 @@ import { state, loadQueue, remember, forget, back } from '../api.js';
 import { updateStar } from '../sheets.js';
 import { toast } from '../ui.js';
 import { $, baseName, enc, srcHash, viewHash, dirHash, parentOf } from '../utils.js';
+import { canMove } from '../move.js';
 import { applyColours } from './colours.js';
 import { setCut, setXray } from './cut.js';
 import { disposeModel, updatePrevNext, loadModel, applyQueueItem, siblings, prefetchMesh } from './load.js';
@@ -29,7 +30,7 @@ function setDraftChrome(isDraft) {
     if (el) el.hidden = isDraft;
   }
   if (isDraft) {
-    for (const id of ['vdlAll', 'tOrig', 'tAddVer', 'tDelete', 'tDeleteNext', 'tOutcome', 'convertBtn', 'vprev', 'vnext', 'vcredit']) {
+    for (const id of ['vdlAll', 'tOrig', 'tAddVer', 'tMove', 'tDelete', 'tDeleteNext', 'tOutcome', 'convertBtn', 'vprev', 'vnext', 'vcredit']) {
       const el = $(id);
       if (el) el.hidden = true;
     }
@@ -70,6 +71,7 @@ export async function openViewer(path, opts = {}) {
   $('vdlAll').hidden = true;
   $('tAddVer').hidden = true;
   $('tDelete').hidden = $('tDeleteNext').hidden = true;
+  $('tMove').hidden = isDraft || !canMove(path);
   V.unloadedPath = '';
   if (!isDraft) {
     $('vdlAll').href = '/api/bundle?path=' + enc(path);

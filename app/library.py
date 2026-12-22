@@ -20,6 +20,7 @@ import credits
 import catalogs
 import gcode
 import mover
+import ownthumb
 import scanner
 import settings
 import sources
@@ -1102,7 +1103,7 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
         items.append({
             "path": p, "name": _grid_name(p, cat), "format": ext_of(p).lstrip("."), "size": size,
             "added": _iso(ctime), "modified": _iso(mtime), "tags": list(ov.tags.get(p) or ()),
-            "printed": pr, "thumb": f"/thumb?path={urllib.parse.quote(p, safe='')}&v={urllib.parse.quote(v, safe='')}",
+            "printed": pr, "thumb": f"/thumb?path={urllib.parse.quote(p, safe='')}&v={urllib.parse.quote(v + ownthumb.suffix(p), safe='')}",
             "project": proj, "hidden": h,
         })
     out_folders = [] if flat else [
@@ -1575,6 +1576,7 @@ def repath(old, new=None):
     credits.repath(old, new)
     catalogs.repath(old, new)
     mover.repath(old, new)
+    ownthumb.repath(old, new)
     fix = path_fixer(old, new)
     with QUEUE_STORE.lock:
         q = QUEUE_STORE.load()

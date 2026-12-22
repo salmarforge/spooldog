@@ -1,4 +1,4 @@
-// Model viewer: deleting the shown file.
+// Model viewer: moving and deleting the shown file.
 
 import { state, forget, hooks } from '../api.js';
 import { askDelete, trashFile, offerUndo } from '../filedelete.js';
@@ -6,7 +6,8 @@ import { parentOf, viewHash, dirHash, $, enc } from '../utils.js';
 import { siblings, updatePrevNext } from './load.js';
 import { openViewer, closeViewer } from './open.js';
 import { setMenuOpen } from './scene.js';
-import { V } from './state.js';
+import { V, shownModel } from './state.js';
+import { openMove } from '../move.js';
 
 // ------------------------------------------------------------------ Delete
 let deleting = false;
@@ -67,7 +68,7 @@ async function listFolder(dir) {
 }
 
 export function wire() {
-
+  $('tMove').onclick = () => { setMenuOpen(false); openMove([shownModel()]); };
   $('tDelete').onclick = () => deleteShown(false);
   $('tDeleteNext').onclick = () => deleteShown(true);
 }

@@ -40,6 +40,9 @@ _paused = None                  # read from scan_state.json on first use
 _resume = threading.Event()
 _issues = {}                    # path -> {"reason", "seen", "v", "kind": "index"|"picture"}
 _ignored = None                 # path -> file version, from scan_issues.json
+PICTURES_WANTED = threading.Event()     # an index pass found changes (media.warmer)
+_versions = None                # {path: version} of the last pass
+_left = None                    # thumbnails still to draw while thumbs_all runs
 
 
 def _iso(t):
@@ -107,6 +110,12 @@ def picture_pass(on):
         (_phases.add if on else _phases.discard)("pictures")
 
 
+def pictures_left(n):
+    global _left
+    with _lock:
+        _left = n
+
+
 def _wake():
     import library
     library.INDEX_WAKE.set()
@@ -155,8 +164,12 @@ def found(out, path, reason, v=""):
 
 def index_done(found_now, versions):
     """After a pass: its issues replace the last pass's; picture issues stay while their file is unchanged."""
+    global _versions
     now = time.time()
     with _lock:
+        if versions != _versions:
+            _versions = dict(versions)
+            PICTURES_WANTED.set()
         keep = {}
         for p, it in _issues.items():
             if it["kind"] == "picture" and versions.get(p, None) == it["v"]:
@@ -292,6 +305,7 @@ def status():
         st = dict(_status)
         mode = _watch["mode"]
         n = len(_listed()[0])
+        left = _left
     first = st["first_took_s"]
     since = "After the last restart, "
     if first is not None:
@@ -308,7 +322,7 @@ def status():
         note = "Folders are checked for changes every minute; changes show within about two minutes."
     else:
         note = "Changes are read every 5 minutes."
-    return {
+    out = {
         "state": "paused" if is_paused else "scanning" if phase else "idle",
         "phase": phase,
         "path": st["path"],
@@ -321,6 +335,9 @@ def status():
         "started": _iso(_started),
         "issues": n,
     }
+    if left is not None:
+        out["pictures"] = {"left": left}
+    return out
 
 
 def _secs(s):
