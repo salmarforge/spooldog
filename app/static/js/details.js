@@ -9,6 +9,7 @@ import { go } from './api.js';
 import { svgIcon } from './ui.js';
 import { showCanLine } from './canprint.js';
 import { openTagEditor } from './tags.js';
+import { descriptionBox } from './aisuggest.js';
 import { CTEXT, openCreditEditor } from './credits.js';
 import { addToCatalog } from './catalogs.js';
 import { itemsFor, pickOutcome } from './planner.js';
@@ -169,8 +170,9 @@ function showDetails(card) {
 
   const can = el('div');
   if (!cad) showCanLine(can, path, () => t === token);
+  const descSlot = el('div');
 
-  p.append(head, pic, where, can, acts, facts, tagS, credS, catS, histS);
+  p.append(head, pic, where, can, descSlot, acts, facts, tagS, credS, catS, histS);
   p.hidden = false;
   p.scrollTop = 0;
   document.body.classList.add('dp-on');
@@ -185,6 +187,7 @@ function showDetails(card) {
 
   getJSON('/api/tags?path=' + enc(path)).then((d) => {
     if (!live()) return;
+    descSlot.append(descriptionBox(path, d.description || '').node);
     const chip = (tag, from) => {
       const c = el('span', 'dp-chip' + (from ? ' inh' : ''), tag);
       if (from) c.title = 'From the folder ' + from;

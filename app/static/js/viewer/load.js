@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { state } from '../api.js';
 import { $, fmtSize, enc, baseName, isMinis, isCad } from '../utils.js';
+import { clearMarks } from './marks.js';
 import { V } from './state.js';
 
 // ------------------------------------------------------------------ Mesh binary decode & fetch
@@ -121,6 +122,7 @@ export async function loadModel(path, token, draftKey = '') {
 
 export function disposeModel(md) {
   V.scene.remove(md.root);
+  clearMarks(md);
   if (md.xrayEdges) {
     md.xrayEdges.geometry.dispose();
     md.xrayEdges.material.dispose();

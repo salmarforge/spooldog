@@ -1,12 +1,14 @@
-"""History: what was printed, failed or was cancelled, per day and per spool, and the CSV files."""
+"""History: what was printed, failed or was cancelled, per day and per spool, what it cost, and the CSV files."""
 import csv
 import io
 import re
 
+import costs
 import settings
-from config import stem_of, ValidationError
+import spoolmatch
+from config import HEX_RE, stem_of, ValidationError
 from store import FILAMENT_STORE, QUEUE_STORE
-from queue_spools import _hexdist, _job_hex, _recorded_row, _same_spool_row
+from queue_spools import _hexdist, _job_hex, _job_material, _recorded_row, _same_spool_row, spool_rows
 from queue_lists import _check_list, _due_ts
 
 
@@ -48,7 +50,8 @@ def _history_rows(items):
                     continue
                 o, mins = "printed", int(m.group(2)) * 60 + int(m.group(3))
             mine.append({"t": m.group(1) if not e.get("outcome") else e["t"], "outcome": o, "minutes": mins,
-                         "grams": e.get("grams"), "copies": 1, **({"spool": e["spool"]} if e.get("spool") else {})})
+                         "grams": e.get("grams") if o == "printed" else e.get("used_g", e.get("grams")),
+                         "used_g": e.get("used_g"), "copies": 1, **({"spool": e["spool"]} if e.get("spool") else {})})
         if not any(r["outcome"] == "printed" for r in mine) and it.get("status") == "printed":
             t = next((h["t"] for h in reversed(it.get("history", [])) if h.get("status") == "printed"), None)
             if t:
@@ -79,11 +82,90 @@ def printed_by_path():
     return out
 
 
+# ---------- Costs: grams at the price of the spool they came off, and electricity (costs.py)
+
+def _per_gram(item, rec, rows):
+    """The price per gram of what one print was made of, or None when that is not certain: the spool its record
+    names, else every spool it could have been (by colour and material) has to cost the same."""
+    day = str((rec or {}).get("date") or "")
+    sp = (rec or {}).get("spool")
+    if sp:
+        row = _recorded_row(rows, sp, day or None)
+        return row.get("per_g") if row else None
+    if item.get("sent_spool"):
+        row = spoolmatch.find_spool(item["sent_spool"], rows)
+        if row:
+            return row.get("per_g")
+    hx = _job_hex(item)
+    wanted = [(hx, _job_material(item))] if hx else [
+        (str(c.get("hex", "")).upper(), str(c.get("material") or "").strip().upper() or None)
+        for c in item.get("colours") or []]
+    prices = set()
+    for hx, mat in wanted:
+        near = [(_hexdist(r["hex"], hx), r) for r in rows if HEX_RE.match(hx) and not r.get("nocolour")
+                and r.get("hex") not in (None, "rainbow") and (not mat or str(r.get("material") or "").upper() == mat)]
+        best = min((d for d, _ in near), default=40)
+        near = [r for d, r in near if d == best and d < 40]
+        then = [r for r in near if not r.get("out") or (day and str(r.get("out_on") or "") >= day)]
+        found = {None if r.get("per_g") is None else round(r["per_g"], 6) for r in then or near}
+        prices |= found or {None}
+    return prices.pop() if len(prices) == 1 else None
+
+
+def _priced(item, rec, grams, minutes, rows, rate):
+    """(filament cost or None, electricity cost) of one print."""
+    per_g = _per_gram(item, rec, rows) if grams is not None else None
+    filament = None if per_g is None else per_g * float(grams)
+    return filament, float(minutes or 0) * rate / 60
+
+
+def _cost_rows(item, rows, rate):
+    """The item's history rows, each with "cost" (filament and electricity, None when not known) and its parts."""
+    out = []
+    for r in _history_rows([item]):
+        grams = r["grams"] if r["outcome"] == "printed" else r.get("used_g")    # a stopped one: only what it used
+        filament, power = _priced(item, r, grams, r["minutes"], rows, rate)
+        out.append(dict(r, filament_cost=filament, power_cost=power,
+                        cost=None if filament is None else round(filament + power, 2)))
+    return out
+
+
+def _totals_of(recs):
+    return costs.add_up((r["outcome"], r["copies"], r["filament_cost"], r["power_cost"]) for r in recs)
+
+
+def _cost_parts(item, rows, rate):
+    """(the item's history rows with their cost, what its copies still to print should cost): for _cost_of."""
+    ahead = []
+    if item.get("status") != "printed" and not item.get("wont_print"):
+        est, left = item.get("estimate") or {}, int(item.get("copies", 1)) - int(item.get("copies_done", 0))
+        if left > 0:
+            ahead.append(("printed", left, *_priced(item, None, est.get("grams"), est.get("minutes"), rows, rate)))
+    return _cost_rows(item, rows, rate), ahead
+
+
+def _cost_of(parts):
+    """What some items (their _cost_parts) cost so far, and what the copies still to print should: None when nothing
+    about them is priced."""
+    spent = _totals_of([r for done, _ in parts for r in done])
+    ahead = costs.add_up([a for _, more in parts for a in more])
+    if not spent["priced"] and not ahead["priced"]:
+        return None
+    return dict(spent, to_print=ahead["printed"] if ahead["priced"] else None, to_print_unknown=ahead["unknown"])
+
+
+def _price_rows():
+    """The spools, or None when not one of them has a price (then nothing anywhere speaks of cost)."""
+    rows = spool_rows()[0]
+    return rows if any(r.get("per_g") is not None for r in rows) else None
+
+
 def q_history(frm=None, to=None):
     """Days (newest first) between two days (both included), each with its outcomes and what they add up to."""
     frm, to = _day(frm, "from"), _day(to, "to")
-    rows = [r for r in _history_rows(QUEUE_STORE.load()["items"])
-            if (not frm or r["date"] >= frm) and (not to or r["date"] <= to)]
+    items, prices, rate = QUEUE_STORE.load()["items"], _price_rows(), settings.power_per_hour()
+    found = [r for it in items for r in _cost_rows(it, prices, rate)] if prices else _history_rows(items)
+    rows = [r for r in found if (not frm or r["date"] >= frm) and (not to or r["date"] <= to)]
     rows.sort(key=lambda r: r["t"])
     days = {}
     for r in rows:
@@ -93,7 +175,13 @@ def q_history(frm=None, to=None):
         d[r["outcome"]] += r["copies"]
         d["minutes"] = round(d["minutes"] + float(r["minutes"] or 0) * r["copies"], 1)
         d["grams"] = round(d["grams"] + float(r["grams"] or 0) * r["copies"], 1)
-    return {"from": frm, "to": to, "days": sorted(days.values(), key=lambda d: d["date"], reverse=True)}
+    months = {}
+    if prices:
+        for r in rows:
+            months.setdefault(r["date"][:7], []).append(r)
+        months = {m: t for m, t in ((m, _totals_of(v)) for m, v in months.items()) if t["priced"]}
+    return {"from": frm, "to": to, "days": sorted(days.values(), key=lambda d: d["date"], reverse=True),
+            "months": months}
 
 
 def _print_owners(items, rows):
@@ -185,8 +273,8 @@ def _csv(header, rows):
 
 def history_csv(frm=None, to=None):
     rows = [r for d in reversed(q_history(frm, to)["days"]) for r in d["rows"]]
-    return _csv(["date", "time", "name", "outcome", "copies", "minutes", "grams", "photo"],
-                [[r["date"], r["time"], r["title"], r["outcome"], r["copies"], r["minutes"], r["grams"], r["photo"]]
+    return _csv(["date", "time", "name", "outcome", "copies", "minutes", "grams", "photo", "cost each"],
+                [[r["date"], r["time"], r["title"], r["outcome"], r["copies"], r["minutes"], r["grams"], r["photo"], r.get("cost")]
                  for r in rows])
 
 

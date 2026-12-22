@@ -4,12 +4,15 @@ import { $, cfg, loadSettings, hasPrinter, hasSlicer, canSend, bed, slicerDocUrl
 import { state, back, qpost } from './api.js';
 import { ask, sure, toast } from './ui.js';
 import { priorityCard } from './planner.js';
+import { aiCard } from './aisuggest.js';
 import { backupCard, fileListCard } from './backup.js';
 import { scanCard, sourcesCard } from './scan.js';
 import { timelapseCard } from './timelapse.js';
 import { notifyCard } from './notify.js';
 import { openOrcaModal } from './orca-modal.js';
 import { collSelect } from './sheets.js';
+import { wishSetupCard } from './wishes.js';
+import { filamentListCard } from './filamentlist.js';
 
 let onChange = () => {};
 
@@ -467,6 +470,15 @@ function agentsCard() {
   return s;
 }
 
+function siteCard() {
+  const s = section('This site’s address', 'The codes on spool labels open this address. Use the one your phone opens the site with.');
+  const url = el('input', { type: 'text', value: cfg.siteUrl || '', placeholder: location.origin, autocomplete: 'off', spellcheck: false, autocapitalize: 'off', inputMode: 'url' });
+  const saveB = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save' });
+  saveB.onclick = async () => { if (await save({ siteUrl: url.value.trim() }, 'Address saved')) render(); };
+  s.append(field('Address', url), el('div', { class: 'sacts' }, saveB));
+  return s;
+}
+
 // Spoolman, the free spool tracker: when an address is set, the Filaments page and the queue's stock lines read
 // spools from it. Empty address = off.
 function spoolmanCard() {
@@ -505,6 +517,23 @@ function spoolmanCard() {
     el('label', { class: 'scheck' }, tracks, el('span', {}, 'My printer already tells Spoolman what it used',
       el('small', { class: 'sdim', textContent: ' · then this site takes nothing off a spool when a print is done' }))),
     el('div', { class: 'sacts' }, test, saveB), said);
+  return s;
+}
+
+function costsCard() {
+  const s = section('Print costs',
+    'Type what you paid on each spool (Filaments page, or in Spoolman) and every print shows what it cost. Electricity is added when you give a price per hour.');
+  const cur = el('input', { type: 'text', value: cfg.currency || '', placeholder: '$', maxLength: 5, autocomplete: 'off' });
+  const power = el('input', { type: 'number', value: cfg.powerPerHour || '', placeholder: 'not counted', min: '0', step: 'any', inputMode: 'decimal' });
+  const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save' });
+  b.onclick = async () => {
+    if (await save({ currency: cur.value.trim(), powerPerHour: power.value }, 'Print costs saved')) {
+      state.filaments = null;
+      render();
+    }
+  };
+  s.append(field('Currency sign', cur, 'Shown beside every amount.'), field('Electricity per printing hour', power, 'Empty = not counted.'),
+    el('div', { class: 'sacts' }, b));
   return s;
 }
 
@@ -571,7 +600,7 @@ function render() {
   const body = $('setupBody');
   const y = $('setup').scrollTop;
   body.innerHTML = '';
-  body.append(topCard(), scanCard({ el, section, save }), sourcesCard({ el, section, onChange }), presetsCard(), categoriesCard(), librariesCard(), filingCard(), spoolmanCard(), priorityCard({ el, section, save, render }), agentsCard(), integrationsCard(), timelapseCard({ el, section }), notifyCard({ el, section, field }));
+  body.append(topCard(), scanCard({ el, section, save }), sourcesCard({ el, section, onChange }), presetsCard(), categoriesCard(), librariesCard(), filingCard(), siteCard(), spoolmanCard(), costsCard(), filamentListCard({ el, section }), aiCard({ el, section, save, render }), priorityCard({ el, section, save, render }), wishSetupCard({ el, section, save, render }), agentsCard(), integrationsCard(), timelapseCard({ el, section }), notifyCard({ el, section, field }));
   body.append(backupCard({ el, section, changed: () => { onChange(); render(); } }), fileListCard({ el, section }));
   body.append(el('p', { class: 'snote' }, `Spooldog ${cfg.version || ''}`));
   $('setup').scrollTop = y;

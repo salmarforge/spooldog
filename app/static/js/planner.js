@@ -1,7 +1,7 @@
 // Production planner on the page: print outcomes (Printed, Failed, Cancelled), priorities, Won't print,
 // the History by day and the CSV links. The server keeps it all in the queue; this only shows and asks.
 
-import { $, cfg, thumbUrl, fmtMin } from './utils.js';
+import { $, cfg, thumbUrl, fmtMin, fmtCost, costBits } from './utils.js';
 import {
   state, loadQueue, setOutcome, setPriority, setWontPrint, loadHistory, historyCsvUrl, listCsvUrl,
 } from './api.js';
@@ -217,6 +217,18 @@ const day = (s) => {
   return dt.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: y === today.getFullYear() ? undefined : 'numeric' });
 };
 
+function monthHead(m, cost) {
+  const h = document.createElement('div');
+  h.className = 'hdayh hmonth';
+  const t = document.createElement('h2');
+  t.textContent = new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const s = document.createElement('small');
+  s.textContent = `Cost: ${costBits(cost).join(' · ')}`;
+  if (cost.power) s.textContent += ` · ${fmtCost(cost.power)} of it electricity`;
+  h.append(t, s);
+  return h;
+}
+
 function dayHead(dd) {
   const h = document.createElement('div');
   h.className = 'hdayh';
@@ -260,7 +272,7 @@ function dayRow(r, set, lapse) {
   t.className = 'hdtitle';
   t.textContent = r.title;
   const s = document.createElement('small');
-  s.textContent = [r.time, r.copies > 1 ? `${r.copies} copies` : '', r.minutes ? fmtMin(r.minutes) : '', r.grams ? `${Math.round(r.grams)} g` : ''].filter(Boolean).join(' · ');
+  s.textContent = [r.time, r.copies > 1 ? `${r.copies} copies` : '', r.minutes ? fmtMin(r.minutes) : '', r.grams ? `${Math.round(r.grams)} g` : '', r.cost != null ? fmtCost(r.cost * r.copies) : ''].filter(Boolean).join(' · ');
   mid.append(t, s);
   const b = document.createElement('span');
   b.className = 'qout o-' + r.outcome;
@@ -305,7 +317,12 @@ export async function renderDays(body) {
   top.append(a);
   body.append(top);
   const set = days.flatMap((dd) => dd.rows.filter((r) => r.photo).map((r) => ({ p: '/photo/' + r.photo, note: r.title, t: `${dd.date} ${r.time}` })));
+  let month = '';
   for (const dd of days) {
+    const m = dd.date.slice(0, 7);
+    const cost = m !== month && (data.months || {})[m];
+    month = m;
+    if (cost) body.append(monthHead(m, cost));
     const sec = document.createElement('section');
     sec.className = 'hday';
     sec.append(dayHead(dd));

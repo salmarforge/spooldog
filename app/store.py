@@ -3,10 +3,12 @@ import copy
 import json
 import os
 import re
+import secrets
 import shutil
 import threading
 import time
 
+import costs
 from config import CACHE, DATA, DEMO, FILAMENT_FILE, HEX_RE, ROOT, ValidationError, log
 
 FIL_COLS = ("colour", "hex", "material", "finish", "brand", "spool", "status", "notes")
@@ -14,10 +16,18 @@ LEFT_COL = "left (g)"       # optional column: whole grams left on the spool; an
 LEFT_HEAD = "Left (g)"
 EMPTY_COL = "empty (g)"     # optional column: what the spool weighs with nothing on it
 EMPTY_HEAD = "Empty (g)"
+FULL_COL = "full (g)"       # optional column: how much filament a new spool of this one holds
+FULL_HEAD = "Full (g)"
+TEMPS_COL = "temps"         # optional column: the maker's temperatures, "210 / 60" (nozzle / bed)
+TEMPS_HEAD = "Temps"
 WEIGHED_COL = "weighed"     # optional column: the day it was last put on the scale, and what that found
 WEIGHED_HEAD = "Weighed"
 OUT_COL = "out on"          # optional column: the day the spool ran out
 OUT_HEAD = "Out on"
+PRICE_COL = "price"         # optional column: what was paid, "24.99 / 1000 g"
+PRICE_HEAD = "Price"
+CODE_COL = "label code"    # optional column: what a printed label's QR code names the spool by
+CODE_HEAD = "Label code"
 LOW_G = 100                 # a spool with less than this many grams left is running low
 
 
@@ -133,6 +143,26 @@ def left_grams(v):
         return None
 
 
+def temps_pair(v):
+    """A Temps cell -> (nozzle °C, bed °C), each a whole number or None. "210 / 60" gives both; one number on its
+    own is the nozzle; a part with no number in it is not known."""
+    parts = [left_grams(x) for x in str(v or "").split("/")]
+    while len(parts) < 2:
+        parts.append(None)
+    return parts[0], parts[1]
+
+
+def temps_cell(nozzle, bed):
+    """The Temps cell for those two temperatures ("" when neither is known)."""
+    if nozzle is None and bed is None:
+        return ""
+    if nozzle is None:
+        return f"? / {bed}"
+    if bed is None:
+        return str(nozzle)
+    return f"{nozzle} / {bed}"
+
+
 def day_text(v):
     """The day in an Out on or Weighed cell ('YYYY-MM-DD'), or None when it holds none."""
     m = re.search(r"\d{4}-\d{2}-\d{2}", str(v or ""))
@@ -220,8 +250,12 @@ class FilamentStore:
                 )
                 row["left_g"] = left_grams(row.get(LEFT_COL))
                 row["empty_g"] = left_grams(row.get(EMPTY_COL))
+                row["full_g"] = left_grams(row.get(FULL_COL))
+                row["nozzle_c"], row["bed_c"] = temps_pair(row.get(TEMPS_COL))
                 row["weighed"] = weighed_value(row.get(WEIGHED_COL))
                 row["out_on"] = day_text(row.get(OUT_COL))
+                row["price"], row["price_g"] = costs.price_cell(row.get(PRICE_COL), row.get("spool"))
+                row["per_g"] = costs.per_gram(row["price"], row["price_g"])
                 row["low"] = row["left_g"] is not None and row["left_g"] < LOW_G
             for row in rows:      # the empty weight a weighing of this one can borrow
                 g, src = empty_weight(rows, row)
@@ -242,7 +276,7 @@ class FilamentStore:
             lines = self._read_lines()
             rows = self._parse_lines(lines)
             cur = None
-            if op in ("save", "delete", "weigh"):
+            if op in ("save", "delete", "weigh", "code"):
                 was = body.get("was") or {}
                 cur = next((r for r in rows if r["line"] == body.get("line")), None)
                 if cur is None or cur.get("colour") != was.get("colour") or cur.get("hex") != was.get("hex"):
@@ -283,6 +317,34 @@ class FilamentStore:
                     vals[EMPTY_COL] = "" if g is None else str(g)
                     if g is not None:
                         self._add_column(lines, EMPTY_COL, EMPTY_HEAD)
+                if "price" in r:        # not sent leaves the cell as it is, empty clears it
+                    paid, grams = costs.money(r["price"]), left_grams(r.get("price_g"))
+                    if paid is None and r["price"] not in (None, ""):
+                        raise ValidationError("The price is a number, like 24.99, or empty.")
+                    if paid is not None and not grams:
+                        raise ValidationError("How many grams of filament did that price buy?")
+                    vals[PRICE_COL] = "" if paid is None else f"{paid:.2f} / {grams} g"
+                    if paid is not None and rows:
+                        self._add_column(lines, PRICE_COL, PRICE_HEAD)
+                if "full_g" in r:       # what a new spool of this one holds; a new one starts with that much on it
+                    g = left_grams(r["full_g"])
+                    if g is None and r["full_g"] not in (None, ""):
+                        raise ValidationError("A new spool's weight is a whole number of grams, or empty.")
+                    vals[FULL_COL] = "" if g is None else str(g)
+                    if g is not None:
+                        self._add_column(lines, FULL_COL, FULL_HEAD)
+                    if op == "add" and r.get("left_g") in (None, ""):
+                        vals[LEFT_COL] = vals[FULL_COL]
+                        if g is not None:
+                            self._add_column(lines, LEFT_COL, LEFT_HEAD)
+                if "nozzle_c" in r or "bed_c" in r:     # the maker's temperatures, sent as two numbers
+                    temps = {k: left_grams(r.get(k)) for k in ("nozzle_c", "bed_c")}
+                    for k in temps:
+                        if r.get(k) not in (None, "") and temps[k] is None:
+                            raise ValidationError("A temperature is a whole number of degrees, or empty.")
+                    vals[TEMPS_COL] = temps_cell(temps["nozzle_c"], temps["bed_c"])
+                    if temps["nozzle_c"] is not None or temps["bed_c"] is not None:
+                        self._add_column(lines, TEMPS_COL, TEMPS_HEAD)
                 if vals["status"] == "out":     # a spool saved as used up carries the day it ran out
                     self._add_column(lines, OUT_COL, OUT_HEAD)
                     vals[OUT_COL] = (day_text(cur.get(OUT_COL)) if cur else None) or time.strftime("%Y-%m-%d")
@@ -317,6 +379,14 @@ class FilamentStore:
                 vals = {LEFT_COL: str(left), EMPTY_COL: str(empty),
                         WEIGHED_COL: weighed_cell(time.strftime("%Y-%m-%d"), info["drift_g"])}
                 lines[cur["line"]] = self._row_text(lines, rows, vals, _cells(lines[cur["line"]]))
+            elif op == "code":      # the first label of a spool gives its row a code, which it keeps
+                if not re.fullmatch(r"[0-9a-f]{6}", cur.get(CODE_COL) or ""):
+                    taken = {r.get(CODE_COL) for r in rows}
+                    code = secrets.token_hex(3)
+                    while code in taken:
+                        code = secrets.token_hex(3)
+                    self._add_column(lines, CODE_COL, CODE_HEAD)
+                    lines[cur["line"]] = self._row_text(lines, rows, {CODE_COL: code}, _cells(lines[cur["line"]]))
             elif op == "delete":
                 del lines[cur["line"]]
             else:

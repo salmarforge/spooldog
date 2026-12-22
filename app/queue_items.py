@@ -18,6 +18,7 @@ from queue_ask import ask_agents
 from queue_spools import _known_spools, _spool_warnings, list_stock
 from queue_fields import _apply_fields, _file_filaments
 from queue_lists import _check_list, queue_totals
+from queue_history import _cost_of, _cost_parts, _price_rows
 from queue_estimate import _fine_nozzle, estimate_get, estimate_start, file_estimate
 from queue_again import _last_time
 
@@ -42,6 +43,14 @@ def q_list():
     totals = queue_totals(q)
     for lst in totals["lists"]:
         lst["stock"] = list_stock([it for it in q["items"] if it.get("list") == lst["id"]], known)
+    prices = _price_rows()
+    if prices:
+        rate = settings.power_per_hour()
+        parts = {it["id"]: _cost_parts(it, prices, rate) for it in q["items"]}
+        by_item = {i: _cost_of([p]) for i, p in parts.items()}
+        items = [dict(it, cost=by_item[it["id"]]) if by_item.get(it["id"]) else it for it in items]
+        for lst in totals["lists"]:
+            lst["cost"] = _cost_of([parts[it["id"]] for it in q["items"] if it.get("list") == lst["id"]])
     return dict(q, items=items, agents=agents, claude=any(a["alive"] for a in agents), priorities=settings.priorities(),
                 **totals)
 
