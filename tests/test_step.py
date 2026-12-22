@@ -53,11 +53,16 @@ def tearDownModule():
     shutil.rmtree(_TMP, ignore_errors=True)
 
 
-def req(method, url, body=None):
+def req(method, url, body=None, cut=False):
     c = http.client.HTTPConnection("127.0.0.1", SRV.server_port, timeout=20)
     if isinstance(body, dict):
         body = json.dumps(body).encode()
-    c.request(method, url, body)
+    try:
+        c.request(method, url, body)
+    except (BrokenPipeError, ConnectionResetError):
+        # the server may answer and close before the body is all sent; read the answer anyway
+        if not cut:
+            raise
     r = c.getresponse()
     data = r.read()
     c.close()
@@ -93,7 +98,7 @@ class StepFiles(unittest.TestCase):
         self.assertEqual(req("POST", url, b"not a picture")[0], 400)
         self.assertEqual(req("POST", url, picture(2000))[0], 400)
         self.assertEqual(req("POST", url, picture(64, "BMP"))[0], 400)
-        self.assertEqual(req("POST", url, b"x" * (media.MAX_DRAWN_BYTES + 1))[0], 413)
+        self.assertEqual(req("POST", url, b"x" * (media.MAX_DRAWN_BYTES + 1), cut=True)[0], 413)
         self.assertEqual(req("POST", "/api/thumb/drawn?path=" + q("Shop/no.step"), picture(64))[0], 404)
         self.assertEqual(req("GET", "/thumb?path=" + q(STEP))[0], 204)
         self.assertEqual(req("POST", url, picture(640))[0], 200)

@@ -1,4 +1,29 @@
-# Connecting an AI assistant
+# AI and assistants
+
+**New after version 1.5.0:** AI suggestions. Connecting an assistant works in 1.5.0 too.
+The [nightly version](configuration.md#versions) has them first; the stable version gets them with its next release.
+
+Spooldog needs no AI, and none is on until you set it up. There are two ways to use one: let a model
+[make suggestions](#suggestions-for-tags-and-descriptions), or [connect an assistant](#connect-an-assistant) such as
+Claude Code that looks through your library and asks for changes. Either way, what it wants to change waits for you.
+
+![The Approvals page: changes an assistant and the suggestions asked for](screenshots/approvals-desktop.webp)
+
+## Suggestions for tags and descriptions
+
+1. Open **Setup → AI suggestions**. Give the address of any OpenAI-compatible service, also one at home, and the
+   name of the model. **Test** tries it.
+2. Tick **Suggest tags, descriptions and where to file uploads** and press **Save**.
+3. Choose **Suggest tags** in a model's menu, or **Suggest for all** in Setup. The answers wait on **Approvals**.
+
+A new upload that filing can't place gets a suggested folder too, or a name for a new project, with a few words why. It
+shows on Home and on Approvals, and nothing moves until you approve it.
+
+The address is sent a model's name, its folder names, catalog words and tags, and its small picture unless you
+untick that. For a new upload it also gets your category and project names. It is never sent the model file. A daily
+limit (50 requests at first) keeps the cost down. Tick **Accept suggestions by itself** only if you don't want to be asked.
+
+## Connect an assistant
 
 Spooldog speaks MCP (the Model Context Protocol), so an assistant such as Claude Code, Codex or any other
 MCP client can look through your library and ask for changes. Every change it asks for waits for you on
@@ -6,7 +31,7 @@ the **Approvals** page, unless you decide to trust it.
 
 An assistant can never delete, move or rename files, change Setup, or send anything to a printer.
 
-## Connect one
+### How to connect it
 
 1. On the site, open **Setup → Agents**, give the agent a name (for example "Claude") and tick what it may
    do. **Edit the filament list, collections, tags and print presets** lets it ask for tags, collections,
@@ -39,7 +64,7 @@ Other clients take the same address and header, usually as JSON:
 
 Then ask it something like "find the planters and tag the ones without supports as easy".
 
-## What it can see and do
+### What it can see and do
 
 - **Read:** search the library, open folders, packs and catalogs, a model's facts and picture, the queue,
   filament on the shelf and print presets.

@@ -1,5 +1,8 @@
 # OrcaSlicer and print profiles
 
+**New after version 1.5.0:** sending an STL between about 115 and 300 MB.
+The [nightly version](configuration.md#versions) has them first; the stable version gets them with its next release.
+
 Spooldog is not a slicer of its own: it reads grams, print time and thumbnails straight from files you have
 already sliced (G-code and sliced 3MF files). When you want estimates for unsliced STL/OBJ/3MF models—or
 one-click **Send to printer**—Spooldog routes every slice and profile override through your connected
@@ -29,6 +32,9 @@ Spooldog talks to OrcaSlicer through a small watcher script (`orca/prints-estima
    python3 orca/prints-estimate.py
    ```
    (`ORCA_BIN` defaults to `/opt/orcaslicer/AppRun` and falls back to `orca-slicer` on `PATH`.)
+
+Send to printer takes one-colour models, up to 300 MB for an STL. For a project made for another printer, see
+[Convert a project](converter.md).
 
 To keep Orca estimates active while turning Send to printer off (for example on a test copy of Spooldog), set
 `PRINTS_SEND=0`. See [the slicer helper notes](development.md#the-slicer-helper-advanced) for details.
