@@ -27,6 +27,7 @@
 - **Kinder to screen readers.** Buttons, switches and pictures say what they are and whether they are on, and a print's progress is read out quietly.
 
 ### Fixed
+- **Backups keep folders called Secret, Token or Password.** A folder or file whose name ends in one of those words no longer loses its tags, own picture and description in a backup.
 - **Deleting a queued file says so at once.** Instead of asking first and then refusing, the site tells you it is in the print queue and offers to open it there.
 - **Undo after moving into a new folder** takes you back to where the files were, not to "That folder is not here".
 - **Category names on Home line up.** A category with something printed in it no longer shows its name higher than the others.
