@@ -2269,7 +2269,7 @@ class BackendTestSuite(unittest.TestCase):
         # printed (the printer's job, then the same job again): taken off once, the log says from which spool
         for _ in range(2):
             x = self.json_req("PATCH", f"/api/queue/{it['id']}", {"outcome": "printed", "job": "j1"})[2]
-        self.assertEqual(x["log"][-1]["spool"], {"colour": "Grey", "hex": "#8E9093", "g": 60, "took": 60})
+        self.assertEqual(x["log"][-1]["spools"], [{"colour": "Grey", "hex": "#8E9093", "g": 60, "took": 60}])
         self.assertEqual((fil()["Grey"]["left_g"], fil()["Grey Two"]["left_g"]), (20, 500))
         # failed: the amount is not known, nothing is taken
         self.json_req("PATCH", f"/api/queue/{it['id']}", {"outcome": "failed"})
@@ -2282,7 +2282,7 @@ class BackendTestSuite(unittest.TestCase):
         # a job with no colour: no spool changes
         before = open(fpath, encoding="utf-8").read()
         x = self.json_req("PATCH", f"/api/queue/{plain['id']}", {"outcome": "printed"})[2]
-        self.assertNotIn("spool", x["log"][-1])
+        self.assertNotIn("spools", x["log"][-1])
         self.assertEqual(open(fpath, encoding="utf-8").read(), before)
 
     def test_spool_label_code_stays_with_its_spool_and_draws_a_label(self):
@@ -2632,21 +2632,25 @@ class BackendTestSuite(unittest.TestCase):
         for _ in range(2):
             x = self.json_req("PATCH", f"/api/queue/{black['id']}", {"outcome": "printed", "job": "s1", "grams": 30})[2]
         self.assertEqual(fake.used, [(2, 30.0)])
-        self.assertEqual(x["log"][-1]["spool"]["spoolman_id"], 2)
+        self.assertEqual(x["log"][-1]["spools"][0]["spoolman_id"], 2)
         fil = {r["spoolman_id"]: r for r in self.json_req("GET", "/api/filaments")[2]["filaments"]}
         self.assertEqual(fil[2]["left_g"], 20)
-        # changed to failed: given back the same way
+        # a printer's job changed to failed used its filament all the same: nothing goes back
         self.json_req("PATCH", f"/api/queue/{black['id']}", {"outcome": "failed", "relabel": True})
-        self.assertEqual(fake.used, [(2, 30.0), (2, -30.0)])
+        self.assertEqual(fake.used, [(2, 30.0)])
+        # one marked printed by hand and then failed: given back the same way
+        self.json_req("PATCH", f"/api/queue/{black['id']}", {"outcome": "printed", "grams": 30})
+        self.json_req("PATCH", f"/api/queue/{black['id']}", {"outcome": "failed", "relabel": True})
+        self.assertEqual(fake.used, [(2, 30.0), (2, 30.0), (2, -30.0)])
         it = next(i for i in self.json_req("GET", "/api/queue")[2]["items"] if i["id"] == black["id"])
-        self.assertNotIn("spool", it["log"][-1])
+        self.assertNotIn("spools", it["log"][-1])
         # the filament list was not touched
         self.assertNotIn("Left (g)", open(os.path.join(self.root, "Filaments.md"), encoding="utf-8").read())
 
         # the printer tells Spoolman itself: the site takes nothing off
         self._spoolman_on(fake.url, tracks=True)
         self.json_req("PATCH", f"/api/queue/{grey['id']}", {"outcome": "printed", "job": "s2"})
-        self.assertEqual(len(fake.used), 2)
+        self.assertEqual(len(fake.used), 3)
 
         # no spool with a known amount: nothing to compare
         for sp in fake.spools:

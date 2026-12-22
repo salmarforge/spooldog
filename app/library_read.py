@@ -287,6 +287,26 @@ def iter_member(disk, full):
         raise NotFound(full)
 
 
+def gcode_chunks(rel):
+    """A G-code file in the library or inside a pack, whole, as a stream of chunks."""
+    disk, inner = resolve(rel)
+    if inner is not None:
+        yield from iter_member(disk, _pack_member(disk, inner, rel)[0])
+        return
+    with open(disk, "rb") as f:
+        while True:
+            c = f.read(1 << 20)
+            if not c:
+                return
+            yield c
+
+
+def gcode_size(rel):
+    """The size of a G-code file in the library or inside a pack."""
+    disk, inner = resolve(rel)
+    return os.path.getsize(disk) if inner is None else _pack_member(disk, inner, rel)[1]
+
+
 def gcode_head_tail(rel):
     """(head, tail) of a G-code file in the library or inside a pack (see gcode.py)."""
     disk, inner = resolve(rel)
