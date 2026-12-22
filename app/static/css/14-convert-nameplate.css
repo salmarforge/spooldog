@@ -204,8 +204,9 @@ dialog.dlg .cvt-warn[hidden] { display: none; }
 .cvt-skipped summary { cursor: pointer; font-weight: 600; color: var(--text); padding: 4px 0; }
 .cvt-skip-list { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; line-height: 1.4; }
 .cvt-skip-list li { overflow-wrap: anywhere; }
-.cvt-skip-key { font-size: 12px; color: var(--text); background: var(--surface-1); padding: 1px 5px; border-radius: 4px; }
-.cvt-skip-none { margin: 4px 0 0; color: var(--dim); font-size: 12.5px; }
+.cvt-skip-title { margin: 10px 0 0; font-size: 13px; font-weight: 650; color: var(--text); }
+.cvt-skip-why { margin: 2px 0 0; font-size: 12.5px; line-height: 1.4; }
+.cvt-skip-on { color: var(--dim); }
 .cvt-foot { flex: none; margin-top: 4px; }
 @media (max-width: 560px) {
   dialog.dlg.cvt-dlg { width: calc(100vw - 16px); }
