@@ -1,6 +1,6 @@
 // Files opened from the device (double-click on an installed site, a drop, a share): shown without uploading.
 
-import { hooks, go, uploadOne } from '../api.js';
+import { hooks, go, back, uploadOne } from '../api.js';
 import { toast } from '../ui.js';
 import { showLayers } from '../gcodesheet.js';
 import { $, viewHash, isCad } from '../utils.js';
@@ -26,7 +26,7 @@ export const openedFile = () => opened.files[opened.i] || null;
 
 export function showLocal() {
   const file = openedFile();
-  openViewer(file.name, { local: file });
+  openViewer(file.name, { local: file, onClose: () => back('#/') });
 }
 
 export function stepLocal(d) {

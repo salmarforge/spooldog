@@ -82,7 +82,7 @@ export async function openViewer(path, opts = {}) {
   setCadChrome((!isDraft || !!local) && isCad(path));
   localChrome(local);
   const displayName = isDraft ? (path || 'Nameplate.3mf') : baseName(path);
-  const dlName = isDraft ? (/\.3mf$/i.test(displayName) ? displayName : displayName + '.3mf') : displayName;
+  const dlName = isDraft && !local ? (/\.3mf$/i.test(displayName) ? displayName : displayName + '.3mf') : displayName;
   $('vtitle').textContent = displayName;
   $('vdl').href = local ? localUrl : isDraft
     ? ('/api/nameplate/draft?key=' + enc(draftKey) + '&name=' + enc(dlName))
