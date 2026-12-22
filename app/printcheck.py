@@ -421,7 +421,7 @@ def check(path, scale=100):
     import media
     import settings
     from library import version_of
-    from queue_service import _fine_nozzle
+    from queue_estimate import _fine_nozzle
 
     path = str(path or "").strip("/")
     skipped = {"state": "skipped", "notes": []}
