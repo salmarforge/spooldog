@@ -146,15 +146,15 @@ def similar(path, show_hidden=False, limit=LIMIT):
         features, own = [col[0] for col in _features([sig])], set()
     else:
         features, own = [col[i] for col in table.columns], table.same[i]
-    hidden = () if show_hidden else tags.overlay(library.get_index()).hidden
+    hidden = None if show_hidden else tags.overlay(library.get_index())
     score = table.scores(features)
     taken, per, items = set(own), {}, []
     for j in np.argsort(-score, kind="stable"):
         rel = table.paths[j]
         project = _project(rel)
-        if rel == path or rel in hidden or per.get(project, 0) >= PER_PROJECT:
+        if rel == path or per.get(project, 0) >= PER_PROJECT:
             continue
-        if table.same[j] & taken:
+        if table.same[j] & taken or (hidden and hidden.is_hidden(rel)):     # also what is in a hidden pack
             continue
         found = _there(rel)
         if found is None:

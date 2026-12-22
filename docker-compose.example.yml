@@ -13,6 +13,7 @@ services:
     # user: "1000:1000"
     mem_limit: 2g                           # a broken or crafted model file cannot take the whole machine
     ports: ["8080:8080"]                   # behind a reverse proxy on this machine use "127.0.0.1:8080:8080" (docs/security.md)
+      # The wish page for others at home (switch it on in Setup): add "8081:8081" to the ports above.
     environment:
       PRINTS_FILER: "1"                                # file new uploads by your rules
       # PRINTS_PRINTER_URL: http://printer.lan:7125    # your printer, for camera and status (Klipper/Moonraker by default)

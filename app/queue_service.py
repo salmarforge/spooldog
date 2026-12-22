@@ -4,7 +4,7 @@
   queue_spools.py       Spools and the queue: which spool a job uses, grams left, and what is short
   queue_fields.py       The fields of a queue item: checking and setting them, its status and its outcomes
   queue_lists.py        Lists with a due date, and the totals of the queue
-  queue_history.py      History: what was printed, failed or was cancelled, per day and per spool, and the CSV files
+  queue_history.py      History: what was printed, failed or was cancelled, per day and per spool, what it cost, and the CSV files
   queue_collections.py  Collections, also smart ones that fill themselves
   queue_estimate.py     Estimates: time and grams for a model, from the slicer or from a sliced file
   queue_again.py        Print again: a new item from one that was printed before
@@ -29,9 +29,9 @@ from config import PRINTER_URL, ROOT, ValidationError
 from store import FILAMENT_STORE, QUEUE_STORE
 from queue_ask import ASK, ask_agents, q_ask, touch_ask_heartbeat
 from queue_spools import _book_spool, list_stock, spool_rows
-from queue_fields import OUTCOMES
+from queue_fields import OUTCOMES, _file_filaments
 from queue_lists import _printer_left, l_add, l_change, l_delete, queue_totals
-from queue_history import history_csv, history_for, list_csv, printed_by_path, q_history, spool_life, spool_prints
+from queue_history import _per_gram, history_csv, history_for, list_csv, printed_by_path, q_history, spool_life, spool_prints
 from queue_collections import SMART_MAX, c_change, c_view
 from queue_estimate import estimate_get, estimate_start, file_estimate
 from queue_again import q_again, q_reprint

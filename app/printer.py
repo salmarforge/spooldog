@@ -241,7 +241,12 @@ def mark_finished(jobs, on_mark):
                 f"Printer {_OUTCOME_WORDS[outcome]} it {time.strftime('%Y-%m-%d %H:%M', time.localtime(j['end_time']))}: "
                 f"{dur // 3600} h {dur % 3600 // 60} m, {round((j.get('filament_used') or 0) / 1000, 1)} m filament"
             )
+            used = None     # a stopped print used part of the file's grams: in proportion to the length it pushed out
+            total = (j.get("metadata") or {}).get("filament_total")
+            if outcome != "printed" and grams and total and j.get("filament_used") is not None:
+                used = round(float(grams) * min(1.0, float(j["filament_used"]) / float(total)), 1)
             on_mark(it["id"], {
+                **({} if used is None else {"used_g": used}),
                 "outcome": outcome, "job": key, "log": note, "end": int(j["end_time"]),
                 "minutes": round(dur / 60, 1) if dur else None, "grams": round(float(grams), 1) if grams else None,
             })

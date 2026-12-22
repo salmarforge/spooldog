@@ -219,6 +219,10 @@ def _outcome(item, body):
             raise ValidationError("There is no print outcome to change yet.")
         if last["outcome"] != o:
             _tick(item, (o == "printed") - (last["outcome"] == "printed"))
+            if last["outcome"] == "printed":    # it came off the printer whole: all of its filament was used
+                g = last.get("grams") or (item.get("estimate") or {}).get("grams")
+                if g:
+                    last["used_g"] = g
             if o == "printed" and not last.get("spool"):
                 _use_spool(item, last)
             elif last["outcome"] == "printed" and last.get("spool"):
@@ -235,7 +239,7 @@ def _outcome(item, body):
     except (TypeError, ValueError, OverflowError):
         t = None
     entry = {"t": t or time.strftime("%Y-%m-%d %H:%M"), "note": str(body.get("log") or _BY_HAND[o])[:1000], "outcome": o}
-    for k in ("minutes", "grams"):
+    for k in ("minutes", "grams", "used_g"):
         if _num(body.get(k)) is not None:
             entry[k] = _num(body[k])
     if job:

@@ -684,3 +684,11 @@
   #vtools button { padding-left: 8px; padding-right: 8px; font-size: 12.5px; gap: 4px; }
   #vtools button svg { display: none; }
 }
+
+/* The print check: plain lines, in the queue pane and on a queue row */
+.checks { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 6px 0; }
+.checks:empty { margin: 0; }  /* not display:none: it loads when it is seen */
+#qcheck { padding: 0 14px; }
+.check { font: inherit; font-size: 12.5px; line-height: 1.4; text-align: left; color: var(--text); background: none; border: 0; border-left: 3px solid #e0a030; border-radius: 0; padding: 3px 0 3px 8px; margin: 0; }
+button.check { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+button.check[aria-pressed="true"] { background: rgba(255, 176, 32, 0.14); }
