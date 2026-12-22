@@ -9,6 +9,7 @@ All domain logic lives in focused sibling modules:
   printers.py       one read-only driver per kind of printer (Moonraker, OctoPrint, PrusaLink, Bambu)
   queue_service.py  print queue, collections, estimates, Ask <agent>, Send-to-printer
   tags.py           tags (own, folder-inherited, catalog) and the hidden list, in the data folder
+  care.py           reminders to look after the printer, by the hours it printed
   backup.py         backup and restore of the data folder, scheduled backups, the file list (CSV)
   credits.py        creator and licence per file, folder or catalog, and what the files themselves say
 """
@@ -54,6 +55,7 @@ from queue_service import (
 import aisuggest
 import backup
 import canprint
+import care
 import convert3mf
 import credits
 import descriptions
@@ -475,7 +477,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(out)
             if u.path.startswith("/api/backup") and backup.handle_post(self, u.path, lambda: _heavy_limiter.check(ip)):
                 return None
-            if timelapse.handle_post(self, u.path) or notify.handle_post(self, u.path):
+            if timelapse.handle_post(self, u.path) or notify.handle_post(self, u.path) or care.handle_post(self, u.path):
                 return None
             if u.path == "/api/firstrun/dismiss":
                 self.body_json()        # read it, or a kept-alive connection takes the body as its next request
@@ -858,7 +860,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/printer":
                 if not PRINTER_URL:
                     return self.send_json(dict(page_versions(), state="offline", configured=False))
-                return self.send_json(dict(printer_status(), configured=True))
+                return self.send_json(dict(printer_status(), configured=True, care=care.due()))
+            if u.path == "/api/care":
+                return self.send_json(care.view())
             if u.path == "/api/printer/history":
                 if not PRINTER_URL:
                     return self.send_json({"configured": False, "jobs": []})

@@ -12,6 +12,7 @@ import {
 } from './ui.js';
 import { addPhoto, printPhotos } from './queue.js';
 import { loadTimelapses, timelapseTile, timelapsePanel } from './timelapse.js';
+import { careLine, carePanel, loadCare } from './care.js';
 import { renderDays } from './planner.js';
 import { printAgain } from './again.js';
 import { suggestCatalog, libraryHasFolders } from './setup.js';
@@ -797,7 +798,8 @@ export async function pollPrinter() {
     } catch { mark('printer', false); }
     polling = false;
     renderStrip();
-    if (!$('printer').hidden) renderPrinter();
+    careLine();
+    if (!$('printer').hidden) { renderPrinter(); loadCare(); }
     if (state.printerData && state.printerData.av) {
       if (!lastAv) lastAv = state.printerData.av;
       else if (state.printerData.av !== lastAv && $('toast').hidden) {
@@ -873,6 +875,7 @@ export function openPrinter() {
   renderPrinter();
   pollPrinter();
   loadPrinterHist();
+  loadCare();
   loadTimelapses().then(() => { if (!$('printer').hidden) renderPrinter(); });
 }
 
@@ -984,6 +987,7 @@ function printLog() {
 export function renderPrinter() {
   const d = state.printerData || {};
   const body = $('printerBody');
+  const held = carePanel().contains(document.activeElement) ? document.activeElement : null;
   body.innerHTML = '';
 
   const grid = document.createElement('div');
@@ -1032,7 +1036,7 @@ export function renderPrinter() {
     }
     info.append(b, sm);
   }
-  left.append(info, timelapsePanel(busyPrinter(d) ? d.file : ''));
+  left.append(info, carePanel(), timelapsePanel(busyPrinter(d) ? d.file : ''));
 
   const p = document.createElement('p');
   p.className = 'fnote';
@@ -1041,6 +1045,7 @@ export function renderPrinter() {
 
   grid.append(left, printLog());
   body.append(grid);
+  if (held) held.focus({ preventScroll: true });
   paintStale('printer');
 }
 

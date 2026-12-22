@@ -21,6 +21,7 @@ import {
   openHistory, openCollections, openPrinter, renderPrinter, renderStrip, pollPrinter, openCatalog,
   saveCatalogScroll, initSheets,
 } from './js/sheets.js';
+import { initCare } from './js/care.js';
 import { openFilaments, refreshFilaments, initFilaments } from './js/filaments.js';
 import { openSpoolPage } from './js/spoollabel.js';
 import { crumbs, showDir, runSearch, bumpListToken, refreshHomeQueue, initBrowse } from './js/browse.js';
@@ -306,6 +307,7 @@ initKeyboard();
 initPhotoLightbox();
 initHeadMenu();
 initSheets();
+initCare();
 initFilaments();
 initViewer();
 initBrowse({

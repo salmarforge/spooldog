@@ -10,6 +10,7 @@ import threading
 import time
 import traceback
 
+import care
 import jobgrams
 import notify
 import printers
@@ -284,6 +285,10 @@ def printer_watch(on_mark):
             continue
         try:
             mark_finished(printers.driver().jobs(10), on_mark)
+        except Exception:
+            pass
+        try:
+            care.count(printers.driver().jobs)
         except Exception:
             pass
 

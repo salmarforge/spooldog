@@ -243,6 +243,7 @@ _AREAS = {
     ],
     "ownthumbs.json": [("own-pictures", "Files and folders with your own picture", lambda d: _n(d.get("paths")))],
     "descriptions.json": [("descriptions", "Descriptions", lambda d: _n(d.get("paths")))],
+    "care.json": [("care", "Printer care reminders", lambda d: _n(d.get("tasks")))],
     "catalog.json": [("catalog-rules", "Catalog rules", lambda d: 1 if d else 0)],
 }
 
