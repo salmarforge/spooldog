@@ -11,6 +11,7 @@ pictures are on, every small picture in it (print photos and the like). Left out
 
   secrets         the token hashes of agents (settings.json) and any key that looks like a token, secret, password
                   or API key in any file. A restore keeps this site's agents and their tokens exactly as they are.
+  notify.json     the address print messages go to, and the print being followed
   the backups     the backups folder itself, and this feature's own schedule (backup.json)
   the filing log  filer.json: the Undo list of uploads that were moved on disk. It describes the library's files as
                   they were at one moment, so bringing an old one back would offer Undo for moves that no longer fit
@@ -49,7 +50,8 @@ KEEP_MIN, KEEP_MAX, KEEP_DEFAULT = 1, 60, 7
 
 # The rule for what is backed up (relative paths in the data folder, "/" separated).
 EXCLUDE_DIRS = frozenset({"backups", "cache", "thumbs", "tmp", "temp"})
-EXCLUDE_FILES = frozenset({"backup.json", "filer.json", "moves.json"})      # the schedule; the Undo lists of moved files
+# the schedule; the Undo lists of moved files; the secret address print messages go to
+EXCLUDE_FILES = frozenset({"backup.json", "filer.json", "moves.json", "notify.json"})
 EXCLUDE_FILE_RE = re.compile(r"(\.v\d+\.json|\.tmp|\.part)$", re.I)       # old-format copies, half-written files
 SECRET_KEY_RE = re.compile(r"(token|secret|password|passwd|api[_-]?key|private[_-]?key)$", re.I)
 SETTINGS_NAME = "settings.json"
@@ -358,6 +360,7 @@ def create(reason="manual", pictures=None, protect=()):
                     "reason": reason, "pictures": pictures, "files": listed,
                     "areas": areas(objs, objs.get, pics if pictures else None),
                     "left_out": ["Agent tokens (a restore keeps this site's agents as they are)", "The backup schedule",
+                                 "The address print messages go to",
                                  "The library's own files", "Thumbnails and other caches"],
                 }
                 z.writestr("manifest.json", json.dumps(manifest, indent=1, ensure_ascii=False))

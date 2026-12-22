@@ -62,6 +62,7 @@ import mcp
 import ownthumb
 import meshio
 import mover
+import notify
 import nameplate
 import profiles
 import proposals
@@ -426,7 +427,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(out)
             if u.path.startswith("/api/backup") and backup.handle_post(self, u.path, lambda: _heavy_limiter.check(ip)):
                 return None
-            if timelapse.handle_post(self, u.path):
+            if timelapse.handle_post(self, u.path) or notify.handle_post(self, u.path):
                 return None
             if u.path == "/api/firstrun/dismiss":
                 self.body_json()        # read it, or a kept-alive connection takes the body as its next request
@@ -757,7 +758,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path.startswith(("/api/backup", "/api/files.csv")) and backup.handle_get(
                     self, u.path, q, SECURITY_HEADERS, lambda: _heavy_limiter.check(self._client_ip())):
                 return None
-            if timelapse.handle_get(self, u.path, lambda: _heavy_limiter.check(self._client_ip())):
+            if timelapse.handle_get(self, u.path, lambda: _heavy_limiter.check(self._client_ip())) or notify.handle_get(self, u.path):
                 return None
             if u.path == "/api/recent":
                 return self.send_json({"items": recent(show_hidden)})
