@@ -15,6 +15,7 @@ import { offerDelete } from './photos.js';
 import { initGL, resize, loop, measureReset, setSpin, setMenuOpen, setMeasure } from './scene.js';
 import { layout } from './size.js';
 import { V } from './state.js';
+import { viewerCanLine } from '../canprint.js';
 
 // What openViewer({view: …}) can start at. "under" is the usual angle turned upside down, for a model whose
 // interesting face is the one that sits on the bed (a face-down nameplate's flush letters).
@@ -95,6 +96,7 @@ export async function openViewer(path, opts = {}) {
     $('tOrig').hidden = true;
   }
   $('vinfo').textContent = '';
+  viewerCanLine(path);
 
   let md;
   try {
