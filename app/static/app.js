@@ -95,7 +95,6 @@ function setTab(t) {
   for (const [k, id] of map) {
     const el = $(id);
     const active = k === t;
-    if (el) el.toggleAttribute('aria-current', active);
     el.classList.toggle('on', active);
     if (active) el.setAttribute('aria-current', 'page');
     else el.removeAttribute('aria-current');

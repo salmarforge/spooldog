@@ -642,13 +642,14 @@ export function initHeadMenu() {
 // it. Modal ones make the rest of the page inert. A list drawn again keeps focus on the same control.
 const MODAL = '#viewer, #photo, #saveTo, #picker, #vkeys, #libkeys, .orca-backdrop';
 const LAYERS = `${MODAL}, #vmenu, #panel, .sheet`;
-const STAYS = 'dialog, #toast, #cmenu, #hmenu';
+const STAYS = 'dialog, #toast, #printSay, #cmenu, #hmenu';
 const FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex]';
 const shown = (e) => e.isConnected && !e.hidden && !e.closest('[inert]') && e.getClientRects().length > 0;
 
 const layers = [];          // { el, opener } in the order they opened
 let inerted = [];
 let last = null;            // where focus last was, to find it again after a redraw
+let came = null;            // what had focus before that
 
 const nameOf = (e) => e.getAttribute('aria-label') || e.getAttribute('href') || e.textContent.trim();
 function spot(e) {
@@ -684,8 +685,8 @@ function syncLayers() {
   if (closed.length || opened.length) {
     for (const l of closed) layers.splice(layers.indexOf(l), 1);
     for (const el of opened) {
-      const from = document.activeElement !== document.body && !el.contains(document.activeElement)
-        ? document.activeElement : last?.el;
+      // an overlay may take focus itself before this runs; then the way back is where focus came from
+      const from = [document.activeElement, came, last?.el].find((x) => x && x !== document.body && !el.contains(x));
       // one page replacing another keeps the first one's way back
       const prev = closed.find((l) => l.el.contains(from));
       layers.push({ el, opener: prev ? prev.opener : from && !el.contains(from) ? spot(from) : null });
@@ -695,7 +696,7 @@ function syncLayers() {
     const modal = [...layers].reverse().find((l) => l.el.matches(MODAL));
     for (let n = modal?.el; n && n !== document.body; n = n.parentElement) {
       for (const s of n.parentElement.children) {
-        if (s === n || s.inert || s.matches(STAYS) || layers.indexOf(modal) < layers.findIndex((l) => l.el === s)) continue;
+        if (s === n || s.inert || s.matches(STAYS) || (s.hidden && s.matches(MODAL)) || layers.indexOf(modal) < layers.findIndex((l) => l.el === s)) continue;
         s.inert = true;
         inerted.push(s);
       }
@@ -757,7 +758,12 @@ function nextCard(from, key) {
 }
 
 export function initKeyboard() {
-  document.addEventListener('focusin', (e) => { if (e.target !== document.body && !e.target.closest(STAYS)) last = spot(e.target); });
+  document.addEventListener('focusin', (e) => {
+    came = e.relatedTarget;
+    if (e.target !== document.body && !e.target.closest(STAYS)) last = spot(e.target);
+  });
+  // a menu item is hidden by the time its dialog closes, so the menu's button takes the focus first
+  $('vmenu').addEventListener('click', () => focusOn($('tMore')), true);
   document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.(FOCUSABLE)) last = null; }, true);
   new MutationObserver(syncLayers).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
   syncLayers();
@@ -786,6 +792,8 @@ export function initKeyboard() {
     } else if (e.key === 'Tab') {       // keep focus inside a modal overlay
       const modal = [...layers].reverse().find((l) => l.el.matches(MODAL));
       if (!modal || t.closest('dialog, #cmenu')) return;
+      // a panel that holds focus itself is not in the list below; Tab goes on into it
+      if (t !== modal.el && modal.el.contains(t) && t.tabIndex < 0) return;
       const items = [...modal.el.querySelectorAll(FOCUSABLE)].filter((x) => shown(x) && !x.disabled && x.tabIndex >= 0);
       const i = items.indexOf(t);
       const end = e.shiftKey ? 0 : items.length - 1;
