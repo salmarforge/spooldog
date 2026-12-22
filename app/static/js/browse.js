@@ -29,6 +29,7 @@ import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './cata
 import { saveSmart, collSelect } from './sheets.js';
 import { readmeBox, fileRows } from './packfiles.js';
 import { similarSection } from './similar.js';
+import { filedToast, refreshApprovals } from './approvals.js';
 
 let listToken = 0;
 let searchTimer = null;
@@ -623,6 +624,40 @@ function offerCard() {
   return box;
 }
 
+// Where AI would file an upload nobody could place; the same proposal as on the Approvals page.
+function aiLine(ai, d) {
+  const box = document.createElement('div');
+  box.className = 'upai';
+  const short = (d.short || {})[ai.category] || ai.category;
+  const where = ai.project ? `${short} › ${ai.project}` : ai.new ? `a new project “${ai.new}” in ${short}` : `the ${short} library`;
+  const text = document.createElement('p');
+  text.className = 'upwhy';
+  const b = document.createElement('b');
+  b.textContent = `AI suggests ${where}`;
+  text.append(b, document.createElement('br'), ai.why);
+  const acts = document.createElement('div');
+  acts.className = 'krow';
+  for (const yes of [true, false]) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mini' + (yes ? ' sendb' : '');
+    btn.textContent = yes ? 'Approve' : 'Deny';
+    btn.onclick = async () => {
+      for (const x of acts.children) x.disabled = true;
+      try {
+        const r = await qpost(`/api/proposals/${ai.id}/${yes ? 'approve' : 'deny'}`, {});
+        if (r.state === 'approved') filedToast(r, refreshUploads);
+        else if (r.state === 'failed') toast(r.message, 5000);
+      } catch (err) { toast(err.message, 4000); }
+      refreshApprovals();
+      refreshUploads();
+    };
+    acts.append(btn);
+  }
+  box.append(text, acts);
+  return box;
+}
+
 function uploadRow(p, d, soon) {
   const s = p.suggest;
   const row = document.createElement('div');
@@ -699,6 +734,7 @@ function uploadRow(p, d, soon) {
     row.append(chips, collLine(coll));
   }
   if (whyLine) row.append(whyLine);
+  if (p.ai && d.writable) row.append(aiLine(p.ai, d));
   return row;
 }
 
