@@ -15,7 +15,6 @@ All domain logic lives in focused sibling modules:
 """
 import gc
 import gzip
-import html
 import json
 import mimetypes
 import os
@@ -32,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from config import (
     DATA, DEMO, FILAMENT_FILE, FILAMENTS_LINK, IMAGE_EXT, MAX_FACES, MAX_JSON_BYTES,
-    MAX_MODEL_BYTES, MAX_PHOTO_BYTES, PHOTO_DIR, PORT, PRINTER_URL, ROOT, SITE_NAME, STATIC,
+    MAX_MODEL_BYTES, MAX_PHOTO_BYTES, PHOTO_DIR, PORT, PRINTER_URL, ROOT, STATIC,
     AppError, ForbiddenError, NotFound, PayloadTooLarge, RateLimitError, ValidationError,
     ext_of, libarchive, log, mem_mb,
 )
@@ -53,6 +52,7 @@ from queue_service import (
     touch_ask_heartbeat,
 )
 import aisuggest
+import assets
 import backup
 import canprint
 import care
@@ -976,7 +976,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_bytes(read_bytes(rel), ctype, "private, max-age=3600", extra=extra)
             if u.path.startswith("/docs/"):     # Help: the guide's pages and pictures, read inside the site
                 return self.docs(u.path[len("/docs/"):])
-            return self.static(u.path)
+            return assets.serve(self, u.path, u.query)
 
         return self.guarded(go)
 
@@ -993,24 +993,6 @@ class Handler(BaseHTTPRequestHandler):
                 ctype = "text/markdown; charset=utf-8" if full.endswith(".md") else mimetypes.guess_type(full)[0]
                 return self.send_bytes(body, ctype, "no-cache")
         raise NotFound("/docs/" + p)
-
-    def static(self, path):
-        if path in ("", "/"):
-            path = "/index.html"
-        p = posixpath.normpath(urllib.parse.unquote(path)).lstrip("/")
-        full = os.path.realpath(os.path.join(STATIC, p))
-        if not full.startswith(STATIC + os.sep) or not os.path.isfile(full):
-            full = os.path.join(STATIC, "index.html")
-        with open(full, "rb") as f:
-            body = f.read()
-        if full.endswith(("index.html", ".webmanifest")):      # the install's own name for the site
-            name = json.dumps(SITE_NAME, ensure_ascii=False)[1:-1] if full.endswith(".webmanifest") else html.escape(SITE_NAME)
-            body = body.replace(b"{{site}}", name.encode())
-        ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
-        if full.endswith(".js"):
-            ctype = "text/javascript"
-        cache = "public, max-age=604800" if "/vendor/" in full else "no-cache"
-        self.send_bytes(body, ctype, cache)
 
 
 def main():

@@ -27,6 +27,7 @@ import { openSpoolPage } from './js/spoollabel.js';
 import { crumbs, showDir, runSearch, bumpListToken, refreshHomeQueue, initBrowse } from './js/browse.js';
 import { initTags, openQueueItem } from './js/tags.js';
 import { creditActive } from './js/credits.js';
+import { initRelease } from './js/release.js';
 import { openCatalogPage, initCatalogs } from './js/catalogs.js';
 import { initOutcomeMenu } from './js/planner.js';
 import {
@@ -303,6 +304,7 @@ document.addEventListener('keydown', (e) => {
 window.addEventListener('hashchange', route);
 
 // ------------------------------------------------------------------ Bootstrap
+initRelease();
 initKeyboard();
 initPhotoLightbox();
 initHeadMenu();
