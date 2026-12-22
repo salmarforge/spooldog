@@ -120,7 +120,7 @@ export async function printAgain(id, after = () => {}) {
     if (!copies) return;
     const res = await qpost(`/api/queue/${id}/reprint`, { copies });
     await loadQueue();
-    after();
+    await after();
     const text = res.status === 'uploaded'
       ? 'Queued again. The job is still on the printer, so you can start it there.'
       : 'Queued again.';

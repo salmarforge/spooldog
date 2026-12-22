@@ -4,6 +4,7 @@
 import { $, cfg, thumbUrl, fmtMin, fmtCost, costBits } from './utils.js';
 import {
   state, loadQueue, setOutcome, setPriority, setWontPrint, loadHistory, historyCsvUrl, listCsvUrl,
+  notSaved,
 } from './api.js';
 import { printAgain } from './again.js';
 import { toast, toastAction, svgIcon, emptyState, skeletonRows, openPhoto, errorState } from './ui.js';
@@ -38,8 +39,8 @@ export function prioritySelect(it, after) {
     sel.append(o);
   }
   sel.onchange = async () => {
-    try { await setPriority(it.id, sel.value); } catch (e) { toast('Not saved: ' + e.message); }
-    after();
+    try { await setPriority(it.id, sel.value); } catch (e) { toast(notSaved(e)); }
+    await after();
   };
   return sel;
 }
@@ -47,11 +48,11 @@ export function prioritySelect(it, after) {
 // Won't print: parks the item (greyed, out of the totals and ready-by) or brings it back, with Undo.
 export async function toggleWont(it, after) {
   const on = !it.wont_print;
-  try { await setWontPrint(it.id, on); } catch (e) { toast('Not saved: ' + e.message); return; }
-  after();
+  try { await setWontPrint(it.id, on); } catch (e) { toast(notSaved(e)); await after(); return; }
+  await after();
   toastAction(on ? `“${it.title}” is parked: it won’t print and is left out of the totals.` : `“${it.title}” is back in the queue.`,
     'Undo', async () => {
-      try { await setWontPrint(it.id, !on); } catch (e) { toast('Not saved: ' + e.message); }
+      try { await setWontPrint(it.id, !on); } catch (e) { toast(notSaved(e)); }
       after();
     });
 }
@@ -144,7 +145,7 @@ export function pickOutcome(items, after = () => {}) {
           await setOutcome(it.id, o, cb.checked);
           toast(o === 'printed' ? `${it.title}: marked printed, one copy done.` : `${it.title}: marked ${OUTCOME_TEXT[o].toLowerCase()}. Not counted as done.`, 3500);
           out = true;
-        } catch (e) { toast('Not saved: ' + e.message, 5000); }
+        } catch (e) { toast(notSaved(e), 5000); }
         d.close();
       };
       row.append(b);
@@ -162,7 +163,7 @@ export function pickOutcome(items, after = () => {}) {
     d.onclick = (e) => { if (e.target === d) d.close(); };
     d.onclose = async () => {
       d.remove();
-      if (out) { await loadQueue(); after(); }
+      if (out) { await loadQueue(); await after(); }
       done(out);
     };
     document.body.append(d);
