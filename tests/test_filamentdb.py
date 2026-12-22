@@ -301,6 +301,14 @@ class SharedList(unittest.TestCase):
         self.assertLess(time.perf_counter() - t, 0.05)
 
 
+class Entries(unittest.TestCase):
+    def test_ids_with_signs_and_every_spool_weight_are_kept(self):
+        got = [filamentdb._clean(entry(i, id=f"zorbworks_pla+_white(new)_{w}_{d}_n", name="White", weight=w, diameter=d))
+               for i, (w, d) in enumerate([(500, 1.75), (1000, 2.85), (1000, 1.75)])]
+        self.assertNotIn(None, got)
+        self.assertEqual([(e["weight_g"], e["_d"]) for e in filamentdb._dedupe(got)], [(500, 1750), (1000, 1750)])
+
+
 class NewSpoolColumns(unittest.TestCase):
     def setUp(self):
         reset()
@@ -325,6 +333,10 @@ class NewSpoolColumns(unittest.TestCase):
         req("POST", "/api/filaments", {"op": "add", "row": {"colour": "Partly", "hex": "#445566",
                                                             "full_g": 1000, "left_g": 300}})
         self.assertEqual((self.filaments()["Partly"]["full_g"], self.filaments()["Partly"]["left_g"]), (1000, 300))
+        # an empty amount, as the form sends it, is no amount
+        req("POST", "/api/filaments", {"op": "add", "row": {"colour": "Unsaid", "hex": "#556677",
+                                                            "full_g": 750, "left_g": ""}})
+        self.assertEqual(self.filaments()["Unsaid"]["left_g"], 750)
         # no full weight: no new column and nothing invented
         req("POST", "/api/filaments", {"op": "add", "row": {"colour": "Plain", "hex": "#778899"}})
         self.assertEqual(self.filaments()["Plain"]["left_g"], None)

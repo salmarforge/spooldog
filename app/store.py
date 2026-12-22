@@ -316,7 +316,7 @@ class FilamentStore:
                     vals[FULL_COL] = "" if g is None else str(g)
                     if g is not None:
                         self._add_column(lines, FULL_COL, FULL_HEAD)
-                    if op == "add" and "left_g" not in r:
+                    if op == "add" and r.get("left_g") in (None, ""):
                         vals[LEFT_COL] = vals[FULL_COL]
                         if g is not None:
                             self._add_column(lines, LEFT_COL, LEFT_HEAD)

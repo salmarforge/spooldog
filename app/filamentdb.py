@@ -35,7 +35,7 @@ WEEK = 7 * 24 * 3600               # asked for again no sooner than this after t
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
 MAX_WORDS = 8
-_ID_RE = re.compile(r"[\w.-]+\Z")
+_ID_RE = re.compile(r"[^\s\x00-\x1f\x7f<>\"]+\Z")     # real ids hold "+", "(", "&" and more (pla+)
 _HEX_RE = re.compile(r"[0-9a-fA-F]{6}\Z")
 _WORD_RE = re.compile(r"[^\s/|,()+]+")
 
@@ -133,12 +133,13 @@ def _clean(e):
 
 
 def _dedupe(items):
-    """The list sells the same filament in more than one diameter or spool weight. Entries that would look exactly
-    alike on the page are kept once, preferring the 1.75 mm one, which is what almost every spool here is."""
+    """The list sells the same filament in more than one diameter. Entries whose facts are all the same are
+    kept once, preferring the 1.75 mm one; another spool weight is another entry, or a 1 kg spool could be filled
+    in as a 500 g one."""
     out = {}
     for e in items:
-        k = (str(e["label"]).lower(), str(e["hex"] or ""), str(e["hex2"] or ""), str(e["empty_g"]), str(e["nozzle_c"]),
-             str(e["bed_c"]))
+        k = (str(e["label"]).lower(), str(e["hex"] or ""), str(e["hex2"] or ""), str(e["weight_g"]), str(e["empty_g"]),
+             str(e["nozzle_c"]), str(e["bed_c"]))
         was = out.get(k)
         rank = 0 if e["_d"] in (None, 1750) else 1
         if was is None or rank < was[0]:

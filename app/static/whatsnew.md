@@ -12,9 +12,6 @@
 - **Use the whole site from the keyboard.** Arrow keys move between cards, Enter opens one and the Menu key shows its menu; pages, the 3D view and photos take the focus, close with Escape and put you back where you were, and Help lists the keys.
 - **Kinder to screen readers.** Buttons, switches and pictures say what they are and whether they are on, and a print's progress is read out quietly.
 
-### New
-- **A shared filament list for a new spool.** Switch on the shared filament list and Spooldog reads the public SpoolmanDB list (once a week, off until you switch it on): search a maker, material or colour when adding a spool and its full weight and the maker's nozzle and bed temperatures come with it.
-
 ### Fixed
 - **Category names on Home line up.** A category with something printed in it no longer shows its name higher than the others.
 - **Help's back button works.**
