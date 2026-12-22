@@ -20,6 +20,7 @@ import {
   svgIcon, emptyState, errorState, skeletonGrid, openPhoto, dropPhoto, photoCount, dismissPhoto, applyBadges, logPhotos, badgeState,
 } from './ui.js';
 import { askDelete, trashFile, offerUndo } from './filedelete.js';
+import { canMove, openMove } from './move.js';
 import { showWelcome } from './welcome.js';
 import { gcodeLine, openGcode } from './gcodesheet.js';
 import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './catalogs.js';
@@ -155,6 +156,7 @@ export function crumbs(path) {
   const target = currentFolderTarget(path);
   $('renBtn').hidden = locked || !(target && target.split('/').length === 2);
   $('delBtn').hidden = locked || !target;
+  $('moveBtn').hidden = !target || !canMove(target);
   $('delBtn').title = target ? `Delete folder “${baseName(target)}”` : 'Delete this folder';
   $('delBtn').setAttribute('aria-label', $('delBtn').title);
 }
@@ -1286,6 +1288,11 @@ export function initBrowse({ onViewerDropRefs, onViewerAddVersion, getActiveView
       hooks.route();
       loadQueue();
     } catch (e) { toast(e.message, 7000); }
+  };
+
+  $('moveBtn').onclick = () => {
+    const path = currentFolderTarget();
+    if (path) openMove([path], { folders: 1 });
   };
 
   $('delBtn').onclick = () => {

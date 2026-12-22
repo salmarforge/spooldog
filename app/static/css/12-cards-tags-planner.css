@@ -55,7 +55,7 @@ a.card[data-path] img { -webkit-user-drag: none; }
 body.showhid #moreBtn { color: var(--acc); background: var(--acc-soft); }
 @media (max-width: 639px) {
   #moreBtn { display: inline-grid; }
-  #renBtn, #delBtn, #selBtn, #eyeBtn, #plateBtn { display: none; }
+  #renBtn, #moveBtn, #delBtn, #selBtn, #eyeBtn, #plateBtn { display: none; }
 }
 
 body.selecting a.card[data-path]::after {
