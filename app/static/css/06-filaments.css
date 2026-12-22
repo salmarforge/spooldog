@@ -251,3 +251,27 @@
 .fbtns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }
 .fbtns .wide { flex: 1 1 100%; }
 
+
+/* The shared filament list's search at the top of a new spool. */
+.flist { display: flex; flex-direction: column; gap: 8px; padding-bottom: 14px; border-bottom: 1px solid var(--border-subtle); }
+.flist[hidden] { display: none; }
+.flist > button { align-self: flex-start; min-height: 40px; }
+.flist-line { margin: 0; font-size: 13.5px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.flist-search { display: flex; flex-direction: column; gap: 6px; }
+.flist-search > span { font-size: 13px; font-weight: 600; color: var(--dim); }
+.flist-results { list-style: none; margin: 0; padding: 0; max-height: min(360px, 50vh); overflow-y: auto; border-radius: var(--r-md); }
+.flist-results:empty { display: none; }
+.flist-results button {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 8px 12px; text-align: left;
+  background: var(--surface-2); color: var(--text); border: 0; border-bottom: 1px solid var(--border-subtle);
+}
+.flist-results button:hover { background: var(--surface-3); }
+.flist-results button:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.flist-results i { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.24); }
+.flist-results i.unknown { border-style: dashed; }
+.flist-results span { min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.flist-results b { font-size: 14px; font-weight: 600; }
+.flist-results small { font-size: 12px; color: var(--dim); }
+.ftemps { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ftemps label { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12.5px; color: var(--dim); }
+.ftemps input { width: 100%; }
