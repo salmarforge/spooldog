@@ -4,6 +4,7 @@ import time
 import traceback
 
 import credits
+import proposals
 import settings
 import sources
 from config import DATA, FILER_ON, ROOT, filer, log, ValidationError
@@ -24,7 +25,7 @@ def _inner_names(disk):
 _places_memo = [None, None, None, None]      # snapshot, credit overlay, targets, places
 
 
-def _filing_places():
+def filing_places():
     """The projects an upload can join, with who made their files: {"Category/Project": {"designers":
     {lower name: [name, count]}}}. Only categories (a read-only library is never filed into); built from the index
     and the credits overlay, kept in memory until either changes."""
@@ -56,7 +57,7 @@ def _pack_note(disk):
     return read_member(disk, min(notes)[2])[:credits.NOTE_BYTES].decode("utf-8", "replace")
 
 
-FILING_ABOUT = {"places": _filing_places, "note": _pack_note}
+FILING_ABOUT = {"places": filing_places, "note": _pack_note}
 _names_cache = [None, None, None]      # (index snapshot, (targets, skip), library_index) — rebuilt once per index build
 
 
@@ -107,12 +108,24 @@ def _with_collection(s, colls):
     return dict(s, collection_name=colls[cid])
 
 
+def _ai_waiting():
+    """{upload: its filing suggestion that waits for approval}."""
+    return {p["change"]["path"]: {"id": p["id"], "category": p["change"]["category"], "project": p["change"]["project"],
+                                  "new": p["change"]["new"], "why": p["reason"], "size": p["change"]["size"]}
+            for p in proposals.listing("pending")["proposals"] if p["kind"] == "file"}
+
+
 def uploads():
     if filer is None:
         return {"writable": False, "auto": False, "pending": [], "filed": [], "categories": []}
     colls = _filing_collections()
     pend = filer.pending(ROOT, DATA, _inner_names, settings.filing_rules(), settings.filing_targets(),
                          _library_names(settings.filing_targets()), FILING_ABOUT)
+    ai = _ai_waiting()
+    for p in pend:
+        a = ai.get(p["path"])
+        if a and a["size"] == p["size"]:
+            p["ai"] = a
     return {
         "writable": os.access(ROOT, os.W_OK),
         "auto": bool(FILER_ON) and settings.filing_mode() == "auto",     # the Home card's "filing itself" list
@@ -147,7 +160,7 @@ def _picked_suggestion(path, category, into):
     return s.get("why") or "", s.get("rule")
 
 
-def upload_file(body):
+def upload_file(body, ai_why=""):
     if filer is None or not os.access(ROOT, os.W_OK):
         raise ValidationError(no_write("move"))
     category = str(body.get("category", ""))
@@ -157,7 +170,7 @@ def upload_file(body):
     rid = str(body.get("rule") or "")      # a learned rule accepted by hand counts toward its "filed N"
     rule = next((r["id"] for r in filer.learned(DATA) if r["id"] == rid and r["to"] == category), None)
     path, into = str(body.get("path", "")), str(body.get("into", "")) or None
-    why, how = _picked_suggestion(path, category, into)
+    why, how = (ai_why, "ai") if ai_why else _picked_suggestion(path, category, into)
     cid = str(body.get("collection") or "")         # "and add to <collection>", picked on the filing sheet
     cid = cid if cid in _filing_collections() else None
     e = filer.file_one(
@@ -168,6 +181,7 @@ def upload_file(body):
     repath(e["src"], e["dst"])
     if cid:
         _collection_add(cid, e["dst"])
+    proposals.withdraw_filing(e["src"])
     INDEX_WAKE.set()
     return e
 
@@ -217,7 +231,7 @@ def filing_try(body):
         raise ValidationError("Try a file name that ends in " + ", ".join(sorted(filer.UPLOAD_EXT)) + ".")
     targets = settings.filing_targets()
     s = filer.suggest(name, (), settings.filing_rules(), filer.learned(DATA), targets, _library_names(targets),
-                      {"places": _filing_places}, ondisk=False)
+                      {"places": filing_places}, ondisk=False)
     if not s.get("category"):
         return {"category": None, "why": "Nothing matches yet: it would wait on Home", "words": s["words"]}
     s = _with_collection(s, _filing_collections())
@@ -235,6 +249,7 @@ def filer_pass():
                            collections=_filing_collections())
     for e in made:
         repath(e["src"], e["dst"])
+        proposals.withdraw_filing(e["src"])
         if e.get("collection"):
             _collection_add(e["collection"], e["dst"])
     if made:
@@ -247,5 +262,7 @@ def filer_loop():
         time.sleep(60)
         try:
             filer_pass()
+            import aisuggest        # late: it imports this module
+            aisuggest.file_pass()   # last: only what is still without a sure place
         except Exception:
             traceback.print_exc()

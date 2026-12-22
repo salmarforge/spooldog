@@ -1877,6 +1877,7 @@ def api_convert(body: dict) -> tuple[int, dict]:
     import config
     import library
     import queue_service
+    import versions
 
     rel, disk, err = _resolve_3mf(body.get("path"))
     if err is not None:
@@ -2050,6 +2051,7 @@ def api_convert(body: dict) -> tuple[int, dict]:
 
     library.INDEX_WAKE.set()
     rel_out = os.path.relpath(rep["out_path"], config.ROOT).replace(os.sep, "/")
+    versions.link(rel_out, rel, "converted")
     skipped = list(rep["skipped"])
     if selected.get("base_config") is None:
         skipped.append({

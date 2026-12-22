@@ -3,7 +3,7 @@
 import { pictureOffer } from './ownpic.js';
 import {
   $, enc, STATUSES, STATUS_TEXT, parentOf, dirHash, srcHash, thumbUrl, swatchBg, colourWithFinish,
-  fmtMin, fmtEst, costBits, doneAt, qDescribe, isPack, multiColour, isTyping, stripText, hasPrinter, hasSlicer, canSend,
+  fmtMin, fmtEst, costBits, doneAt, qDescribe, isPack, multiColour, isTyping, stripText, hasPrinter, hasSlicer, canSend, cfg,
 } from './utils.js';
 import {
   state, hooks, qpost, loadQueue, nowPrintingId, addList, changeList, deleteList, moveToList, copyDone,
@@ -290,6 +290,12 @@ export function sendBox(it, after) {
     await after();
   });
   box.append(b);
+  if (cfg.slicer && cfg.slicer.trial) {
+    const s = document.createElement('small');
+    s.className = 'sendtrial';
+    s.textContent = 'Test site: Send only slices the model. Nothing reaches the printer.';
+    box.append(s);
+  }
   return box;
 }
 

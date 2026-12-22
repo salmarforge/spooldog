@@ -4645,6 +4645,7 @@ def api_save(body: dict) -> tuple[int, dict]:
     import config
     import convert3mf
     import library
+    import versions
 
     if not isinstance(body, dict):
         return 400, {"error": "Request body must be a JSON object."}
@@ -4736,4 +4737,7 @@ def api_save(body: dict) -> tuple[int, dict]:
 
     library.INDEX_WAKE.set()
     rel_out = os.path.relpath(dst, root_real).replace(os.sep, "/")
+    if os.path.basename(dst) != fname:     # saved again under a name that is taken: made from that one
+        versions.link(rel_out, os.path.relpath(os.path.join(target_dir, fname), root_real).replace(os.sep, "/"),
+                      "nameplate")
     return 200, {"path": rel_out}

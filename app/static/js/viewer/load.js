@@ -56,18 +56,33 @@ async function fetchWithProgress(url, token, maxBytes = Infinity, tooBig = '') {
   return out.buffer;
 }
 
-export async function loadModel(path, token, draftKey = '') {
+function readLocal(buf, name) {
+  return new Promise((resolve, reject) => {
+    const w = new Worker(new URL('./local-worker.js', import.meta.url), { type: 'module' });
+    w.onmessage = ({ data }) => { w.terminate(); if (data.error) reject(new Error(data.error)); else resolve(data.model); };
+    w.onerror = () => { w.terminate(); reject(new Error('This browser could not read the file.')); };
+    w.postMessage({ buf, name }, [buf]);
+  });
+}
+
+export async function loadModel(path, token, draftKey = '', local = null) {
   $('vload').hidden = false;
   $('vbar').hidden = false;
   $('vloadAct').hidden = true;
   $('vloadAct').innerHTML = '';
   $('vbar').firstChild.style.width = '0';
   $('vmsg').textContent = 'Preparing…';
-  const cad = !draftKey && isCad(path);
+  const cad = (!draftKey || !!local) && isCad(path);
   let m;
   if (cad) {
-    m = await (await import('./cad.js')).readCad(path, token, fetchWithProgress);
+    const mod = await import('./cad.js');
+    m = local ? await mod.readLocalCad(local) : await mod.readCad(path, token, fetchWithProgress);
     if (!m || token !== V.loadToken) return null;
+  } else if (local) {
+    $('vmsg').textContent = 'Reading the file…';
+    if (local.size > 300 * 1024 * 1024) throw new Error('This file is too big to open here. Add it to your library to see it.');
+    m = await readLocal(await local.arrayBuffer(), local.name);
+    if (token !== V.loadToken) return null;
   } else {
     const url = draftKey
       ? ('/api/nameplate/mesh?key=' + enc(draftKey))

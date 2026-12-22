@@ -76,7 +76,7 @@ function styles() {
   if (document.querySelector('link[data-gview]')) return;
   const l = el('link');
   l.rel = 'stylesheet';
-  l.href = '/gcodeview.css';
+  l.href = import.meta.resolve ? import.meta.resolve('/gcodeview.css') : '/gcodeview.css';
   l.dataset.gview = '';
   document.head.append(l);
 }
@@ -141,7 +141,9 @@ export function openLayers(item) {
       }
     }
   };
-  worker.postMessage({ url: '/raw?path=' + encodeURIComponent(item.path), ...limits });
+  const own = item.file ? URL.createObjectURL(item.file) : '';
+  if (own) d.addEventListener('close', () => URL.revokeObjectURL(own));
+  worker.postMessage({ url: own || '/raw?path=' + encodeURIComponent(item.path), ...limits });
 }
 
 function note(r) {
