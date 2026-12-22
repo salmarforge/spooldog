@@ -7,6 +7,7 @@
 - **STEP files open in the 3D view.** They are listed, searched and counted with your models and marked STEP, with the file's own colours and parts, section cut, X-ray and measuring. They are for looking at: to print one, export it as 3MF or STL from your CAD program.
 
 ### Improved
+- **Send to printer takes big single parts again.** A plain part over about 115 MB was turned away with the advice to slice it yourself; now STL files up to 300 MB go from the site. Which side goes on the bed is chosen exactly as before.
 - **Use the whole site from the keyboard.** Arrow keys move between cards, Enter opens one and the Menu key shows its menu; pages, the 3D view and photos take the focus, close with Escape and put you back where you were, and Help lists the keys.
 - **Kinder to screen readers.** Buttons, switches and pictures say what they are and whether they are on, and a print's progress is read out quietly.
 

@@ -1397,25 +1397,47 @@ def _auto_estimate(qid, path, scale):
 
 
 # ------------------------------------------------------------------ Orientation & Send to printer (print=false upload)
-def orient(tris):
-    """Turn a part onto the side with least overhang and good bed contact. Returns (tris, overhang_mm2, description)."""
-    t = np.asarray(tris, dtype=np.float64)
-    e1, e2 = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
-    cr = np.cross(e1, e2)
-    area = np.linalg.norm(cr, axis=1) / 2
-    ok = area > 1e-9
-    n = np.zeros_like(cr)
-    n[ok] = cr[ok] / (2 * area[ok, None])
-    cen = t.mean(1)
+_ORIENT_CHUNK = 1 << 16      # faces worked on at a time; a multiple of 8, so the packed masks line up
 
-    key = np.round(n[ok] * 50).astype(np.int32)
-    uniq, inv = np.unique(key, axis=0, return_inverse=True)
-    w = np.bincount(inv.ravel(), weights=area[ok])
+
+def orient(tris):
+    """Turn a part onto the side with least overhang and good bed contact. Returns (tris, overhang_mm2, description).
+
+    The double-precision work goes a slice of faces at a time; only each face's area and two bits per candidate side
+    are kept for the whole part (see membudget.TURN_BYTES_PER_FACE). The areas are kept so that every sum adds the same numbers in the same order as
+    working on the whole mesh at once would: the chosen side must not depend on the slicing."""
+    t = np.asarray(tris)
+    count = len(t)
+    slices = [slice(i, min(i + _ORIENT_CHUNK, count)) for i in range(0, count, _ORIENT_CHUNK)]
+
+    def faces(sl):
+        c = t[sl].astype(np.float64)
+        cr = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])
+        return c, cr, np.linalg.norm(cr, axis=1) / 2
+
+    def normals(cr, ar):
+        ok = ar > 1e-9
+        n = np.zeros_like(cr)
+        n[ok] = cr[ok] / (2 * ar[ok, None])
+        return n, ok
+
+    # the area facing each way, in steps of 1/50: one cell for every rounded normal from (-50,-50,-50) to (50,50,50)
+    area = np.empty(count)
+    facing = np.zeros(101 ** 3)
+    for sl in slices:
+        _c, cr, ar = faces(sl)
+        area[sl] = ar
+        n, ok = normals(cr, ar)
+        key = np.clip(np.round(n[ok] * 50).astype(np.int64), -50, 50) + 50
+        np.add.at(facing, (key[:, 0] * 101 + key[:, 1]) * 101 + key[:, 2], ar[ok])
+    cells = np.flatnonzero(facing)
+    w = facing[cells]
     cands = [np.array(v, float) for v in ((0, 0, -1), (0, 0, 1), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0))]
     for i in np.argsort(-w)[:8]:
-        v = uniq[i] / 50.0
+        v = (np.array(np.unravel_index(cells[i], (101, 101, 101))) - 50) / 50.0
         if np.linalg.norm(v) > 0.5:
             cands.append(v / np.linalg.norm(v))
+    del facing
 
     def rot_to_down(d):
         a, b = d / np.linalg.norm(d), np.array([0.0, 0.0, -1.0])
@@ -1425,40 +1447,58 @@ def orient(tris):
         vx = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
         return np.eye(3) + vx + vx @ vx * (1 / (1 + c))
 
-    verts = t.reshape(-1, 3)
-    best = None
-    for k, d in enumerate(cands):
-        R = rot_to_down(d)
-        r2 = R.T[:, 2]
-        nz = n @ r2
-        z = cen @ r2
-        vz = verts @ r2
-        zmin = vz.min()
-        contact = area[(nz < -0.985) & (z - zmin < 0.15)].sum()
-        over = area[(nz < -0.707) & (z - zmin >= 0.15)].sum()
-        h = vz.max() - zmin
-        score = over - 0.25 * min(contact, 4000) + 0.01 * h + (500 if contact < 30 else 0)
-        if best is None or score < best[0] - 1e-6:
-            best = (score, k, R, over, contact)
+    rots = [rot_to_down(d) for d in cands]
+    ups = [R.T[:, 2] for R in rots]
+    low, high = np.full(len(rots), np.inf), np.full(len(rots), -np.inf)
+    for sl in slices:
+        verts = t[sl].astype(np.float64).reshape(-1, 3)
+        for k, up in enumerate(ups):
+            vz = verts @ up
+            low[k], high[k] = np.minimum(low[k], vz.min()), np.maximum(high[k], vz.max())
 
-    nz0 = n[:, 2]
-    zmin0 = t[:, :, 2].min()
-    over0 = area[(nz0 < -0.707) & (cen[:, 2] - zmin0 >= 0.15)].sum()
-    contact0 = area[(nz0 < -0.985) & (cen[:, 2] - zmin0 < 0.15)].sum()
-    score0 = over0 - 0.25 * min(contact0, 4000) + 0.01 * (t[:, :, 2].max() - zmin0) + (500 if contact0 < 30 else 0)
-    if score0 <= best[0] + max(50.0, 0.1 * abs(best[0])):
+    on_bed = np.zeros((len(rots), (count + 7) // 8), np.uint8)      # one bit a face: flat on the bed ...
+    hangs = np.zeros_like(on_bed)                                   # ... or hanging over it
+    for sl in slices:
+        c, cr, ar = faces(sl)
+        n, _ok = normals(cr, ar)
+        cen = c.mean(1)
+        cut = slice(sl.start // 8, (sl.stop + 7) // 8)
+        for k, up in enumerate(ups):
+            nz, z = n @ up, cen @ up - low[k]
+            on_bed[k, cut] = np.packbits((nz < -0.985) & (z < 0.15))
+            hangs[k, cut] = np.packbits((nz < -0.707) & (z >= 0.15))
+
+    def area_of(bits):
+        return area[np.unpackbits(bits, count=count).view(bool)].sum()
+
+    best = as_is = None
+    for k, R in enumerate(rots):
+        contact, over = area_of(on_bed[k]), area_of(hangs[k])
+        h = high[k] - low[k]
+        score = over - 0.25 * min(contact, 4000) + 0.01 * h + (500 if contact < 30 else 0)
+        if k == 0:
+            as_is = score           # the first candidate is the part as the file has it
+        if best is None or score < best[0] - 1e-6:
+            best = (score, R, contact)
+    del on_bed, hangs
+
+    if as_is <= best[0] + max(50.0, 0.1 * abs(best[0])):
         out, how = np.asarray(tris, dtype=np.float32), "as the file has it"
     else:
-        out = (verts @ best[2].T).reshape(-1, 3, 3).astype(np.float32)
-        how = f"turned onto its flattest side ({best[4]:.0f} mm² on the bed)"
+        out = np.empty((count, 3, 3), np.float32)
+        for sl in slices:
+            out[sl] = (t[sl].astype(np.float64).reshape(-1, 3) @ best[1].T).reshape(-1, 3, 3)
+        how = f"turned onto its flattest side ({best[2]:.0f} mm² on the bed)"
 
-    o = out.astype(np.float64)
-    c2 = np.cross(o[:, 1] - o[:, 0], o[:, 2] - o[:, 0])
-    a2 = np.linalg.norm(c2, axis=1) / 2
-    nz2 = np.where(a2 > 1e-9, c2[:, 2] / np.maximum(2 * a2, 1e-12), 0)
-    z2 = o.mean(1)[:, 2]
-    steep = a2[(nz2 < -0.9) & (z2 - o[:, :, 2].min() >= 0.15)].sum()
-    return out, float(steep), how
+    t = out         # faces() reads the turned part from here on
+    zmin = min((float(out[sl, :, 2].min()) for sl in slices), default=0.0)
+    steep = np.zeros(count, bool)
+    for sl in slices:
+        c, cr, ar = faces(sl)
+        area[sl] = ar
+        nz = np.where(ar > 1e-9, cr[:, 2] / np.maximum(2 * ar, 1e-12), 0)
+        steep[sl] = (nz < -0.9) & (c.mean(1)[:, 2] - zmin >= 0.15)
+    return out, float(area[steep].sum()), how
 
 
 def _layout(tris, arranged, designer_support):
@@ -1603,7 +1643,7 @@ def _q_send(qid):
     plan = send_plan(item)
     scale = float(item.get("scale") or 100)
     # the whole mesh is read here and sent as it is, so it takes its share of one memory pool until it is handed on;
-    # a part that is not a figure is also turned onto its best side, which holds several times the mesh again
+    # a part that is not a figure is also turned onto its best side (orient)
     turn = not plan["figure"] and plan["profile"] != "minis02"
     with membudget.HEAVY.take(membudget.guess_peak(item["path"], turn), f"send {item['path']}"), \
             membudget.watch("send", item["path"]) as w:
@@ -1617,6 +1657,8 @@ def _send_mesh(qid, item, plan, scale, w):
     ext = ext_of(item["path"])
     tris, slots, _pal = meshio.read_mesh(data, ext)
     w["faces"] = len(tris)
+    if len(tris) > estimate.MAX_FACES:
+        raise config.ModelTooBig(membudget.TOO_BIG_MSG)      # the helper would refuse it after all the work
     if not plan["figure"] and ext == ".3mf":
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
