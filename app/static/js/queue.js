@@ -420,6 +420,14 @@ export function dueText(due) {
   return `${wday(d)} ${dmon(d)}${t ? ', ' + t : ''}`;
 }
 
+// Late on the viewer's clock, the one "ready by" is shown on; a bare due date means the end of that day.
+export function isLate(lst) {
+  const t = lst.totals;
+  if (!lst.due || !t || t.copies_done >= t.copies) return false;
+  const [ds, at] = lst.due.split(' ');
+  return t.ready_by * 1000 > new Date(`${ds}T${at || '23:59:59'}`).getTime();
+}
+
 const listOf = (it) => it.list || ((openQueue.lists || [])[0] || {}).id;
 
 // The facts of a list's (or all lists') totals as short phrases: "4 of 9 done", "3 h 20 m · 120 g left", ...
@@ -457,7 +465,7 @@ function overallLine(t, lists) {
   const b = document.createElement('b');
   b.textContent = 'All lists';
   w.append(b, totalLine(t, 'qlt'));
-  const late = lists.filter((l) => l.totals && l.totals.late).length;
+  const late = lists.filter(isLate).length;
   if (late) {
     const s = document.createElement('span');
     s.className = 'qlatebadge';
@@ -487,7 +495,7 @@ export function stockLine(lst) {
 function listHeader(lst, count, only) {
   const t = lst.totals;
   const h = document.createElement('div');
-  h.className = 'qlist' + (t && t.late ? ' late' : '');
+  h.className = 'qlist' + (isLate(lst) ? ' late' : '');
   h.dataset.list = lst.id;
   const top = document.createElement('div');
   top.className = 'qlh';
@@ -520,7 +528,7 @@ function listHeader(lst, count, only) {
   }
   const sl = stockLine(lst);
   if (sl) h.append(sl);
-  if (t && t.late) {
+  if (isLate(lst)) {
     const w = document.createElement('div');
     w.className = 'qlate';
     w.setAttribute('role', 'status');
