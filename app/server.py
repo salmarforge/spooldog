@@ -13,6 +13,7 @@ All domain logic lives in focused sibling modules:
   credits.py        creator and licence per file, folder or catalog, and what the files themselves say
 """
 import gc
+import gzip
 import html
 import json
 import mimetypes
@@ -176,6 +177,14 @@ def showcase_model():
     return next((r["path"] for r in recent() if r["kind"] == "model"), None)
 
 
+def accepts_gzip(header):
+    for part in (header or "").lower().split(","):
+        name, _, q = part.partition(";")
+        if name.strip() in ("gzip", "*"):
+            return q.replace(" ", "") not in ("q=0", "q=0.0", "q=0.00", "q=0.000")
+    return False
+
+
 def send_thumb(h, path, v):
     """A model's picture; 204 when the site cannot draw one (the card shows its placeholder)."""
     try:
@@ -241,6 +250,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
 
     def send_bytes(self, body, ctype, cache="no-cache", status=200, extra=None):
+        # Scripts, styles, pages and JSON go out compressed; pictures, models and videos already are or gain little.
+        if status == 200 and len(body) > 1024 and (ctype.startswith("text/") or "json" in ctype):
+            extra = dict(extra or {}, Vary="Accept-Encoding")
+            if accepts_gzip(self.headers.get("Accept-Encoding")):
+                body = gzip.compress(body, 6, mtime=0)
+                extra["Content-Encoding"] = "gzip"
         self.send_response(status)
         self._write_common_headers(ctype, len(body), cache, extra)
         self.end_headers()

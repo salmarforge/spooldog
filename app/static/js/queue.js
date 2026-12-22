@@ -7,14 +7,35 @@ import {
 } from './utils.js';
 import {
   state, hooks, qpost, loadQueue, nowPrintingId, addList, changeList, deleteList, moveToList, copyDone,
+  paintStale, notSaved, NO_ANSWER,
 } from './api.js';
-import { ask, sure, toast, toastAction, svgIcon, emptyState, skeletonRows, openPhoto, logPhotos } from './ui.js';
+import { ask, sure, toast, toastAction, svgIcon, emptyState, errorState, skeletonRows, openPhoto, logPhotos } from './ui.js';
 import {
   PRIOS, prioNames, prioOf, prioRank, prioritySelect, toggleWont, outcomeBadge, pickOutcome, listCsvLink,
 } from './planner.js';
 import { printAgain, lastTime } from './again.js';
 import { checkBox, want } from './printcheck.js';
 import { wishCard } from './wishes.js';
+
+// One tap is one action: a write is busy until its answer has been drawn. aria-disabled, not disabled, so
+// keyboard focus stays where it is.
+const busy = new Set();
+function hold() {
+  for (const el of $('queueBody').querySelectorAll('[data-write]')) {
+    if (busy.has(el.dataset.write)) { el.setAttribute('aria-disabled', 'true'); el.setAttribute('aria-busy', 'true'); }
+    else { el.removeAttribute('aria-disabled'); el.removeAttribute('aria-busy'); }
+  }
+}
+async function once(key, fn) {
+  if (busy.has(key)) return;
+  busy.add(key);
+  hold();
+  try { await fn(); } finally { busy.delete(key); hold(); }
+}
+function writes(el, key, event, fn = el[event]) {
+  el.dataset.write = key;
+  el[event] = () => once(key, fn);
+}
 
 export const PREP_HELP = {
   send: 'Prints the model as it is, in one colour. Ready on the printer in a few minutes.',
@@ -181,7 +202,7 @@ export function printPhotos(it, { links = [], after } = {}) {
 export function addPhoto(it, after) {
   const inp = $('photoIn');
   inp.value = '';
-  inp.onchange = async () => {
+  inp.onchange = () => once(`${it.id}:photo`, async () => {
     const fs = [...inp.files];
     const n = fs.length;
     if (!n) return;
@@ -209,17 +230,17 @@ export function addPhoto(it, after) {
           throw new Error(j.error || r.status);
         }
         ok++;
-      } catch (e) { err = e.message; }
+      } catch (e) { err = e instanceof TypeError ? NO_ANSWER : e.message; }
     }
     toast(
       err ? `${ok} of ${n} saved. ${bad()}: ${err}` : (n > 1 ? `${n} photos saved to the print log.` : 'Photo saved to the print log.'),
       err ? 7000 : 2800,
     );
-    if (!$('queue').hidden) openQueue();
+    if (!$('queue').hidden) await openQueue();
     if (!$('hist').hidden) hooks.openHistory(true);
     if (!$('printer').hidden) { await loadQueue(); hooks.renderPrinter(); }
     if (after) after();
-  };
+  });
   inp.click();
 }
 
@@ -245,7 +266,7 @@ export function sendBox(it, after) {
   b.className = 'mini sendb';
   b.append(svgIcon(it.status === 'uploaded' ? 'refresh' : 'send', 15));
   b.append(document.createTextNode(it.status === 'uploaded' ? 'Send again' : 'Send to printer'));
-  b.onclick = async () => {
+  writes(b, `${it.id}:send`, 'onclick', async () => {
     if (it.status === 'uploaded' && !await sure({
       title: 'Send it again?',
       text: 'It is already on the printer. This prepares it again and replaces that copy. It does not start the print.',
@@ -266,8 +287,8 @@ export function sendBox(it, after) {
       toast(e.message, 6000);
     }
     await loadQueue();
-    after();
-  };
+    await after();
+  });
   box.append(b);
   return box;
 }
@@ -303,11 +324,11 @@ export function askBox(it, after = () => openQueue()) {
       c.type = 'button';
       c.className = 'mini';
       c.textContent = 'Cancel request';
-      c.onclick = async () => {
+      writes(c, `${it.id}:ask`, 'onclick', async () => {
         try { await qpost('/api/queue/' + it.id + '/ask', { cancel: true }); }
         catch (e) { toast(e.message); }
-        after();
-      };
+        await after();
+      });
       box.append(c);
     }
   }
@@ -328,7 +349,7 @@ export function askBox(it, after = () => openQueue()) {
           : `Ask ${ag.name}`;
       b.append(document.createTextNode(ag.alive ? label : `${label} (not available right now)`));
       if (!ag.alive) b.disabled = true;
-      b.onclick = async () => {
+      writes(b, `${it.id}:ask`, 'onclick', async () => {
         const text = await ask({
           title: `Ask ${ag.name}`,
           text: `Say what you want for this print. ${ag.name} prepares it and puts it on the printer. It does not start the print.`,
@@ -344,8 +365,8 @@ export function askBox(it, after = () => openQueue()) {
         } catch (e) {
           toast(e.message, 6000);
         }
-        after();
-      };
+        await after();
+      });
       box.append(b);
     }
     if (multi && !a.state && it.status !== 'uploaded') {
@@ -483,7 +504,7 @@ function listHeader(lst, count, only) {
     e.append(svgIcon('edit', 14), document.createTextNode('Edit'));
     e.title = 'Name, due date, delete';
     e.setAttribute('aria-label', `Edit list ${lst.name}: name, due date`);
-    e.onclick = () => editList(lst, count, only);
+    writes(e, `list:${lst.id}`, 'onclick', () => editList(lst, count, only));
     top.append(e, listCsvLink(lst));
   }
   h.append(top);
@@ -612,7 +633,7 @@ async function editList(lst, count, only) {
       await changeList(lst.id, { name: r.name, due: r.due || null });
     }
   } catch (e) { toast(e.message, 5000); }
-  openQueue();
+  await openQueue();
 }
 
 function newListBtn() {
@@ -621,7 +642,7 @@ function newListBtn() {
   b.className = 'mini qnewlist';
   b.textContent = '+ New list';
   b.title = 'A list of its own, for example for a market or a gift, with a due date';
-  b.onclick = async () => { if (await newList()) openQueue(); };
+  writes(b, 'newlist', 'onclick', async () => { if (await newList()) await openQueue(); });
   return b;
 }
 
@@ -644,7 +665,7 @@ function listPicker(it) {
   o.value = '+';
   o.textContent = 'New list…';
   sel.append(o);
-  sel.onchange = async () => {
+  writes(sel, `${it.id}:list`, 'onchange', async () => {
     let to = sel.value;
     let name = (lists.find((l) => l.id === to) || {}).name;
     if (to === '+') {
@@ -657,8 +678,8 @@ function listPicker(it) {
       await moveToList(it.id, to);
       toast(`Moved to ${name}.`);
     } catch (e) { toast(e.message, 5000); }
-    openQueue();
-  };
+    await openQueue();
+  });
   w.append(sel);
   return w;
 }
@@ -684,16 +705,16 @@ function doneBox(it) {
   plus.title = 'A copy came off the plate';
   plus.setAttribute('aria-label', `A copy of ${it.title} is done`);
   plus.disabled = n >= c;
+  const key = `${it.id}:done`;
   const step = async (k) => {
-    minus.disabled = plus.disabled = true;
-    try { await copyDone(it.id, k); } catch (e) { toast('Not saved: ' + e.message); openQueue(); return false; }
+    try { await copyDone(it.id, k); } catch (e) { toast(notSaved(e)); await openQueue(); return false; }
+    await openQueue();
     return true;
   };
-  const undo = async () => { if (await step(-1)) openQueue(); };
-  minus.onclick = undo;
-  plus.onclick = async () => {
+  const undo = () => once(key, () => step(-1));
+  writes(minus, key, 'onclick', () => step(-1));
+  writes(plus, key, 'onclick', async () => {
     if (!await step(1)) return;
-    openQueue();
     if (n + 1 < c) { toastAction(`${n + 1} of ${c} done.`, 'Undo', undo); return; }
     const yes = await sure({
       title: c > 1 ? `All ${c} copies are done` : 'It is done',
@@ -703,9 +724,9 @@ function doneBox(it) {
     });
     if (!yes) { toastAction(`${c} of ${c} done.`, 'Undo', undo); return; }
     try { await qpost('/api/queue/' + it.id, { status: 'printed' }); toast('Marked printed. It is under Printed now.', 3500); }
-    catch (e) { toast('Not saved: ' + e.message); }
-    openQueue();
-  };
+    catch (e) { toast(notSaved(e)); }
+    await openQueue();
+  });
   w.append(minus, s, plus);
   return w;
 }
@@ -718,8 +739,9 @@ function gripFor(r, it) {
   g.textContent = '⠿';
   g.title = 'Drag to change the order';
   g.setAttribute('aria-label', 'Drag to change the order');
+  g.dataset.write = `${it.id}:move`;
   g.onpointerdown = (e) => {
-    if (e.button) return;
+    if (e.button || busy.has(`${it.id}:move`)) return;
     e.preventDefault();
     g.setPointerCapture(e.pointerId);
     qDragging = true;
@@ -759,9 +781,11 @@ function gripFor(r, it) {
       const all = rows();
       let ref = after ? all[all.indexOf(target) + 1] : target;
       if (ref === r) ref = all[all.indexOf(r) + 1];
-      try { await qpost('/api/queue/' + it.id, { move: { before: ref ? ref.dataset.id : '' } }); }
-      catch (err) { toast(err.message); }
-      openQueue();
+      await once(`${it.id}:move`, async () => {
+        try { await qpost('/api/queue/' + it.id, { move: { before: ref ? ref.dataset.id : '' } }); }
+        catch (err) { toast(err.message); }
+        await openQueue();
+      });
     };
     g.onpointerup = (ev) => end(ev, false);
     g.onpointercancel = (ev) => end(ev, true);
@@ -971,9 +995,9 @@ function queueRow(it, i, n) {
     o.selected = s === it.status;
     st.append(o);
   }
-  st.onchange = async () => {
+  writes(st, `${it.id}:status`, 'onchange', async () => {
     try { await qpost('/api/queue/' + it.id, { status: st.value }); }
-    catch (e) { toast('Not saved: ' + e.message); openQueue(); return; }
+    catch (e) { toast(notSaved(e)); await openQueue(); return; }
     if (st.value === 'printed') {
       const note = await ask({
         title: 'How did it come out?',
@@ -986,27 +1010,31 @@ function queueRow(it, i, n) {
       });
       let lost = false;
       if (note) { try { await qpost('/api/queue/' + it.id, { log: note }); } catch { lost = true; } }
-      openQueue();
+      await openQueue();
       toast(lost ? 'Marked printed, but the note was not saved.' : 'Marked printed. It is under Printed now; add photos there anytime.', 4500);
       return;
     }
-    openQueue();
-  };
+    await openQueue();
+  });
   side.append(st);
-  if (it.status !== 'printed') side.append(prioritySelect(it, () => openQueue()), doneBox(it));
+  if (it.status !== 'printed') {
+    const prio = prioritySelect(it, () => openQueue());
+    writes(prio, `${it.id}:prio`, 'onchange');
+    side.append(prio, doneBox(it));
+  }
   if (!it.wont_print) {
     const ob2 = document.createElement('button');
     ob2.type = 'button';
     ob2.className = 'mini qoutb';
     ob2.textContent = 'How did it end?';
     ob2.title = 'Mark how a print of this ended: Printed, Failed or Cancelled';
-    ob2.onclick = () => pickOutcome(it, () => openQueue());
+    writes(ob2, `${it.id}:outcome`, 'onclick', () => pickOutcome(it, () => openQueue()));
     side.append(ob2);
   }
 
   const btns = document.createElement('div');
   btns.className = 'qbtns';
-  const mk = (icoName, label, fn, dis, srText) => {
+  const mk = (icoName, label, key, fn, dis, srText) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.title = label;
@@ -1019,27 +1047,28 @@ function queueRow(it, i, n) {
       sr.textContent = srText;
       b.append(sr);
     }
-    b.onclick = fn;
+    if (key) writes(b, `${it.id}:${key}`, 'onclick', fn);
+    else b.onclick = fn;
     btns.append(b);
   };
   if (i >= 0) {       // up and down within its own list
-    mk('chevUp', 'Move up', async () => {
+    mk('chevUp', 'Move up', 'move', async () => {
       try { await qpost('/api/queue/' + it.id, { move: 'up' }); } catch (e) { toast(e.message); }
-      openQueue();
+      await openQueue();
     }, i === 0);
-    mk('chevDown', 'Move down', async () => {
+    mk('chevDown', 'Move down', 'move', async () => {
       try { await qpost('/api/queue/' + it.id, { move: 'down' }); } catch (e) { toast(e.message); }
-      openQueue();
+      await openQueue();
     }, i === n - 1);
   }
   if (it.status === 'printed' || it.outcome === 'failed' || it.outcome === 'cancelled') {
-    mk('refresh', 'Print again', () => printAgain(it.id, () => openQueue()));
+    mk('refresh', 'Print again', 'again', () => printAgain(it.id, () => openQueue()));
   }
   if (it.status !== 'printed') {
-    mk(it.wont_print ? 'eye' : 'hide', it.wont_print ? 'Print it after all' : 'Won’t print (park it)', () => toggleWont(it, () => openQueue()));
+    mk(it.wont_print ? 'eye' : 'hide', it.wont_print ? 'Print it after all' : 'Won’t print (park it)', 'park', () => toggleWont(it, () => openQueue()));
   }
-  mk('camera', 'Add print photos', () => addPhoto(it), false, '📷');
-  mk('close', 'Remove from queue', async () => {
+  mk('camera', 'Add print photos', '', () => addPhoto(it), false, '📷');
+  mk('close', 'Remove from queue', 'remove', async () => {
     if (await sure({
       title: 'Remove from the queue?',
       text: `“${it.title}” leaves the queue. The model file stays where it is.`,
@@ -1047,7 +1076,7 @@ function queueRow(it, i, n) {
       danger: true,
     })) {
       try { await qpost('/api/queue/' + it.id, null, 'DELETE'); } catch (e) { toast(e.message); }
-      openQueue();
+      await openQueue();
     }
   });
   side.append(btns);
@@ -1065,9 +1094,21 @@ export async function openQueue() {
   const body = $('queueBody');
   const firstLoad = !state.queueData;
   if (firstLoad) { body.innerHTML = ''; body.append(skeletonRows(4)); }
+  else if (!body.childElementCount) drawQueue(state.queueData);      // the last list while the new one loads
   const data = await loadQueue();
   const wishes = await wishCard(openQueue);
   if (qDragging || location.hash !== '#queue') return;
+  drawQueue(data);
+}
+
+function drawQueue(data) {
+  const body = $('queueBody');
+  if (data.error) {          // never read: an empty queue would be a lie
+    body.innerHTML = '';
+    body.append(errorState('The queue has not been read yet.', () => openQueue()));
+    paintStale('queue');
+    return;
+  }
   const wasOpen = new Set([...body.querySelectorAll('details[open]')].map(detKey));
   body.innerHTML = '';
   const nowId = nowPrintingId();
@@ -1135,6 +1176,8 @@ export async function openQueue() {
     body.append(a);
   }
   for (const d of body.querySelectorAll('details')) if (wasOpen.has(detKey(d))) d.open = true;
+  paintStale('queue');
+  hold();
 
   clearTimeout(openQueue.t);
   if (data.items.some((x) => x.sending || (x.ask && (x.ask.state === 'waiting' || x.ask.state === 'working')))) {
