@@ -322,8 +322,8 @@ export async function renderDays(body) {
   top.className = 'hdtop';
   const a = csvLink(historyCsvUrl(), 'Download as CSV');
   a.title = 'Every print in the history as a spreadsheet (CSV)';
-  const b = csvLink(historyPdfUrl(), 'Download as PDF');
-  b.title = 'Every print in the history as a sheet to print (PDF)';
+  const b = csvLink(historyPdfUrl(), 'Last 30 days as PDF');
+  b.title = 'The prints of the last 30 days as a sheet to print (PDF)';
   top.append(a, b);
   body.append(top);
   const set = days.flatMap((dd) => dd.rows.filter((r) => r.photo).map((r) => ({ p: '/photo/' + r.photo, note: r.title, t: `${dd.date} ${r.time}` })));

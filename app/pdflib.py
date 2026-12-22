@@ -31,14 +31,19 @@ _SWAP = {"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-",
 
 
 def latin(text):
-    """Text as these fonts can draw it: curly quotes and long dashes swapped for their plain twins, accents taken
-    off letters (é becomes e), and anything these fonts have no letter for shown as ?."""
+    """Text as these fonts can draw it: curly quotes and long dashes swapped for their plain twins, a letter they
+    do not have without its accent (ő becomes o; é stays é), and anything else they cannot draw shown as ?."""
     text = str(text)
     for bad, ok in _SWAP.items():
         text = text.replace(bad, ok)
-    text = unicodedata.normalize("NFKD", text)
-    text = "".join(c for c in text if not unicodedata.combining(c))
-    return text.encode("cp1252", "replace").decode("cp1252")
+    out = []
+    for c in unicodedata.normalize("NFC", text):
+        try:
+            c.encode("cp1252")
+        except UnicodeEncodeError:
+            c = "".join(x for x in unicodedata.normalize("NFKD", c) if not unicodedata.combining(x))
+        out.append(c)
+    return "".join(out).encode("cp1252", "replace").decode("cp1252")
 
 
 def width(text, size, bold=False):
@@ -96,7 +101,7 @@ class Page:
         t = clip(text, size, max_width, bold) if max_width is not None else latin(text)
         if not t:
             return 0.0
-        self.ops.append("%s BT /F%s %.2f Tf 1 0 0 1 %.2f %.2f Tm %s Tj ET"
+        self.ops.append("%s rg BT /F%s %.2f Tf 1 0 0 1 %.2f %.2f Tm %s Tj ET"
                         % (_rgb(color), "2" if bold else "1", size, x, self._up(y), _hex(t)))
         return width(t, size, bold)
 

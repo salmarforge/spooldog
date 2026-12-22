@@ -2013,6 +2013,7 @@ class BackendTestSuite(unittest.TestCase):
                 body = raw[m.end():raw.index(b"endstream", m.end())]
                 if body.startswith(b"\xff\xd8"):                       # a picture, not words
                     continue
+                self.assertNotRegex(zlib.decompress(body), rb"[0-9] BT ")      # a colour is set, not left loose
                 words += [bytes.fromhex(h.decode()).decode("cp1252", "replace")
                           for h in re.findall(rb"<([0-9a-f]{6,})>", zlib.decompress(body))]
             return raw, " | ".join(words)

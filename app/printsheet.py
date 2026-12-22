@@ -236,6 +236,9 @@ def _cost_line(totals):
 
 
 def _history_row(p, r, y):
+    """One print; its time, grams and cost are of all its copies together, so the rows add up to the day's line."""
+    n = r.get("copies", 1)
+    minutes, grams, cost = (None if r.get(k) is None else float(r[k]) * n for k in ("minutes", "grams", "cost"))
     pic = _photo(r.get("photo")) or (_thumb(r["path"]) if r.get("path") else None)
     if pic:
         p.picture(pic, LEFT, y + 4, PIC, PIC)
@@ -244,13 +247,13 @@ def _history_row(p, r, y):
     parts = [(r.get("time") or "", FAINT), ("   ·   ", FAINT),
              (OUTCOME_TEXT.get(outcome, outcome), OUTCOME_INK.get(outcome, FAINT)),
              (f"   ·   {_copies_of(r.get('copies', 1))}", FAINT)]
-    if r.get("cost") is not None:
-        parts.append(("   ·   " + _money(r["cost"]) + " spent", FAINT))
+    if cost is not None:
+        parts.append(("   ·   " + _money(cost) + " spent", FAINT))
     while len(parts) > 3 and sum(pdflib.width(t, 8.5) for t, _ in parts) > DONE_R - NAME_X - 8:
         parts.pop()
     p.run(NAME_X, y + 30, parts, 8.5)
-    p.right(TIME_R, y + 17, _dur(r.get("minutes")) or "-", 9.5, color=FAINT if r.get("minutes") is None else INK)
-    p.right(GRAM_R, y + 17, _grams(r.get("grams")) or "-", 9.5, color=FAINT if r.get("grams") is None else INK)
+    p.right(TIME_R, y + 17, _dur(minutes) or "-", 9.5, color=FAINT if minutes is None else INK)
+    p.right(GRAM_R, y + 17, _grams(grams) or "-", 9.5, color=FAINT if grams is None else INK)
 
 
 def history_pdf(frm=None, to=None):
