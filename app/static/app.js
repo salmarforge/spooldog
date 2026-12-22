@@ -10,7 +10,7 @@ import { openNameplate, initNameplate } from './js/nameplate.js'; // the Namepla
 import { openDuplicates, initDuplicates } from './js/dupes.js'; // the Duplicates sheet
 import { initDetails } from './js/details.js';               // the details panel on wide screens
 import {
-  state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot, seen,
+  state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot, seen, watchDemoChanges, DEMO_MESSAGE,
 } from './js/api.js';
 import {
   toast, closePhoto, dismissPhoto, stepPhoto, initPhotoLightbox, initHeadMenu, applyBadges, qBadge,
@@ -51,6 +51,7 @@ hooks.renderPrinter = renderPrinter;
 hooks.renderStrip = renderStrip;
 hooks.nowTick = nowTick;
 hooks.toast = toast;
+watchDemoChanges();                     // a change this copy cannot save is answered with the demo's own sentence
 hooks.showSearch = () => { $('searchBar').hidden = false; state.searchMode = true; setTab('search'); };
 
 // ------------------------------------------------------------------ Routing
@@ -326,6 +327,7 @@ function applySettings() {
   for (const id of ['tabCat', 'moreCat']) $(id).hidden = !c && !state.catalogCount;     // rules, or at least one catalog
   for (const id of ['tabPrinter', 'morePrinter']) $(id).hidden = !hasPrinter();
   $('demoTag').hidden = !cfg.demo;
+  if (cfg.demoReadOnly) $('demoTag').title = DEMO_MESSAGE;      // the mark also says what the demo will not do
   $('kTitle').textContent = 'Catalogs';
   paintApprovalsCount();
 }

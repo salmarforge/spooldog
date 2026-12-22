@@ -43,6 +43,7 @@ cd app && PRINTS_ROOT=/path/to/models PRINTS_DATA=/tmp/sp-data PRINTS_CACHE=/tmp
 | `PRINTS_PORT` | default `8080` |
 | `PRINTS_LOG_LEVEL` | how much the server logs: `DEBUG`, `INFO` (default), `WARNING` or `ERROR` |
 | `SPOOLDOG_DEMO` | `1` to serve a made-up demo library built in the cache folder; your real folders are never read or written (default off) |
+| `SPOOLDOG_DEMO_READONLY` | `1`, with `SPOOLDOG_DEMO`, to make the demo look-only: every change is answered with "This is the public demo: nothing is saved here" and nothing is written, for a copy the public can open (default off). See [the public demo](demo.md) |
 | `PRINTS_SITE_NAME` | the name in the page title and menu (default `Spooldog`) |
 | `PRINTS_FILER` | `1` to file new uploads automatically (default off) |
 | `PRINTS_PRINTER_URL` | the printer's address, e.g. `http://printer.lan:7125`. Empty: no printer features |

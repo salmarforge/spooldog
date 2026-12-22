@@ -38,6 +38,7 @@ nav:
   - Home: index.md
   - First ten minutes: first-run.md
   - Install and configure: configuration.md
+  - Public demo: demo.md
   - Printers and cameras: printers.md
   - Slicers and profiles: slicer.md
   - AI assistants: assistants.md

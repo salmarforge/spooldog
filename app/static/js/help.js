@@ -9,6 +9,7 @@ export const GUIDE = [
   ['first-run', 'First ten minutes', 'The demo, your own folder, Setup and the first print'],
   ['index', 'About Spooldog', 'What it does, and starting it with Docker'],
   ['configuration', 'Install and configure', 'Settings, folders and the read-only libraries'],
+  ['demo', 'The look-only demo', 'A demo copy the public can open, where nothing a visitor does is saved'],
   ['printers', 'Printers and cameras', 'Which printers it reads and how'],
   ['slicer', 'Slicers and profiles', 'Estimates and Send to printer through the slicer helper'],
   ['assistants', 'AI assistants', 'Letting an assistant read the library or ask for changes'],
