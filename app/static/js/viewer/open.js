@@ -16,6 +16,7 @@ import { initGL, resize, loop, measureReset, setSpin, setMenuOpen, setMeasure } 
 import { layout } from './size.js';
 import { V } from './state.js';
 import { viewerCanLine } from '../canprint.js';
+import { viewerVersions } from '../versions.js';
 
 // What openViewer({view: …}) can start at. "under" is the usual angle turned upside down, for a model whose
 // interesting face is the one that sits on the bed (a face-down nameplate's flush letters).
@@ -27,7 +28,7 @@ const OPEN_VIEWS = {
 };
 
 function setDraftChrome(isDraft) {
-  for (const id of ['tStar', 'tRefs', 'tAR', 'tQueue', 'tSimilar', 'tTags', 'tCredit', 'vtags']) {
+  for (const id of ['tStar', 'tRefs', 'tAR', 'tQueue', 'tSimilar', 'tTags', 'tCredit', 'tMade', 'vtags']) {
     const el = $(id);
     if (el) el.hidden = isDraft;
   }
@@ -97,6 +98,7 @@ export async function openViewer(path, opts = {}) {
   }
   $('vinfo').textContent = '';
   viewerCanLine(path);
+  viewerVersions(isDraft ? '' : path);
 
   let md;
   try {

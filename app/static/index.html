@@ -28,6 +28,7 @@
 <link rel="stylesheet" href="/css/12-cards-tags-planner.css">
 <link rel="stylesheet" href="/css/13-toolbar.css">
 <link rel="stylesheet" href="/css/14-convert-nameplate.css">
+<link rel="stylesheet" href="/css/versions.css">
 <link rel="stylesheet" href="/css/15-scan-duplicates.css">
 <link rel="stylesheet" href="/details.css"><!-- details panel and Help -->
 <link rel="stylesheet" href="/css/spools.css">
@@ -179,6 +180,10 @@
       <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M14.6 9.6a3.4 3.4 0 1 0 0 4.8"/></svg></i>
       Creator and licence…
     </button>
+    <button id="tMade" role="menuitem">
+      <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M6 8.5v7M6 9c0 3 4 3 9.5 3"/></svg></i>
+      Made from…
+    </button>
     <button id="tPic" role="menuitem">
       <i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5-8 8"/></svg></i>
       Change picture…
@@ -219,6 +224,7 @@
   </div>
 
   <div id="vtags" class="tchips" aria-label="Tags"></div>
+  <button id="vmade" type="button" hidden></button>
   <div id="vpills" hidden aria-label="Models being compared"></div>
 
   <button id="vprev" class="edge" aria-label="Previous model" title="Previous model (←)">

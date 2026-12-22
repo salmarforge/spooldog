@@ -2,6 +2,7 @@
 // bottom, the tag editor, and Hide with Undo. Cards are found by their data-path (files, folders, packs, files in
 // a pack); a collection's heading carries data-coll.
 
+import { openVersionsSheet } from './versions.js';
 import { showLayers } from './gcodesheet.js';
 import { $, dirHash, baseName, ARCH_RE, isCad } from './utils.js';
 import { itemsFor, pickOutcome } from './planner.js';
@@ -198,6 +199,7 @@ function openMenu(el, x, y) {
   if (it.path && /^(model|dir)$/.test(el.dataset.kind || '') && !it.path.startsWith('@')) {
     menu.append(menuItem('Change picture…', 'camera', () => openPictureSheet(it.path, it.name)));
   }
+  if (it.path && el.dataset.kind === 'model') menu.append(menuItem('Made from…', 'layers', () => openVersionsSheet(it.path, it.name)));
   const file = it.path || el.dataset.gcode;
   if (canMove(file)) menu.append(menuItem('Move to…', 'folder', () => openMove([file], { folders: el.dataset.kind === 'dir' && !ARCH_RE.test(file) ? 1 : 0 })));
   if (it.path && canTakeOut(el)) menu.append(menuItem('Take out of this catalog', 'close', () => takeOut([it.path])));

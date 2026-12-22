@@ -6722,6 +6722,8 @@ class Convert3mfTest(unittest.TestCase):
         self.assertNotIn(config.ROOT, json.dumps(conv1))
         out1_disk = os.path.join(config.ROOT, conv1["path"])
         self.assertTrue(os.path.isfile(out1_disk))
+        import versions
+        self.assertEqual(versions.STORE.load()["links"][conv1["path"]]["of"], rel_src)
         with open(src_disk, "rb") as f:
             self.assertEqual(f.read(), orig_bytes)
 

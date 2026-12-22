@@ -26,6 +26,7 @@ import { openFilaments, refreshFilaments, initFilaments } from './js/filaments.j
 import { openSpoolPage } from './js/spoollabel.js';
 import { crumbs, showDir, runSearch, bumpListToken, refreshHomeQueue, initBrowse } from './js/browse.js';
 import { initTags, openQueueItem } from './js/tags.js';
+import { initVersions } from './js/versions.js';
 import { creditActive } from './js/credits.js';
 import { openCatalogPage, initCatalogs } from './js/catalogs.js';
 import { initOutcomeMenu } from './js/planner.js';
@@ -316,6 +317,7 @@ initBrowse({
   getActiveViewerModel: getActiveModel,
 });
 initTags({ getActiveModel });
+initVersions(getActiveModel);
 initOutcomeMenu(getActiveModel);
 initCatalogs();
 initDetails();       // after initTags: the card menu's click handler comes first
