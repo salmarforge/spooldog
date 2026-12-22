@@ -1,0 +1,211 @@
+"""The queue itself: the whole list, and adding, changing and deleting items."""
+import io
+import os
+import secrets
+import threading
+import time
+
+from PIL import Image, ImageOps
+
+import settings
+from config import (
+    CAD_EXT, CAD_REFUSED, MAX_PHOTO_BYTES, MODEL_EXT, PHOTO_DIR, ext_of, log, NotFound, PayloadTooLarge, stem_of,
+    ValidationError,
+)
+from library import resolve, version_of
+from store import QUEUE_STORE
+from queue_ask import ask_agents
+from queue_spools import _known_spools, _spool_warnings, list_stock
+from queue_fields import _apply_fields, _file_filaments
+from queue_lists import _check_list, queue_totals
+from queue_history import _cost_of, _cost_parts, _price_rows
+from queue_estimate import _fine_nozzle, estimate_get, estimate_start, file_estimate
+from queue_again import _last_time
+
+
+def q_list():
+    q = QUEUE_STORE.load()
+    items = []
+    for it in q["items"]:
+        # the file's version as it is now: a project replaced in place must not show its old mesh or thumbnail
+        # (browsers keep those by path + v)
+        try:
+            v = version_of(it["path"])
+        except Exception:
+            v = it.get("v")
+        items.append(dict(it, v=v) if v != it.get("v") else it)
+    by_id = {it["id"]: it for it in q["items"]}
+    items = [dict(it, last_time=_last_time(by_id[it["again_of"]]))
+             if it.get("again_of") in by_id and it.get("status") != "printed" else it for it in items]
+    known = _known_spools()
+    items = _spool_warnings(items, known)
+    agents = ask_agents()
+    totals = queue_totals(q)
+    for lst in totals["lists"]:
+        lst["stock"] = list_stock([it for it in q["items"] if it.get("list") == lst["id"]], known)
+    prices = _price_rows()
+    if prices:
+        rate = settings.power_per_hour()
+        parts = {it["id"]: _cost_parts(it, prices, rate) for it in q["items"]}
+        by_item = {i: _cost_of([p]) for i, p in parts.items()}
+        items = [dict(it, cost=by_item[it["id"]]) if by_item.get(it["id"]) else it for it in items]
+        for lst in totals["lists"]:
+            lst["cost"] = _cost_of([parts[it["id"]] for it in q["items"] if it.get("list") == lst["id"]])
+    return dict(q, items=items, agents=agents, claude=any(a["alive"] for a in agents), priorities=settings.priorities(),
+                **totals)
+
+
+def q_add(body):
+    path = str(body.get("path", "")).strip("/")
+    resolve(path)
+    if ext_of(path) in CAD_EXT:
+        raise ValidationError(CAD_REFUSED)
+    item = {
+        "id": secrets.token_hex(4),
+        "path": path,
+        "title": "",
+        "scale": 100.0,
+        "copies": 1,
+        "copies_done": 0,
+        "colours": [],
+        "note": "",
+        "info": "",
+        "status": "queued",
+        "added": time.strftime("%Y-%m-%d %H:%M"),
+        "by": str(body.get("by", "site"))[:20],
+        "history": [],
+    }
+    try:
+        item["v"] = version_of(path)
+    except Exception:
+        pass
+    _apply_fields(item, body)
+    if not item["title"]:
+        item["title"] = stem_of(path)
+    if not item.get("estimate"):
+        est = file_estimate(path)       # a sliced file says its own time and filament: no estimate job
+        if est:
+            item["estimate"] = est
+    with QUEUE_STORE.lock:
+        q = QUEUE_STORE.load()
+        item["list"] = _check_list(q, str(body["list"])) if body.get("list") else q["lists"][0]["id"]
+        q["items"].append(item)
+        QUEUE_STORE.save(q)
+    if not item.get("estimate") and item["by"] != "claude":
+        threading.Thread(target=_auto_estimate, args=(item["id"], path, item["scale"]), daemon=True).start()
+    return item
+
+
+def q_change(qid, body, agent=None):
+    new_fils = None
+    p = str(body.get("path") or "").strip("/")
+    if p and "colours" not in body:     # a swapped file is read before the lock, not under it
+        cur = next((it for it in QUEUE_STORE.load()["items"] if it["id"] == qid), None)
+        if cur is not None and cur.get("path") != p:
+            new_fils = (p, _file_filaments(p))
+    with QUEUE_STORE.lock:
+        q = QUEUE_STORE.load()
+        items = q["items"]
+        idx = next((i for i, it in enumerate(items) if it["id"] == qid), None)
+        if idx is None:
+            raise NotFound("That is not there any more. Reload the page.")
+        item = items[idx]
+        if body.get("list") and body["list"] != item["list"]:   # to another list: at its end
+            item["list"] = _check_list(q, str(body["list"]))
+            items.append(items.pop(idx))
+            idx = len(items) - 1
+        _apply_fields(item, body, agent, new_fils)
+        mv = body.get("move")
+        if mv in ("up", "down"):        # past the next unprinted item of the same list
+            live = [i for i, it in enumerate(items) if it.get("status") != "printed" and it["list"] == item["list"]]
+            near = [i for i in live if i < idx] if mv == "up" else [i for i in live if i > idx]
+            if near:
+                j = near[-1] if mv == "up" else near[0]
+                items[idx], items[j] = items[j], items[idx]
+        elif isinstance(mv, dict):
+            items.pop(idx)
+            j = next((i for i, it in enumerate(items) if it["id"] == mv.get("before")), len(items))
+            if j < len(items):
+                item["list"] = items[j]["list"]     # dropped before an item of another list: now on that list
+            items.insert(j, item)
+        elif mv in ("top", "bottom"):
+            items.pop(idx)
+            items.insert(0 if mv == "top" else len(items), item)
+        item["updated"] = time.strftime("%Y-%m-%d %H:%M")
+        QUEUE_STORE.save(q)
+        return item
+
+
+def q_delete(qid):
+    with QUEUE_STORE.lock:
+        q = QUEUE_STORE.load()
+        gone = [it for it in q["items"] if it["id"] == qid]
+        if not gone:
+            raise NotFound("That is not there any more. Reload the page.")
+        q["items"] = [it for it in q["items"] if it["id"] != qid]
+        QUEUE_STORE.save(q)
+    for entry in gone[0].get("log", []):
+        if entry.get("photo"):
+            try:
+                os.remove(os.path.join(PHOTO_DIR, entry["photo"]))
+            except OSError:
+                pass
+
+
+def q_photo(qid, raw, note=""):
+    if not raw:
+        raise ValidationError("That picture file is empty.")
+    if len(raw) > MAX_PHOTO_BYTES:
+        raise PayloadTooLarge("That picture is too big (over 25 MB).")
+    os.makedirs(PHOTO_DIR, exist_ok=True)
+    try:
+        im = Image.open(io.BytesIO(raw))
+        im.load()
+    except Exception:
+        raise ValidationError("That file is not a picture the site can read.")
+    try:
+        im = ImageOps.exif_transpose(im)
+    except Exception:
+        pass
+    im = im.convert("RGB")
+    im.thumbnail((1600, 1600))
+    name = f"{qid}-{secrets.token_hex(3)}.jpg"
+    dst = os.path.join(PHOTO_DIR, name)
+    im.save(dst, "JPEG", quality=84)
+    try:
+        with QUEUE_STORE.lock:
+            q = QUEUE_STORE.load()
+            item = next((it for it in q["items"] if it["id"] == qid), None)
+            if item is None:
+                raise NotFound("That is not there any more. Reload the page.")
+            item.setdefault("log", []).append({"t": time.strftime("%Y-%m-%d %H:%M"), "photo": name, "note": note[:500]})
+            QUEUE_STORE.save(q)
+            return item
+    except Exception:
+        try:
+            os.remove(dst)
+        except OSError:
+            pass
+        raise
+
+
+def _auto_estimate(qid, path, scale):
+    if ext_of(path) not in MODEL_EXT:
+        return
+    profile = "standard"
+    if settings.is_minis(path):
+        profile = "minis02" if _fine_nozzle() else "minis"
+    try:
+        r = estimate_start(path, scale, profile)
+        t0 = time.time()
+        while r.get("state") == "pending" and time.time() - t0 < 3600:
+            time.sleep(10)
+            r = estimate_get(r["id"])
+        if r.get("state") == "ready":
+            it = next((x for x in QUEUE_STORE.load()["items"] if x["id"] == qid), None)
+            if it is not None and not it.get("estimate") and float(it.get("scale", 100)) == float(scale):
+                q_change(qid, {"estimate": {"grams": r.get("grams"), "minutes": r.get("minutes"), "profile": profile}})
+    except NotFound:
+        pass
+    except Exception as e:
+        log(f"auto estimate {path}: {e!r}"[:300])
