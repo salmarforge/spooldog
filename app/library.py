@@ -1103,7 +1103,7 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
         items.append({
             "path": p, "name": _grid_name(p, cat), "format": ext_of(p).lstrip("."), "size": size,
             "added": _iso(ctime), "modified": _iso(mtime), "tags": list(ov.tags.get(p) or ()),
-            "printed": pr, "thumb": f"/thumb?path={urllib.parse.quote(p, safe='')}&v={urllib.parse.quote(v, safe='')}",
+            "printed": pr, "thumb": f"/thumb?path={urllib.parse.quote(p, safe='')}&v={urllib.parse.quote(v + ownthumb.suffix(p), safe='')}",
             "project": proj, "hidden": h,
         })
     out_folders = [] if flat else [
