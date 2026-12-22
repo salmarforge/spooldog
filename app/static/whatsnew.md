@@ -14,6 +14,7 @@
 - **A message when a print finishes, pauses or fails.** Setup > Print messages takes a Discord webhook or any other webhook address and sends one message with the model, time, grams and a camera photo. Off until you save an address; Test tries it right away.
 - **STEP files open in the 3D view.** They are listed, searched and counted with your models and marked STEP, with the file's own colours and parts, section cut, X-ray and measuring. They are for looking at: to print one, export it as 3MF or STL from your CAD program.
 - **Find duplicates looks in your extra folders too.** Copies in the read-only folders added under Setup > Sources are listed beside the ones in your library and never offered for the trash. The copy to keep says where it is, and when that is an extra folder, Keep recommended leaves your own copy alone until you choose.
+- **A sheet to take to the printer.** Beside a list's CSV, and above the history's, a PDF now prints the same rows on paper: the models with their pictures, copies done and left, the time and grams still to print and the due date; for the history, each print on its day and month with its photo.
 
 ### Improved
 - **A tidier look.** The Home title sits where it should, spools on a tablet have room to read, the empty Catalogs page and the Setup page use plainer words, and the collections tip no longer looks like a link.

@@ -1,9 +1,10 @@
 // Production planner on the page: print outcomes (Printed, Failed, Cancelled), priorities, Won't print,
-// the History by day and the CSV links. The server keeps it all in the queue; this only shows and asks.
+// the History by day and the CSV and PDF download links. The server keeps it all in the queue; this only shows and asks.
 
 import { $, cfg, thumbUrl, fmtMin, fmtCost, costBits } from './utils.js';
 import {
   state, loadQueue, setOutcome, setPriority, setWontPrint, loadHistory, historyCsvUrl, listCsvUrl,
+  historyPdfUrl, listPdfUrl,
   notSaved,
 } from './api.js';
 import { printAgain } from './again.js';
@@ -189,7 +190,7 @@ export function initOutcomeMenu(getActiveModel) {
   };
 }
 
-// ---------- CSV links
+// ---------- Download links (CSV and PDF)
 
 function csvLink(href, label) {
   const a = document.createElement('a');
@@ -202,6 +203,12 @@ function csvLink(href, label) {
 export const listCsvLink = (lst) => {
   const a = csvLink(listCsvUrl(lst.id), 'CSV');
   a.title = `Download “${lst.name}” as a spreadsheet (CSV)`;
+  a.setAttribute('aria-label', a.title);
+  return a;
+};
+export const listPdfLink = (lst) => {
+  const a = csvLink(listPdfUrl(lst.id), 'PDF');
+  a.title = `Download “${lst.name}” as a sheet to print (PDF)`;
   a.setAttribute('aria-label', a.title);
   return a;
 };
@@ -315,7 +322,9 @@ export async function renderDays(body) {
   top.className = 'hdtop';
   const a = csvLink(historyCsvUrl(), 'Download as CSV');
   a.title = 'Every print in the history as a spreadsheet (CSV)';
-  top.append(a);
+  const b = csvLink(historyPdfUrl(), 'Download as PDF');
+  b.title = 'Every print in the history as a sheet to print (PDF)';
+  top.append(a, b);
   body.append(top);
   const set = days.flatMap((dd) => dd.rows.filter((r) => r.photo).map((r) => ({ p: '/photo/' + r.photo, note: r.title, t: `${dd.date} ${r.time}` })));
   let month = '';

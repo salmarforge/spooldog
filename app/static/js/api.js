@@ -229,9 +229,11 @@ export const setWontPrint = (qid, on) => qpost('/api/queue/' + qid, { wont_print
 // History: {days: [{date, rows: [{time, title, outcome, copies, minutes, grams, photo}], printed, failed, cancelled, minutes, grams}]}
 const span = (from, to) => '?from=' + encodeURIComponent(from || '') + '&to=' + encodeURIComponent(to || '');
 export const loadHistory = (from = '', to = '') => qget('/api/queue/history' + span(from, to));
-// Download links (CSV files)
+// Download links (CSV files, and PDF sheets to print)
 export const historyCsvUrl = (from = '', to = '') => '/api/queue/history.csv' + span(from, to);
 export const listCsvUrl = (id) => '/api/queue/lists/' + id + '.csv';
+export const historyPdfUrl = (from = '', to = '') => '/api/queue/history.pdf' + span(from, to);
+export const listPdfUrl = (id) => '/api/queue/lists/' + id + '.pdf';
 
 export async function loadColl() {
   try {
