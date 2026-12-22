@@ -16,6 +16,7 @@
 - **Find duplicates looks in your extra folders too.** Copies in the read-only folders added under Setup > Sources are listed beside the ones in your library and never offered for the trash. The copy to keep says where it is, and when that is an extra folder, Keep recommended leaves your own copy alone until you choose.
 
 ### Improved
+- **A tidier look.** The Home title sits where it should, spools on a tablet have room to read, the empty Catalogs page and the Setup page use plainer words, and the collections tip no longer looks like a link.
 - **Made for a tablet.** On a touch screen every button and field is big enough for a finger. Held sideways, the 3D view's panel stands beside the model, spools sit two to a row and the running print stays beside the queue.
 - **Send to printer takes big single parts again.** A plain part over about 115 MB was turned away with the advice to slice it yourself; now STL files up to 300 MB go from the site. Which side goes on the bed is chosen exactly as before.
 - **Use the whole site from the keyboard.** Arrow keys move between cards, Enter opens one and the Menu key shows its menu; pages, the 3D view and photos take the focus, close with Escape and put you back where you were, and Help lists the keys.

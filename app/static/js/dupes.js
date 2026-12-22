@@ -996,7 +996,7 @@ function render(d) {
     body.append(emptyState({
       icon: 'model',
       title: 'Find duplicate models',
-      text: 'Analyze checks your library and any extra folders for exact copies, matching meshes, similar shapes, and duplicate folders or packs. Nothing is moved or deleted until you ask.',
+      text: 'Analyze checks your library and any extra folders for exact copies, the same shape saved differently, similar shapes, and duplicate folders or packs. Nothing is moved or deleted until you ask.',
     }));
   }
 

@@ -118,14 +118,14 @@ function rows(items, build, addLabel, blank) {
 }
 
 function topCard() {
-  const s = section('This install',
+  const s = section('This site',
     'What this site is set up with. Everything below can be changed here and takes effect straight away.');
   if (cfg.demo) s.prepend(el('p', { class: 'sdemo' }, 'Demo library'));
   s.append(el('p', { class: 'sline' }, hasPrinter() ? `Printer: ${[cfg.printer && cfg.printer.name, cfg.printer && cfg.printer.label].filter(Boolean).join(', ') || 'set up'}${cfg.printer && cfg.printer.camera ? ', camera from its own address' : ''} · build space ${bed().join(' × ')} mm` : 'Printer: not set up (set the printer address to connect one)'));
   const docLink = (txt) => el('a', { class: 'doclink', href: slicerDocUrl(), target: '_blank', rel: 'noopener', textContent: txt });
   if (!hasSlicer()) {
     s.append(el('p', { class: 'sline' },
-      'OrcaSlicer helper: not set up. Spooldog routes all slicing through your own OrcaSlicer (running locally or in a self-hosted container/web server). ',
+      'OrcaSlicer helper: not set up. It uses your own copy of OrcaSlicer to work out print time and grams. ',
       docLink('How to connect OrcaSlicer'), '.'));
   } else if (cfg.slicer && cfg.slicer.alive === false) {
     s.append(el('p', { class: 'sline' }, 'OrcaSlicer helper: set up, but not answering right now · ', docLink('Setup guide')));
@@ -141,7 +141,7 @@ function topCard() {
   });
   const sacts = el('div', { class: 'sacts' }, b);
   s.append(el('p', { class: 'sintro' },
-    'A catalog page lets you search and filter your library by group. The starter makes groups from your first folder level and subgroups from the second; edit them afterwards. '
+    'A catalog page lets you search and filter your library by group. Spooldog can suggest the groups from your folder names, and you can change them afterwards. '
     + 'Nothing in your library is moved or renamed.'),
     sacts);
   return s;
@@ -540,9 +540,8 @@ function costsCard() {
 function presetsCard() {
   const cat = profileCatalog();
   const s = section('Print presets (OrcaSlicer)',
-    'Spooldog routes every profile and override through your connected OrcaSlicer. Four universal profiles (Draft, Everyday, Strong, Fine detail) '
-    + 'adapt automatically across printers, nozzles and layer heights. Save named presets here, open All settings… for every OrcaSlicer option, '
-    + 'or connect an AI assistant (such as Claude) under Agents to build and refine presets from your print photos and notes.');
+    'A preset is a saved set of print settings. Draft, Everyday, Strong and Fine detail are built in and fit themselves to your printer and nozzle. '
+    + 'Add your own here (All settings… shows every OrcaSlicer option), or let an AI assistant connected under Agents suggest some from your print photos and notes.');
   const baseOpts = cat.universal.map((u) => [u.id, u.name]);
   const nozzles = (cat.choices && cat.choices.nozzles) || [0.2, 0.4, 0.6, 0.8];
   const nozzleOpts = nozzles.map((n) => [String(n), `${n} mm`]);

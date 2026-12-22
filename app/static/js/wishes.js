@@ -55,7 +55,7 @@ export async function wishCard(after) {
 export function wishSetupCard({ el: h, section, save, render }) {
   const s = section('Wish page', 'A simple page for others at home: they browse, ask for a print and follow it. Each wish waits for your OK in the Queue. From that page nothing else can be changed.');
   if (!cfg.wishPort) {
-    s.append(h('p', { class: 'sline' }, 'This install has the wish page turned off (PRINTS_WISH_PORT is 0).'));
+    s.append(h('p', { class: 'sline' }, 'This site has the wish page turned off (PRINTS_WISH_PORT is 0).'));
     return s;
   }
   const on = h('input', { type: 'checkbox', checked: !!cfg.wishPage });

@@ -76,7 +76,7 @@ A new install starts with nothing set: every top-level folder counts as a catego
 
 | Section | What you set |
 |---|---|
-| This install | what the site is set up with (printer, build space, OrcaSlicer helper) and a button to start catalog rules from your folder names |
+| This site | what the site is set up with (printer, build space, OrcaSlicer helper) and a button to start catalog rules from your folder names |
 | Library scanning | pause or resume scanning, the quick shape check for big 3MF projects, and buttons to the Duplicates page and to files the scan could not read |
 | Sources | the folders Spooldog reads models from: add extra read-only folders (a name and a path inside the container), switch one off, rename or remove it; Find duplicates looks in them too and never offers their files for the trash |
 | Print presets (OrcaSlicer) | saved named presets (nozzle, layer, walls, infill, supports, notes); All settings… opens every OrcaSlicer option for one preset |

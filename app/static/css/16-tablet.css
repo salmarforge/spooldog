@@ -27,8 +27,8 @@
   #viewer:has(#panel:not([hidden])) #vnext { right: 392px; }
   #viewer:has(#panel:not([hidden])) #vchips { right: 406px; }
 
-  /* Filaments: two spools side by side */
-  #filBody .fil-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* Filaments: two spools side by side where each still has room for its buttons */
+  #filBody .fil-group { display: grid; grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); }
   #filBody .fil-group .frow small { white-space: normal; }
 
   /* Queue: the running print stays on the left, the lists beside it */
