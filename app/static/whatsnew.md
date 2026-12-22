@@ -3,6 +3,7 @@
 ## 2026-12-22
 ### New
 - **Fill in a new spool from a shared list.** In Add a spool, turn on the shared filament list (the public SpoolmanDB list, downloaded and kept here, off until you say so), type a maker, material or colour and tap your spool: its colour, weight and the maker's temperatures are filled in. The switch is in Setup too.
+- **A label with a code for every spool.** Open a spool and pick Print a label: a PDF or picture with its colour, name and a QR code, in common label sizes, or a two-colour tag from the nameplate maker. Scanning the code opens that spool on your phone, ready to weigh it or say which head it is on.
 - **Choose the picture a model shows.** "Change picture..." in a card's menu or the 3D view takes one of its pictures, a photo of your print or one from your device, with Undo; on a computer you can also drop a picture on a card. Setup can draw all pictures after a scan.
 - **A message when a print finishes, pauses or fails.** Setup > Print messages takes a Discord webhook or any other webhook address and sends one message with the model, time, grams and a camera photo. Off until you save an address; Test tries it right away.
 - **STEP files open in the 3D view.** They are listed, searched and counted with your models and marked STEP, with the file's own colours and parts, section cut, X-ray and measuring. They are for looking at: to print one, export it as 3MF or STL from your CAD program.

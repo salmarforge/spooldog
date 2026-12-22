@@ -87,11 +87,12 @@ export function filamentSearch(onPick) {
     status.setAttribute('role', 'status');
     status.hidden = true;
     const tell = (text) => { status.textContent = text; status.hidden = !text; };
-    const clear = () => { asked += 1; results.replaceChildren(); };
+    let shown = '';     // the words the results on the page belong to
+    const clear = () => { clearTimeout(timer); asked += 1; results.replaceChildren(); shown = input.value.trim(); };
 
     const choose = (item) => {
-      clear();
       input.value = item.label;
+      clear();
       tell(`Filled in from the list${item.weight_g ? `: ${grams(item.weight_g)} spool` : ''}. Check it below, then add it.`);
       onPick(item);
     };
@@ -115,20 +116,31 @@ export function filamentSearch(onPick) {
     const run = async () => {
       const q = input.value.trim();
       const mine = ++asked;
-      if (q.length < 2) { results.replaceChildren(); tell(''); return; }
+      if (q.length < 2) { results.replaceChildren(); shown = q; tell(''); return; }
       const d = await ask(q, 20);
       if (mine !== asked || !box.isConnected) return;
       const items = (d && d.items) || [];
       results.replaceChildren(...items.map(row));
+      shown = q;
       results.scrollTop = 0;
       if (!d) tell('The list did not answer. Fill in the spool below.');
       else if (d.state !== 'ready') tell('The list is not ready. Fill in the spool below.');
       else tell(items.length ? '' : 'Not in the list. Fill in the spool below.');
     };
     input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 200); };
+    // Enter takes the first result for what is typed now, not one left from the words before it.
+    const takeFirst = async () => {
+      if (shown !== input.value.trim()) {
+        clearTimeout(timer);
+        await run();
+        if (shown !== input.value.trim()) return;
+      }
+      const b = results.querySelector('button');
+      if (b) b.click();
+    };
     input.onkeydown = (e) => {
       const first = results.querySelector('button');
-      if (e.key === 'Enter') { e.preventDefault(); if (first) first.click(); }
+      if (e.key === 'Enter') { e.preventDefault(); takeFirst(); }
       else if (e.key === 'ArrowDown' && first) { e.preventDefault(); first.focus(); }
       else if (e.key === 'Escape' && (input.value || first)) {
         e.preventDefault();
