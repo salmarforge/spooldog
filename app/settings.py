@@ -27,6 +27,9 @@ hand and there is no agent.
   spoolmanUrl  the address of a Spoolman (spool tracker) to read the spools from; "" = off. Until it is saved
                once, PRINTS_SPOOLMAN_URL presets it (spoolman.py).
   spoolmanTracksPrints  true: the printer tells Spoolman what it used, so the site takes nothing off.
+  ai           {"on", "url", "model", "api_key", "daily_cap", "pictures", "auto"}: optional AI suggestions
+              (aisuggest.py). The key is never sent to the page, is left out of backups and only goes to the
+              address it was entered for.
   dupes_fast_shape  false: the duplicate finder signs large 3MF projects from all their triangles (slower);
                     on (the default, nothing stored) it uses part of them.
 """
@@ -87,6 +90,8 @@ def load():
                 out["dupes_fast_shape"] = False
             if d.get("filing_mode") in FILING_MODES:
                 out["filing_mode"] = d["filing_mode"]
+            if isinstance(d.get("ai"), dict):
+                out["ai"] = d["ai"]
             if isinstance(d.get("priorityNames"), dict):
                 out["priorityNames"] = {k: str(v) for k, v in d["priorityNames"].items() if k in PRIORITIES and v}
             _cache.update(mtime=m, data=out, rules=None)
@@ -132,6 +137,44 @@ def spoolman():
     d = load()
     u = d["spoolmanUrl"] if "spoolmanUrl" in d else os.environ.get("PRINTS_SPOOLMAN_URL", "")
     return {"url": str(u or "").strip().rstrip("/"), "tracks": bool(d.get("spoolmanTracksPrints"))}
+
+
+def ai():
+    """The AI settings with their defaults. "api_key" is empty unless it was entered for the current address."""
+    d = load().get("ai") or {}
+    url = str(d.get("url") or "")
+    cap = d.get("daily_cap")
+    return {"on": d.get("on") is True, "url": url, "model": str(d.get("model") or ""),
+            "api_key": str(d.get("api_key") or "") if d.get("key_url_secret") == url else "",
+            "daily_cap": cap if type(cap) is int and cap >= 0 else 50,
+            "pictures": d.get("pictures") is not False, "auto": d.get("auto") is True}
+
+
+def _ai_update(cur, new):
+    if not isinstance(new, dict):
+        raise ValidationError("The AI settings must be an object.")
+    out = dict(cur)
+    for k in ("on", "pictures", "auto"):
+        if k in new:
+            out[k] = new[k] is True
+    if "url" in new:
+        u = str(new["url"] or "").strip().rstrip("/")[:300]
+        if u and not re.match(r"^https?://[^\s/]+", u, re.I):
+            raise ValidationError("The AI address starts with http:// or https://.")
+        out["url"] = u
+    if "model" in new:
+        out["model"] = str(new["model"] or "").strip()[:200]
+    if "daily_cap" in new:
+        cap = new["daily_cap"]
+        if type(cap) is not int or not 0 <= cap <= 10000:
+            raise ValidationError("The daily limit is a whole number from 0 to 10000.")
+        out["daily_cap"] = cap
+    if "api_key" in new:
+        key = str(new["api_key"] or "").strip()[:500]
+        if key and not (key.isascii() and key.isprintable()):
+            raise ValidationError("That key has characters a key can't have.")
+        out["api_key"], out["key_url_secret"] = key, out.get("url", "")
+    return out
 
 
 # ------------------------------------------------------------------ Categories
@@ -457,7 +500,14 @@ def public():
         "pack_videos": pack_videos(),
         "thumbs_all": thumbs_all(),
         "dupes_fast_shape": dupes_fast_shape(),
+        "ai": _ai_public(),
     }
+
+
+def _ai_public():
+    a = ai()
+    key = a.pop("api_key")
+    return dict(a, has_key=bool(key))
 
 
 def _clean_name(s, n=60):
@@ -558,6 +608,8 @@ def update(body):
                 d["spoolmanTracksPrints"] = True
             else:
                 d.pop("spoolmanTracksPrints", None)
+        if "ai" in body:
+            d["ai"] = _ai_update(d.get("ai") or {}, body["ai"])
         if body.get("firstrunDismissed") is True:
             d["firstrunDismissed"] = True
         if "thumbs_all" in body:

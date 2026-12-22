@@ -25,6 +25,7 @@ from config import AppError, NotFound, ext_of, log
 import catalogs
 import proposals
 import credits
+import descriptions
 import profiles
 import settings
 import tags
@@ -203,6 +204,8 @@ def get_model(agent, path=""):
     out["tags"] = {"own": t["own"], "from_folders": [x["tag"] for x in t["inherited"]], "catalog": t["rule"]}
     if t.get("hidden"):
         out["hidden"] = True
+    if descriptions.get(path):
+        out["description"] = descriptions.get(path)
     cr = credits.credit_of(path)
     out["credit"] = cr.get("badge") or {}
     cid = catalogs.catalog_of(path)

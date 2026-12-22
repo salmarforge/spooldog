@@ -16,6 +16,7 @@ Kinds and their payloads (what the page sends for the same change):
   note            {"queue_item": id, "note"} or {"catalog": id or pack path, "notes"}
                                                                             queue_service.q_change / catalogs.change
   preset          {"preset": {...}, "id"?: an existing preset to change}     settings.save_preset
+  description     {"path", "text"}                                          descriptions.change
 """
 import os
 import secrets
@@ -28,7 +29,7 @@ from store import JsonStore
 
 FILE = os.path.join(DATA, "proposals.json")
 STORE = JsonStore(FILE, lambda: {"version": 1, "items": []})
-KINDS = ("tags", "collection_add", "queue_add", "note", "preset")
+KINDS = ("tags", "collection_add", "queue_add", "note", "preset", "description")
 STATES = ("pending", "approved", "denied", "failed")
 KEEP_DECIDED = 300          # decided proposals kept for the page's history; pending ones are always kept
 MAX_PENDING = 500
@@ -68,6 +69,8 @@ def describe(kind, c):
         if c.get("queue_item"):
             return c["queue_item"], f"Set the note on queue item {c.get('title') or c['queue_item']}"
         return c["catalog"], f"Set the notes of {c.get('title') or _short(c['catalog'])}"
+    if kind == "description":
+        return c["path"], f"Describe {_short(c['path'])}: “{c['text']}”"
     if kind == "preset":
         name = (c.get("preset") or {}).get("name") or c.get("id")
         return c.get("id") or name, (f"Change the print preset {name}" if c.get("id") else f"Save a new print preset {name}")
@@ -79,7 +82,8 @@ def _check(kind, c):
         raise ValidationError(f"There is no kind of change called “{kind}”.")
     if not isinstance(c, dict):
         raise ValidationError("A proposal needs what it changes.")
-    need = {"tags": ("paths",), "collection_add": ("collection", "add"), "queue_add": ("path",), "preset": ("preset",)}
+    need = {"tags": ("paths",), "collection_add": ("collection", "add"), "queue_add": ("path",), "preset": ("preset",),
+            "description": ("path", "text")}
     for k in need.get(kind, ()):
         if not c.get(k):
             raise ValidationError(f"A {kind} proposal needs {k}.")
@@ -92,6 +96,7 @@ def _check(kind, c):
 def _apply(kind, c):
     """Make the change with the page's own function; returns a plain message. Raises on failure."""
     import catalogs
+    import descriptions
     import settings
     import tags
     from library import path_exists
@@ -114,6 +119,9 @@ def _apply(kind, c):
         else:
             catalogs.change({"op": "notes", "id": c["catalog"], "notes": c.get("notes") or ""})
         return "Note saved."
+    if kind == "description":
+        descriptions.change({"path": c["path"], "text": c["text"]}, path_exists)
+        return "Description saved."
     if kind == "preset":
         out = settings.save_preset(dict(c["preset"]), pid=c.get("id") or None)
         return f"Preset {out['preset']['name']} saved."

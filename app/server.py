@@ -50,9 +50,11 @@ from queue_service import (
     spool_life, spool_prints, spool_rows,
     touch_ask_heartbeat,
 )
+import aisuggest
 import backup
 import convert3mf
 import credits
+import descriptions
 import dupesjob
 import headspool
 import catalogs
@@ -498,6 +500,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(c_change(None, self.body_json()))
             if u.path == "/api/tags":
                 return self.send_json(tags.change_tags(self.body_json(), path_exists))
+            if u.path == "/api/description":
+                return self.send_json(descriptions.change(self.body_json(), path_exists))
+            if u.path == "/api/ai":
+                return self.send_json(aisuggest.control(self.body_json()))
+            if u.path == "/api/ai/test":            # always a plain answer, never an error
+                return self.send_json(aisuggest.test(self.body_json()))
             if u.path == "/api/credits":
                 return self.send_json(credits.change(self.body_json(), path_exists, catalogs.credit_exists))
             if u.path == "/api/catalogs":
@@ -687,13 +695,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(catalogs.cover_path(q("id")), "image/jpeg", {})
             if u.path == "/api/tags":
                 if q("path"):
-                    return self.send_json(tags.tags_of(q("path"), get_index().catalog))
+                    out = tags.tags_of(q("path"), get_index().catalog)
+                    return self.send_json(dict(out, description=descriptions.get(out["path"])))
                 ov = tags.overlay(get_index())
                 return self.send_json({"tags": ov.counts, "orphaned": tags.orphaned()["tags"]})
             if u.path == "/api/credits":        # creator and licence: one subject, or the pick list and what is in use
                 if q("path") or q("catalog"):
                     return self.send_json(credits.credit_of(q("path"), q("catalog")))
                 return self.send_json(credits.summary(get_index()))
+            if u.path == "/api/description":
+                return self.send_json({"path": q("path"), "text": descriptions.get(q("path"))})
+            if u.path == "/api/ai":
+                return self.send_json(aisuggest.status())
             if u.path == "/api/hidden":
                 return self.send_json(tags.hidden_public())
             if u.path == "/api/gcode":         # a G-code file's facts (time, filament, layer, nozzle, printer)

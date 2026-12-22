@@ -17,6 +17,7 @@ from functools import lru_cache
 from PIL import Image, ImageOps
 
 import credits
+import descriptions
 import catalogs
 import gcode
 import mover
@@ -816,6 +817,7 @@ def _sweep_tags(entries):
         with fs_lock:           # not while something is being moved: its tags would look like those of a file that is gone
             tags.sweep(lambda p: p in known or path_exists(p))
             credits.sweep(lambda p: p in known or path_exists(p))
+            descriptions.sweep(lambda p: p in known or path_exists(p))
     except Exception:
         traceback.print_exc()
 
@@ -930,6 +932,7 @@ def _search_hits(snap, q, show_hidden=False):
     ov = tags.overlay(snap)
     cov = credits.overlay(snap)
     chay = cov.hay
+    desc = descriptions.lower_map()
     tl, own_tl, hidden = ov.tags_lower, ov.own_lower, ov.hidden
     res = []
     skip = hidden if hidden and not show_hidden else ()
@@ -938,6 +941,12 @@ def _search_hits(snap, q, show_hidden=False):
         if chay:
             x = chay.get(p)
             if x:               # a plain word also finds a creator's name
+                haystack = f"{haystack} {x}"
+                if own is not None:
+                    own = f"{own} {x}"
+        if desc:
+            x = desc.get(p)
+            if x:               # and its description
                 haystack = f"{haystack} {x}"
                 if own is not None:
                     own = f"{own} {x}"
@@ -1572,7 +1581,10 @@ def trash_purge():
 def repath(old, new=None):
     """Keep queue items, collections, tags and the hidden list pointing at a moved or renamed folder/file. Several at
     once: old is {old: new} (names.path_fixer), and each list is written once."""
+    import aisuggest         # late: it imports this module
     tags.repath(old, new)
+    descriptions.repath(old, new)
+    aisuggest.repath(old, new)
     credits.repath(old, new)
     catalogs.repath(old, new)
     mover.repath(old, new)
