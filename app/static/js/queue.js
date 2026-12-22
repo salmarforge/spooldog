@@ -956,7 +956,7 @@ function queueRow(it, i, n) {
     const nn = document.createElement('div');
     nn.className = 'qinfo';
     nn.textContent = `Estimate: ${fmtEst(it.estimate)}`
-      + (it.status !== 'printed' && it.estimate.minutes ? ` · started now, done about ${doneAt(it.estimate.minutes * (it.copies || 1))}` : '')
+      + (it.status !== 'printed' && it.estimate.minutes ? ` · if it starts now, done about ${doneAt(it.estimate.minutes * (it.copies || 1))}` : '')
       + (it.copies > 1 ? ` each · ${Math.round(it.estimate.grams * it.copies)} g · ${fmtMin(it.estimate.minutes * it.copies)} for ${it.copies}` : '');
     mid.append(nn);
   }
