@@ -4436,6 +4436,7 @@ class BackupRestoreExportTest(unittest.TestCase):
         nameplate drafts are one counted line, as time-lapses are."""
         names = ["aisuggest.json", "catalogs.json", "credits.json", "dupes.json", "filament-list.json",
                  "head_spools.json", "printer-jobs.json", "proposals.json", "wishes.json",
+                 "filing.json", "sources.json", "scan_issues.json", "scan_state.json", "timelapse.json",
                  "nameplates/06040eb1a2c34d5e8f90123456789abc.json",
                  "nameplates/1a2b3c4d5e6f708192a3b4c5d6e7f809.json",
                  "nameplates/9f8e7d6c5b4a39281706f5e4d3c2b1a0.json",
@@ -4451,6 +4452,11 @@ class BackupRestoreExportTest(unittest.TestCase):
             "printer-jobs.json": {"jobs": [{"id": "j1"}, {"id": "j2"}]},
             "proposals.json": {"version": 1, "items": [{"id": "p1"}]},
             "wishes.json": {"version": 1, "wishes": [{"id": "w1"}, {"id": "w2"}]},
+            "filing.json": {"rules": [{"id": "r1"}]},
+            "sources.json": {"sources": [{"id": "s1"}]},
+            "scan_issues.json": {"ignored": {"Garden/a.stl": "x"}},
+            "scan_state.json": {"paused": False},
+            "timelapse.json": {"on": True, "keep": 20},
             "notes.json": {"notes": {"a": "b"}},
         }
         for n in names:
@@ -4472,6 +4478,10 @@ class BackupRestoreExportTest(unittest.TestCase):
         self.assertEqual((by_id["printer-jobs"]["label"], by_id["printer-jobs"]["count"]), ("Printer job log", 2))
         self.assertEqual((by_id["proposals"]["label"], by_id["proposals"]["count"]), ("Proposals waiting for approval", 1))
         self.assertEqual((by_id["wishes"]["label"], by_id["wishes"]["count"]), ("Wishes from the wish page", 2))
+        for aid, label in (("learned-filing", "Filing rules learned from you"), ("sources", "Extra library folders"),
+                           ("scan-ignored", "Scan issues you ignored"), ("scan-state", "Library scan pause setting"),
+                           ("timelapse-setup", "Time-lapse settings")):
+            self.assertEqual((by_id[aid]["label"], by_id[aid]["count"]), (label, 1))
         # a store this version does not know still gets a name worked out from its file
         self.assertEqual((by_id["notes.json"]["label"], by_id["notes.json"]["count"]), ("Notes", 1))
 
