@@ -13,6 +13,12 @@ delete_file asks, so the page never offers to delete something the site would re
 decided here, for certain groups only: a copy inside a pack when its pack sits in the same project as a loose
 copy, else the copy filed in a project folder - ahead of an older copy lying outside any project - else the
 oldest, and no copy at all when what is left over is only a pack member inside another project's pack.
+
+Folders that are only read (sources.py) are looked through too. Their copies carry "source", the folder's
+name, and can never be moved to the trash. They don't change which of two copies in the library itself is
+kept; beside a single copy in the library the older one is kept, and "why" says where the kept copy is. When
+that is the folder that is only read, "keep_source" names it: the page then leaves the group out of Keep
+recommended, since such a folder may be a backup or a drive that is not always there.
 A "moved" or "shape" group
 (only alike) is "certain": false and has no copy to keep, so Keep recommended never touches it; it carries
 "how" (and "score" for shape) from dupes.py. A file the person deleted in the meantime is left
@@ -36,6 +42,7 @@ import dupes
 import dupefolders
 import library
 import settings
+import sources
 from config import CACHE, DATA, ROOT, AppError, ext_of, log
 from store import JsonStore
 
@@ -46,6 +53,7 @@ LABELS = {"exact": "Exact copies", "mesh": "Same model, another file",
 CERTAIN = {"exact", "mesh", "folder", "pack-folder"}     # only these ever get a copy to keep
 PACK_KEEP = "Inside a pack"
 OLDEST_KEEP = "Oldest copy"
+LIBRARY_KEEP = "In the main library"
 PACK_SIDE_KEEP = "Whole pack"
 FILED_KEEP = "Filed copy"
 NOTHING_KEEP = "Nothing here can be moved to the trash"
@@ -124,9 +132,41 @@ def _file(path):
         except OSError:
             return None
         size, mtime = st.st_size, st.st_mtime
-    why = library.why_not_deletable(path)
-    return {"path": path, "bytes": size, "mtime": mtime, "in_pack": in_pack,
-            "deletable": why is None, "why_not": why}
+    src = _source_of(path)
+    why = f"{src} is only read" if src else library.why_not_deletable(path)
+    out = {"path": path, "bytes": size, "mtime": mtime, "in_pack": in_pack,
+           "deletable": why is None, "why_not": why}
+    if src:
+        out["source"] = src
+    return out
+
+
+def _source_of(path):
+    """The name of the folder that is only read a path lies in, or None for the library itself."""
+    src, _rest = sources.split(path)
+    return src["name"] if src else None
+
+
+def _placed(copies, pick, when="mtime"):
+    """(path to keep or None, why, the read-only folder it is in or None) for a group of copies or sides.
+    pick chooses among copies that are all in the library itself, as (path or None, why)."""
+    own = [c for c in copies if not c.get("source")]
+    if len(own) == len(copies):
+        return pick(copies) + (None,)
+    if not any(c["deletable"] for c in own):
+        return None, NOTHING_KEEP, None
+    if len(own) > 1:
+        keep, why = pick(own)
+        return keep, why if keep is None else why + ", in the main library", None
+    # one copy in the library: the oldest stays, the library's own when they are as old. A file inside a pack
+    # of another folder never stands in for it.
+    mine = own[0]
+    rest = [c for c in copies if c.get("source") and not c.get("in_pack")]
+    best = min([mine] + rest, key=lambda c: (c[when], c is not mine, len(c["path"]), c["path"]))
+    if best is not mine:
+        return best["path"], f"{OLDEST_KEEP}, in {best['source']}", best["source"]
+    oldest = all(mine[when] <= c[when] for c in copies)
+    return mine["path"], f"{OLDEST_KEEP}, in the main library" if oldest else LIBRARY_KEEP, None
 
 
 # ------------------------------------------------------------------ one side of a folder or pack card
@@ -142,6 +182,9 @@ def _side_live(side):
            "only_here": [p for p in (side.get("only_here") or []) if _file(p) is not None],
            "bytes": sum(f["bytes"] for f in live), "deletable": any(f["deletable"] for f in live),
            "mtime": min(f["mtime"] for f in live)}
+    src = _source_of(side["path"])
+    if src:
+        out["source"] = src
     if not out["deletable"]:
         out["why_not"] = next((f["why_not"] for f in live if f["why_not"]), NOTHING_KEEP)
     if side.get("loses"):
@@ -178,12 +221,15 @@ def _side_group(g):
             f["mtime"] = _iso(f["mtime"])
     certain = g["tier"] in CERTAIN
     if certain:
-        keep, why = _keep_side(sides) if any(s["deletable"] for s in sides) else (None, NOTHING_KEEP)
+        keep, why, src = (_placed(sides, _keep_side, "when") if any(s["deletable"] for s in sides)
+                          else (None, NOTHING_KEEP, None))
     else:
-        keep, why = None, g.get("why")        # overlap and filler: a person decides which side to keep
+        keep, why, src = None, g.get("why"), None        # overlap and filler: a person decides which side to keep
     out = {"id": g["id"], "tier": g["tier"], "label": g.get("label") or LABELS[g["tier"]],
            "certain": certain, "bytes": sum(s["bytes"] for s in sides), "keep": keep, "why": why,
            "files": [f for got in read for f in got[1]], "sides": sides}
+    if src:
+        out["keep_source"] = src
     for key in ("beside", "count"):
         if key in g:
             out[key] = g[key]
@@ -245,13 +291,15 @@ def _group(g):
         return None
     certain = g["tier"] in CERTAIN
     if certain:
-        keep, why = _keeper(files)
+        keep, why, src = _placed(files, _keeper)
     else:
-        keep, why = None, None          # only alike: a person decides, Keep recommended leaves it alone
+        keep, why, src = None, None, None       # only alike: a person decides, Keep recommended leaves it alone
     for f in files:
         f["mtime"] = _iso(f["mtime"])
     out = {"id": g["id"], "tier": g["tier"], "label": LABELS[g["tier"]], "certain": certain, "bytes": g["bytes"],
            "files": files, "keep": keep, "why": why}
+    if src:
+        out["keep_source"] = src
     for k in ("how", "score", "count", "why"):
         if k in g:
             out[k] = g[k]
@@ -331,7 +379,9 @@ def _work():
 
     try:
         memo = _load_memo()
-        out = dupes.find_duplicates(ROOT, progress=progress, fast_shape=settings.dupes_fast_shape(), memo=memo)
+        extra = [(s["name"], s["path"]) for s in sources.extras()]
+        out = dupes.find_duplicates(ROOT, progress=progress, fast_shape=settings.dupes_fast_shape(), memo=memo,
+                                    extra=extra)
         _save_memo(memo)
     except Exception as e:        # a scan never takes the site down
         log("dupes: the search stopped:", repr(e))
@@ -340,7 +390,7 @@ def _work():
                                                message="The search stopped before it finished."))
         return
     with _lock:
-        folded, skipped = dupefolders.fold(ROOT, out["groups"], out["skipped"])
+        folded, skipped = dupefolders.fold(ROOT, out["groups"], out["skipped"], extra)
         groups = [dict({k: g[k] for k in ("how", "score", "label", "beside", "count", "why", "sides")
                         if k in g},
                        id=_group_id([s["path"] for s in g["sides"]] if g.get("sides") else g["files"]),
