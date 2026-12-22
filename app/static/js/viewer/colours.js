@@ -158,7 +158,7 @@ export async function buildColourPane() {
     hint.textContent = 'Add your spools under Filaments to try this model in colours you own.';
     row.append(hint);
   }
-  for (const el of row.querySelectorAll('.chip')) el.classList.toggle('on', sameOpt(el._opt, cur));
+  for (const el of row.querySelectorAll('.chip')) el.setAttribute('aria-pressed', String(el.classList.toggle('on', sameOpt(el._opt, cur))));
   const on = row.querySelector('.chip.on');
   if (on) row.scrollLeft = on.offsetLeft - row.clientWidth / 2 + on.offsetWidth / 2;
 }

@@ -27,7 +27,7 @@ export function openPanel(name) {
   for (const [k, [pane, btn]] of Object.entries(PANES)) {
     $(pane).hidden = k !== V.openPane;
     if (btn) {
-      $(btn).classList.toggle('on', k === V.openPane);
+      $(btn).setAttribute('aria-expanded', String($(btn).classList.toggle('on', k === V.openPane)));
       $(btn).setAttribute('aria-expanded', String(k === V.openPane));
     }
   }

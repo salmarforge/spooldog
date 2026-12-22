@@ -152,7 +152,11 @@ export function toast(text, ms = 2800) {
   t.append(span);
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+  const hide = () => {
+    if (t.matches(':hover, :focus-within')) toastTimer = setTimeout(hide, 1500);    // still being used
+    else t.hidden = true;
+  };
+  toastTimer = setTimeout(hide, ms);
 }
 
 export function toastAction(text, label, fn, ms = 5500) {
@@ -631,4 +635,161 @@ export function initHeadMenu() {
   });
   window.addEventListener('hashchange', () => close(false));
   window.addEventListener('resize', () => close(false));
+}
+
+// ------------------------------------------------------------------ Keyboard: focus for pages and overlays, card grids
+// One place for every page and overlay: opening one moves focus into it, closing it gives focus back to what opened
+// it. Modal ones make the rest of the page inert. A list drawn again keeps focus on the same control.
+const MODAL = '#viewer, #photo, #saveTo, #picker, #vkeys, #libkeys, .orca-backdrop';
+const LAYERS = `${MODAL}, #vmenu, #panel, .sheet`;
+const STAYS = 'dialog, #toast, #cmenu, #hmenu';
+const FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex]';
+const shown = (e) => e.isConnected && !e.hidden && !e.closest('[inert]') && e.getClientRects().length > 0;
+
+const layers = [];          // { el, opener } in the order they opened
+let inerted = [];
+let last = null;            // where focus last was, to find it again after a redraw
+
+const nameOf = (e) => e.getAttribute('aria-label') || e.getAttribute('href') || e.textContent.trim();
+function spot(e) {
+  const scope = e.parentElement?.closest('[id], [data-id], .qrow, .frow') || document.body;
+  const key = e.tagName + (e.classList[0] ? '.' + CSS.escape(e.classList[0]) : '');
+  const row = scope.id ? `#${CSS.escape(scope.id)}`
+    : scope.dataset.id ? `[data-id="${CSS.escape(scope.dataset.id)}"]` : '';
+  const root = e.closest('.sheet, #viewer, main');
+  return {
+    el: e, row, key, name: nameOf(e), root,
+    at: [...(root || document.body).querySelectorAll(key)].indexOf(e),
+  };
+}
+
+// The control that now stands where the lost one did: same row first, then the same name, then the same place.
+function findAgain(s) {
+  const root = s.root?.id ? $(s.root.id) : document.body;
+  if (!root) return null;
+  const inRow = s.row && root.querySelector(s.row);
+  const all = [...root.querySelectorAll(s.key)];
+  return (inRow && [...inRow.querySelectorAll(s.key)].find((e) => nameOf(e) === s.name))
+    || (all[s.at] && nameOf(all[s.at]) === s.name && all[s.at])
+    || all.find((e) => nameOf(e) === s.name)
+    || all[Math.min(s.at, all.length - 1)] || null;
+}
+
+const focusOn = (e) => e.focus({ preventScroll: true });
+
+function syncLayers() {
+  const open = [...document.querySelectorAll(LAYERS)].filter((e) => !e.hidden);
+  const closed = layers.filter((l) => !open.includes(l.el));
+  const opened = open.filter((e) => !layers.some((l) => l.el === e));
+  if (closed.length || opened.length) {
+    for (const l of closed) layers.splice(layers.indexOf(l), 1);
+    for (const el of opened) {
+      const from = document.activeElement !== document.body && !el.contains(document.activeElement)
+        ? document.activeElement : last?.el;
+      // one page replacing another keeps the first one's way back
+      const prev = closed.find((l) => l.el.contains(from));
+      layers.push({ el, opener: prev ? prev.opener : from && !el.contains(from) ? spot(from) : null });
+    }
+    for (const e of inerted) e.inert = false;
+    inerted = [];
+    const modal = [...layers].reverse().find((l) => l.el.matches(MODAL));
+    for (let n = modal?.el; n && n !== document.body; n = n.parentElement) {
+      for (const s of n.parentElement.children) {
+        if (s === n || s.inert || s.matches(STAYS) || layers.indexOf(modal) < layers.findIndex((l) => l.el === s)) continue;
+        s.inert = true;
+        inerted.push(s);
+      }
+    }
+    const top = opened[opened.length - 1];
+    if (top) {
+      if (!top.contains(document.activeElement) && !document.querySelector('dialog[open]')) {
+        const first = top.matches('#vmenu') && top.querySelector('[role^=menuitem]:not([hidden])');
+        if (!first) top.tabIndex = -1;
+        focusOn(first || top);
+      }
+    } else {
+      const o = closed[closed.length - 1]?.opener;
+      const at = document.activeElement;
+      if (o && (at === document.body || closed.some((l) => l.el.contains(at)) || !shown(at))) {
+        const to = shown(o.el) ? o.el : findAgain(o);
+        if (to && shown(to)) focusOn(to);
+      }
+    }
+  } else if (last && (!last.el.isConnected || last.el.disabled) && document.activeElement === document.body
+      && !document.querySelector('dialog[open]')) {
+    let to = findAgain(last);
+    if (to?.disabled) to = to.parentElement.querySelector('button:not(:disabled), select, a[href]');
+    if (to && shown(to)) focusOn(to);
+    else if (!last.el.isConnected && last.root?.id && $(last.root.id) && shown($(last.root.id))) { $(last.root.id).tabIndex = -1; focusOn($(last.root.id)); }
+  }
+}
+
+// Escape on a page or overlay that has no handling of its own: press its back or close button.
+export function escapeLayer() {
+  const top = layers[layers.length - 1];
+  if (!top) return false;
+  const at = document.activeElement;
+  if (top.el.contains(at) && at.matches('input, textarea, select')) { top.el.tabIndex = -1; focusOn(top.el); return true; }
+  const x = top.el.querySelector('.fhead button');
+  if (x) x.click();
+  return !!x;
+}
+
+// The card an arrow key leads to: the nearest one in that direction, staying in the row or column where it can.
+function nextCard(from, key) {
+  const a = from.getBoundingClientRect();
+  const flat = key === 'ArrowLeft' || key === 'ArrowRight';
+  const sign = key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 1;
+  let best = null;
+  let score = Infinity;
+  for (const c of (from.closest('main, .sheet, #dpanel') || document).querySelectorAll('a.card')) {
+    if (c === from || !shown(c)) continue;
+    const b = c.getBoundingClientRect();
+    const dx = (b.left + b.width / 2) - (a.left + a.width / 2);
+    const dy = (b.top + b.height / 2) - (a.top + a.height / 2);
+    const along = (flat ? dx : dy) * sign;
+    const across = Math.abs(flat ? dy : dx);
+    if (along < 4 || (flat && across > a.height / 2)) continue;
+    const s = along + across * 3;
+    if (s < score) { best = c; score = s; }
+  }
+  return best;
+}
+
+export function initKeyboard() {
+  document.addEventListener('focusin', (e) => { if (e.target !== document.body && !e.target.closest(STAYS)) last = spot(e.target); });
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.(FOCUSABLE)) last = null; }, true);
+  new MutationObserver(syncLayers).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
+  syncLayers();
+  window.addEventListener('keydown', (e) => {
+    const t = e.target;
+    if (e.ctrlKey || e.metaKey || e.altKey || !t.matches) return;
+    if (t.matches('a.card') && /^Arrow/.test(e.key)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const to = nextCard(t, e.key);
+      if (to) { to.focus(); to.scrollIntoView({ block: 'nearest' }); }
+    } else if (t.matches('a.card') && e.key === ' ') {
+      e.preventDefault();
+      t.click();
+    } else if (t.matches('a.card[data-kind=model]') && e.key === 'Enter' && $('selBtn').getAttribute('aria-pressed') !== 'true') {
+      e.preventDefault();             // Enter opens; a click on a wide screen only shows the details
+      e.stopImmediatePropagation();
+      location.hash = t.getAttribute('href');
+    } else if (t.closest('#vmenu') && /^(ArrowUp|ArrowDown|Tab|Escape)$/.test(e.key)) {
+      const items = [...$('vmenu').querySelectorAll('[role^=menuitem], .vmenu-views button')].filter(shown);
+      const i = items.indexOf(t);
+      if (e.key === 'Tab' || e.key === 'Escape') $('vmenu').hidden = true, $('tMore').setAttribute('aria-expanded', 'false');
+      if (e.key !== 'Tab') e.preventDefault(), e.stopImmediatePropagation();
+      if (e.key === 'ArrowDown') items[(i + 1) % items.length].focus();
+      if (e.key === 'ArrowUp') items[(i - 1 + items.length) % items.length].focus();
+    } else if (e.key === 'Tab') {       // keep focus inside a modal overlay
+      const modal = [...layers].reverse().find((l) => l.el.matches(MODAL));
+      if (!modal || t.closest('dialog, #cmenu')) return;
+      const items = [...modal.el.querySelectorAll(FOCUSABLE)].filter((x) => shown(x) && !x.disabled && x.tabIndex >= 0);
+      const i = items.indexOf(t);
+      const end = e.shiftKey ? 0 : items.length - 1;
+      if (items.length && (i === end || i < 0)) { e.preventDefault(); items[e.shiftKey ? items.length - 1 : 0].focus(); }
+    }
+  }, true);
 }

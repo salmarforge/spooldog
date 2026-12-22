@@ -28,7 +28,7 @@ function stripNav(strip) {
     b.className = 'hnav ' + (dir < 0 ? 'prev' : 'next');
     b.setAttribute('aria-label', label);
     b.append(svgIcon(dir < 0 ? 'chevLeft' : 'chevRight', 18));
-    b.onclick = () => strip.scrollBy({ left: dir * Math.max(200, strip.clientWidth * 0.8), behavior: 'smooth' });
+    b.onclick = () => strip.scrollBy({ left: dir * Math.max(200, strip.clientWidth * 0.8), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     return b;
   };
   const prev = mk(-1, 'Earlier photos');
@@ -810,6 +810,17 @@ export async function pollPrinter() {
   printerT = setTimeout(pollPrinter, $('printer').hidden ? 20000 : 10000);
 }
 
+// Read out quietly when the print's state changes and at each quarter, not on every poll.
+let said = '';
+function announcePrint(d, busy) {
+  const q = busy ? Math.floor((d.progress || 0) * 4) * 25 : 0;
+  const key = busy ? `${d.state} ${q}` : '';
+  if (key === said) return;
+  const was = said;
+  said = key;
+  $('printSay').textContent = busy ? `${stripText(d).title}${q ? `, over ${q} percent` : ''}` : was ? 'The printer is no longer printing.' : '';
+}
+
 export function renderStrip() {
   const d = state.printerData;
   const s = $('pstrip');
@@ -822,6 +833,7 @@ export function renderStrip() {
     dot.classList.toggle('paused', !!(d && d.state === 'paused'));
   }
 
+  announcePrint(d, isBusy);
   if (!isBusy) return;
   const t = stripText(d);
   $('pstripTitle').textContent = t.title;

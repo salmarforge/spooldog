@@ -275,7 +275,7 @@ export function openPlayer(entry) {
   fetchFrames().then(() => {
     keep.checked = !!lapse.keep;
     show(0);
-    play();
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) play();
   }, (e) => { toast(e.message, 6000); d.close(); });
 }
 
