@@ -88,7 +88,7 @@ export function spoolPrints(f, ctl) {
     }
     const open = btn('mini spfixbtn', 'Fix the colour from a photo', () => fixer(photos));
     body.append(open);
-    ctl.offer = () => { open.scrollIntoView({ block: 'center', behavior: 'smooth' }); fixer(photos); };
+    ctl.offer = () => { open.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); fixer(photos); };
     if (ctl.onPhotos) ctl.onPhotos();
   }
 

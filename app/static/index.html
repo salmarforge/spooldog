@@ -99,6 +99,7 @@
 </a>
 
 <main id="list" role="main"></main>
+<div id="printSay" class="sr-only" role="status" aria-live="polite"></div>
 
 <div id="selbar" hidden role="toolbar" aria-label="Selected cards">
   <span id="selCount" aria-live="polite"></span>
@@ -225,6 +226,7 @@
   </div>
 
   <div id="vinfo" aria-live="polite"></div>
+  <div id="vcad" role="note" hidden></div>
   <div id="vchips" hidden aria-label="Active view tools">
     <button id="chipCut" class="vchip" type="button" hidden></button>
     <button id="chipXray" class="vchip" type="button" hidden>X-ray ✕</button>
@@ -529,7 +531,7 @@
 
 <section id="help" class="sheet" hidden aria-label="Help"><!-- Help: the guide's pages and the shortcuts -->
   <header class="fhead">
-    <button id="hclose" class="icon" aria-label="Close help">
+    <button id="helpclose" class="icon" aria-label="Close help">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
     </button>
     <div id="helpTitle" class="ftitle">Help</div>

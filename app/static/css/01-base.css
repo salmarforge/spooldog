@@ -116,6 +116,7 @@ a {
   outline: 2px solid var(--acc);
   outline-offset: 2px;
 }
+[tabindex="-1"]:is(section, div):focus { outline: none; }
 
 /* ---------- Reusable Primitives */
 .icon {

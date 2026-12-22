@@ -12,7 +12,10 @@ import { initDetails } from './js/details.js';               // the details pane
 import {
   state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot,
 } from './js/api.js';
-import { toast, closePhoto, dismissPhoto, stepPhoto, initPhotoLightbox, initHeadMenu, applyBadges, qBadge } from './js/ui.js';
+import {
+  toast, closePhoto, dismissPhoto, stepPhoto, initPhotoLightbox, initHeadMenu, applyBadges, qBadge,
+  initKeyboard, escapeLayer,
+} from './js/ui.js';
 import { openQueue, nowTick } from './js/queue.js';
 import {
   openHistory, openCollections, openPrinter, renderPrinter, renderStrip, pollPrinter, openCatalog,
@@ -73,6 +76,7 @@ function parseHash() {
 }
 
 function setTab(t) {
+  $('searchBtn').setAttribute('aria-expanded', String(!$('searchBar').hidden));
   if ((state.searchMode || !$('searchBar').hidden) && t === 'browse') t = 'search';
   const map = [
     ['browse', 'tabBrowse'],
@@ -252,9 +256,9 @@ $('searchBtn').onclick = () => {
 };
 
 document.addEventListener('keydown', (e) => {
-  if (document.querySelector('dialog[open]')) return;
+  if (document.querySelector('dialog[open], .orca-backdrop')) return;
 
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !e.defaultPrevented) {
     if (!$('photo').hidden) { dismissPhoto(); return; }
     if (!$('saveTo').hidden) { $('saveTo').hidden = true; return; }
     if (!$('picker').hidden) { $('pkclose').click(); return; }
@@ -263,7 +267,8 @@ document.addEventListener('keydown', (e) => {
       $('vclose').click();
       return;
     }
-    if (!$('searchBar').hidden) { $('searchBtn').click(); return; }
+    if (escapeLayer()) return;
+    if (!$('searchBar').hidden) $('searchBtn').click();
     return;
   }
 
@@ -293,6 +298,7 @@ document.addEventListener('keydown', (e) => {
 window.addEventListener('hashchange', route);
 
 // ------------------------------------------------------------------ Bootstrap
+initKeyboard();
 initPhotoLightbox();
 initHeadMenu();
 initSheets();

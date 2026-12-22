@@ -24,7 +24,7 @@ import headspool
 import spoolmatch
 from config import (
     EST_ID_RE, HEX_RE, MAX_PHOTO_BYTES,
-    BED, MODEL_EXT, PHOTO_DIR, PRINTER_URL, ROOT, SLICER_DOC_URL, STATUSES, NotFound, PayloadTooLarge,
+    BED, CAD_EXT, CAD_REFUSED, MODEL_EXT, PHOTO_DIR, PRINTER_URL, ROOT, SLICER_DOC_URL, STATUSES, NotFound, PayloadTooLarge,
     ValidationError, estimate, ext_of, log, stem_of,
 )
 from library import GRID_PRINTED, INDEX_WAKE, gcode_facts, grid, read_bytes, resolve, version_of
@@ -679,6 +679,8 @@ def queue_totals(q, now=None):
 def q_add(body):
     path = str(body.get("path", "")).strip("/")
     resolve(path)
+    if ext_of(path) in CAD_EXT:
+        raise ValidationError(CAD_REFUSED)
     item = {
         "id": secrets.token_hex(4),
         "path": path,
@@ -1301,6 +1303,8 @@ def estimate_start(path, scale, profile, tune=None, retry=False):
     if not estimate.available():
         return {"state": "unavailable", "doc": SLICER_DOC_URL}
     path = (path or "").strip("/")
+    if ext_of(path) in CAD_EXT:
+        raise ValidationError(CAD_REFUSED)
     try:
         sc = max(1.0, min(float(scale or 100), 2000.0))
     except (TypeError, ValueError):

@@ -24,6 +24,7 @@ function fileOpt(g) {
 
 function slotLabel(md, g, i) {
   if (!md.painted) return 'Model';
+  if (g.name) return g.name;
   const c = md.colours.get(g.slot) || (g.hex ? fileOpt(g) : null);
   const nm = c && c.colour !== 'file colour' ? c.colour : '';
   return (g.slot ? `${g.slot}` : `Part ${i + 1}`) + (nm ? ` · ${nm}` : (g.slot ? ` · Filament ${g.slot}` : ''));
@@ -158,7 +159,7 @@ export async function buildColourPane() {
     hint.textContent = 'Add your spools under Filaments to try this model in colours you own.';
     row.append(hint);
   }
-  for (const el of row.querySelectorAll('.chip')) el.classList.toggle('on', sameOpt(el._opt, cur));
+  for (const el of row.querySelectorAll('.chip')) el.setAttribute('aria-pressed', String(el.classList.toggle('on', sameOpt(el._opt, cur))));
   const on = row.querySelector('.chip.on');
   if (on) row.scrollLeft = on.offsetLeft - row.clientWidth / 2 + on.offsetWidth / 2;
 }

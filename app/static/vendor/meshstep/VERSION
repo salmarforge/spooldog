@@ -1,0 +1,5 @@
+name: meshstep
+version: 0.2.0
+source: https://www.npmjs.com/package/meshstep (https://github.com/CNCKitchen/meshStep)
+licence: AGPL-3.0-only (LICENSE beside this file)
+files: the .js files of dist/ and all of src/ (the source they are built from), unchanged

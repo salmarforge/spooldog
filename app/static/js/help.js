@@ -21,12 +21,17 @@ const ONLINE = 'https://spooldog.com/';
 const LIBRARY_KEYS = [
   [['/'], 'Search'],
   [['Ctrl', 'F'], 'Search (⌘ F on a Mac)'],
-  [['Esc'], 'Close the search bar or the details panel'],
+  [['Tab'], 'Move to the next control (with Shift, the one before)'],
+  [['Enter', 'Space'], 'Press the button or link'],
+  [['←', '→', '↑', '↓'], 'Move between cards'],
+  [['Enter'], 'Open the card (Space shows a model’s details on a wide screen)'],
+  [['Shift', 'F10'], 'The card’s menu (or the Menu key)'],
+  [['Esc'], 'Close the menu, box, page, search bar or details panel'],
   [['?'], 'Show these shortcuts'],
 ];
 const PANEL_KEYS = [
   [['Enter'], 'Open the model in the viewer'],
-  [['←', '→'], 'Previous or next model'],
+  [['←', '→'], 'Previous or next model (when no card has the focus)'],
   [['Esc'], 'Close the panel'],
 ];
 
@@ -287,7 +292,7 @@ export async function openHelp(page) {
 }
 
 export function initHelp(back) {
-  $('hclose').onclick = () => back(/^#help\/./.test(location.hash) ? '#help' : '#/');
+  $('helpclose').onclick = () => back(/^#help\/./.test(location.hash) ? '#help' : '#/');
   // Remember which screen Help was opened from, to list its keys first.
   // (The router runs before this listener, so on the way into Help this still holds the screen before it.)
   window.addEventListener('hashchange', () => {
