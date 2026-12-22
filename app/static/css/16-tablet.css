@@ -1,0 +1,35 @@
+/* ---------- Touch: no mouse, whatever the width, so every control is at least 44 px */
+@media (pointer: coarse) {
+  button, .mini, select, summary,
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]) { min-height: 44px; }
+  button.icon, button.icon.small, .lt-btn { min-width: 44px; min-height: 44px; }
+  #crumbs a, a.add-btn, button.add-btn, .lt-btn, .lt-sel, .mini, .sheet .mini, #vtools button { min-height: 44px; }
+  .home-more, a.htitle, a.doclink { display: inline-flex; align-items: center; min-height: 44px; }
+  #tabs > a, #tabs > button { min-height: 44px; }
+  .frow .fweigh, .frow .fcopy, .frow .fedit, .sc-menubtn, .htabs button,
+  .qrow button, .qrow select, .sheet input[type=text], .sheet input[type=search], .sheet input[type=number], .sheet input:not([type]) { min-height: 44px; }
+  .frow .fedit, .frow .fcopy, .sc-menubtn, .qrow button, .add-btn { min-width: 44px; }
+  .cpick-row button { width: 44px; height: 44px; }
+  .fform label:has(> input[type=checkbox]), .scheck { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+  /* Text links grow their tap area without moving the lines around them */
+  a.qtitle, a.qfolder { position: relative; }
+  a.qtitle::after, a.qfolder::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
+}
+
+/* ---------- Tablet on its side: touch and 900 px or more */
+@media (pointer: coarse) and (min-width: 900px) {
+  /* Viewer: the open panel is a column beside the model, not a box over it */
+  #panel { top: calc(var(--safe-t) + 56px); right: 0; bottom: 0; max-height: none;
+    border-width: 1px 0 0 1px; border-radius: var(--r-lg) 0 0 0; box-shadow: none; }
+  #viewer:has(#panel:not([hidden])) #vtools { right: 392px; flex-wrap: wrap; }
+  #viewer:has(#panel:not([hidden])) #vnext { right: 392px; }
+  #viewer:has(#panel:not([hidden])) #vchips { right: 406px; }
+
+  /* Filaments: two spools side by side */
+  #filBody .fil-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #filBody .fil-group .frow small { white-space: normal; }
+
+  /* Queue: the running print stays on the left, the lists beside it */
+  #queueBody:has(> .qnow) > * { margin-left: calc(36% + 12px); }
+  #queueBody > h2:has(+ .qnow), #queueBody > .qnow { float: left; clear: left; width: 36%; margin-left: 0; }
+}
