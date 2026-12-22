@@ -23,7 +23,7 @@ import {
 } from './js/sheets.js';
 import { openFilaments, initFilaments } from './js/filaments.js';
 import { crumbs, showDir, runSearch, bumpListToken, refreshHomeQueue, initBrowse } from './js/browse.js';
-import { initTags } from './js/tags.js';
+import { initTags, openQueueItem } from './js/tags.js';
 import { creditActive } from './js/credits.js';
 import { openCatalogPage, initCatalogs } from './js/catalogs.js';
 import { initOutcomeMenu } from './js/planner.js';
@@ -35,6 +35,7 @@ import {
 // Wire cross-module hooks
 hooks.onQueueLoaded = () => { qBadge(); applyBadges($('list')); refreshHomeQueue(); };
 hooks.route = route;
+hooks.queueItem = openQueueItem;
 hooks.showDir = showDir;
 hooks.openViewer = openViewer;
 hooks.closeViewer = closeViewer;
