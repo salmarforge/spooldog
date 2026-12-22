@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { readStep } from '../app/static/js/viewer/step-worker.js';
 
-const text = readFileSync(new URL('../app/demo_stand.step', import.meta.url), 'utf8');
+const text = readFileSync(new URL('../app/static/demo_stand.step', import.meta.url), 'utf8');
 const m = readStep(text);
 assert.deepStrictEqual(m.groups.map((g) => [g.name, g.slot]), [['base', 1], ['peg', 2]]);
 assert.strictEqual(new Set(m.groups.map((g) => g.hex)).size, 2);
