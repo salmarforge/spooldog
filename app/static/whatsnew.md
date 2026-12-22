@@ -39,6 +39,7 @@
 
 ### Fixed
 - **A clearer queue estimate.** A queued item now says "if it starts now, done about", so it no longer reads as if the print had already started.
+- **One count in search.** The heading over the results says what it counts, such as "4 models, 2 folders", instead of two numbers that differ.
 - **One clock for late warnings.** A list's due date and its "ready by" are now both read on your own clock, so the late warning agrees with the times beside it in any time zone.
 - **Small faults.** The dog on the welcome card no longer covers text on a phone, the More page is no longer empty on a wide screen, a test site says before Send that nothing reaches the printer, and a picture in the queue no longer gives an error when opened.
 - **Backups keep folders called Secret, Token or Password.** A folder or file whose name ends in one of those words no longer loses its tags, own picture and description in a backup.
