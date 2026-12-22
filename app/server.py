@@ -60,6 +60,7 @@ import headspool
 import catalogs
 import mcp
 import ownthumb
+import printcheck
 import meshio
 import mover
 import nameplate
@@ -798,6 +799,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(ar_status(q("key")))
             if u.path == "/api/estimate":
                 return self.send_json(estimate_get(q("id")))
+            if u.path == "/api/check":
+                return self.send_json(printcheck.check(q("path"), q("scale", "100")))
             m = _RE_AR_FILE.match(u.path)
             if m:
                 key, ext = m.group(1), m.group(2)

@@ -13,6 +13,7 @@ import {
   PRIOS, prioNames, prioOf, prioRank, prioritySelect, toggleWont, outcomeBadge, pickOutcome, listCsvLink,
 } from './planner.js';
 import { printAgain, lastTime } from './again.js';
+import { checkBox, want } from './printcheck.js';
 
 export const PREP_HELP = {
   send: 'Prints the model as it is, in one colour. Ready on the printer in a few minutes.',
@@ -933,6 +934,10 @@ function queueRow(it, i, n) {
     mid.append(dt);
   }
   if (it.status !== 'printed' && !it.wont_print) {
+    mid.append(checkBox(it.path, it.scale, {
+      version: it.v,
+      onTap: (n) => { want(it.path, n.kind); location.hash = '#q/' + it.id; },
+    }));
     const actions = document.createElement('div');
     actions.className = 'qactions';
     const sb = sendBox(it, () => openQueue());
