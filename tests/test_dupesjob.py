@@ -3,10 +3,12 @@ lost to a restart, hiding a group and bringing it back, which copy is kept and w
 the trash, and /api/delete refusing a file that changed since the list was made.
 
 Runs against an isolated temp PRINTS_ROOT/DATA/CACHE and an in-process ThreadingHTTPServer, on a small
-made-up library planted on purpose: the same model in three projects, a copy inside a pack, a copy of a model
-waiting in the print queue, a copy of a model already printed, two copies inside a read-only library, one of
-that model's copies also outside it, a model re-exported as OBJ, and a pack that cannot be opened. Thousands
-of ordinary models are planted with them so a run lasts long enough to be stopped part way through."""
+made-up library planted on purpose: the same model in three projects, a copy inside a pack in its own
+project, copies inside another project's pack (one model with no other copy, one re-exported as OBJ), a
+copy of a model waiting in the print queue, a copy of a model already printed, two copies inside a
+read-only library, one of that model's copies also outside it, a model re-exported as OBJ, and a pack that
+cannot be opened. Thousands of ordinary models are planted with them so a run lasts long enough to be
+stopped part way through."""
 import hashlib
 import http.client
 import io
@@ -90,11 +92,20 @@ SHELF_B = "Library/Read-only shelf/Book B/source/model b.stl"
 SHELF_B_COPY = "Library/Read-only shelf/Book B/source/model b copy.stl"
 QUEUED = "Gadgets/Queued model/source/queued.stl"
 QUEUED_COPY = "Spares/Queue Spare/source/queued.stl"
+SPARE_PACK = "Spares/Spare pack/spare parts.zip"
+CLIP = "Gadgets/Clip/source/clip.stl"
+CLIP_COPY = "Gadgets/Clip/source/clip copy.stl"
+CLIP_PACK = "Spares/Spare pack/spare parts.zip/clip.stl"
+BAG_CLIP = "Gadgets/Bag clip/source/bag clip.stl"
+BAG_CLIP_PACK = "Spares/Spare pack/spare parts.zip/bag clip.stl"
+EXPORT_OBJ = "Gadgets/Loose export/source/export obj.obj"
+EXPORT_PACK = "Spares/Spare pack/spare parts.zip/export obj.stl"
 PRINTED = "Gadgets/Printed model/source/printed.stl"
 PRINTED_COPY = "Spares/Printed Spare/source/printed.stl"
 TRAY_TURNED = "Spares/Tray Turned/source/tray turned.stl"
 BROKEN_PACK = "Spares/broken pack.zip"
 FILLER = 4000
+OTHER_PACK_WHY = "A copy here is inside a pack in another project, which can only be moved to the trash as a whole"
 ISO = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 FILE_KEYS = {"path", "bytes", "mtime", "in_pack", "deletable", "why_not"}
 GROUP_KEYS = {"id", "tier", "label", "certain", "bytes", "files", "keep", "why"}
@@ -169,6 +180,15 @@ class DupesJobTest(unittest.TestCase):
         put(QUEUED_COPY, queued, NEW_T)
         put(PRINTED, printed, OLD_T)
         put(PRINTED_COPY, printed, NEW_T)
+        # copies filed in a project, with copies of them inside another project's pack (which holds
+        # other spares too): the only copies of one model, and a model whose copies differ in bytes
+        clip, bagclip, exported, spare = model(212, 33, 9), model(157, 71, 126), model(48, 190, 63), model(9, 340, 17)
+        put(CLIP, clip, OLD_T)
+        put(CLIP_COPY, clip, NEW_T)
+        put(BAG_CLIP, bagclip, OLD_T)
+        put(EXPORT_OBJ, _obj(*_box(48, 190, 63)), OLD_T)
+        put(SPARE_PACK, _zip([("bag clip.stl", bagclip), ("clip.stl", clip),
+                              ("export obj.stl", exported), ("hinge.stl", spare)]))
         # a pack that cannot be opened
         put(BROKEN_PACK, b"this is not a zip at all, not even a little")
         # ordinary models, none of them a copy of another: enough of them that a run can be stopped mid-way
@@ -306,6 +326,34 @@ class DupesJobTest(unittest.TestCase):
         g = self.group(out, SHELF_B, SHELF_B_COPY)
         self.assertIsNone(g["keep"])
         self.assertEqual(g["why"], "Nothing here can be moved to the trash")
+
+    def test_a_pack_copy_in_another_project_is_not_the_copy_to_keep(self):
+        out = self.scan()
+        # the pack sits in a project of its own, so the copies filed in the model's own project are kept
+        # and the pack copy stays where it is: a pack member only goes with its whole pack
+        g = self.group(out, CLIP, CLIP_COPY, CLIP_PACK)
+        self.assertEqual(g["tier"], "exact")
+        self.assertEqual(g["keep"], CLIP)
+        self.assertEqual(g["why"], "Filed copy")
+        self.assertTrue(self.file(g, CLIP)["deletable"])
+        self.assertTrue(self.file(g, CLIP_COPY)["deletable"])
+        self.assertFalse(self.file(g, CLIP_PACK)["deletable"])
+        self.assertEqual(self.file(g, CLIP_PACK)["why_not"], "Inside a pack")
+        # a project's only model is never thrown away for a pack copy sitting in another project, and
+        # nothing left here can be moved to the trash one by one: the group is shown without a recommendation
+        g = self.group(out, BAG_CLIP, BAG_CLIP_PACK)
+        self.assertTrue(g["certain"])
+        self.assertIsNone(g["keep"])
+        self.assertEqual(g["why"], OTHER_PACK_WHY)
+        self.assertTrue(self.file(g, BAG_CLIP)["deletable"])
+        self.assertFalse(self.file(g, BAG_CLIP_PACK)["deletable"])
+        # the same-mesh tier picks its copy the same way
+        g = self.group(out, EXPORT_OBJ, EXPORT_PACK)
+        self.assertEqual(g["tier"], "mesh")
+        self.assertIsNone(g["keep"])
+        self.assertEqual(g["why"], OTHER_PACK_WHY)
+        self.assertTrue(self.file(g, EXPORT_OBJ)["deletable"])
+        self.assertFalse(self.file(g, EXPORT_PACK)["deletable"])
 
     def test_a_likely_group_is_not_certain_and_has_no_copy_to_keep(self):
         out = self.scan()
