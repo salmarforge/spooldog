@@ -72,6 +72,7 @@ function placeMeasureLabel() {
 measure.place = placeMeasureLabel;
 
 export function tapMeasure(clientX, clientY) {
+  if (!measure.on || !V.models.length) return;   // switched off or closed while this file loaded
   const hit = pickPoint(clientX, clientY);
   if (!hit) return;
   if (measure.b) measureReset();
