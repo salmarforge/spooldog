@@ -20,6 +20,7 @@
 - **Reminders to look after the printer.** The Printer page adds up the hours of your finished prints and says when to clean the plate, grease the rods or check the nozzle. Change the hours, add your own, tap Done and see when you did it before. Home shows one quiet line when something is due. It only reminds and never touches the printer.
 
 ### Improved
+- **The site opens faster, most of all on a slow connection.** A first visit loads about half as much before the page shows, later visits keep the page's files and load almost nothing, and the 3D viewer comes when you need it. A page left open takes up a new version by itself when nothing would be lost, or offers Reload.
 - **A converted copy that is easier to check.** What could not be carried over to your printer is now listed in groups, each with a line saying why and the old value of every setting. Spools are suggested with their own matte or silk finish, a close colour comes before a matching finish on a far one, and the line under a spool says when you have no such finish.
 - **A tidier look.** The Home title sits where it should, spools on a tablet have room to read, the empty Catalogs page and the Setup page use plainer words, and the collections tip no longer looks like a link.
 - **Made for a tablet.** On a touch screen every button and field is big enough for a finger. Held sideways, the 3D view's panel stands beside the model, spools sit two to a row and the running print stays beside the queue.
