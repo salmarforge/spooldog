@@ -82,11 +82,11 @@ _POCKET_HOLE_CLEAR_MM = 1.5
 _POCKET_TEXT_CLEAR_MM = 1.5
 _POCKET_QR_CLEAR_MM = 1.5
 _POCKET_GAP_MM = 2.0
-_POCKET_GROW_LIMIT_MM = 45.0
+_POCKET_GROW_LIMIT_MM = 60.0
 _POCKET_MAX_PRESETS = 2
 _POCKET_ROOM_ERROR = (
     "There is no room for these pockets on the back of this plate. "
-    "Pick smaller pockets, hang the plate by nothing, or use shorter text."
+    "Pick a smaller pocket or only one size."
 )
 _POCKET_UNKNOWN_ERROR = "Unknown pocket size; pick one of the magnet or NFC sizes."
 _POCKET_TOO_MANY_ERROR = "At most two pocket sizes on one nameplate."
@@ -2984,10 +2984,11 @@ def _pocket_grown_to_fit(plate_w: float, plate_h: float, shape: str, corner_mm: 
     """Grow the plate outline until every pocket fits: (plate_w, plate_h, outer, placed, grew_mm, grew_word).
 
     The outline grows around the hanging holes and the laid-out name, so a nameplate gets bigger rather
-    than a pocket too shallow to hold its magnet. Growth is capped at `_POCKET_GROW_LIMIT_MM` and at the
-    plate's longer side, and a plate hung by its ends grows taller first so its holes stay at the ends.
+    than a pocket too shallow to hold its magnet. Growth is capped at `_POCKET_GROW_LIMIT_MM` only, so a
+    small plate still gets room for the pocket it was asked for, and a plate hung by its ends grows taller
+    first so its holes stay at the ends.
     """
-    limit = min(_POCKET_GROW_LIMIT_MM, max(plate_w, plate_h))
+    limit = _POCKET_GROW_LIMIT_MM
     if mode in ("ends", "slot"):
         attempts = [(True, False), (True, True), (False, True)]
     elif plate_h <= plate_w:
@@ -3051,8 +3052,11 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     """Build a two-colour nameplate from spec.
 
     Returns:
-      {"ok": bool, "size_mm": [w, h, t], "bodies": {"plate": (verts, tris), "text": (verts, tris)},
+      {"ok": bool, "size_mm": [w, h, t], "plate_mm": float, "bodies": {"plate": (verts, tris), "text": (verts, tris)},
        "warnings": [str], ...}
+
+    "plate_mm" is the plate thickness actually built: a pocket can thicken the plate past what the spec
+    asked for, and everything measured from the top of the plate (the colour swap height) needs this one.
 
     With spec["face_down"] the whole nameplate is mirrored left-to-right and built face down: the
     letters sit at z 0..text_mm inlaid into the plate, which fills the rest of the plate outline at
@@ -3541,6 +3545,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
         "ok": True,
         "overlay": overlay,
         "size_mm": [round(float(plate_w), 4), round(float(plate_h), 4), round(float(total_t), 4)],
+        "plate_mm": round(float(plate_mm), 4),
         "bodies": {
             "plate": (plate_verts, plate_tris),
             "text": (text_verts, text_tris),
@@ -3608,7 +3613,7 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
     """Build nameplate from spec and write a core-spec two-object 3MF to path.
 
     When spec['colour_change'] is true (the default), also writes Orca-family
-    Metadata/custom_gcode_per_layer.xml so the swap happens before the first layer above plate_mm.
+    Metadata/custom_gcode_per_layer.xml so the swap happens before the first layer above the built plate.
     Face-down nameplates (spec['face_down']) get no such pause: both colours are printed in the first layers.
     Returns the same dict as build(spec) without the 'bodies' key.
     """
@@ -3620,7 +3625,8 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
     colours = spec.get("colours") if isinstance(spec.get("colours"), dict) else {}
     plate_col = _normalize_colour(colours.get("plate"), _DEFAULT_COLOURS["plate"])
     text_col = _normalize_colour(colours.get("text"), _DEFAULT_COLOURS["text"])
-    plate_mm = float(spec.get("plate_mm") if spec.get("plate_mm") is not None else 2.0)
+    # The thickness actually built: a pocket thickens the plate, and the swap must sit above its real top.
+    plate_mm = float(res["plate_mm"]) if res.get("plate_mm") is not None else 2.0
     raw_cc = spec.get("colour_change")
     colour_change = True if raw_cc is None else bool(raw_cc)
     if res.get("face_down"):
@@ -3658,7 +3664,7 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
         zf.writestr("_rels/.rels", _RELS_XML)
         zf.writestr("3D/3dmodel.model", model_xml)
         if colour_change:
-            # Strictly above plate_mm (below any real layer height) so Orca matches the first text layer, not the plate's top layer.
+            # Strictly above the built plate (below any real layer height) so Orca matches the first text layer, not the plate's top layer.
             zf.writestr("Metadata/custom_gcode_per_layer.xml", _custom_gcode_per_layer_xml(plate_mm + 0.01, text_col))
 
     return out
@@ -4086,7 +4092,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
     line_sizes = batch_spec["line_sizes"]
     bed_mm = batch_spec["bed_mm"]
     bed_origin = batch_spec["bed_origin"]
-    plate_mm = float(batch_spec["plate_mm"])
+    built_plate_mm = float(batch_spec["plate_mm"])  # build() thickens the plate when a pocket needs the room
     colours = batch_spec["colours"]
     plate_col = colours["plate"]
     text_col = colours["text"]
@@ -4137,6 +4143,8 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
             "pockets": batch_spec.get("pockets"),
         }
         res = build(single_spec, font_path=font_path)
+        if res.get("plate_mm") is not None:
+            built_plate_mm = max(built_plate_mm, float(res["plate_mm"]))
         if pocket_layout is None and res.get("pockets"):
             pocket_layout = res["pockets"]
         s = res.get("stroke_mm")
@@ -4340,8 +4348,8 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
         zf.writestr("Metadata/model_settings.config", model_settings_xml)
         zf.writestr("Metadata/project_settings.config", json.dumps(project_cfg, indent=2))
         if colour_change:
-            # Written once: per layer height, the same across all plates.
-            zf.writestr("Metadata/custom_gcode_per_layer.xml", _custom_gcode_per_layer_xml(plate_mm + 0.01, text_col))
+            # Written once: per layer height, the same across all plates, above the thickest plate built.
+            zf.writestr("Metadata/custom_gcode_per_layer.xml", _custom_gcode_per_layer_xml(built_plate_mm + 0.01, text_col))
 
     return {
         "ok": True,

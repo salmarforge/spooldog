@@ -9699,6 +9699,136 @@ class NameplateTest(unittest.TestCase):
         self.assertEqual(st_bad, 400, bad)
         self.assertEqual(bad["error"], nameplate._POCKET_UNKNOWN_ERROR, bad)
 
+    @staticmethod
+    def _swap_top_z(path):
+        """Every z the saved 3MF asks Orca to change colour at."""
+        import zipfile
+        import xml.etree.ElementTree as ET
+
+        with zipfile.ZipFile(path, "r") as zf:
+            if "Metadata/custom_gcode_per_layer.xml" not in zf.namelist():
+                return []
+            root = ET.fromstring(zf.read("Metadata/custom_gcode_per_layer.xml"))
+        plate = root.find("plate")
+        return [float(layer.get("top_z")) for layer in (plate.findall("layer") if plate is not None else [])]
+
+    def test_the_colour_swap_follows_the_plate_a_pocket_thickened(self):
+        """A pocket floors the plate thicker than asked, and the swap must sit above the plate actually built."""
+        import os
+        import shutil
+        import tempfile
+        import nameplate
+
+        td = tempfile.mkdtemp(prefix="spooldog-np-pocket-swap-")
+        self.addCleanup(shutil.rmtree, td, True)
+        asked = 2.0
+        floor = nameplate._pocket_min_floor_mm(0.4)
+        thickening = [p for p in nameplate._POCKET_PRESET_ORDER if nameplate._pocket_open_mm(p)[2] + floor > asked]
+        self.assertTrue(thickening, "no pocket size thickens a 2.0 mm plate to test")
+
+        single = {
+            "lines": [{"text": "OAK RIDGE", "size_mm": 12}],
+            "shape": "rounded",
+            "plate_mm": asked,
+            "text_mm": 1.0,
+            "margin_mm": 6.0,
+            "corner_mm": 3.0,
+            "hole": None,
+            "nozzle_mm": 0.4,
+            "colours": {"plate": "#2B2B2E", "text": "#F0F0EA"},
+        }
+        batch = {
+            "batch": True,
+            "line_sizes": [12.0],
+            "printer": "Test 220",
+            "bed_origin": [0.0, 0.0],
+            "bed_known": True,
+            "bed_mm": [220.0, 220.0],
+            "shape": "rounded",
+            "plate_mm": asked,
+            "text_mm": 1.0,
+            "margin_mm": 6.0,
+            "corner_mm": 3.0,
+            "hole": None,
+            "colour_change": True,
+            "colours": {"plate": "#2B2B2E", "text": "#F0F0EA"},
+            "nozzle_mm": 0.4,
+        }
+
+        plain_path = os.path.join(td, "plain.3mf")
+        plain = nameplate.write_3mf(dict(single, pockets=None), plain_path)
+        self.assertTrue(plain["ok"], plain)
+        self.assertAlmostEqual(plain["plate_mm"], asked, 4, plain)
+        tops = self._swap_top_z(plain_path)
+        self.assertTrue(tops, plain_path)
+        for top_z in tops:
+            self.assertAlmostEqual(top_z, asked + 0.01, 4, top_z)
+
+        for preset in thickening:
+            tag = f"{preset} ({nameplate._pocket_open_mm(preset)[2]:.1f} mm deep on a {asked} mm plate)"
+            built = nameplate.build(dict(single, pockets=[preset]))
+            self.assertTrue(built["ok"], built)
+            self.assertGreater(built["plate_mm"], asked, tag)
+            self.assertAlmostEqual(built["plate_mm"], built["size_mm"][2] - 1.0, 4, built["size_mm"])
+
+            out = os.path.join(td, f"{preset}.3mf")
+            res = nameplate.write_3mf(dict(single, pockets=[preset]), out)
+            self.assertTrue(res["ok"], res)
+            tops = self._swap_top_z(out)
+            self.assertTrue(tops, out)
+            for top_z in tops:
+                self.assertAlmostEqual(top_z, built["plate_mm"] + 0.01, 4, f"{tag} single top_z={top_z}")
+
+            out_batch = os.path.join(td, f"{preset}-batch.3mf")
+            many = nameplate.write_batch_3mf(
+                dict(batch, pockets=[preset], names=["HELLO", "HELLO"]), out_batch)
+            self.assertTrue(many["ok"], many)
+            tops = self._swap_top_z(out_batch)
+            self.assertTrue(tops, out_batch)
+            for top_z in tops:
+                self.assertAlmostEqual(top_z, built["plate_mm"] + 0.01, 4, f"{tag} batch top_z={top_z}")
+
+    def test_the_nfc_tag_fits_a_short_name_whatever_the_shape_or_hanging(self):
+        """A 25 mm tag is the pocket a short name has the least room for, and it must still fit."""
+        import nameplate
+
+        for text in ("Al", "Emma"):
+            for shape in ("rounded", "oval"):
+                for fixing in ("none", "keyring", "screws"):
+                    tag = f"{text} / {shape} / {fixing}"
+                    plain = nameplate.build(dict(
+                        self._pocket_base(), lines=[{"text": text, "size_mm": 14}], shape=shape,
+                        plate_mm=2.0, margin_mm=4.0, hole=None, fixing=fixing))
+                    self.assertTrue(plain["ok"], plain)
+
+                    res = nameplate.build(dict(
+                        self._pocket_base(), lines=[{"text": text, "size_mm": 14}], shape=shape,
+                        plate_mm=2.0, margin_mm=4.0, hole=None, fixing=fixing, pockets=["nfc_25"]))
+                    self.assertTrue(res["ok"], res)
+                    self._assert_watertight(*res["bodies"]["plate"], f"{tag} plate")
+                    self._assert_watertight(*res["bodies"]["text"], f"{tag} text")
+                    self.assertEqual([e["preset"] for e in res["pockets"]], ["nfc_25"], tag)
+                    self.assertEqual(len(res["pockets"][0]["centers_mm"]), 1, tag)
+                    self.assertGreater(res["plate_mm"], 2.0, res["size_mm"])
+                    self.assertTrue(any("mm thick" in w and "floor" in w for w in res["warnings"]), res["warnings"])
+                    self.assertGreater(
+                        res["size_mm"][0] + res["size_mm"][1], plain["size_mm"][0] + plain["size_mm"][1], tag)
+
+    def test_no_room_for_pockets_says_which_pocket_to_give_up(self):
+        import nameplate
+
+        was = nameplate._POCKET_GROW_LIMIT_MM
+        nameplate._POCKET_GROW_LIMIT_MM = 1.0
+        try:
+            res = nameplate.build(dict(self._pocket_base(), pockets=["nfc_25"]))
+        finally:
+            nameplate._POCKET_GROW_LIMIT_MM = was
+        self.assertFalse(res["ok"], res)
+        self.assertEqual(res["error"], nameplate._POCKET_ROOM_ERROR, res)
+        self.assertIn("smaller pocket", res["error"], res["error"])
+        for wrong in ("shorter text", "hang the plate", "nothing"):
+            self.assertNotIn(wrong, res["error"], res["error"])
+
 
 class CostsTest(unittest.TestCase):
     """What a print cost, on the demo library: made-up prices of $19.99 to $26.50 a kg and $0.04 an hour."""
