@@ -753,7 +753,7 @@ export async function openCollections() {
   }
   if (!here) {
     if (!collList().some(isSmart)) {
-      body.append(el('p', 'chint', 'Tip: filter the library (tags, printed, format…) and pick “Save as smart collection” in Filters. It keeps itself up to date.'));
+      body.append(el('p', 'cmore', 'Tip: filter the library (tags, printed, format…) and pick “Save as smart collection” in Filters. It keeps itself up to date.'));
     }
     return;
   }
@@ -1097,13 +1097,13 @@ export async function openCatalog(params) {
     const es = emptyState({
       icon: 'shield',
       title: 'No catalogs yet',
-      text: 'A catalog is one card for a model made of several files: every pack with two or more 3D files is one, and a folder or a selection of files can become one. Catalog rules add filters by group: the starter makes groups from your first folder level and subgroups from the second; you can edit them afterwards. Nothing in your library is moved or renamed.',
+      text: 'A catalog shows a model made of several files as one card. Packs with two or more 3D files become one by themselves. You can also add filters by group, suggested from your folders. Nothing in your library is moved or renamed.',
       actionLabel: 'Suggest catalog rules from my folders',
       onAction: async () => { if (await suggestCatalog()) openCatalog(params); },
     });
     const more = document.createElement('p');
     more.className = 'snote';
-    more.append('Prefer to write them yourself? The Spooldog README explains how, with an example in ', guide, '.');
+    more.append('To write the filter rules yourself, start from ', guide, '.');
     es.append(more);
     $('kBody').append(es);
     libraryHasFolders().then((ok) => {

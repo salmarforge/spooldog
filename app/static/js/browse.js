@@ -151,7 +151,7 @@ export function crumbs(path) {
   add(parts.length ? 'Home' : ROOT_NAME, '');
   parts.forEach((p, i) => add(p, parts.slice(0, i + 1).join('/')));
   requestAnimationFrame(showLastCrumb);
-  $('back').style.visibility = path ? 'visible' : 'hidden';
+  $('back').hidden = !path;
   const ro = inSource(path);
   const locked = state.write === 'readonly';
   $('roTag').hidden = !ro;
