@@ -243,28 +243,29 @@ def prune_mesh_cache():
 
 # ------------------------------------------------------------------ Covers & Thumbnails
 def cover_for(rel, depth=0):
-    """Pick something to show for a folder or pack: a picture first, then a model."""
+    """Pick things to show for a folder or pack, best first: a picture, then a model. A few, so a damaged
+    file can be passed over for the next one that can be drawn."""
     try:
         lst = list_dir(rel)
     except Exception:
-        return None
+        return []
     pics = lst["pictures"]
     if pics:
         pref = [p for p in pics if any(k in p["name"].lower() for k in ("preview", "render", "cover", "main"))]
-        return (pref or pics)[0]["path"]
+        return [p["path"] for p in (pref or pics)[:3]]
     if lst["models"]:
         small = sorted(lst["models"], key=lambda m: m["size"])
         mid = [m for m in small if m["size"] > 50_000] or small
-        return mid[0]["path"]
+        return [m["path"] for m in mid[:3]]
     if lst["gcode"]:
-        return lst["gcode"][0]["path"]
+        return [lst["gcode"][0]["path"]]
     if depth >= 3:
-        return None
+        return []
     for sub in (lst["folders"] + lst["archives"])[:6]:
         c = cover_for(sub["path"], depth + 1)
         if c:
             return c
-    return None
+    return []
 
 
 def thumb_key(rel, size):
@@ -290,28 +291,27 @@ def make_thumb(rel, size=320):
         or (inner and ext_of(inner) not in MODEL_EXT | IMAGE_EXT | GCODE_EXT)
     )
     if is_container:
-        target = cover_for(rel)
-        if not target:
-            return None
-        try:
-            sub = make_thumb(target, size)
-        except ModelTooBig:
-            sub = None
-        if not sub:
-            return None
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
-        try:
-            with open(sub, "rb") as f, open(tmp, "wb") as g:
-                g.write(f.read())
-            os.replace(tmp, path)
-        finally:
-            if os.path.exists(tmp):
-                try:
-                    os.remove(tmp)
-                except OSError:
-                    pass
-        return path
+        for cand in cover_for(rel):
+            try:
+                sub = make_thumb(cand, size)
+            except Exception:
+                continue                      # this file cannot be drawn; the next candidate may
+            if not sub:
+                continue
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+            try:
+                with open(sub, "rb") as f, open(tmp, "wb") as g:
+                    g.write(f.read())
+                os.replace(tmp, path)
+            finally:
+                if os.path.exists(tmp):
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+            return path
+        return None
 
     x = ext_of(target)
     if x not in GCODE_EXT and is_refused(target):
@@ -393,7 +393,13 @@ def _warm_one(rel):
         return 1
     except Exception as e:
         log("warm fail", rel, repr(e)[:120])
-        scanner.picture_failed(rel, e)      # listed under Scan issues
+        try:
+            disk, inner = resolve(rel)
+            folder = inner is None and os.path.isdir(disk)
+        except Exception:
+            folder = True
+        if not folder:
+            scanner.picture_failed(rel, e)      # listed under Scan issues; a folder never is
         return 0
 
 

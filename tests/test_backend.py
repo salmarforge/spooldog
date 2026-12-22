@@ -406,6 +406,35 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual((r["items"], r["ignored"]), ([], 0))
         self.assertEqual(scanner._ignored_map(), {})
 
+    def test_folder_picture_from_the_next_drawable_file_and_only_the_file_listed(self):
+        """One damaged file next to a good one: the folder's card picture is drawn from the good file, and only
+        the damaged file is listed under Scan issues, never the folder itself."""
+        import media
+        import scanner
+        folder = "Garden/Herb Planter"
+        fdir = os.path.join(self.root, folder)
+        os.makedirs(fdir, exist_ok=True)
+        with open(os.path.join(fdir, "a.stl"), "wb") as f:
+            f.write(b"this is no stl")     # damaged, and the smallest, so the cover tries it first
+        _make_box_stl(os.path.join(fdir, "b.stl"), 40, 40, 40)
+        try:
+            self.library.build_index()
+            st, hdrs, raw = self.req("GET", "/thumb?path=" + urllib.parse.quote(folder))
+            self.assertEqual(st, 200)
+            self.assertEqual(hdrs.get("Content-Type"), "image/webp")
+            self.assertTrue(raw[:4] == b"RIFF")
+            media._warm_one(folder)             # the warmer pass over the folder and over the damaged file
+            media._warm_one(folder + "/a.stl")
+            paths = [i["path"] for i in self.json_req("GET", "/api/scan/issues")[2]["items"]]
+            self.assertIn(folder + "/a.stl", paths)
+            self.assertNotIn(folder, paths)
+        finally:
+            shutil.rmtree(fdir, ignore_errors=True)
+            with scanner._lock:
+                for p in [p for p in scanner._issues if p.startswith(folder)]:
+                    scanner._issues.pop(p, None)
+            self.library.build_index()
+
     def test_scan_status_pause_rescan(self):
         """GET /api/scan after a scan; pause survives a reload and makes rescan answer 409; rescan checks the folder."""
         import scanner
