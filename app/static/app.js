@@ -22,6 +22,7 @@ import {
   saveCatalogScroll, initSheets,
 } from './js/sheets.js';
 import { openFilaments, initFilaments } from './js/filaments.js';
+import { openSpoolPage } from './js/spoollabel.js';
 import { crumbs, showDir, runSearch, bumpListToken, refreshHomeQueue, initBrowse } from './js/browse.js';
 import { initTags } from './js/tags.js';
 import { creditActive } from './js/credits.js';
@@ -60,6 +61,7 @@ function parseHash() {
   if (h.startsWith('q/')) return { qitem: h.slice(2) };
   if (h.startsWith('g/')) return { catp: h.slice(2) };
   if (h === 'f') return { fil: true };
+  if (h.startsWith('l/')) return { spool: h.slice(2) };     // what a label's code opens
   if (h === 'queue') return { queue: true };
   if (h === 'c' || h.startsWith('c/')) return { coll: true };
   if (h === 'k' || h.startsWith('k?')) return { cat: new URLSearchParams(h.slice(2)) };
@@ -117,7 +119,7 @@ async function route() {
   const r = parseHash();
   saveCatalogScroll();
   for (const id of ['fil', 'queue', 'picker', 'coll', 'saveTo', 'printer', 'kcat', 'catp', 'more', 'hist', 'setup', 'whatsnew', 'approvals', 'help', 'np', 'dupes']) $(id).hidden = true;
-  setTab(r.queue ? 'queue' : r.hist ? 'hist' : r.printer ? 'printer' : r.fil ? 'fil' : r.coll ? 'coll' : r.cat || r.catp !== undefined ? 'cat' : r.setup || r.dupes ? 'setup' : r.news ? 'news' : r.approvals ? 'approvals' : r.help !== undefined ? 'help' : r.more ? 'more' : 'browse');
+  setTab(r.queue ? 'queue' : r.hist ? 'hist' : r.printer ? 'printer' : r.fil || r.spool !== undefined ? 'fil' : r.coll ? 'coll' : r.cat || r.catp !== undefined ? 'cat' : r.setup || r.dupes ? 'setup' : r.news ? 'news' : r.approvals ? 'approvals' : r.help !== undefined ? 'help' : r.more ? 'more' : 'browse');
 
   if (r.more) { closeViewer(); $('more').hidden = false; return; }
   if (r.np) { closeViewer(); openNameplate(); return; }
@@ -129,6 +131,7 @@ async function route() {
   if (r.cat) { closeViewer(); openCatalog(r.cat); return; }
   if (r.catp !== undefined) { closeViewer(); openCatalogPage(r.catp); return; }
   if (r.fil) { closeViewer(); openFilaments(); return; }
+  if (r.spool !== undefined) { closeViewer(); openSpoolPage(r.spool); return; }
   if (r.coll) { closeViewer(); openCollections(); return; }
   if (r.printer && !hasPrinter()) { location.hash = '#/'; return; }
   if (r.printer) { closeViewer(); openPrinter(); return; }

@@ -1,5 +1,6 @@
 // Secondary workspace sheets: Printed History, Collections, Printer + Live Camera, Catalog, Setup.
 
+import { pictureOffer } from './ownpic.js';
 import {
   $, enc, cfg, inCatLib, parentOf, projName, baseName, stem, dirHash, viewHash, srcHash, thumbUrl, fmtSize,
   fmtMin, fmtEst, qDescribe, isTyping, busyPrinter, stripText, printedAt, hasPrinter,
@@ -169,6 +170,8 @@ export async function openHistory(keep) {
     again.append(document.createTextNode('Print again'));
     again.onclick = () => printAgain(it.id);
     c.append(again);
+    const offer = pictureOffer(it);
+    if (offer) c.append(offer);
     body.append(c);
   }
   if (keep) $('hist').scrollTop = y;

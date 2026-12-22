@@ -1,5 +1,6 @@
 // Print queue sheet: lists with due dates and totals, copies done, drag-to-reorder, sorting, Send to printer, Ask <agent>, and print log photos.
 
+import { pictureOffer } from './ownpic.js';
 import {
   $, enc, STATUSES, STATUS_TEXT, parentOf, dirHash, srcHash, thumbUrl, swatchBg, colourWithFinish,
   fmtMin, fmtEst, doneAt, qDescribe, isPack, multiColour, isTyping, stripText, hasPrinter, hasSlicer, canSend,
@@ -191,6 +192,8 @@ export function printPhotos(it, { links = [], after } = {}) {
   acts.className = 'qnowacts';
   acts.append(addPhotosBtn(it, after), ...links);
   box.append(acts);
+  const offer = pictureOffer(it);
+  if (offer) box.append(offer);
   return box;
 }
 
@@ -1060,6 +1063,8 @@ function queueRow(it, i, n) {
   });
   side.append(btns);
   r.append(a, mid, side);
+  const offer = pictureOffer(it);
+  if (offer) r.append(offer);
   return r;
 }
 
