@@ -47,7 +47,7 @@ Nothing, until you switch it on. Each of these is off by default:
 | What | Where it goes | What is sent |
 |---|---|---|
 | Shared filament list | the public SpoolmanDB list | a plain request, nothing about you |
-| AI suggestions | the address you give | a model's name, folder names, catalog words, tags and, if ticked, its small picture; never the file |
+| AI suggestions | the address you give | a model's name, folder names, catalog words, tags and, if ticked, its small picture; for a new upload also your category and project names; never the file |
 | Print messages | the webhook you give | the print's name, time, grams and a camera photo |
 | Spoolman | the address you give | grams used, weighings and spools marked used up |
 

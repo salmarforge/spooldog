@@ -52,6 +52,12 @@ measuring. They are for looking at: to print one, export it from your CAD progra
 
 ![A STEP file with two parts in two colours](screenshots/step-desktop.webp)
 
+## Open a file without adding it
+
+Drop a model from your computer on the page and it opens here, straight from your device. Nothing is uploaded
+until you press **Add to library**. [Installed as an app](first-run.md#5-install-it-as-an-app), Spooldog opens
+files with a double-click or from Android's share menu.
+
 ## From the keyboard
 
 | Key | What it does |

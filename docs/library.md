@@ -8,10 +8,12 @@ folder, never in your files.
 
 ## Add files
 
-Press **Add files** (**+** on a phone), drop files on the page, or copy them into the folder yourself: a new
-file shows up within about a minute. An upload waits on Home under **New uploads** with the place it seems to
-belong. With automatic filing on it moves there by itself when the match is clear, and Undo takes it back
-([Setup](setup.md)).
+Press **Add files** (**+** on a phone), or copy files into the folder yourself: a new file shows up within about
+a minute. An upload waits on Home under **New uploads** with the place it seems to belong. With automatic filing
+on it moves there by itself when the match is clear, and Undo takes it back ([Setup](setup.md)).
+
+A single model dropped on the page opens in the 3D view first, without uploading it. **Add to library** keeps
+it.
 
 ## Find a model
 
@@ -54,6 +56,12 @@ clears out a folder quickly. A file that is in the print queue is not deleted: S
 - A **catalog** shows a model made of several files as one card, with its parts, notes and print history on one
   page. Packs with two or more models are catalogs by themselves.
 
+## An original and its versions
+
+A converted copy, a new version you add and a nameplate saved again under the same name are linked to the file
+they came from. The original's card counts its versions, and a version says what it was made from. For other
+files choose **Made from…** in the card's menu and pick the original.
+
 ## Find duplicates
 
 **Setup → Library scanning → Find duplicates**, then **Analyze**. Nothing is moved or deleted until you ask.
@@ -63,7 +71,8 @@ clears out a folder quickly. A file that is in the print queue is not deleted: S
 - **Exact copies** and the same model saved as another file are listed with a suggestion which one to keep.
   **Keep recommended** moves the others to the trash in one go, with Undo.
 - **Needs review** shows look-alikes one pair at a time: a model that was turned, scaled or moved on the bed.
-  These are never picked for you. Say which to keep, **Skip**, or **Not duplicates**.
+  These are never picked for you. Say which to keep, **Skip**, **Not duplicates**, or **Link as versions** to
+  keep both.
 - Whole folders and packs are compared too: two folders with the same models, or a pack beside its own unpacked
   folder.
 - Copies in extra, read-only folders are listed, never offered for the trash.

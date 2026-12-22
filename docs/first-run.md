@@ -51,13 +51,13 @@ filing rules; if Spooldog is unsure it asks you with one tap instead of guessing
 
 If you mounted the folder read-only, Spooldog only looks and never moves anything.
 
-## Install it as an app
+## 5. Install it as an app
 
 In Chrome or Edge, use the install button in the address bar (on Android: menu, then Add to home screen). The app can
 then open STL, 3MF, OBJ, STEP and G-code files with a double-click, or take them from Android's share menu, without
 uploading them. Installing needs the site on **HTTPS**; on a plain http address the browser does not offer it.
 
-## 5. With no printer
+## 6. With no printer
 
 Leave the printer address empty. Then:
 
@@ -67,7 +67,7 @@ Leave the printer address empty. Then:
 - When you do get a printer, set `PRINTS_PRINTER_URL` to its address and the printer pages
   light up. Spooldog still never starts, pauses or stops a print; that button stays on the printer.
 
-## 6. Where to go from here
+## 7. Where to go from here
 
 - [The 3D view and AR](viewer.md): colours, size, looking inside a model.
 - [The library](library.md): tags, moving, duplicates.

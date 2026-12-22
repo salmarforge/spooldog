@@ -1,7 +1,7 @@
 # AI and assistants
 
 Spooldog needs no AI, and none is on until you set it up. There are two ways to use one: let a model
-[suggest tags and descriptions](#suggestions-for-tags-and-descriptions), or [connect an assistant](#connect-an-assistant) such as
+[make suggestions](#suggestions-for-tags-and-descriptions), or [connect an assistant](#connect-an-assistant) such as
 Claude Code that looks through your library and asks for changes. Either way, what it wants to change waits for you.
 
 ![The Approvals page: changes an assistant and the suggestions asked for](screenshots/approvals-desktop.webp)
@@ -10,11 +10,15 @@ Claude Code that looks through your library and asks for changes. Either way, wh
 
 1. Open **Setup → AI suggestions**. Give the address of any OpenAI-compatible service, also one at home, and the
    name of the model. **Test** tries it.
-2. Tick **Suggest tags and descriptions** and press **Save**.
+2. Tick **Suggest tags, descriptions and where to file uploads** and press **Save**.
 3. Choose **Suggest tags** in a model's menu, or **Suggest for all** in Setup. The answers wait on **Approvals**.
 
+A new upload that filing can't place gets a suggested folder too, or a name for a new project, with a few words why. It
+shows on Home and on Approvals, and nothing moves until you approve it.
+
 The address is sent a model's name, its folder names, catalog words and tags, and its small picture unless you
-untick that. It is never sent the model file. A daily limit (50 requests at first) keeps the cost down.
+untick that. For a new upload it also gets your category and project names. It is never sent the model file. A daily
+limit (50 requests at first) keeps the cost down. Tick **Accept suggestions by itself** only if you don't want to be asked.
 
 ## Connect an assistant
 

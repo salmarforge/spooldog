@@ -7,10 +7,13 @@ a copy for yours. The original stays as it is.
 
 1. Open the 3MF, press **Queue** and then **Convert for my printer**. (The first tap on Queue adds the model to
    the queue; the second opens the pane.)
-2. Look at each colour. Spooldog suggests the closest open spool of the same material. Pick another one, or
-   **Keep the original colour**.
+2. Look at each colour. Spooldog suggests an open spool of the same material, by colour and finish. Pick another
+   one, or **Keep the original colour**.
 3. Press **Convert**, then **Open the copy**. It is saved beside the original, with your printer's name in its
    name.
+
+Anything that could not be carried over is listed after converting, with the reason and the old value, so you
+know what to look at in your slicer.
 
 The colours are put on your printer's heads in order, and colours no object uses are left out, so a project made
 for a printer with eight colours can fit one with four heads. If it uses more colours than you have heads, a

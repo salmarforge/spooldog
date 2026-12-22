@@ -89,7 +89,7 @@ Everything above works with just the container and your folder. These need a lit
 | A printer | live status and camera, photos at finish, prints ticked off by themselves | Klipper (Moonraker), OctoPrint, PrusaLink or Bambu Lab: [Printers and cameras](docs/printers.md) |
 | A slicer helper | grams and time for unsliced models, and Send to printer | OrcaSlicer helper (`PRINTS_ESTIMATE`) with universal dynamic profiles and saved presets: [Slicers and profiles](docs/slicer.md) |
 | An AI assistant (MCP) | Claude Code, Codex or another MCP client looks through your library and asks for tags, collections, queue items and notes, which wait for your approval | a token from Setup: [AI assistants](docs/assistants.md) |
-| AI suggestions | tags and a short description for your models, which wait for your approval | any OpenAI-compatible address, also one at home: [AI suggestions](docs/assistants.md#suggestions-for-tags-and-descriptions) |
+| AI suggestions | tags, a short description, and a place for uploads filing can't tell, which wait for your approval | any OpenAI-compatible address, also one at home: [AI suggestions](docs/assistants.md#suggestions-for-tags-and-descriptions) |
 | An AI helper | an **Ask** button on queue items: say what you want changed and get the prepared job back | an assistant you connect yourself: [`ask/`](ask/), and read [Security](docs/security.md) first |
 
 ## Security
