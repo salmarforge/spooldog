@@ -46,8 +46,8 @@ from printer import (
 )
 from queue_service import (
     c_change, c_view, estimate_get, estimate_start, history_csv, history_for, l_add, l_change, l_delete, list_csv, q_add,
-    q_again, q_ask, q_change, q_delete, q_history, q_list, q_photo, q_reprint, q_send, printed_by_path, resume_sends, spool_prints,
-    spool_rows,
+    q_again, q_ask, q_change, q_delete, q_history, q_list, q_photo, q_reprint, q_send, printed_by_path, resume_sends,
+    spool_life, spool_prints, spool_rows,
     touch_ask_heartbeat,
 )
 import backup
@@ -57,6 +57,7 @@ import dupesjob
 import headspool
 import catalogs
 import mcp
+import ownthumb
 import meshio
 import mover
 import nameplate
@@ -68,6 +69,7 @@ import sources
 import spoolman
 import spoolmatch
 import tags
+import timelapse
 from store import COLL_STORE, FILAMENT_STORE
 
 # Compiled route regexes
@@ -257,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(chunk)
 
     def send_json(self, obj, status=200):
-        self.send_bytes(json.dumps(obj, ensure_ascii=False).encode(), "application/json", status=status)
+        self.send_bytes(json.dumps(ownthumb.mark(obj), ensure_ascii=False).encode(), "application/json", status=status)
 
     def body_json(self):
         n = self._content_length(MAX_JSON_BYTES)
@@ -335,6 +337,7 @@ class Handler(BaseHTTPRequestHandler):
         sm_rows, source, status = spool_rows()
         if source == "spoolman":
             out.update(filaments=sm_rows, source="spoolman")
+        spool_life(out["filaments"])      # the used-up spools carry what they printed
         chosen = headspool.current(out["printer"]) if PRINTER_URL else {}     # the spools said to be on the heads
         out["printer"] = spoolmatch.match_heads(out["printer"], out["filaments"], chosen)   # each present head's spool
         if status is not None:
@@ -409,6 +412,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/settings":
                 out = settings.update(self.body_json())
                 INDEX_WAKE.set()
+                if settings.thumbs_all():
+                    scanner.PICTURES_WANTED.set()
                 return self.send_json(out)
             if u.path == "/api/catalog/suggest":
                 out = settings.suggest_catalog(self.body_json().get("replace") is True)
@@ -418,6 +423,8 @@ class Handler(BaseHTTPRequestHandler):
                 INDEX_WAKE.set()
                 return self.send_json(out)
             if u.path.startswith("/api/backup") and backup.handle_post(self, u.path, lambda: _heavy_limiter.check(ip)):
+                return None
+            if timelapse.handle_post(self, u.path):
                 return None
             if u.path == "/api/firstrun/dismiss":
                 self.body_json()        # read it, or a kept-alive connection takes the body as its next request
@@ -435,6 +442,12 @@ class Handler(BaseHTTPRequestHandler):
                 n = self._content_length(MAX_PHOTO_BYTES)
                 qs = urllib.parse.parse_qs(u.query)
                 return self.send_json(q_photo(m.group(1), self._read_exact(n), qs.get("note", [""])[0]))
+            if u.path == "/api/thumb/own":
+                qs = urllib.parse.parse_qs(u.query)
+                if "path" in qs:        # the picture itself is the body
+                    n = self._content_length(MAX_PHOTO_BYTES)
+                    return self.send_json(ownthumb.upload(qs["path"][0], self._read_exact(n)))
+                return self.send_json(ownthumb.change(self.body_json()))
             if u.path == "/api/rename-project":
                 b = self.body_json()
                 return self.send_json(rename_project(b.get("path", ""), b.get("name", "")))
@@ -463,7 +476,15 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 )
             if u.path == "/api/filaments":
-                return self.send_json(self._filaments(*FILAMENT_STORE.edit(self.body_json())))
+                b = self.body_json()
+                # a spool the page read from Spoolman is changed there; the filament list is changed when Spoolman
+                # is not what the page shows (turned off, or set but not answering)
+                sm = b.get("spoolman_id") is not None or spool_rows()[1] == "spoolman"
+                rows, v, info = spoolman.edit(b) if sm else FILAMENT_STORE.edit(b)
+                out = self._filaments(rows, v)
+                if info:      # a weighing answers with what the scale said
+                    out["weighed"] = info
+                return self.send_json(out)
             if u.path == "/api/spoolman/test":      # Setup's Test button; always a plain answer, never an error
                 return self.send_json(spoolman.test(self.body_json().get("url")))
             if u.path == "/api/ar":
@@ -719,6 +740,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path.startswith(("/api/backup", "/api/files.csv")) and backup.handle_get(
                     self, u.path, q, SECURITY_HEADERS, lambda: _heavy_limiter.check(self._client_ip())):
                 return None
+            if timelapse.handle_get(self, u.path, lambda: _heavy_limiter.check(self._client_ip())):
+                return None
             if u.path == "/api/recent":
                 return self.send_json({"items": recent(show_hidden)})
             if u.path == "/api/catalog":
@@ -781,9 +804,15 @@ class Handler(BaseHTTPRequestHandler):
                     p = None
                 if not p:
                     return self.send_bytes(b"", "image/webp", status=204)
+                # an address without the current v is asked again each time, so a changed picture shows at once
+                if ownthumb.current(q("path"), q("v")):
+                    cc, extra = "public, max-age=31536000, immutable", None
+                else:
+                    cc, extra = "private, no-cache", {"ETag": '"' + os.path.basename(p)[:-5] + '"'}
+                    if self.headers.get("If-None-Match") == extra["ETag"]:
+                        return self.send_bytes(b"", "image/webp", cc, status=304, extra=extra)
                 with open(p, "rb") as f:
-                    cc = "public, max-age=31536000, immutable" if q("v") else "private, max-age=300"
-                    return self.send_bytes(f.read(), "image/webp", cc)
+                    return self.send_bytes(f.read(), "image/webp", cc, extra=extra)
             if u.path == "/mesh":
                 # revalidated on every open: a file replaced in place must never show its old mesh
                 # (was max-age=86400 with no version in the address)

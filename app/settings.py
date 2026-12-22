@@ -20,6 +20,7 @@ hand and there is no agent.
                                              helpers that work through the API with a token. See PERMS.
                                              "folders": library folders it sees through MCP (empty = all);
                                              "mode": "propose" (default) or "trusted" (mcp.py).
+  thumbs_all  true: after a scan that found changes, every missing thumbnail is drawn (media.draw_all).
   firstrunDismissed  true once the welcome for a first-time visitor has been closed.
   catalogAll  true: with no read-only library that has a catalog, the whole library gets one (set by the
               catalog starter, suggest_catalog()).
@@ -75,7 +76,7 @@ def load():
             for k in out:
                 if isinstance(d.get(k), list):
                     out[k] = [x for x in d[k] if isinstance(x, dict)]
-            for k in ("firstrunDismissed", "catalogAll", "pack_videos"):
+            for k in ("firstrunDismissed", "catalogAll", "pack_videos", "thumbs_all"):
                 if d.get(k) is True:
                     out[k] = True
             if isinstance(d.get("spoolmanUrl"), str):
@@ -105,6 +106,11 @@ def priorities():
 def pack_videos():
     """Whether videos inside packs play on the site (Setup; off by default: they can be large)."""
     return bool(load().get("pack_videos"))
+
+
+def thumbs_all():
+    """Whether every missing thumbnail is drawn after a scan that found changes (off by default)."""
+    return bool(load().get("thumbs_all"))
 
 
 def dupes_fast_shape():
@@ -449,6 +455,7 @@ def public():
         "spoolmanUrl": spoolman()["url"],
         "spoolmanTracksPrints": spoolman()["tracks"],
         "pack_videos": pack_videos(),
+        "thumbs_all": thumbs_all(),
         "dupes_fast_shape": dupes_fast_shape(),
     }
 
@@ -553,6 +560,11 @@ def update(body):
                 d.pop("spoolmanTracksPrints", None)
         if body.get("firstrunDismissed") is True:
             d["firstrunDismissed"] = True
+        if "thumbs_all" in body:
+            if body["thumbs_all"] is True:
+                d["thumbs_all"] = True
+            else:
+                d.pop("thumbs_all", None)
         if "pack_videos" in body:
             if body["pack_videos"] is True:
                 d["pack_videos"] = True

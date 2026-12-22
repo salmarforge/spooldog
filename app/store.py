@@ -5,12 +5,19 @@ import os
 import re
 import shutil
 import threading
+import time
 
 from config import CACHE, DATA, DEMO, FILAMENT_FILE, HEX_RE, ROOT, ValidationError, log
 
 FIL_COLS = ("colour", "hex", "material", "finish", "brand", "spool", "status", "notes")
 LEFT_COL = "left (g)"       # optional column: whole grams left on the spool; an empty cell means not known
 LEFT_HEAD = "Left (g)"
+EMPTY_COL = "empty (g)"     # optional column: what the spool weighs with nothing on it
+EMPTY_HEAD = "Empty (g)"
+WEIGHED_COL = "weighed"     # optional column: the day it was last put on the scale, and what that found
+WEIGHED_HEAD = "Weighed"
+OUT_COL = "out on"          # optional column: the day the spool ran out
+OUT_HEAD = "Out on"
 LOW_G = 100                 # a spool with less than this many grams left is running low
 
 
@@ -126,6 +133,52 @@ def left_grams(v):
         return None
 
 
+def day_text(v):
+    """The day in an Out on or Weighed cell ('YYYY-MM-DD'), or None when it holds none."""
+    m = re.search(r"\d{4}-\d{2}-\d{2}", str(v or ""))
+    return m.group(0) if m else None
+
+
+def weighed_value(v):
+    """A Weighed cell -> {"on": "2026-12-21", "drift_g": -28} or None. The drift is what the weighing found
+    against the amount the list held before it; a cell with only a day says nothing about it."""
+    t = str(v or "").strip()
+    on = day_text(t)
+    if on is None:
+        return None
+    m = re.search(r"([+-]?\d+(?:\.\d+)?)\s*g", t[t.find(on) + len(on):])
+    return {"on": on, "drift_g": int(round(float(m.group(1)))) if m else None}
+
+
+def weighed_cell(on, drift):
+    """The Weighed cell for a weighing done on the day `on`, `drift` grams away from the amount listed (None: the
+    list had no amount to compare with)."""
+    return on if drift is None else f"{on} ({drift:+d} g)"
+
+
+def _maker(row):
+    return str(row.get("brand") or "").strip().lower()
+
+
+def empty_weight(rows, row):
+    """What an empty spool of this one's kind weighs, for a weighing: its own Empty (g), else the same maker's
+    most recently weighed one. (grams, "spool" | "maker"), or (None, "") when neither has a number."""
+    own = left_grams(row.get(EMPTY_COL))
+    if own is not None:
+        return own, "spool"
+    maker = _maker(row)
+    if not maker:
+        return None, ""
+    best = None
+    for r in rows:
+        if r is row or _maker(r) != maker or left_grams(r.get(EMPTY_COL)) is None:
+            continue
+        key = (str(day_text(r.get(WEIGHED_COL)) or ""), r.get("line") or 0)
+        if best is None or key > best[0]:
+            best = (key, left_grams(r.get(EMPTY_COL)))
+    return (best[1], "maker") if best else (None, "")
+
+
 def _cells(line):
     s = line.strip()
     return [c.strip() for c in s[1:-1].split("|")]
@@ -166,22 +219,30 @@ class FilamentStore:
                     re.match(r"^(out|empty|used up|gone)", (row.get("status") or row.get("left") or "").lower())
                 )
                 row["left_g"] = left_grams(row.get(LEFT_COL))
+                row["empty_g"] = left_grams(row.get(EMPTY_COL))
+                row["weighed"] = weighed_value(row.get(WEIGHED_COL))
+                row["out_on"] = day_text(row.get(OUT_COL))
                 row["low"] = row["left_g"] is not None and row["left_g"] < LOW_G
+            for row in rows:      # the empty weight a weighing of this one can borrow
+                g, src = empty_weight(rows, row)
+                row["empty_hint"] = None if g is None else {"g": g, "from": src}
             self._sig = sig
             self._rows = rows
             self._mtime = int(st.st_mtime)
             return [dict(r) for r in rows], self._mtime
 
     def edit(self, body):
-        """Add, change, or remove one row in Filaments.md in place (keeps the same file, so a sync client sees an edit, not a new file)."""
+        """Add, change, weigh or remove one row in Filaments.md in place (keeps the same file, so a sync client
+        sees an edit, not a new file). Returns (rows, mtime, what a weighing found or None)."""
         op = body.get("op")
+        info = None
         with self.lock:
             # Force a fresh read under lock for optimistic concurrency validation
             self._sig = None
             lines = self._read_lines()
             rows = self._parse_lines(lines)
             cur = None
-            if op in ("save", "delete"):
+            if op in ("save", "delete", "weigh"):
                 was = body.get("was") or {}
                 cur = next((r for r in rows if r["line"] == body.get("line")), None)
                 if cur is None or cur.get("colour") != was.get("colour") or cur.get("hex") != was.get("hex"):
@@ -214,19 +275,54 @@ class FilamentStore:
                     if g is not None and not rows:
                         raise ValidationError("Filaments.md has no table to add to.")
                     if g is not None:
-                        self._add_left_column(lines, rows)
+                        self._add_column(lines, LEFT_COL, LEFT_HEAD)
+                if "empty_g" in r:      # the same: not sent leaves the cell as it is, empty clears it
+                    g = left_grams(r["empty_g"])
+                    if g is None and r["empty_g"] not in (None, ""):
+                        raise ValidationError("An empty spool's weight is a whole number of grams, or empty.")
+                    vals[EMPTY_COL] = "" if g is None else str(g)
+                    if g is not None:
+                        self._add_column(lines, EMPTY_COL, EMPTY_HEAD)
+                if vals["status"] == "out":     # a spool saved as used up carries the day it ran out
+                    self._add_column(lines, OUT_COL, OUT_HEAD)
+                    vals[OUT_COL] = (day_text(cur.get(OUT_COL)) if cur else None) or time.strftime("%Y-%m-%d")
+                elif cur is not None and day_text(cur.get(OUT_COL)):     # back in stock again: no longer ran out
+                    vals[OUT_COL] = ""
                 if op == "save":
                     lines[cur["line"]] = self._row_text(lines, rows, vals, _cells(lines[cur["line"]]))
                 else:
                     if not rows:
                         raise ValidationError("Filaments.md has no table to add to.")
                     lines.insert(max(x["line"] for x in rows) + 1, self._row_text(lines, rows, vals, []))
+            elif op == "weigh":
+                gross = body.get("gross")
+                g = left_grams(gross)
+                if g is None or gross in (None, ""):
+                    raise ValidationError("Put the weight off the scale in grams.")
+                given = body.get("empty")
+                empty = left_grams(given)
+                if given not in (None, "") and empty is None:
+                    raise ValidationError("An empty spool's weight is a whole number of grams.")
+                if empty is None:
+                    empty, _ = empty_weight(rows, cur)      # its own cell, else the same maker's
+                if empty is None:
+                    raise ValidationError("How much does the empty spool weigh?")
+                if g < empty:
+                    raise ValidationError("That is lighter than the empty spool, so nothing is left on it.")
+                left, was_g = g - empty, left_grams(cur.get(LEFT_COL))
+                info = {"left_g": left, "was_g": was_g, "drift_g": None if was_g is None else left - was_g}
+                self._add_column(lines, LEFT_COL, LEFT_HEAD)
+                self._add_column(lines, EMPTY_COL, EMPTY_HEAD)
+                self._add_column(lines, WEIGHED_COL, WEIGHED_HEAD)
+                vals = {LEFT_COL: str(left), EMPTY_COL: str(empty),
+                        WEIGHED_COL: weighed_cell(time.strftime("%Y-%m-%d"), info["drift_g"])}
+                lines[cur["line"]] = self._row_text(lines, rows, vals, _cells(lines[cur["line"]]))
             elif op == "delete":
                 del lines[cur["line"]]
             else:
                 raise ValidationError("Unknown filament change.")
             self._write_lines(lines)
-        return self.parse()
+        return self.parse() + (info,)
 
     def take(self, pick, grams):
         """Take grams off one spool's Left (g), never below 0. pick(rows) chooses the spool from the parsed rows
@@ -241,6 +337,7 @@ class FilamentStore:
             for row in rows:
                 row["left_g"] = left_grams(row.get(LEFT_COL))
                 row["out"] = bool(re.match(r"^(out|empty|used up|gone)", (row.get("status") or row.get("left") or "").lower()))
+                row["out_on"] = day_text(row.get(OUT_COL))       # the day it ran out, when the table keeps one
             row = pick(rows)
             if row is None or row.get("left_g") is None:
                 return None
@@ -288,18 +385,18 @@ class FilamentStore:
         return "| " + " | ".join(out) + " |"
 
     @classmethod
-    def _add_left_column(cls, lines, rows):
-        """Give the table a Left (g) column (header, separator and an empty cell on every other line of it) the
-        first time an amount is saved. Nothing changes when the table has one already."""
+    def _add_column(cls, lines, key, head):
+        """Give the table one of its optional columns (header, separator and an empty cell on every other line of
+        it) the first time a value for it is saved. Nothing changes when the table has one already."""
         hl, header = cls._header(lines)
-        if hl is None or LEFT_COL in header:
+        if hl is None or key in header:
             return
         ln = hl
         while ln < len(lines) and lines[ln].strip().startswith("|") and lines[ln].strip().endswith("|"):
             s = lines[ln].rstrip()
             cells = _cells(s)
             if ln == hl:
-                s += f" {LEFT_HEAD} |"
+                s += f" {head} |"
             elif all(set(c) <= set("-: ") for c in cells):
                 s += "---|"
             elif len(cells) < len(header):     # a short row: its missing cells first, so the new one lines up

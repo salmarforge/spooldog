@@ -537,9 +537,10 @@ export function leftText(f) {
   return f.left_g == null || f.out ? '' : `about ${f.left_g} g left`;
 }
 
-// Spools to buy again: marked out, or running low.
+// Spools to buy again: the list's spools marked out or running low. A Spoolman spool read-only here is out because
+// it was used up there, and buying it is done in Spoolman, so it is not on this list.
 export function toBuy(list) {
-  return list.filter((f) => f.out || f.low);
+  return list.filter((f) => (f.out ? !f.readonly : f.low));
 }
 
 // The shopping list: one plain view to read in a shop, big swatches first.
