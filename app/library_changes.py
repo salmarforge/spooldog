@@ -304,7 +304,8 @@ def trash_purge():
 def repath(old, new=None):
     """Keep queue items, collections, tags and the hidden list pointing at a moved or renamed folder/file. Several at
     once: old is {old: new} (names.path_fixer), and each list is written once."""
-    import aisuggest         # late: it imports this module
+    import aisuggest         # late: these import this module
+    import wishes
     tags.repath(old, new)
     descriptions.repath(old, new)
     aisuggest.repath(old, new)
@@ -312,6 +313,7 @@ def repath(old, new=None):
     catalogs.repath(old, new)
     mover.repath(old, new)
     ownthumb.repath(old, new)
+    wishes.repath(old, new)
     fix = path_fixer(old, new)
     with QUEUE_STORE.lock:
         q = QUEUE_STORE.load()

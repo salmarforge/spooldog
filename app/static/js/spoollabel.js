@@ -127,6 +127,7 @@ export async function openSpoolPage(code) {
   $('filAddBtn').hidden = true;
   $('filTitle').textContent = 'Spool';
   const body = $('filBody');
+  body.dataset.view = 'spool';
   body.innerHTML = '';
   body.append(skeletonRows(3));
   const data = await loadFilaments(true);

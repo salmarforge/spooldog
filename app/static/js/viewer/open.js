@@ -9,11 +9,13 @@ import { applyColours } from './colours.js';
 import { setCut, setXray } from './cut.js';
 import { disposeModel, updatePrevNext, loadModel, applyQueueItem, siblings, prefetchMesh } from './load.js';
 import { setKeysOpen } from './menu.js';
+import { takeWanted } from '../printcheck.js';
 import { openPanel, refreshPanels, arHide } from './panels.js';
 import { offerDelete } from './photos.js';
 import { initGL, resize, loop, measureReset, setSpin, setMenuOpen, setMeasure } from './scene.js';
 import { layout } from './size.js';
 import { V } from './state.js';
+import { viewerCanLine } from '../canprint.js';
 
 // What openViewer({view: …}) can start at. "under" is the usual angle turned upside down, for a model whose
 // interesting face is the one that sits on the bed (a face-down nameplate's flush letters).
@@ -25,7 +27,7 @@ const OPEN_VIEWS = {
 };
 
 function setDraftChrome(isDraft) {
-  for (const id of ['tStar', 'tRefs', 'tAR', 'tQueue', 'tTags', 'tCredit', 'vtags']) {
+  for (const id of ['tStar', 'tRefs', 'tAR', 'tQueue', 'tSimilar', 'tTags', 'tCredit', 'vtags']) {
     const el = $(id);
     if (el) el.hidden = isDraft;
   }
@@ -35,16 +37,16 @@ function setDraftChrome(isDraft) {
       if (el) el.hidden = true;
     }
     $('vtags').innerHTML = '';
-    if (V.openPane === 'refs' || V.openPane === 'queue') openPanel(null);
+    if (V.openPane === 'refs' || V.openPane === 'queue' || V.openPane === 'similar') openPanel(null);
   }
 }
 
 // A CAD file is only looked at: nothing that queues, estimates or sends it, and one line that says why.
 function setCadChrome(cad) {
-  if (cad) for (const id of ['tQueue', 'tAR', 'tOutcome']) $(id).hidden = true;     // setDraftChrome shows them again
+  if (cad) for (const id of ['tQueue', 'tAR', 'tSimilar', 'tOutcome']) $(id).hidden = true;     // setDraftChrome shows them again
   $('vcad').hidden = !cad;
   $('vcad').textContent = cad ? 'Export it as 3MF or STL from your CAD program to print it.' : '';
-  if (cad && V.openPane === 'queue') openPanel(null);
+  if (cad && (V.openPane === 'queue' || V.openPane === 'similar')) openPanel(null);
 }
 
 // ------------------------------------------------------------------ Open / close viewer
@@ -94,6 +96,7 @@ export async function openViewer(path, opts = {}) {
     $('tOrig').hidden = true;
   }
   $('vinfo').textContent = '';
+  viewerCanLine(path);
 
   let md;
   try {
@@ -144,7 +147,9 @@ export async function openViewer(path, opts = {}) {
   layout(true, V.openView);
   if (V.openView && V.openView.note) toast(V.openView.note, 2600);
   $('vload').hidden = true;
-  refreshPanels();
+  V.wantMark = isDraft ? null : takeWanted(path);
+  if (V.wantMark && V.openPane !== 'queue') openPanel('queue');
+  else refreshPanels();
   measureReset();
   if (!isDraft) updateStar(md.path);
   arHide();

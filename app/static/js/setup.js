@@ -4,12 +4,15 @@ import { $, cfg, loadSettings, hasPrinter, hasSlicer, canSend, bed, slicerDocUrl
 import { state, back, qpost } from './api.js';
 import { ask, sure, toast } from './ui.js';
 import { priorityCard } from './planner.js';
+import { aiCard } from './aisuggest.js';
 import { backupCard, fileListCard } from './backup.js';
 import { scanCard, sourcesCard } from './scan.js';
 import { timelapseCard } from './timelapse.js';
 import { notifyCard } from './notify.js';
 import { openOrcaModal } from './orca-modal.js';
 import { collSelect } from './sheets.js';
+import { wishSetupCard } from './wishes.js';
+import { filamentListCard } from './filamentlist.js';
 
 let onChange = () => {};
 
@@ -115,14 +118,14 @@ function rows(items, build, addLabel, blank) {
 }
 
 function topCard() {
-  const s = section('This install',
+  const s = section('This site',
     'What this site is set up with. Everything below can be changed here and takes effect straight away.');
   if (cfg.demo) s.prepend(el('p', { class: 'sdemo' }, 'Demo library'));
   s.append(el('p', { class: 'sline' }, hasPrinter() ? `Printer: ${[cfg.printer && cfg.printer.name, cfg.printer && cfg.printer.label].filter(Boolean).join(', ') || 'set up'}${cfg.printer && cfg.printer.camera ? ', camera from its own address' : ''} · build space ${bed().join(' × ')} mm` : 'Printer: not set up (set the printer address to connect one)'));
   const docLink = (txt) => el('a', { class: 'doclink', href: slicerDocUrl(), target: '_blank', rel: 'noopener', textContent: txt });
   if (!hasSlicer()) {
     s.append(el('p', { class: 'sline' },
-      'OrcaSlicer helper: not set up. Spooldog routes all slicing through your own OrcaSlicer (running locally or in a self-hosted container/web server). ',
+      'OrcaSlicer helper: not set up. It uses your own copy of OrcaSlicer to work out print time and grams. ',
       docLink('How to connect OrcaSlicer'), '.'));
   } else if (cfg.slicer && cfg.slicer.alive === false) {
     s.append(el('p', { class: 'sline' }, 'OrcaSlicer helper: set up, but not answering right now · ', docLink('Setup guide')));
@@ -138,7 +141,7 @@ function topCard() {
   });
   const sacts = el('div', { class: 'sacts' }, b);
   s.append(el('p', { class: 'sintro' },
-    'A catalog page lets you search and filter your library by group. The starter makes groups from your first folder level and subgroups from the second; edit them afterwards. '
+    'A catalog page lets you search and filter your library by group. Spooldog can suggest the groups from your folder names, and you can change them afterwards. '
     + 'Nothing in your library is moved or renamed.'),
     sacts);
   return s;
@@ -517,12 +520,28 @@ function spoolmanCard() {
   return s;
 }
 
+function costsCard() {
+  const s = section('Print costs',
+    'Type what you paid on each spool (Filaments page, or in Spoolman) and every print shows what it cost. Electricity is added when you give a price per hour.');
+  const cur = el('input', { type: 'text', value: cfg.currency || '', placeholder: '$', maxLength: 5, autocomplete: 'off' });
+  const power = el('input', { type: 'number', value: cfg.powerPerHour || '', placeholder: 'not counted', min: '0', step: 'any', inputMode: 'decimal' });
+  const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save' });
+  b.onclick = async () => {
+    if (await save({ currency: cur.value.trim(), powerPerHour: power.value }, 'Print costs saved')) {
+      state.filaments = null;
+      render();
+    }
+  };
+  s.append(field('Currency sign', cur, 'Shown beside every amount.'), field('Electricity per printing hour', power, 'Empty = not counted.'),
+    el('div', { class: 'sacts' }, b));
+  return s;
+}
+
 function presetsCard() {
   const cat = profileCatalog();
   const s = section('Print presets (OrcaSlicer)',
-    'Spooldog routes every profile and override through your connected OrcaSlicer. Four universal profiles (Draft, Everyday, Strong, Fine detail) '
-    + 'adapt automatically across printers, nozzles and layer heights. Save named presets here, open All settings… for every OrcaSlicer option, '
-    + 'or connect an AI assistant (such as Claude) under Agents to build and refine presets from your print photos and notes.');
+    'A preset is a saved set of print settings. Draft, Everyday, Strong and Fine detail are built in and fit themselves to your printer and nozzle. '
+    + 'Add your own here (All settings… shows every OrcaSlicer option), or let an AI assistant connected under Agents suggest some from your print photos and notes.');
   const baseOpts = cat.universal.map((u) => [u.id, u.name]);
   const nozzles = (cat.choices && cat.choices.nozzles) || [0.2, 0.4, 0.6, 0.8];
   const nozzleOpts = nozzles.map((n) => [String(n), `${n} mm`]);
@@ -580,7 +599,7 @@ function render() {
   const body = $('setupBody');
   const y = $('setup').scrollTop;
   body.innerHTML = '';
-  body.append(topCard(), scanCard({ el, section, save }), sourcesCard({ el, section, onChange }), presetsCard(), categoriesCard(), librariesCard(), filingCard(), siteCard(), spoolmanCard(), priorityCard({ el, section, save, render }), agentsCard(), integrationsCard(), timelapseCard({ el, section }), notifyCard({ el, section, field }));
+  body.append(topCard(), scanCard({ el, section, save }), sourcesCard({ el, section, onChange }), presetsCard(), categoriesCard(), librariesCard(), filingCard(), siteCard(), spoolmanCard(), costsCard(), filamentListCard({ el, section }), aiCard({ el, section, save, render }), priorityCard({ el, section, save, render }), wishSetupCard({ el, section, save, render }), agentsCard(), integrationsCard(), timelapseCard({ el, section }), notifyCard({ el, section, field }));
   body.append(backupCard({ el, section, changed: () => { onChange(); render(); } }), fileListCard({ el, section }));
   body.append(el('p', { class: 'snote' }, `Spooldog ${cfg.version || ''}`));
   $('setup').scrollTop = y;

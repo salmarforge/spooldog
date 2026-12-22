@@ -72,12 +72,78 @@ export function nowPrintingId() {
   return d && (d.state === 'printing' || d.state === 'paused') && d.queue_id ? d.queue_id : '';
 }
 
+// A read that hears nothing for this long is dropped and tried once more. A write is sent once only.
+const READ_MS = 15000;
+const WRITE_MS = 60000;
+const LONG_WRITE_MS = 600000;      // a backup, a restore or a model test answers only when it is done
+export const NO_ANSWER = 'No answer. Check before you try again';
+
+// fetch that always ends. The time limit is on silence, so a big list still arrives on a slow line.
+export async function request(url, opts = {}, writeMs = WRITE_MS) {
+  const read = !opts.method || opts.method === 'GET';
+  for (let tries = read ? 2 : 1; ; tries--) {
+    const stop = new AbortController();
+    let timer = 0;
+    const wait = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), read ? READ_MS : writeMs); };
+    try {
+      wait();
+      const r = await fetch(url, { ...opts, signal: stop.signal });
+      const parts = [];
+      const from = r.body && r.body.getReader();
+      for (let c; from && !(c = await from.read()).done;) { parts.push(c.value); wait(); }
+      const empty = [204, 205, 304].includes(r.status);
+      return new Response(empty ? null : new Blob(parts), { status: r.status, headers: r.headers });
+    } catch {
+      if (tries > 1) continue;
+      const err = new Error(read ? 'No connection' : NO_ANSWER);
+      err.unknown = !read;
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+// What to say when a write failed: "Not saved" only when the server said so.
+export const notSaved = (e) => (e.unknown ? e.message : 'Not saved: ' + e.message);
+
+// Queue, Printer and Filaments keep what was last read; each says since when if reading fails.
+export const seen = {
+  queue: { at: 0, lost: false, body: 'queueBody' },
+  printer: { at: 0, lost: false, body: 'printerBody' },
+  filaments: { at: 0, lost: false, body: 'filBody' },
+};
+
+export function mark(key, ok) {
+  const s = seen[key];
+  s.lost = !ok;
+  if (ok) s.at = Date.now();
+  paintStale(key);
+}
+
+export function paintStale(key) {
+  const s = seen[key];
+  const body = $(s.body);
+  let line = body.querySelector(':scope > .stale');
+  if (!s.lost) { if (line) line.remove(); return; }
+  const at = new Date(s.at);
+  const text = s.at
+    ? `No connection, shown as of ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
+    : 'No connection';
+  if (!line) {
+    line = document.createElement('p');
+    line.className = 'stale';
+    body.prepend(line);
+  }
+  line.textContent = text;
+}
+
 export async function qpost(url, body, method = 'POST') {
-  const r = await fetch(url, {
+  const r = await request(url, {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
-  });
+  }, url.startsWith('/api/queue') ? WRITE_MS : LONG_WRITE_MS);
   let j = {};
   try { j = await r.json(); } catch { /* non-JSON error */ }
   if (!r.ok) throw new Error(j.message || j.error || `Request failed (${r.status})`);
@@ -100,7 +166,7 @@ export function uploadOne(file, onprog, versionOf, into) {
       if (x.status < 300) res(j);
       else rej(new Error(j.message || j.error || `Upload failed (${x.status})`));
     };
-    x.onerror = () => rej(new Error('connection lost'));
+    x.onerror = () => rej(new Error(NO_ANSWER));
     x.send(file);
   });
 }
@@ -114,25 +180,35 @@ function pickFigureGrey(list) {
 export async function loadFilaments(force) {
   if (state.filaments && !force) return state.filaments;
   try {
-    const r = await fetch('/api/filaments');
+    const r = await request('/api/filaments');
     if (!r.ok) throw new Error(r.status);
     state.filaments = await r.json();
+    mark('filaments', true);
   } catch {
-    return { filaments: [], printer: { error: 'offline' }, error: true };
+    mark('filaments', false);
+    return state.filaments || { filaments: [], printer: { error: 'offline' }, error: true };
   }
   pickFigureGrey((state.filaments.filaments || []).filter(usable));
   return state.filaments;
 }
 
+let asked = 0;
+let answered = 0;       // on a slow line an older answer can arrive after a newer one
+
 export async function loadQueue() {
+  const n = ++asked;
   try {
-    const r = await fetch('/api/queue');
+    const r = await request('/api/queue');
     const j = await r.json();
     if (!r.ok || !Array.isArray(j.items)) throw new Error(j.error || r.status);
+    if (n < answered) return state.queueData;
+    answered = n;
     state.queueData = j;
+    mark('queue', true);
   } catch {
+    if (n < answered) return state.queueData;
     if (!state.queueData) state.queueData = { items: [], error: true };
-    else hooks.toast('Could not refresh the queue (showing the last saved list).');
+    mark('queue', false);
   }
   hooks.onQueueLoaded();
   return state.queueData;
@@ -159,7 +235,7 @@ export const listCsvUrl = (id) => '/api/queue/lists/' + id + '.csv';
 
 export async function loadColl() {
   try {
-    const r = await fetch('/api/collections' + (state.showHidden ? '?hidden=1' : ''));
+    const r = await request('/api/collections' + (state.showHidden ? '?hidden=1' : ''));
     if (!r.ok) throw new Error(r.status);
     state.collData = await r.json();
   } catch {
@@ -171,7 +247,7 @@ export async function loadColl() {
 export function loadCatalog(fresh) {
   if (state.catRows && !fresh) return Promise.resolve(state.catRows);
   if (!state.catLoading) {
-    state.catLoading = fetch('/api/catalogs' + (state.showHidden ? '?hidden=1' : ''))
+    state.catLoading = request('/api/catalogs' + (state.showHidden ? '?hidden=1' : ''))
       .then((r) => r.json())
       .then((d) => {
         state.catLoading = null;
@@ -192,7 +268,7 @@ export function loadCatalog(fresh) {
 // Tags and the hidden list (kept on the server, also for read-only libraries).
 // A path is a library path: file, folder, pack, or a file inside a pack.
 async function qget(url) {
-  const r = await fetch(url);
+  const r = await request(url);
   let j = {};
   try { j = await r.json(); } catch { /* non-JSON error */ }
   if (!r.ok) throw new Error(j.message || j.error || `Request failed (${r.status})`);

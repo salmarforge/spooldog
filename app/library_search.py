@@ -213,12 +213,16 @@ def _query_hits(snap, q):
 
 
 def grid(path="", flat=False, sort="name", printed="any", formats=None, source="", tag=None, q="",
-         show_hidden=False, offset=0, limit=120, printed_of=None):
+         show_hidden=False, offset=0, limit=120, printed_of=None,
+         can="any", can_of=None):
     """Models of a folder (or of everything under it with flat), filtered, sorted and in pages, from the index.
 
     printed_of: {path: "printed" | "failed"} from the queue's history. Answers the toolbar's listing contract:
     total/bytes of the filtered set, library for the whole library (no hidden, no Archive), items, folders
-    (their models and bytes), next."""
+    (their models and bytes), next.
+
+    can keeps what can be printed ("loaded", "shelf" which includes loaded) or what is "missing" something;
+    can_of(files) is canprint.check."""
     snap = get_index()
     path = (path or "").strip("/")
     if sort not in GRID_SORTS:
@@ -247,8 +251,10 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
     want_tags = [t.strip().lower() for t in (tag or ()) if t.strip()]
     hits = _query_hits(snap, q) if (q or "").strip() else None
 
+    if can not in ("any", "loaded", "shelf", "missing"):
+        raise ValidationError("Can print is one of any, loaded, shelf, missing.")
     lib_n = lib_b = 0
-    picked, folders = [], {}
+    found = []
     for e in snap.entries:
         kind, p = e[0], e[1]
         if kind != "model" and kind != "gcode":
@@ -277,6 +283,16 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
         pr = printed_of.get(p, "never")
         if printed != "any" and pr != printed:
             continue
+        found.append((p, size, pr, h, e[5]))
+
+    verdicts, checking = {}, 0
+    if can != "any":        # asked last: it reads each model it is given
+        verdicts, checking = can_of([(x[0], x[4]) for x in found])
+        keep = ("loaded", "shelf") if can == "shelf" else (can,)
+        found = [x for x in found if (verdicts.get(x[0]) or {}).get("state") in keep]
+
+    picked, folders = [], {}
+    for p, size, pr, h, v in found:
         rest = p[len(pre):]
         if not flat and "/" in rest:
             sub = rest.split("/", 1)[0]
@@ -286,7 +302,7 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
             f[0] += 1
             f[1] += size
             continue
-        picked.append((p, size, pr, h, e[5]))
+        picked.append((p, size, pr, h, v))
 
     total = len(picked)
     nbytes = sum(x[1] for x in picked)
@@ -310,8 +326,10 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
             "printed": pr, "thumb": f"/thumb?path={urllib.parse.quote(p, safe='')}&v={urllib.parse.quote(v + ownthumb.suffix(p), safe='')}",
             "project": proj, "hidden": h,
         })
+        if can != "any":
+            items[-1]["can"] = verdicts[p]
     out_folders = [] if flat else [
         {"path": pre + n, "name": n, "models": c[0], "bytes": c[1]} for n, c in sorted(folders.items(), key=lambda kv: kv[0].lower())]
     nxt = offset + limit
     return {"total": total, "bytes": nbytes, "library": {"models": lib_n, "bytes": lib_b},
-            "items": items, "folders": out_folders, "next": nxt if nxt < total else None}
+            "items": items, "folders": out_folders, "next": nxt if nxt < total else None, "checking": checking}

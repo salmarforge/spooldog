@@ -111,6 +111,7 @@ export function chipRow(list, onToggle, onClear) {
 // The layout is remembered in this browser, like the eye; the rest lasts until the page is reloaded.
 export const SORTS = [['name', 'Name A-Z'], ['name_desc', 'Name Z-A'], ['added', 'Newest added'], ['modified', 'Recently changed'], ['size', 'Largest']];
 export const PRINTED = [['any', 'Any'], ['printed', 'Printed'], ['never', 'Never printed'], ['failed', 'Failed']];
+export const CAN = [['any', 'Any'], ['loaded', 'With what’s loaded'], ['shelf', 'With spools I have'], ['missing', 'Missing something']];
 export const LAYOUTS = [['l', 'Large'], ['m', 'Medium'], ['c', 'Compact'], ['list', 'List']];
 export const FORMATS = ['stl', '3mf', 'obj', 'amf', 'gcode'];
 const LAYOUT_KEY = 'prints.layout';
@@ -121,6 +122,7 @@ export const tb = {
   sort: 'name',
   layout: pick(LAYOUT_KEY, LAYOUTS, 'm'),
   printed: 'any',
+  can: 'any',
   flat: false,
   formats: [],
   source: '',
@@ -128,7 +130,7 @@ export const tb = {
 const keep = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
 
 // Narrowing filters (the counter then shows what they leave); sort and layout only reorder or redraw.
-export const tbNarrowed = (search) => tb.printed !== 'any' || tb.formats.length > 0 || (search && !!tb.source);
+export const tbNarrowed = (search) => tb.printed !== 'any' || tb.can !== 'any' || tb.formats.length > 0 || (search && !!tb.source);
 // The paged listing replaces the folder view (or the search's own results) when anything differs from them.
 export const tbGridOn = (search) => tbNarrowed(search) || (!search && tb.flat) || tb.sort !== 'name';
 
@@ -147,6 +149,7 @@ export function tbQuery({ path = '', flat = tb.flat, q = '', tags = [], search =
   if (tb.printed !== 'any') u.set('printed', tb.printed);
   if (tb.formats.length) u.set('format', tb.formats.join(','));
   if (search && tb.source) u.set('source', tb.source);
+  if (tb.can !== 'any') u.set('can', tb.can);
   if (tags.length) u.set('tag', tags.join(','));
   if (q) u.set('q', q);
   if (state.showHidden) u.set('hidden', '1');
@@ -313,7 +316,7 @@ export function toolbar(ctx) {
   fb.className = 'lt-btn lt-fbtn';
   fb.setAttribute('aria-haspopup', 'true');
   fb.setAttribute('aria-expanded', 'false');
-  const nOn = tb.formats.length + (ctx.search && tb.source ? 1 : 0) + (PHONE.matches && tb.printed !== 'any' ? 1 : 0);
+  const nOn = (tb.can !== 'any' ? 1 : 0) + tb.formats.length + (ctx.search && tb.source ? 1 : 0) + (PHONE.matches && tb.printed !== 'any' ? 1 : 0);
   const fbl = document.createElement('span');
   fbl.className = 'lt-lbl';
   fbl.textContent = 'Filters';
@@ -326,7 +329,7 @@ export function toolbar(ctx) {
     fb.classList.add('on');
   }
   fb.setAttribute('aria-label', nOn ? `Filters, ${nOn} on` : 'Filters');
-  fb.title = 'Format and folder filters';
+  fb.title = 'Can I print it, format and folder filters';
 
   const menu = document.createElement('div');
   menu.className = 'lt-menu';
@@ -342,7 +345,7 @@ export function toolbar(ctx) {
     head('Layout'),
     chipGroup('Layout', LAYOUTS, (k) => tb.layout === k, (k) => { lays.children[LAYOUTS.findIndex(([x]) => x === k)].click(); }, 'lay'),
   );
-  menu.append(phoneBox, head('Format'), chipGroup('Format', FORMATS.map((f) => [f, f.toUpperCase()]), (k) => tb.formats.includes(k), (k) => {
+  menu.append(head('Can I print it now?'), chipGroup('Can I print it now?', CAN, (k) => tb.can === k, (k) => { tb.can = k; changed(); }), phoneBox, head('Format'), chipGroup('Format', FORMATS.map((f) => [f, f.toUpperCase()]), (k) => tb.formats.includes(k), (k) => {
     tb.formats = tb.formats.includes(k) ? tb.formats.filter((x) => x !== k) : [...tb.formats, k];
     changed();
   }));
@@ -354,7 +357,7 @@ export function toolbar(ctx) {
     clr.type = 'button';
     clr.className = 'fchip clr lt-clr';
     clr.textContent = 'Clear filters';
-    clr.onclick = () => { tb.printed = 'any'; tb.formats = []; tb.source = ''; changed(); };
+    clr.onclick = () => { tb.printed = 'any'; tb.can = 'any'; tb.formats = []; tb.source = ''; changed(); };
     menu.append(clr);
   }
   const rule = ctx.rule ? ctx.rule() : null;

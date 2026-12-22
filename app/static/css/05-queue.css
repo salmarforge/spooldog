@@ -442,3 +442,15 @@ dialog.dlg .agn-step input { width: 72px; text-align: center; }
   .qrow .qside { flex-wrap: wrap; gap: 8px; }
 }
 
+
+/* Wishes from the wish page, waiting at the top of the queue */
+.wishbox h2 { margin-top: 0; }
+.wishrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px; margin-bottom: 8px; background: var(--surface-1); border: 1px solid var(--border-subtle); border-radius: var(--r-md); }
+.wishrow img { width: 56px; height: 56px; object-fit: contain; background: var(--surface-thumb); border-radius: var(--r-sm); }
+.wishtext { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.wishtext small { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--dim); }
+.wishdot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--border-strong); }
+.wishacts { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.wishacts button { min-height: 40px; }
+.wishold { margin-bottom: 16px; }
+.wishold summary { cursor: pointer; padding: 8px 0; color: var(--text-secondary); }

@@ -13,6 +13,7 @@ All domain logic lives in focused sibling modules:
   credits.py        creator and licence per file, folder or catalog, and what the files themselves say
 """
 import gc
+import gzip
 import html
 import json
 import mimetypes
@@ -52,6 +53,7 @@ from queue_service import (
 )
 import aisuggest
 import backup
+import canprint
 import convert3mf
 import credits
 import descriptions
@@ -61,6 +63,7 @@ import headspool
 import catalogs
 import mcp
 import ownthumb
+import printcheck
 import meshio
 import mover
 import notify
@@ -69,12 +72,15 @@ import profiles
 import proposals
 import scanner
 import settings
+import similar
 import sources
 import spoolman
 import spoollabel
 import spoolmatch
 import tags
 import timelapse
+import wishes
+import wishserver
 from store import COLL_STORE, FILAMENT_STORE
 
 # Compiled route regexes
@@ -92,6 +98,7 @@ _RE_COLL_ID = re.compile(r"^/api/collections/([0-9a-z]{3,8})$")
 _RE_PRESET_ID = re.compile(r"^/api/presets/([a-z0-9_-]{1,24})$")
 _RE_HEAD_SPOOLS = re.compile(r"^/api/printer/heads/([1-9][0-9]?)/spools$")
 _RE_HEAD_SPOOL = re.compile(r"^/api/printer/heads/([1-9][0-9]?)/spool$")
+_RE_WISH = re.compile(r"^/api/wishes/([0-9a-f]{8})$")
 _RE_PROPOSAL = re.compile(r"^/api/proposals/([0-9a-f]{8})/(approve|deny)$")
 _RE_AR_FILE = re.compile(r"^/ar/([0-9a-f]{20})\.(usdz|glb)$")
 _RE_PHOTO_FILE = re.compile(r"^/photo/([0-9a-f]{8}-[0-9a-f]{6})\.jpg$")
@@ -140,6 +147,7 @@ class RateLimiter:
 
 _write_limiter = RateLimiter(rate_per_min=180, burst=60)
 _heavy_limiter = RateLimiter(rate_per_min=45, burst=15)
+_wish_limiter = RateLimiter(rate_per_min=10, burst=8)
 
 
 def firstrun():
@@ -167,6 +175,35 @@ def showcase_model():
         import demo_library
         return demo_library.SHOWCASE
     return next((r["path"] for r in recent() if r["kind"] == "model"), None)
+
+
+def accepts_gzip(header):
+    for part in (header or "").lower().split(","):
+        name, _, q = part.partition(";")
+        if name.strip() in ("gzip", "*"):
+            return q.replace(" ", "") not in ("q=0", "q=0.0", "q=0.00", "q=0.000")
+    return False
+
+
+def send_thumb(h, path, v):
+    """A model's picture; 204 when the site cannot draw one (the card shows its placeholder)."""
+    try:
+        p = make_thumb(path)
+    except AppError:
+        raise
+    except Exception:       # a model the site cannot read has no picture
+        p = None
+    if not p:
+        return h.send_bytes(b"", "image/webp", status=204)
+    # an address without the current v is asked again each time, so a changed picture shows at once
+    if ownthumb.current(path, v):
+        cc, extra = "public, max-age=31536000, immutable", None
+    else:
+        cc, extra = "private, no-cache", {"ETag": '"' + os.path.basename(p)[:-5] + '"'}
+        if h.headers.get("If-None-Match") == extra["ETag"]:
+            return h.send_bytes(b"", "image/webp", cc, status=304, extra=extra)
+    with open(p, "rb") as f:
+        return h.send_bytes(f.read(), "image/webp", cc, extra=extra)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -213,6 +250,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
 
     def send_bytes(self, body, ctype, cache="no-cache", status=200, extra=None):
+        # Scripts, styles, pages and JSON go out compressed; pictures, models and videos already are or gain little.
+        if status == 200 and len(body) > 1024 and (ctype.startswith("text/") or "json" in ctype):
+            extra = dict(extra or {}, Vary="Accept-Encoding")
+            if accepts_gzip(self.headers.get("Accept-Encoding")):
+                body = gzip.compress(body, 6, mtime=0)
+                extra["Content-Encoding"] = "gzip"
         self.send_response(status)
         self._write_common_headers(ctype, len(body), cache, extra)
         self.end_headers()
@@ -436,6 +479,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.body_json()        # read it, or a kept-alive connection takes the body as its next request
                 settings.update({"firstrunDismissed": True})
                 return self.send_json(firstrun())
+            m = _RE_WISH.match(u.path)
+            if m:
+                return self.send_json(wishes.decide(m.group(1), self.body_json().get("do")))
             if u.path == "/api/queue":
                 return self.send_json(q_add(self.body_json()))
             if u.path == "/api/queue/lists":
@@ -676,7 +722,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValidationError("Offset and limit are whole numbers.")
                 return self.send_json(grid(
                     q("path"), q("flat") == "1", q("sort") or "name", q("printed") or "any", split("format"),
-                    q("source"), split("tag"), q("q"), show_hidden, off, lim, printed_by_path()))
+                    q("source"), split("tag"), q("q"), show_hidden, off, lim, printed_by_path(),
+                    q("can") or "any", canprint.check))
+            if u.path == "/api/canprint":
+                return self.send_json(canprint.one(q("path")))
+            if u.path == "/api/similar":
+                return self.send_json(similar.similar(q("path"), show_hidden))
             if u.path == "/api/search":
                 snap = get_index()
                 return self.send_json({"results": catalogs.search(q("q"), show_hidden, q("scope")), "indexed": len(snap.entries)})
@@ -730,6 +781,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"prints": spool_prints(q("line"), q("hex"))})
             if u.path == "/api/filaments":
                 return self.send_json(self._filaments(*FILAMENT_STORE.parse()))
+            if u.path == "/api/wishes":
+                return self.send_json({"on": wishes.is_on(), "wishes": wishes.listing()})
             if u.path == "/api/queue":
                 out = q_list()
                 ag = self.agent()
@@ -813,6 +866,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(ar_status(q("key")))
             if u.path == "/api/estimate":
                 return self.send_json(estimate_get(q("id")))
+            if u.path == "/api/check":
+                return self.send_json(printcheck.check(q("path"), q("scale", "100")))
             m = _RE_AR_FILE.match(u.path)
             if m:
                 key, ext = m.group(1), m.group(2)
@@ -828,23 +883,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise NotFound(u.path)
                 return self.send_file(p, "image/jpeg", {})
             if u.path == "/thumb":
-                try:
-                    p = make_thumb(q("path"))
-                except AppError:
-                    raise
-                except Exception:       # a model the site cannot read has no picture; the card shows its placeholder
-                    p = None
-                if not p:
-                    return self.send_bytes(b"", "image/webp", status=204)
-                # an address without the current v is asked again each time, so a changed picture shows at once
-                if ownthumb.current(q("path"), q("v")):
-                    cc, extra = "public, max-age=31536000, immutable", None
-                else:
-                    cc, extra = "private, no-cache", {"ETag": '"' + os.path.basename(p)[:-5] + '"'}
-                    if self.headers.get("If-None-Match") == extra["ETag"]:
-                        return self.send_bytes(b"", "image/webp", cc, status=304, extra=extra)
-                with open(p, "rb") as f:
-                    return self.send_bytes(f.read(), "image/webp", cc, extra=extra)
+                return send_thumb(self, q("path"), q("v"))
             if u.path == "/mesh":
                 # revalidated on every open: a file replaced in place must never show its old mesh
                 # (was max-age=86400 with no version in the address)
@@ -974,6 +1013,7 @@ def main():
 
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
+    wishserver.start(wishserver.make_handler(Handler, _wish_limiter, send_thumb))
 
     def _shutdown(signum, _frame):
         log(f"received signal {signum}, shutting down")

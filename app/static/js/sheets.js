@@ -3,9 +3,9 @@
 import { pictureOffer } from './ownpic.js';
 import {
   $, enc, cfg, inCatLib, parentOf, projName, baseName, stem, dirHash, viewHash, srcHash, thumbUrl, fmtSize,
-  fmtMin, fmtEst, qDescribe, isTyping, busyPrinter, stripText, printedAt, hasPrinter,
+  fmtMin, fmtEst, costBits, qDescribe, isTyping, busyPrinter, stripText, printedAt, hasPrinter,
 } from './utils.js';
-import { state, hooks, qpost, loadQueue, loadColl, loadCatalog, nowPrintingId, back } from './api.js';
+import { state, hooks, qpost, loadQueue, loadColl, loadCatalog, nowPrintingId, back, request, mark, paintStale, seen } from './api.js';
 import {
   ask, sure, dialog, toast, toastAction, card, section, svgIcon, emptyState, errorState, skeletonGrid,
   skeletonRows, openPhoto, logPhotos, applyBadges, qBadge, badgeState,
@@ -145,6 +145,11 @@ export async function openHistory(keep) {
     ].filter(Boolean).join(' · ');
 
     c.append(stripNav(pics), t, sub);
+    if (it.cost) {
+      const money = document.createElement('small');
+      money.textContent = `Cost: ${costBits(it.cost).join(' · ')}`;
+      c.append(money);
+    }
     if (it.source) {
       const o = document.createElement('a');
       o.className = 'qfolder';
@@ -748,7 +753,7 @@ export async function openCollections() {
   }
   if (!here) {
     if (!collList().some(isSmart)) {
-      body.append(el('p', 'chint', 'Tip: filter the library (tags, printed, format…) and pick “Save as smart collection” in Filters. It keeps itself up to date.'));
+      body.append(el('p', 'cmore', 'Tip: filter the library (tags, printed, format…) and pick “Save as smart collection” in Filters. It keeps itself up to date.'));
     }
     return;
   }
@@ -776,13 +781,21 @@ export async function openCollections() {
 let printerT = 0;
 let lastAv = 0;
 let lastQv = 0;
+let polling = false;    // a second caller must not start a second chain of timers
 
 export async function pollPrinter() {
+  if (polling) return;
   clearTimeout(printerT);
   if (!hasPrinter()) return;
   if (!document.hidden) {
-    try { state.printerData = await (await fetch('/api/printer')).json(); }
-    catch { state.printerData = null; }
+    polling = true;
+    try {
+      const r = await request('/api/printer');
+      if (!r.ok) throw new Error(r.status);
+      state.printerData = await r.json();
+      mark('printer', true);
+    } catch { mark('printer', false); }
+    polling = false;
     renderStrip();
     if (!$('printer').hidden) renderPrinter();
     if (state.printerData && state.printerData.av) {
@@ -847,7 +860,10 @@ export function renderStrip() {
 }
 
 async function loadPrinterHist() {
-  try { state.printerHist = await (await fetch('/api/printer/history')).json(); }
+  try {
+    const r = await request('/api/printer/history');
+    if (r.ok) state.printerHist = await r.json();
+  }
   catch { /* keep last */ }
   if (!$('printer').hidden) renderPrinter();
 }
@@ -888,7 +904,7 @@ async function camTick() {
   if (cam.busy || $('printer').hidden || document.hidden || !cam.box || !cam.box.isConnected) return;
   cam.busy = true;
   try {
-    const r = await fetch('/api/printer/cam?t=' + Date.now(), { cache: 'no-store' });
+    const r = await request('/api/printer/cam?t=' + Date.now(), { cache: 'no-store' });
     if (!r.ok) throw new Error('no frame');
     const blob = await r.blob();
     if (blob.size !== cam.size) { cam.size = blob.size; cam.last = Date.now(); }
@@ -1001,7 +1017,10 @@ export function renderPrinter() {
   } else {
     const b = document.createElement('b');
     const sm = document.createElement('small');
-    if (d.state === 'offline' || !d.state) {
+    if (!state.printerData) {
+      b.textContent = seen.printer.lost ? 'Not read yet' : 'Reading the printer…';
+      sm.textContent = 'Checking again automatically.';
+    } else if (d.state === 'offline' || !d.state) {
       b.textContent = 'Printer not reachable';
       sm.textContent = 'The printer may be switched off or offline.';
     } else if (d.state === 'standby' || d.state === 'complete') {
@@ -1022,6 +1041,7 @@ export function renderPrinter() {
 
   grid.append(left, printLog());
   body.append(grid);
+  paintStale('printer');
 }
 
 // ================================================================== Catalog of a read-only library
@@ -1077,13 +1097,13 @@ export async function openCatalog(params) {
     const es = emptyState({
       icon: 'shield',
       title: 'No catalogs yet',
-      text: 'A catalog is one card for a model made of several files: every pack with two or more 3D files is one, and a folder or a selection of files can become one. Catalog rules add filters by group: the starter makes groups from your first folder level and subgroups from the second; you can edit them afterwards. Nothing in your library is moved or renamed.',
+      text: 'A catalog shows a model made of several files as one card. Packs with two or more 3D files become one by themselves. You can also add filters by group, suggested from your folders. Nothing in your library is moved or renamed.',
       actionLabel: 'Suggest catalog rules from my folders',
       onAction: async () => { if (await suggestCatalog()) openCatalog(params); },
     });
     const more = document.createElement('p');
     more.className = 'snote';
-    more.append('Prefer to write them yourself? The Spooldog README explains how, with an example in ', guide, '.');
+    more.append('To write the filter rules yourself, start from ', guide, '.');
     es.append(more);
     $('kBody').append(es);
     libraryHasFolders().then((ok) => {

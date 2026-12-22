@@ -2,6 +2,10 @@
    Prints — Design System & Layout
    Dark studio workshop theme: layered slate surfaces, crisp hairlines,
    emerald green primary accent, tabular metrics, iOS Safari + desktop ready.
+
+   Widths: 600 (phone, max-width), 900 (side navigation; below it bottom tabs),
+   1100 (details panel beside the grid). Use these for new or changed rules.
+   Touch is not a width: ask for (pointer: coarse), see 16-tablet.css.
    ========================================================================== */
 
 :root {
@@ -219,6 +223,7 @@ a {
 
 input[type="search"],
 input[type="text"],
+input[type="password"],
 input[type="number"],
 textarea,
 select {
@@ -231,6 +236,7 @@ select {
 
 input[type="search"]:focus,
 input[type="text"]:focus,
+input[type="password"]:focus,
 input[type="number"]:focus,
 textarea:focus,
 select:focus {
@@ -316,6 +322,8 @@ select:focus {
 }
 .empty-state .mini { margin-top: 8px; }
 
+.stale { margin: 0 0 10px; font-size: 13px; color: var(--dim); }
+[data-write][aria-busy="true"] { opacity: 0.5; cursor: progress; }
 .err {
   color: var(--danger);
   background: var(--danger-soft);

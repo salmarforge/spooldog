@@ -10,7 +10,7 @@ import { openNameplate, initNameplate } from './js/nameplate.js'; // the Namepla
 import { openDuplicates, initDuplicates } from './js/dupes.js'; // the Duplicates sheet
 import { initDetails } from './js/details.js';               // the details panel on wide screens
 import {
-  state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot,
+  state, hooks, sheetOpen, go, back, loadQueue, loadFilaments, loadColl, restoreSpot, seen,
 } from './js/api.js';
 import {
   toast, closePhoto, dismissPhoto, stepPhoto, initPhotoLightbox, initHeadMenu, applyBadges, qBadge,
@@ -21,10 +21,10 @@ import {
   openHistory, openCollections, openPrinter, renderPrinter, renderStrip, pollPrinter, openCatalog,
   saveCatalogScroll, initSheets,
 } from './js/sheets.js';
-import { openFilaments, initFilaments } from './js/filaments.js';
+import { openFilaments, refreshFilaments, initFilaments } from './js/filaments.js';
 import { openSpoolPage } from './js/spoollabel.js';
 import { crumbs, showDir, runSearch, bumpListToken, refreshHomeQueue, initBrowse } from './js/browse.js';
-import { initTags } from './js/tags.js';
+import { initTags, openQueueItem } from './js/tags.js';
 import { creditActive } from './js/credits.js';
 import { openCatalogPage, initCatalogs } from './js/catalogs.js';
 import { initOutcomeMenu } from './js/planner.js';
@@ -36,6 +36,7 @@ import {
 // Wire cross-module hooks
 hooks.onQueueLoaded = () => { qBadge(); applyBadges($('list')); refreshHomeQueue(); };
 hooks.route = route;
+hooks.queueItem = openQueueItem;
 hooks.showDir = showDir;
 hooks.openViewer = openViewer;
 hooks.closeViewer = closeViewer;
@@ -350,3 +351,16 @@ Promise.all([loadSettings(), loadExtraSources(), loadWrite()]).then(() => {
   startScanWatch();
   if (hasPrinter()) pollPrinter();
 });
+
+// Read again when the connection is back or the page is looked at again, without pulling a form away.
+function catchUp() {
+  if (document.hidden || isTyping() || document.querySelector('dialog[open]')) return;
+  if (!$('queue').hidden) openQueue();
+  else if (seen.queue.lost) loadQueue();
+  if (!$('fil').hidden) refreshFilaments();
+  else if (seen.filaments.lost) loadFilaments(true);
+}
+// 'offline' too: the read fails at once, so the line shows without anyone tapping.
+for (const e of ['online', 'offline']) window.addEventListener(e, () => { catchUp(); if (hasPrinter()) pollPrinter(); });
+document.addEventListener('visibilitychange', catchUp);      // the printer has its own
+setInterval(() => { if (seen.queue.lost || seen.filaments.lost) catchUp(); }, 15000);   // a weak signal fires no event
