@@ -23,7 +23,7 @@ function el(tag, props = {}, ...kids) {
 }
 
 const KIND = {
-  tags: 'Tags', collection_add: 'Collection', queue_add: 'Print queue', note: 'Note', preset: 'Print preset',
+  tags: 'Tags', collection_add: 'Collection', queue_add: 'Print queue', note: 'Note', preset: 'Print preset', description: 'Description',
 };
 const SOURCE = { filing: 'Filing helper', ai: 'AI suggestions' };
 const STATE = { approved: 'Approved', denied: 'Denied', failed: 'Could not be done' };
