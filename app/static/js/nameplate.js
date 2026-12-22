@@ -32,6 +32,18 @@ const PLAIN = [
   { hex: '#2B2B2E', colour: 'Dark grey' },
   { hex: '#F0F0EA', colour: 'Off-white' },
 ];
+// Pocket sizes cut open on the back of the plate, matching the server's presets.
+const POCKET_SIZES = [
+  ['magnet_6x2', 'Two 6 × 2 mm magnets'],
+  ['magnet_8x2', 'Two 8 × 2 mm magnets'],
+  ['magnet_10x3', 'Two 10 × 3 mm magnets'],
+  ['block_20x10', 'Two 20 × 10 mm block magnets'],
+  ['nfc_25', 'One 25 mm NFC tag'],
+];
+const POCKET_MAX = 2;   // the server's cap on pocket sizes per plate
+const POCKET_HINT = 'Recesses cut open on the back of the plate, clear of the name, the holes and the code. '
+  + 'The plate gets bigger when a pocket needs room.';
+const POCKET_FULL_HINT = 'Two pocket sizes is the most one plate carries. Untick one to swap it.';
 
 const form = {
   lines: [{ text: '', size: 14 }, { text: '', size: 9 }, { text: '', size: 7 }],
@@ -50,6 +62,7 @@ const form = {
   icon_scale: 0.8,     // icon height as a fraction of the text height
   icon_logo_name: '',  // shown name for an uploaded SVG, not sent
   qr: '',       // text or link for a QR code on the back of the plate
+  pockets: [],  // pocket preset ids cut open on the back, at most POCKET_MAX
 };
 let draft = null;      // { key, spec: JSON string it was built from, size_mm, warnings, count, plates, stroke_mm, nozzle_mm }
 let busy = false;
@@ -156,6 +169,7 @@ function spec() {
   const iconPart = icon ? { icon } : {};
   const qr = form.qr.trim();
   const qrPart = qr ? { qr } : {};
+  const pocketPart = form.pockets.length ? { pockets: form.pockets.slice() } : {};
   if (form.many) {
     return {
       names: nameRows(),
@@ -169,6 +183,7 @@ function spec() {
       ...(form.printer ? { printer: form.printer } : {}),
       ...iconPart,
       ...qrPart,
+      ...pocketPart,
       ...bolden,
     };
   }
@@ -182,6 +197,7 @@ function spec() {
     colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
     ...iconPart,
     ...qrPart,
+    ...pocketPart,
     ...bolden,
   };
 }
@@ -276,7 +292,7 @@ async function build() {
     key: j.key, spec: key, size_mm: j.size_mm, warnings: plainWarnings(j.warnings),
     count: j.count, plates: j.plates,
     stroke_mm: j.stroke_mm, nozzle_mm: j.nozzle_mm, thin_strokes: !!j.thin_strokes, thin_count: j.thin_count || 0,
-    bolden_mm: j.bolden_mm || 0, too_big: j.too_big || '',
+    bolden_mm: j.bolden_mm || 0, too_big: j.too_big || '', pockets: j.pockets || null,
   };
   if (draft.too_big) draft.warnings.unshift(draft.too_big);
   const thin = thinLine(draft);
@@ -294,6 +310,19 @@ function sizeLine(d) {
   return s && s.length >= 2 ? `The plate is ${Math.round(s[0])} × ${Math.round(s[1])} mm.` : '';
 }
 
+// What sits in the back of the plate, from the pockets the server reports.
+function pocketLine(d) {
+  const ps = d && d.pockets;
+  if (!ps || !ps.length) return '';
+  const WORDS = { 1: 'one', 2: 'two', 3: 'three', 4: 'four' };
+  const said = (p) => {
+    const n = p.count || (p.centers_mm ? p.centers_mm.length : 1);
+    const name = /magnet$/.test(p.label || '') ? `${p.label}s` : (p.label || 'pocket');
+    return `${WORDS[n] || n} ${name}`;
+  };
+  return `On the back: ${ps.map(said).join(' and ')}.`;
+}
+
 async function preview() {
   if (busy) return;
   setBusy(true, 'preview');
@@ -301,15 +330,15 @@ async function preview() {
   const d = await build();
   setBusy(false);
   if (!d) return;
-  say(d.warnings.length ? 'warn' : 'ok', [...d.warnings, sizeLine(d)]);
+  say(d.warnings.length ? 'warn' : 'ok', [...d.warnings, pocketLine(d), sizeLine(d)]);
   if (d.warnings.length) toast(d.warnings[0], 6000);
   // the viewer's draft mode: its back button closes it and comes back here with the fields kept
   // face-down plates show their letters on the bed face, so open the preview looking at that face;
-  // with a QR code, look straight at the back instead (the top when face down, the bed face when face up)
-  const qrOn = !!form.qr.trim();
+  // with a QR code or pockets, look straight at the back instead (the top when face down, the bed face when face up)
+  const backOn = !!form.qr.trim() || !!form.pockets.length;
   hooks.openViewer(plateName() + '.3mf', {
     draft: d.key,
-    view: qrOn ? (form.face_down ? 'codeTop' : 'codeUnder') : form.face_down ? 'under' : '',
+    view: backOn ? (form.face_down ? 'codeTop' : 'codeUnder') : form.face_down ? 'under' : '',
     onClose: () => { if (!$('np').hidden) $('npPreview').focus(); },
   });
 }
@@ -707,6 +736,32 @@ async function render() {
     textContent: 'A link or a short note cut into the back of the plate. The plate gets bigger when the code needs room. Leave it empty for no code.',
   });
 
+  const pocketRows = el('div', {});
+  const pocketHint = el('p', { class: 'np-hint' });
+  const pocketBoxes = [];
+  const paintPockets = () => {
+    const full = form.pockets.length >= POCKET_MAX;
+    for (const [id, cb] of pocketBoxes) {
+      const on = form.pockets.includes(id);
+      cb.checked = on;
+      cb.disabled = !on && full;
+    }
+    pocketHint.textContent = full ? POCKET_FULL_HINT : POCKET_HINT;
+  };
+  for (const [id, label] of POCKET_SIZES) {
+    const cb = el('input', { type: 'checkbox', id: 'npPocket' + id, checked: form.pockets.includes(id) });
+    cb.onchange = () => {
+      const at = form.pockets.indexOf(id);
+      if (cb.checked && at < 0) form.pockets.push(id);
+      else if (!cb.checked && at >= 0) form.pockets.splice(at, 1);
+      paintPockets();
+    };
+    pocketBoxes.push([id, cb]);
+    pocketRows.append(el('label', { class: 'np-check', htmlFor: 'npPocket' + id }, cb,
+      el('span', {}, el('b', { textContent: label }))));
+  }
+  paintPockets();
+
   const plate = el('section', { class: 'np-card' }, el('h3', { textContent: 'Plate' }),
     el('div', { class: 'np-lab', textContent: 'Shape' }),
     segmented('Plate shape', [['rounded', 'Rounded corners'], ['oval', 'Oval']], () => form.shape, (v) => { form.shape = v; }),
@@ -721,7 +776,10 @@ async function render() {
       return el('div', {}, seg, hint);
     })(),
     qrRow,
-    qrHint);
+    qrHint,
+    el('div', { class: 'np-lab', textContent: 'Pockets on the back (optional)' }),
+    pocketRows,
+    pocketHint);
 
   const swapCb = el('input', { type: 'checkbox', id: 'npColourChange', checked: form.colour_change });
   swapCb.onchange = () => { form.colour_change = swapCb.checked; };
@@ -761,7 +819,7 @@ async function render() {
 export function tagForSpool(spool, url) {
   const texts = [spool.colour, [spool.material, spool.finish === 'plain' ? '' : spool.finish].filter(Boolean).join(' '), spool.brand];
   form.lines = [10, 7, 6].map((size, i) => ({ text: String(texts[i] || '').slice(0, 40), size }));
-  Object.assign(form, { many: false, fixing: 'keyring', icon_side: 'none', qr: url, plate: hexOk(spool.hex) ? spool : null, text: null });
+  Object.assign(form, { many: false, fixing: 'keyring', icon_side: 'none', qr: url, pockets: [], plate: hexOk(spool.hex) ? spool : null, text: null });
   draft = null;
   go('#np');
 }
