@@ -352,10 +352,10 @@ async function convertPost(url, body) {
   }
   return j;
 }
-export const convertInspect = (path, target) =>
-  convertPost('/api/convert/inspect', target ? { path, target } : { path });
-export const convertProject = (path, target, mapping) =>
-  convertPost('/api/convert', { path, target, mapping });
+export const convertInspect = (path, target, plates) =>
+  convertPost('/api/convert/inspect', { path, ...(target ? { target } : {}), ...(plates ? { plates } : {}) });
+export const convertProject = (path, target, mapping, plates) =>
+  convertPost('/api/convert', { path, target, mapping, ...(plates ? { plates } : {}) });
 
 export function remember(path) {
   try {

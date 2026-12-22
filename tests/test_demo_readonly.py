@@ -103,7 +103,7 @@ class DemoReadonly(unittest.TestCase):
                 self.refused(method, path)
 
     def test_a_change_on_a_page_address_is_refused_too(self):
-        for path in ("/", "/app.js", "/css/01-base.css", "/docs/index.md", "/thumb?path=a.stl"):
+        for path in ("/", "/app.js", "/css/01-base.css", "/docs/index.md", "/thumb?path=a.stl", "/release"):
             for method in METHODS:
                 self.refused(method, path)
 

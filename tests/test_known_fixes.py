@@ -21,6 +21,7 @@ os.makedirs(os.environ["PRINTS_ROOT"])
 os.makedirs(os.environ["PRINTS_DATA"])
 
 import backup  # noqa: E402  (needs the temp folders above)
+import queue_items  # noqa: E402
 import server  # noqa: E402
 
 
@@ -65,6 +66,19 @@ class SettingsLists(unittest.TestCase):
             for bad in (1, "a", None, [], 0):
                 st, out = self.post({key: [bad]})
                 self.assertEqual((st, out["error"]), (400, f"{what} must be a list of entries."), (key, bad))
+
+
+class PicturesInTheQueue(unittest.TestCase):
+    def test_a_picture_is_refused_and_an_item_is_not_swapped_to_one(self):
+        root = os.environ["PRINTS_ROOT"]
+        for name in ("part.stl", "look.png"):
+            with open(os.path.join(root, name), "wb") as f:
+                f.write(b"solid x\nendsolid x\n")
+        with self.assertRaises(server.ValidationError):
+            queue_items.q_add({"path": "look.png"})
+        item = queue_items.q_add({"path": "part.stl", "by": "claude"})
+        with self.assertRaises(server.ValidationError):
+            queue_items.q_change(item["id"], {"path": "look.png"})
 
 
 class BackupPaths(unittest.TestCase):

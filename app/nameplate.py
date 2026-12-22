@@ -7,6 +7,7 @@ import csv
 import errno
 import hashlib
 import io
+import itertools
 import json
 import math
 import os
@@ -64,6 +65,31 @@ _QR_TEXT_ERROR = "QR text must be a link or a short note of at most 100 characte
 _QR_TOO_LONG_ERROR = "That QR text is too long for the back of a nameplate."
 _QR_ROOM_ERROR = "There is no room for a QR code on the back of this plate."
 _QR_THIN_ERROR = "The plate is too thin for a QR code on the back."
+_POCKET_PRESETS = {
+    "magnet_6x2": {"label": "6 × 2 mm magnet", "shape": "round", "item_mm": [6.0, 6.0, 2.0], "count": 2},
+    "magnet_8x2": {"label": "8 × 2 mm magnet", "shape": "round", "item_mm": [8.0, 8.0, 2.0], "count": 2},
+    "magnet_10x3": {"label": "10 × 3 mm magnet", "shape": "round", "item_mm": [10.0, 10.0, 3.0], "count": 2},
+    "block_20x10": {"label": "20 × 10 mm block magnet", "shape": "rect", "item_mm": [20.0, 10.0, 3.0], "count": 2},
+    "nfc_25": {"label": "25 mm NFC tag", "shape": "round", "item_mm": [25.0, 25.0, 1.0], "count": 1},
+}
+_POCKET_PRESET_ORDER = ("magnet_6x2", "magnet_8x2", "magnet_10x3", "block_20x10", "nfc_25")
+_POCKET_FIT_MM = 0.4
+_POCKET_CORNER_MM = 1.5
+_POCKET_MIN_FLOOR_MM = 1.2
+_POCKET_FLOOR_LAYERS = 3.0
+_POCKET_EDGE_CLEAR_MM = 1.5
+_POCKET_HOLE_CLEAR_MM = 1.5
+_POCKET_TEXT_CLEAR_MM = 1.5
+_POCKET_QR_CLEAR_MM = 1.5
+_POCKET_GAP_MM = 2.0
+_POCKET_GROW_LIMIT_MM = 60.0
+_POCKET_MAX_PRESETS = 2
+_POCKET_ROOM_ERROR = (
+    "There is no room for these pockets on the back of this plate. "
+    "Pick a smaller pocket or only one size."
+)
+_POCKET_UNKNOWN_ERROR = "Unknown pocket size; pick one of the magnet or NFC sizes."
+_POCKET_TOO_MANY_ERROR = "At most two pocket sizes on one nameplate."
 _ICON_SIDES = ("none", "left", "right")
 _ICON_SCALE_MIN = 0.2
 _ICON_SCALE_MAX = 1.0
@@ -2807,12 +2833,230 @@ def _stroke_fields(groups, nozzle_mm: float) -> dict:
     }
 
 
+# ---------------------------------------------------------------- Magnet & NFC pockets on the back
+
+def _pocket_preset(preset_id):
+    return _POCKET_PRESETS.get(str(preset_id or "").strip().lower())
+
+
+def _pocket_ids_from_spec(raw):
+    """Read spec['pockets'] as known pocket sizes: (preset ids, error)."""
+    if raw in (None, "", {}, []):
+        return [], None
+    if not isinstance(raw, list):
+        return None, "Pockets must be a list of pocket sizes."
+    ids = []
+    for entry in raw:
+        if isinstance(entry, dict):
+            entry = entry.get("preset") or entry.get("id") or entry.get("name")
+        pid = str(entry or "").strip().lower()
+        if not pid:
+            continue
+        if _pocket_preset(pid) is None:
+            return None, _POCKET_UNKNOWN_ERROR
+        if pid not in ids:
+            ids.append(pid)
+    if len(ids) > _POCKET_MAX_PRESETS:
+        return None, _POCKET_TOO_MANY_ERROR
+    return ids, None
+
+
+def _pocket_open_mm(preset_id):
+    """A pocket as it is cut: the item with a little room to drop it in, and how deep it sits."""
+    preset = _pocket_preset(preset_id)
+    item_w, item_h, item_t = preset["item_mm"]
+    return item_w + _POCKET_FIT_MM, item_h + _POCKET_FIT_MM, item_t + _POCKET_FIT_MM
+
+
+def _pocket_min_floor_mm(nozzle_mm: float) -> float:
+    """Solid plate a pocket must leave under its floor, so it stays a pocket and not a hole through."""
+    return max(_POCKET_MIN_FLOOR_MM, _POCKET_FLOOR_LAYERS * float(nozzle_mm))
+
+
+def _pocket_block(preset_id) -> dict:
+    preset = _pocket_preset(preset_id)
+    open_w, open_h, depth_mm = _pocket_open_mm(preset_id)
+    return {
+        "preset": str(preset_id).strip().lower(),
+        "label": preset["label"],
+        "shape": preset["shape"],
+        "item_mm": list(preset["item_mm"]),
+        "open_mm": [round(open_w, 4), round(open_h, 4)],
+        "depth_mm": round(depth_mm, 4),
+        "count": preset["count"],
+        "hw": 0.5 * open_w,
+        "hh": 0.5 * open_h,
+    }
+
+
+def _pocket_contour(cx: float, cy: float, w: float, h: float, shape: str):
+    """CW contour of one pocket: a circle for a round item, a rounded rectangle for a block item."""
+    if shape == "rect":
+        corner = min(_POCKET_CORNER_MM, 0.5 * min(w, h))
+        return list(reversed(_shift_contour(_rounded_rect_contour(w, h, corner), cx, cy)))
+    return _circle_hole_contour(cx, cy, 0.5 * max(w, h))
+
+
+def _pocket_rect(cx: float, cy: float, hw: float, hh: float):
+    return (cx - hw, cy - hh, cx + hw, cy + hh)
+
+
+def _rect_grown(rect, by: float):
+    return (rect[0] - by, rect[1] - by, rect[2] + by, rect[3] + by)
+
+
+def _rects_touch(a, b) -> bool:
+    """True when two rectangles overlap or meet."""
+    return not (a[2] <= b[0] + 1e-6 or b[2] <= a[0] + 1e-6 or a[3] <= b[1] + 1e-6 or b[3] <= a[1] + 1e-6)
+
+
+def _pocket_rect_fits(rect, plate_outer, forbidden) -> bool:
+    """A pocket box that stays inside the plate outline and clear of everything it has to avoid."""
+    if any(_rects_touch(rect, f) for f in forbidden):
+        return False
+    x0, y0, x1, y1 = rect
+    mid_x, mid_y = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+    for px, py in ((x0, y0), (x1, y0), (x1, y1), (x0, y1), (mid_x, y0), (x1, mid_y), (mid_x, y1), (x0, mid_y)):
+        if not _point_in_polygon(px, py, plate_outer):
+            return False
+        if _min_dist_to_contour(px, py, plate_outer) < _POCKET_EDGE_CLEAR_MM:
+            return False
+    return True
+
+
+def _pocket_zone_centers(block, zone: str, shift: float, text_cx: float, text_cy: float,
+                        text_hw: float, text_hh: float):
+    """Where one pocket group sits for one arrangement: beside the name, under it, over it, or at one end."""
+    hw, hh, count = block["hw"], block["hh"], block["count"]
+    if zone == "spread":
+        off = text_hw + _POCKET_TEXT_CLEAR_MM + hw
+        return [(text_cx - off, text_cy), (text_cx + off, text_cy)]
+    if zone in ("below", "above"):
+        sign = -1.0 if zone == "below" else 1.0
+        cy = text_cy + sign * (text_hh + _POCKET_TEXT_CLEAR_MM + hh) + sign * shift
+        off = hw + 0.5 * _POCKET_GAP_MM
+        return [(text_cx - off, cy), (text_cx + off, cy)] if count == 2 else [(text_cx, cy)]
+    sign = -1.0 if zone == "left" else 1.0
+    cx = text_cx + sign * (text_hw + _POCKET_TEXT_CLEAR_MM + hw) + sign * shift
+    off = hh + 0.5 * _POCKET_GAP_MM
+    return [(cx, text_cy - off), (cx, text_cy + off)] if count == 2 else [(cx, text_cy)]
+
+
+_POCKET_ZONES = ("spread", "below", "above", "left", "right")
+
+
+def _pocket_arrangements(blocks, text_cx: float, text_cy: float, text_hw: float, text_hh: float):
+    """Pocket placements to try, two groups in the same zone stacked away from the name."""
+    for zones in itertools.product(_POCKET_ZONES, repeat=len(blocks)):
+        if any(zone == "spread" and block["count"] != 2 for zone, block in zip(zones, blocks)):
+            continue
+        placed = []
+        stacked = {}
+        for zone, block in zip(zones, blocks):
+            shift = stacked.get(zone, 0.0)
+            centers = _pocket_zone_centers(block, zone, shift, text_cx, text_cy, text_hw, text_hh)
+            stacked[zone] = shift + (
+                2.0 * block["hh"] + _POCKET_GAP_MM if zone in ("below", "above")
+                else 2.0 * block["hw"] + _POCKET_GAP_MM
+            )
+            placed.append((block, zone, centers))
+        yield placed
+
+
+def _pocket_places(plate_outer, forbidden, blocks, text_cx: float, text_cy: float,
+                   text_hw: float, text_hh: float):
+    """The first arrangement where every pocket fits: [(block, zone, centers)], or None."""
+    for placed in _pocket_arrangements(blocks, text_cx, text_cy, text_hw, text_hh):
+        boxes = [(_pocket_rect(cx, cy, block["hw"], block["hh"]), block)
+                 for block, _, centers in placed for cx, cy in centers]
+        for i, (rect, _) in enumerate(boxes):
+            neighbours = [_rect_grown(other, 0.5 * _POCKET_GAP_MM) for j, (other, _) in enumerate(boxes) if j != i]
+            if not _pocket_rect_fits(rect, plate_outer, list(forbidden) + neighbours):
+                break
+        else:
+            return placed
+    return None
+
+
+def _pocket_grown_to_fit(plate_w: float, plate_h: float, shape: str, corner_mm: float,
+                         forbidden, blocks, mode: str, text_cx: float, text_cy: float,
+                         text_hw: float, text_hh: float):
+    """Grow the plate outline until every pocket fits: (plate_w, plate_h, outer, placed, grew_mm, grew_word).
+
+    The outline grows around the hanging holes and the laid-out name, so a nameplate gets bigger rather
+    than a pocket too shallow to hold its magnet. Growth is capped at `_POCKET_GROW_LIMIT_MM` only, so a
+    small plate still gets room for the pocket it was asked for, and a plate hung by its ends grows taller
+    first so its holes stay at the ends.
+    """
+    limit = _POCKET_GROW_LIMIT_MM
+    if mode in ("ends", "slot"):
+        attempts = [(True, False), (True, True), (False, True)]
+    elif plate_h <= plate_w:
+        attempts = [(True, False), (False, True), (True, True)]
+    else:
+        attempts = [(False, True), (True, False), (True, True)]
+
+    for grow_height, grow_width in attempts:
+        base_w, base_h = plate_w, plate_h
+        word = "taller" if grow_height and not grow_width else "wider" if grow_width else "bigger"
+
+        def placed_at(grew: float):
+            w = base_w + (grew if grow_width else 0.0)
+            h = base_h + (grew if grow_height else 0.0)
+            outer = _qr_outer_contour(w, h, shape, corner_mm)
+            placed = _pocket_places(outer, forbidden, blocks, text_cx, text_cy, text_hw, text_hh)
+            return None if placed is None else (w, h, outer, placed)
+
+        if limit <= 0.0 or placed_at(limit) is None:
+            continue
+        lo, hi = 0.0, limit
+        for _ in range(24):
+            mid = 0.5 * (lo + hi)
+            if placed_at(mid) is None:
+                lo = mid
+            else:
+                hi = mid
+        grown = placed_at(round(hi * 10.0 + 0.999) / 10.0)
+        if grown is not None:
+            w, h, outer, placed = grown
+            return w, h, outer, placed, max(h - base_h, w - base_w), word
+    return None
+
+
+def _plate_recess_body(outer, holes, recesses, z0: float, z1: float, back_at_top: bool):
+    """A plate body from z0 to z1 with recess cuts opened on its back face.
+
+    Each recess is (contour, depth_mm) measured from the back face inwards, and the plate is built in
+    bands between the depths, so a shallow recess and a deeper one on the same face both keep their floor.
+    The back face is the top (z1) for a face-down nameplate and the bottom (z0) for a face-up one.
+    """
+    span = z1 - z0
+    depths = sorted({0.0, span} | {min(max(float(d), 0.0), span) for _, d in recesses})
+    body = None
+    for a, b in zip(depths, depths[1:]):
+        if b - a <= 1e-9:
+            continue
+        holes_here = list(holes) + [c for c, d in recesses if min(max(float(d), 0.0), span) >= b - 1e-9]
+        if back_at_top:
+            z_lo, z_hi = z1 - b, z1 - a
+        else:
+            z_lo, z_hi = z0 + a, z0 + b
+        slab = _extrude_groups([(outer, holes_here)], z_lo, z_hi)
+        body = slab if body is None else _join_meshes(body, slab)
+    if body is None:
+        return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 3), dtype=np.int32)
+    return body
+
+
 def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     """Build a two-colour nameplate from spec.
 
     Returns:
-      {"ok": bool, "size_mm": [w, h, t], "bodies": {"plate": (verts, tris), "text": (verts, tris)},
+      {"ok": bool, "size_mm": [w, h, t], "plate_mm": float, "bodies": {"plate": (verts, tris), "text": (verts, tris)},
        "warnings": [str], ...}
+
+    "plate_mm" is the plate thickness actually built: a pocket can thicken the plate past what the spec
+    asked for, and everything measured from the top of the plate (the colour swap height) needs this one.
 
     With spec["face_down"] the whole nameplate is mirrored left-to-right and built face down: the
     letters sit at z 0..text_mm inlaid into the plate, which fills the rest of the plate outline at
@@ -2848,6 +3092,10 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     qr_text, qr_error = _qr_text_from_spec(spec.get("qr"))
     if qr_error is not None:
         return {"ok": False, "error": qr_error, "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
+
+    pocket_ids, pocket_error = _pocket_ids_from_spec(spec.get("pockets"))
+    if pocket_error is not None:
+        return {"ok": False, "error": pocket_error, "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
 
     hole_spec = spec.get("hole")
     hole_d = 0.0
@@ -3151,10 +3399,6 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     if stroke_info["thin_strokes"]:
         warnings.append(_thin_stroke_warning(stroke_info["stroke_mm"], nozzle_mm))
 
-    # Extrude plate and text. Face down mirrors the whole layout and inlays the letters into the
-    # bottom of the plate, so both colours share the bottom face and sit on the bed together.
-    total_t = plate_mm + text_mm
-
     # An optional text or link goes into the back of the plate as a shallow recessed QR code.
     qr_info = None
     qr_grid = None
@@ -3190,38 +3434,93 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
             "center_mm": [round(qr_cx, 4), round(qr_cy, 4)],
         }
 
+    # Magnet and NFC pockets cut open on the back of the plate, clear of the name, the holes and the code.
+    pocket_blocks = [_pocket_block(pid) for pid in pocket_ids]
+    pocket_info = None
+    pocket_cuts = []
+    if pocket_blocks:
+        built_holes = [_mirror_contour_x(h) for h in plate_holes] if face_down else plate_holes
+        laid_groups = _mirror_groups_x(content_groups) if face_down else content_groups
+        laid_x = [p[0] for outer, holes in laid_groups for p in itertools.chain(outer, *holes)]
+        laid_y = [p[1] for outer, holes in laid_groups for p in itertools.chain(outer, *holes)]
+        x_lo, x_hi, y_lo, y_hi = min(laid_x), max(laid_x), min(laid_y), max(laid_y)
+        text_cx, text_cy = 0.5 * (x_lo + x_hi), 0.5 * (y_lo + y_hi)
+        text_hw, text_hh = 0.5 * (x_hi - x_lo), 0.5 * (y_hi - y_lo)
+
+        forbidden = [_rect_grown(_qr_hole_bounds(h), _POCKET_HOLE_CLEAR_MM) for h in built_holes]
+        forbidden.append(_rect_grown((x_lo, y_lo, x_hi, y_hi), _POCKET_TEXT_CLEAR_MM))
+        if qr_info is not None:
+            forbidden.append(_rect_grown(
+                (qr_cx - qr_half, qr_cy - qr_half, qr_cx + qr_half, qr_cy + qr_half), _POCKET_QR_CLEAR_MM))
+
+        placed = _pocket_places(plate_outer, forbidden, pocket_blocks, text_cx, text_cy, text_hw, text_hh)
+        if placed is None:
+            grown = _pocket_grown_to_fit(
+                plate_w, plate_h, shape, corner_mm, forbidden, pocket_blocks,
+                "ends" if fixing in ("keyring", "screws") else "slot" if fixing == "slot" else "plain",
+                text_cx, text_cy, text_hw, text_hh,
+            )
+            if grown is None:
+                return {"ok": False, "error": _POCKET_ROOM_ERROR, "size_mm": [0.0, 0.0, 0.0], "bodies": {},
+                        "warnings": warnings}
+            plate_w, plate_h, plate_outer, placed, grew_mm, grew_word = grown
+            warnings.append(f"The plate is {grew_mm:.0f} mm {grew_word} so the pockets fit on the back.")
+
+        deepest = max(block["depth_mm"] for block, _, _ in placed)
+        floor_mm = _pocket_min_floor_mm(nozzle_mm)
+        if plate_mm < deepest + floor_mm:
+            plate_mm = math.ceil((deepest + floor_mm) * 10.0) / 10.0
+            warnings.append(
+                f"The plate is {plate_mm:.1f} mm thick so the pockets keep their {plate_mm - deepest:.1f} mm floor."
+            )
+
+        pocket_info = []
+        for block, zone, centers in placed:
+            open_w, open_h = block["open_mm"]
+            for cx, cy in centers:
+                pocket_cuts.append(
+                    (_pocket_contour(cx, cy, open_w, open_h, block["shape"]), block["depth_mm"])
+                )
+            pocket_info.append({
+                "preset": block["preset"],
+                "label": block["label"],
+                "item_mm": block["item_mm"],
+                "open_mm": [round(open_w, 4), round(open_h, 4)],
+                "depth_mm": block["depth_mm"],
+                "count": len(centers),
+                "where": zone,
+                "centers_mm": [[round(cx, 4), round(cy, 4)] for cx, cy in centers],
+            })
+
+    total_t = plate_mm + text_mm
+
+    # Recess cuts on the back face of the plate: the code area and any magnet or NFC pockets.
+    recesses = ([(code_square, _QR_DEPTH_MM)] if qr_info is not None else []) + pocket_cuts
+
+    # Extrude plate and text. Face down mirrors the whole layout and inlays the letters into the
+    # bottom of the plate, so both colours share the bottom face and sit on the bed together.
     if face_down:
         raised_groups = _mirror_groups_x(content_groups)
         text_verts, text_tris = _extrude_groups(raised_groups, 0.0, text_mm)
         first_layer = _extrude_groups(_inlay_groups(plate_outer, plate_holes, raised_groups), 0.0, text_mm)
         plate_band = [(_mirror_contour_x(plate_outer), [_mirror_contour_x(h) for h in plate_holes])]
-        if qr_info is None:
-            plate_verts, plate_tris = _join_meshes(first_layer, _extrude_groups(plate_band, text_mm, total_t))
-        else:
-            # The back of a face-down plate is its top face, so the code area is cut down from total_t.
-            top_band = _extrude_groups(
-                [(plate_band[0][0], plate_band[0][1] + [code_square])],
-                total_t - _QR_DEPTH_MM,
-                total_t,
-            )
-            light_band = _extrude_groups(light_groups, total_t - _QR_DEPTH_MM, total_t)
+        # The back of a face-down plate is its top face, so the cuts open down from total_t.
+        body = _plate_recess_body(plate_band[0][0], plate_band[0][1], recesses, text_mm, total_t, True)
+        plate_verts, plate_tris = _join_meshes(first_layer, body)
+        if qr_info is not None:
             plate_verts, plate_tris = _join_meshes(
-                _join_meshes(first_layer, _extrude_groups(plate_band, text_mm, total_t - _QR_DEPTH_MM)),
-                _join_meshes(top_band, light_band),
+                (plate_verts, plate_tris),
+                _extrude_groups(light_groups, total_t - _QR_DEPTH_MM, total_t),
             )
-    elif qr_info is None:
-        plate_verts, plate_tris = _extrude_groups([(plate_outer, plate_holes)], 0.0, plate_mm)
-        text_verts, text_tris = _extrude_groups(content_groups, plate_mm, total_t)
     else:
-        # The back of a face-up plate is its bottom face, so the code area is cut up from z = 0.
-        plate_verts, plate_tris = _join_meshes(
-            _join_meshes(
-                _extrude_groups([(plate_outer, plate_holes)], _QR_DEPTH_MM, plate_mm),
-                _extrude_groups([(plate_outer, plate_holes + [code_square])], 0.0, _QR_DEPTH_MM),
-            ),
-            _extrude_groups(light_groups, 0.0, _QR_DEPTH_MM),
-        )
+        # The back of a face-up plate is its bottom face, so the cuts open up from z = 0.
+        plate_verts, plate_tris = _plate_recess_body(plate_outer, plate_holes, recesses, 0.0, plate_mm, False)
         text_verts, text_tris = _extrude_groups(content_groups, plate_mm, total_t)
+        if qr_info is not None:
+            plate_verts, plate_tris = _join_meshes(
+                (plate_verts, plate_tris),
+                _extrude_groups(light_groups, 0.0, _QR_DEPTH_MM),
+            )
 
     if len(plate_tris) == 0 or len(text_tris) == 0:
         return {
@@ -3246,6 +3545,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
         "ok": True,
         "overlay": overlay,
         "size_mm": [round(float(plate_w), 4), round(float(plate_h), 4), round(float(total_t), 4)],
+        "plate_mm": round(float(plate_mm), 4),
         "bodies": {
             "plate": (plate_verts, plate_tris),
             "text": (text_verts, text_tris),
@@ -3258,6 +3558,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
         "face_down": face_down,
         "icon": icon_info,
         "qr": qr_info,
+        "pockets": pocket_info,
     }
 
 
@@ -3312,7 +3613,7 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
     """Build nameplate from spec and write a core-spec two-object 3MF to path.
 
     When spec['colour_change'] is true (the default), also writes Orca-family
-    Metadata/custom_gcode_per_layer.xml so the swap happens before the first layer above plate_mm.
+    Metadata/custom_gcode_per_layer.xml so the swap happens before the first layer above the built plate.
     Face-down nameplates (spec['face_down']) get no such pause: both colours are printed in the first layers.
     Returns the same dict as build(spec) without the 'bodies' key.
     """
@@ -3324,7 +3625,8 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
     colours = spec.get("colours") if isinstance(spec.get("colours"), dict) else {}
     plate_col = _normalize_colour(colours.get("plate"), _DEFAULT_COLOURS["plate"])
     text_col = _normalize_colour(colours.get("text"), _DEFAULT_COLOURS["text"])
-    plate_mm = float(spec.get("plate_mm") if spec.get("plate_mm") is not None else 2.0)
+    # The thickness actually built: a pocket thickens the plate, and the swap must sit above its real top.
+    plate_mm = float(res["plate_mm"]) if res.get("plate_mm") is not None else 2.0
     raw_cc = spec.get("colour_change")
     colour_change = True if raw_cc is None else bool(raw_cc)
     if res.get("face_down"):
@@ -3362,7 +3664,7 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
         zf.writestr("_rels/.rels", _RELS_XML)
         zf.writestr("3D/3dmodel.model", model_xml)
         if colour_change:
-            # Strictly above plate_mm (below any real layer height) so Orca matches the first text layer, not the plate's top layer.
+            # Strictly above the built plate (below any real layer height) so Orca matches the first text layer, not the plate's top layer.
             zf.writestr("Metadata/custom_gcode_per_layer.xml", _custom_gcode_per_layer_xml(plate_mm + 0.01, text_col))
 
     return out
@@ -3790,7 +4092,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
     line_sizes = batch_spec["line_sizes"]
     bed_mm = batch_spec["bed_mm"]
     bed_origin = batch_spec["bed_origin"]
-    plate_mm = float(batch_spec["plate_mm"])
+    built_plate_mm = float(batch_spec["plate_mm"])  # build() thickens the plate when a pocket needs the room
     colours = batch_spec["colours"]
     plate_col = colours["plate"]
     text_col = colours["text"]
@@ -3806,6 +4108,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
     seen_warnings = set()
     thin_count = 0
     thinnest = None
+    pocket_layout = None
 
     if not batch_spec.get("bed_known", True):
         w_msg = f"No printer bed size found in profiles; using {bed_mm[0]:g} × {bed_mm[1]:g} mm."
@@ -3837,8 +4140,13 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
             "colours": colours,
             "icon": batch_spec.get("icon"),
             "qr": batch_spec.get("qr"),
+            "pockets": batch_spec.get("pockets"),
         }
         res = build(single_spec, font_path=font_path)
+        if res.get("plate_mm") is not None:
+            built_plate_mm = max(built_plate_mm, float(res["plate_mm"]))
+        if pocket_layout is None and res.get("pockets"):
+            pocket_layout = res["pockets"]
         s = res.get("stroke_mm")
         if s is not None and (thinnest is None or s < thinnest):
             thinnest = s
@@ -4040,8 +4348,8 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
         zf.writestr("Metadata/model_settings.config", model_settings_xml)
         zf.writestr("Metadata/project_settings.config", json.dumps(project_cfg, indent=2))
         if colour_change:
-            # Written once: per layer height, the same across all plates.
-            zf.writestr("Metadata/custom_gcode_per_layer.xml", _custom_gcode_per_layer_xml(plate_mm + 0.01, text_col))
+            # Written once: per layer height, the same across all plates, above the thickest plate built.
+            zf.writestr("Metadata/custom_gcode_per_layer.xml", _custom_gcode_per_layer_xml(built_plate_mm + 0.01, text_col))
 
     return {
         "ok": True,
@@ -4056,6 +4364,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
         "thin_strokes": thin_count > 0,
         "thin_count": thin_count,
         "bolden_mm": round(bolden_mm, 4),
+        "pockets": pocket_layout,
     }
 
 
@@ -4165,6 +4474,10 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
     if qr_err is not None:
         return None, qr_err
 
+    norm_pockets, pocket_err = _pocket_ids_from_spec(spec.get("pockets"))
+    if pocket_err is not None:
+        return None, pocket_err
+
     hole_spec = spec.get("hole")
     norm_hole = None
     if hole_spec is not None:
@@ -4231,6 +4544,7 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
         "colours": norm_cols,
         "icon": norm_icon,
         "qr": norm_qr,
+        "pockets": norm_pockets,
     }, None
 
 
@@ -4434,6 +4748,7 @@ def _api_preview_batch(body: dict) -> tuple[int, dict]:
                     "thin_strokes": bool(meta.get("thin_strokes")),
                     "thin_count": meta.get("thin_count", 0),
                     "bolden_mm": meta.get("bolden_mm", 0.0),
+                    "pockets": meta.get("pockets"),
                 }
 
     tmp3mf = os.path.join(ddir, f".{key}.{secrets.token_hex(4)}.3mf.tmp")
@@ -4458,6 +4773,7 @@ def _api_preview_batch(body: dict) -> tuple[int, dict]:
             "bolden_mm": res.get("bolden_mm"),
             "first_line": default_name,
             "overlay": res.get("overlay"),
+            "pockets": res.get("pockets"),
         }
         with open(tmpmeta, "w", encoding="utf-8") as f:
             json.dump(meta, f, ensure_ascii=False)
@@ -4479,6 +4795,7 @@ def _api_preview_batch(body: dict) -> tuple[int, dict]:
             "thin_strokes": bool(res.get("thin_strokes")),
             "thin_count": res.get("thin_count", 0),
             "bolden_mm": res.get("bolden_mm"),
+            "pockets": res.get("pockets"),
         }
     finally:
         for tmp in (tmp3mf, tmpmeta):
@@ -4539,6 +4856,7 @@ def api_preview(body: dict) -> tuple[int, dict]:
                     "nozzle_mm": meta.get("nozzle_mm", _DEFAULT_NOZZLE_MM),
                     "thin_strokes": bool(meta.get("thin_strokes")),
                     "bolden_mm": meta.get("bolden_mm", 0.0),
+                    "pockets": meta.get("pockets"),
                 }
 
     tmp3mf = os.path.join(ddir, f".{key}.{secrets.token_hex(4)}.3mf.tmp")
@@ -4558,6 +4876,7 @@ def api_preview(body: dict) -> tuple[int, dict]:
             "bolden_mm": res.get("bolden_mm"),
             "first_line": first_line,
             "overlay": res.get("overlay"),
+            "pockets": res.get("pockets"),
         }
         with open(tmpmeta, "w", encoding="utf-8") as f:
             json.dump(meta, f, ensure_ascii=False)
@@ -4576,6 +4895,7 @@ def api_preview(body: dict) -> tuple[int, dict]:
             "nozzle_mm": res.get("nozzle_mm"),
             "thin_strokes": bool(res.get("thin_strokes")),
             "bolden_mm": res.get("bolden_mm"),
+            "pockets": res.get("pockets"),
         }
     finally:
         for tmp in (tmp3mf, tmpmeta):
@@ -4645,6 +4965,7 @@ def api_save(body: dict) -> tuple[int, dict]:
     import config
     import convert3mf
     import library
+    import versions
 
     if not isinstance(body, dict):
         return 400, {"error": "Request body must be a JSON object."}
@@ -4736,4 +5057,7 @@ def api_save(body: dict) -> tuple[int, dict]:
 
     library.INDEX_WAKE.set()
     rel_out = os.path.relpath(dst, root_real).replace(os.sep, "/")
+    if os.path.basename(dst) != fname:     # saved again under a name that is taken: made from that one
+        versions.link(rel_out, os.path.relpath(os.path.join(target_dir, fname), root_real).replace(os.sep, "/"),
+                      "nameplate")
     return 200, {"path": rel_out}

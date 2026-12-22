@@ -24,7 +24,8 @@ CODE = "demo_readonly"
 # would be open in the demo without anyone deciding that.
 READ = frozenset({
     "/mcp",                                                    # answers "use POST", and POST is closed
-    "/api/list", "/api/library/grid", "/api/canprint", "/api/similar", "/api/search",
+    "/release",                             # "is there a new version of the site": a reading, and nothing saved
+    "/api/list", "/api/library/grid", "/api/canprint", "/api/similar", "/api/search", "/api/versions",
     "/api/catalogs", "/api/catalogs/one", "/api/catalogs/cards", "/api/catalogs/of",
     "/api/catalogs/suggest", "/api/catalogs/cover",
     "/api/tags", "/api/credits", "/api/description", "/api/hidden", "/api/history", "/api/catalog",

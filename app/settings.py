@@ -45,7 +45,7 @@ import threading
 import time
 
 import costs
-from config import BED, CAMERA_URL, DATA, DEMO, DEMO_READONLY, PRINTER_KIND, PRINTER_NAME, PRINTER_URL, ROOT, SLICER_DOC_URL, WISH_PORT, WISH_URL, ForbiddenError, ValidationError, catalog
+from config import BED, CAMERA_URL, DATA, DEMO, DEMO_READONLY, PRINTER_KIND, PRINTER_NAME, PRINTER_URL, ROOT, SEND_DRY, SLICER_DOC_URL, WISH_PORT, WISH_URL, ForbiddenError, ValidationError, catalog
 import profiles
 
 FILE = os.path.join(DATA, "settings.json")
@@ -410,6 +410,7 @@ def _slicer():
             "configured": True,
             "alive": bool(estimate.available()),
             "send": bool(estimate.supports_send()),
+            **({"trial": True} if SEND_DRY else {}),      # a test site: a Send only slices
         }
     except Exception:
         return {"configured": False, "alive": False}

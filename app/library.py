@@ -37,7 +37,7 @@ from library_index import (
 from library_list import categories, list_dir
 from library_search import GRID_PRINTED, GRID_SORTS, grid, library_counts, recent, search
 from library_filing import (
-    FILING_ABOUT, _inner_names, _library_names, filer_loop, filer_pass, filing_try, learn_rule, learned_rules,
+    FILING_ABOUT, _inner_names, _library_names, filer_loop, filer_pass, filing_places, filing_try, learn_rule, learned_rules,
     upload_file, upload_undo, uploads,
 )
 
