@@ -9,7 +9,7 @@ import meshio
 import settings
 from config import HEX_RE, STATUSES, ext_of, log, ValidationError
 from library import INDEX_WAKE, read_bytes, resolve, version_of
-from queue_spools import _give_back, _use_spool
+from queue_spools import _give_back, _spools_of, _use_spool
 
 
 # ------------------------------------------------------------------ Queue helpers & CRUD
@@ -206,6 +206,21 @@ def _tick(item, n):
         _set_status(item, "uploaded" if item.get("gcode") else "queued")
 
 
+def _clean_used(u):
+    """What a printer job took, as jobgrams.work_out() says it; None when it is not there."""
+    if not isinstance(u, dict):
+        return None
+    slots = u.get("slots")
+    if isinstance(slots, list):
+        slots = [{"slot": s.get("slot") if isinstance(s.get("slot"), int) else None, "g": _num(s.get("g")) or 0,
+                  "hex": str(s.get("hex") or "")[:9], "material": str(s.get("material") or "")[:20],
+                  "spool": s.get("spool") if isinstance(s.get("spool"), dict) else None}
+                 for s in slots[:16] if isinstance(s, dict)]
+    else:
+        slots = None
+    return {"known": bool(u.get("known")), "slots": slots, **{k: _num(u.get(k)) for k in ("layer", "layers", "mm")}}
+
+
 def _outcome(item, body):
     """One print's outcome: from the printer's job history (with its job id, counted once) or by hand.
     With relabel, by hand: the last outcome was wrong (a job the printer completed came out bad) and is changed."""
@@ -223,9 +238,11 @@ def _outcome(item, body):
                 g = last.get("grams") or (item.get("estimate") or {}).get("grams")
                 if g:
                     last["used_g"] = g
-            if o == "printed" and not last.get("spool"):
+            # A printer job's filament was used whatever the person calls the result: what it took stays off.
+            by_job = bool(last.get("job"))
+            if o == "printed" and not _spools_of(last) and not (by_job and last.get("used_g") is not None):
                 _use_spool(item, last)
-            elif last["outcome"] == "printed" and last.get("spool"):
+            elif last["outcome"] == "printed" and _spools_of(last) and not by_job:
                 _give_back(last)
             last["outcome"] = o
             last["note"] = (last.get("note", "") + f" Changed to {o} by hand.")[:1000]
@@ -245,8 +262,11 @@ def _outcome(item, body):
     if job:
         entry["job"] = job
         item["jobs"] = (item.get("jobs") or [])[-49:] + [job]
-    if o == "printed":
-        _use_spool(item, entry)     # a failed or cancelled print used an unknown amount: nothing is taken off
+    used = _clean_used(body.get("used")) if job else None
+    if used is not None or o == "printed":      # one marked failed by hand used an unknown amount: nothing is taken
+        words = _use_spool(item, entry, used)
+        if words:
+            entry["note"] = f"{entry['note'].rstrip('.')}. {words}"[:1000]
     log_.append(entry)
     item["outcome"] = o
     if o == "printed":

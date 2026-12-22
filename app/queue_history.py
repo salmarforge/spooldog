@@ -8,7 +8,7 @@ import settings
 import spoolmatch
 from config import HEX_RE, stem_of, ValidationError
 from store import FILAMENT_STORE, QUEUE_STORE
-from queue_spools import _hexdist, _job_hex, _job_material, _recorded_row, _same_spool_row, spool_rows
+from queue_spools import _hexdist, _job_hex, _job_material, _recorded_row, _same_spool_row, _spools_of, spool_rows
 from queue_lists import _check_list, _due_ts
 
 
@@ -51,7 +51,8 @@ def _history_rows(items):
                 o, mins = "printed", int(m.group(2)) * 60 + int(m.group(3))
             mine.append({"t": m.group(1) if not e.get("outcome") else e["t"], "outcome": o, "minutes": mins,
                          "grams": e.get("grams") if o == "printed" else e.get("used_g", e.get("grams")),
-                         "used_g": e.get("used_g"), "copies": 1, **({"spool": e["spool"]} if e.get("spool") else {})})
+                         "used_g": e.get("used_g"), "copies": 1, **({"spools": _spools_of(e)} if _spools_of(e) else {}),
+                         **({"loose_g": e["loose_g"]} if e.get("loose_g") else {})})
         if not any(r["outcome"] == "printed" for r in mine) and it.get("status") == "printed":
             t = next((h["t"] for h in reversed(it.get("history", [])) if h.get("status") == "printed"), None)
             if t:
@@ -88,9 +89,9 @@ def _per_gram(item, rec, rows):
     """The price per gram of what one print was made of, or None when that is not certain: the spool its record
     names, else every spool it could have been (by colour and material) has to cost the same."""
     day = str((rec or {}).get("date") or "")
-    sp = (rec or {}).get("spool")
+    sp = _spools_of(rec)
     if sp:
-        row = _recorded_row(rows, sp, day or None)
+        row = _recorded_row(rows, sp[0], day or None)
         return row.get("per_g") if row else None
     if item.get("sent_spool"):
         row = spoolmatch.find_spool(item["sent_spool"], rows)
@@ -114,8 +115,14 @@ def _per_gram(item, rec, rows):
 
 def _priced(item, rec, grams, minutes, rows, rate):
     """(filament cost or None, electricity cost) of one print."""
-    per_g = _per_gram(item, rec, rows) if grams is not None else None
-    filament = None if per_g is None else per_g * float(grams)
+    sps = _spools_of(rec)
+    if grams is not None and (len(sps) > 1 or (rec or {}).get("loose_g")):      # each spool's grams at its own price
+        each = [_per_gram(item, dict(rec, spools=[sp]), rows) for sp in sps]
+        known = None not in each and not rec.get("loose_g")
+        filament = sum(p * float(sp.get("g") or 0) for p, sp in zip(each, sps)) if known else None
+    else:
+        per_g = _per_gram(item, rec, rows) if grams is not None else None
+        filament = None if per_g is None else per_g * float(grams)
     return filament, float(minutes or 0) * rate / 60
 
 
@@ -206,10 +213,15 @@ def _print_owners(items, rows):
             if nearest < 40:
                 tied = [r for r, x in zip(rows, d) if x == nearest]
         for r in recs:
-            row = _recorded_row(rows, r["spool"], r["date"]) if r.get("spool") \
-                else (_same_spool_row(tied, r["date"]) if tied else None)
-            if row is not None:
-                owners.setdefault(id(row), []).append(r)
+            sps, mine = _spools_of(r), {}
+            for sp in sps:
+                row = _recorded_row(rows, sp, r["date"])
+                if row is not None:
+                    mine[id(row)] = mine.get(id(row), 0) + float(sp.get("g") or 0)
+            if not sps and tied:
+                mine[id(_same_spool_row(tied, r["date"]))] = 0
+            for k, g in mine.items():       # of a print from several spools, each one counts its own grams
+                owners.setdefault(k, []).append(dict(r, grams=g) if len(sps) > 1 or r.get("loose_g") else r)
     return owners
 
 

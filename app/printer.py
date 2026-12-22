@@ -10,10 +10,12 @@ import threading
 import time
 import traceback
 
+import jobgrams
 import notify
 import printers
 import timelapse
 from config import PRINTER_URL, STATIC, log
+from queue_spools import _job_hex
 from store import QUEUE_STORE
 
 
@@ -61,13 +63,15 @@ def _names(it):
 
 
 def matches(it, fname):
-    """2 when the job file is the one the site sliced for this item, 1 when its name carries the item's model
+    """2 when the job file is the one the site sliced for this item or the item's own sliced file, 1 when its name carries the item's model
     name or title (a job sliced by hand, e.g. "benchy_PLA_1h20m.gcode" for Benchy.stl), else 0."""
     stem_ = _stem(fname)
     if not stem_:
         return 0
     if it.get("gcode"):
         return 2 if _stem(it["gcode"]) == stem_ else 0     # an item with its own job file is only that file
+    if str(it.get("path") or "").lower().endswith(".gcode") and _stem(it["path"]) == stem_:
+        return 2
     job = _key(fname)
     return 1 if any(n in job for n in _names(it)) else 0
 
@@ -245,8 +249,19 @@ def mark_finished(jobs, on_mark):
             total = (j.get("metadata") or {}).get("filament_total")
             if outcome != "printed" and grams and total and j.get("filament_used") is not None:
                 used = round(float(grams) * min(1.0, float(j["filament_used"]) / float(total)), 1)
+            try:
+                took = jobgrams.work_out(j, it, outcome, printer_loaded)
+            except Exception:       # the outcome counts even when its grams can't be worked out
+                traceback.print_exc()
+                took = {"known": outcome == "printed" and _job_hex(it) is not None}
+            if took.get("slots") is not None:
+                g = round(sum(s["g"] for s in took["slots"]), 1)
+                if outcome != "printed":
+                    used = g
+                elif not grams:
+                    grams = g
             on_mark(it["id"], {
-                **({} if used is None else {"used_g": used}),
+                **({} if used is None else {"used_g": used}), "used": took,
                 "outcome": outcome, "job": key, "log": note, "end": int(j["end_time"]),
                 "minutes": round(dur / 60, 1) if dur else None, "grams": round(float(grams), 1) if grams else None,
             })
@@ -308,6 +323,7 @@ def finish_cam(on_photo):
                     printers.JOBLOG.observe(st)
                 except Exception:
                     traceback.print_exc()
+            jobgrams.SEEN.observe(st)
             timelapse.RECORDER.observe(st, lambda f: item_for_gcode(QUEUE_STORE.load()["items"], f))
             notify.WATCH.observe(st, lambda f: item_for_gcode(QUEUE_STORE.load()["items"], f), frames)
             state, fname = st.get("state"), st.get("file") or ""

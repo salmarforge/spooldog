@@ -51,35 +51,114 @@ def _book_spool(rows, item, hx):
     return _spool_for(rows, hx, _job_material(item))
 
 
-def _use_spool(item, entry):
-    """A printed copy takes its grams (the printer's figure for that job, else the estimate) off its spool. The
-    log entry keeps which spool and how much, so it is counted once and can be given back."""
-    hx = _job_hex(item)
-    try:
-        g = float(entry.get("grams") or (item.get("estimate") or {}).get("grams") or 0)
-    except (TypeError, ValueError):
-        g = 0
-    if not hx or g <= 0:
-        return
-    if spoolman.url():      # Spoolman keeps the spools: the grams go there (or the printer told it already)
-        if spoolman.tracks_prints():
-            return
+def _spools_of(entry):
+    """The spools a print came off: the entry's list, or the one spool an older entry names."""
+    got = (entry or {}).get("spools")
+    if isinstance(got, list):
+        return [sp for sp in got if isinstance(sp, dict)]
+    return [entry["spool"]] if isinstance((entry or {}).get("spool"), dict) else []
+
+
+def _slot_spool(rows, item, s, alone):
+    """The spool one slot's grams come off: the one the person said is on that head, else for a job of one colour
+    its spool as _book_spool finds it, else the nearest colour: the one queued for that slot, or the file's own."""
+    one = _job_hex(item) if alone else None
+    if s.get("spool") and not (one and item.get("sent_hex")):
+        sp = spoolmatch.find_spool(s["spool"], rows)
+        if sp is not None:
+            return sp           # also when its amount is not known: the grams are no other spool's then
+    if one:
+        return _book_spool(rows, item, one)
+    c = next((c for c in item.get("colours") or [] if s.get("slot") and c.get("slot") == s["slot"]
+              and HEX_RE.match(str(c.get("hex") or ""))), s)
+    hx = str(c.get("hex") or "")
+    return _spool_for(rows, hx.upper(), str(c.get("material") or "").strip().upper() or None) if HEX_RE.match(hx) else None
+
+
+def _spool_name(row):
+    name = re.sub(r"\s*\(.*?\)", "", str(row.get("colour") or "")).strip().lower() or "a spool"
+    finish = str(row.get("finish") or "").strip().lower()
+    return name if not finish or finish == "plain" or finish in name else f"{finish} {name}"
+
+
+def _use_spool(item, entry, used=None):
+    """A print takes its grams off its spools: used["slots"] as the printer's job was worked out (jobgrams.py), else
+    the whole of a one-colour print (the printer's figure for that job, else the estimate). The log entry keeps which
+    spools and how much, so it is counted once and can be given back. Answers what was done, in plain words."""
+    known, slots = (used or {}).get("known", True), (used or {}).get("slots")
+    if known and slots is None:
+        try:
+            g = float(entry.get("grams") or (item.get("estimate") or {}).get("grams") or 0)
+        except (TypeError, ValueError):
+            g = 0
+        known = g > 0 and _job_hex(item) is not None
+        slots = [{"g": g}]
+    if spoolman.url() and spoolman.tracks_prints():
+        return _taken_words(entry, used, known, slots or [], [], [], True)
+    if not known or not slots:
+        return _taken_words(entry, used, known, [], [], [], not _known_spools())
+    booked, words, missed = [], [], []
+    for s in slots:
+        g = int(round(s["g"]))
+        if g <= 0:
+            continue
+        got, why = _take_off(item, s, len(slots) == 1)
+        if got is None:
+            missed.append((g, why))
+            continue
+        row, took = got
+        booked.append({"colour": row.get("colour", ""), "hex": row["hex"], "g": g, "took": took,
+                       **({"spoolman_id": row["spoolman_id"]} if row.get("spoolman_id") is not None else {})})
+        words.append(f"{g} g off {_spool_name(row)}" + (f" (only {took} g was left on it)" if took < g else ""))
+    if booked:
+        entry["spools"] = booked
+        if missed:
+            entry["loose_g"] = sum(g for g, _ in missed)       # used, but off no spool the site knows
+    return _taken_words(entry, used, True, slots, words, missed, not booked and not _known_spools())
+
+
+def _take_off(item, s, alone):
+    """((the spool's row, grams taken), "") or (None, why not) for one slot's grams."""
+    g = round(s["g"])
+    if spoolman.url():      # Spoolman keeps the spools: the grams go there
         rows, msg = spoolman.spools()
-        sp = _book_spool(rows or [], item, hx)
-        if not sp:      # use() logs its own failures; this is the one case that would pass silently
-            log(f"spool not updated: {int(round(g))} g dropped, " + ("Spoolman didn't answer" if rows is None else f"no Spoolman spool near {hx}"))
-        elif spoolman.use(sp["spoolman_id"], round(g)):
-            entry["spool"] = {"colour": sp.get("colour", ""), "hex": sp["hex"], "g": int(round(g)),
-                              "took": int(round(g)), "spoolman_id": sp["spoolman_id"]}
-        return
+        if rows is None:
+            log(f"spool not updated: {g} g dropped, Spoolman didn't answer")
+            return None, "Spoolman did not answer"
+        row = _slot_spool(rows, item, s, alone)
+        if row is None or row.get("left_g") is None:
+            log(f"spool not updated: {g} g dropped, no Spoolman spool fits")
+            return None, "no spool with a known amount fits"
+        if not spoolman.use(row["spoolman_id"], g):         # use() logs its own failures
+            return None, "Spoolman did not take it"
+        return (row, g), ""
     try:
-        got = FILAMENT_STORE.take(lambda rows: _book_spool(rows, item, hx), g)
+        got = FILAMENT_STORE.take(lambda rows: _slot_spool(rows, item, s, alone), g)
     except Exception as e:      # the outcome counts even when the filament list can't be written
         log(f"spool not updated: {e}")
-        return
-    if got:
-        row, took, left = got
-        entry["spool"] = {"colour": row.get("colour", ""), "hex": row["hex"], "g": int(round(g)), "took": took}
+        return None, "the filament list could not be changed"
+    return (got[:2], "") if got else (None, "no spool with a known amount fits")
+
+
+def _taken_words(entry, used, known, slots, words, missed, quiet):
+    """The log line about a printer job's grams. quiet: no spool amounts are kept here, so spools are not mentioned."""
+    if used is None:
+        return ""
+    stopped = entry.get("outcome") != "printed"
+    if stopped and known and not slots:
+        return "Stopped before it laid anything down" + ("." if quiet else ": nothing came off a spool.")
+    layer, layers, mm = used.get("layer"), used.get("layers"), used.get("mm")
+    start = "Finished" if not stopped else (
+        f"Stopped at layer {int(layer)}" + (f" of {int(layers)}" if layers else "") if layer
+        else f"Stopped after {mm / 1000:.1f} m of filament" if mm else "Stopped part-way")
+    if quiet:
+        g = round(sum(s["g"] for s in slots)) if known else 0
+        return f"{start}: about {g} g used." if g else f"{start}." if stopped else ""
+    fix = " Weigh it on the Filaments page to put the amount right."
+    if not known:
+        return f"{start}. How much each spool gave is not known, so nothing was taken off." + fix
+    parts = words + [f"{g} g off no spool ({why})" for g, why in missed]
+    return f"{start}: {', '.join(parts) or 'less than a gram, so nothing came off a spool'}." + (fix if missed else "")
 
 
 def _same_spool_row(rows, day):
@@ -115,17 +194,22 @@ def _recorded_row(rows, sp, day=None):
 
 
 def _give_back(entry):
-    """A print changed from printed to failed or cancelled: what it took goes back on the same spool."""
-    sp = entry.pop("spool")
-    if sp.get("spoolman_id") is not None:      # taken off in Spoolman: given back there
-        if not spoolman.use(sp["spoolman_id"], -int(sp.get("took") or 0)):
-            entry["spool"] = sp     # not given back: kept, so the next change can try again
-        return
-    pick = lambda rows: _recorded_row(rows, sp, str(entry.get("t") or "")[:10] or None)  # noqa: E731
-    try:
-        FILAMENT_STORE.take(pick, -int(sp.get("took") or 0))
-    except Exception as e:
-        log(f"spool not updated: {e}")
+    """A print changed from printed to failed or cancelled: what it took goes back on the same spools."""
+    kept = []
+    for sp in _spools_of(entry):
+        if sp.get("spoolman_id") is not None:      # taken off in Spoolman: given back there
+            if not spoolman.use(sp["spoolman_id"], -int(sp.get("took") or 0)):
+                kept.append(sp)     # not given back: kept, so the next change can try again
+            continue
+        pick = lambda rows: _recorded_row(rows, sp, str(entry.get("t") or "")[:10] or None)  # noqa: E731, B023
+        try:
+            FILAMENT_STORE.take(pick, -int(sp.get("took") or 0))
+        except Exception as e:
+            log(f"spool not updated: {e}")
+    for k in ("spool", "spools", "loose_g"):
+        entry.pop(k, None)
+    if kept:
+        entry["spools"] = kept
 
 
 def spool_rows():

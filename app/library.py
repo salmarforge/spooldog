@@ -23,7 +23,7 @@ from config import FILER_ON, ROOT, ValidationError
 from store import QUEUE_STORE
 from library_read import (
     INDEX_WAKE, TAR_EXT, UNPACK_KEEP, VIDEO_TYPES, archive_index, archive_tree, assert_writable, file_kind, fs_lock,
-    gcode_facts, gcode_head_tail, is_protected, iter_member, path_exists, read_bytes, read_head, read_member, resolve,
+    gcode_chunks, gcode_facts, gcode_size, gcode_head_tail, is_protected, iter_member, path_exists, read_bytes, read_head, read_member, resolve,
     unpacked, version_of,
 )
 from library_photos import ref_dir, refs_add, refs_bundle, refs_delete, refs_list
