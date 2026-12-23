@@ -5,10 +5,11 @@ import {
   $, enc, ROOT_NAME, ARCH_RE, parentOf, baseName, stem, dirHash, viewHash,
   thumbUrl, supportTag, isCad,
 } from './utils.js';
-import { state, nowPrintingId, DEMO_MESSAGE } from './api.js';
+import { state, DEMO_MESSAGE } from './api.js';
 import { gcodeLine, openGcode } from './gcodesheet.js';
 import { TEXT } from './filters.js';
 import { stampText } from './when.js';
+import { toPrint } from './toprint.js';
 
 // ------------------------------------------------------------------ SVG icon set
 const ICONS = {
@@ -544,8 +545,7 @@ function itemState(it) {
 
 export function qBadge() {
   if (!state.queueData) return;
-  const now = nowPrintingId();
-  const open = (state.queueData.items || []).filter((i) => i.status !== 'printed' && i.id !== now).length;
+  const open = toPrint(state.queueData.items).length;
   $('qcount').hidden = !open;
   $('qcount').textContent = open;
 }
@@ -560,9 +560,11 @@ export function applyBadges(root) {
       || (dir && (it.path.startsWith(p + '/') || (it.source || '').startsWith(p + '/')))
       || (a._parts && a._parts.has(it.path)));      // a catalog's card: its parts queued on their own
     a.querySelector('.qb')?.remove();
-    if (!mine.length) continue;
+    const left = toPrint(mine).length;
+    const shown = dir ? mine.filter((it) => it.status === 'printed' || !it.wont_print) : mine;
+    if (!shown.length) continue;
     let best = null;
-    for (const it of mine) {
+    for (const it of shown) {
       const s = itemState(it);
       if (!best || RANK[s] > RANK[best.s]) best = { s, it };
     }
@@ -574,7 +576,7 @@ export function applyBadges(root) {
       const h = (best.it.history || []).filter((x) => x.status === 'printed').pop();
       if (h) label += ' ' + h.t.slice(5, 10).replace('-', '/');
     }
-    if (dir && mine.length > 1) label += ` · ${mine.length}`;
+    if (dir && left > 1) label += ` · ${left}`;
     b.textContent = label;
     if (a.closest('.grid.cats')) a.append(b);
     else a.querySelector('.img')?.append(b);

@@ -25,6 +25,7 @@ import {
 import { askDelete, trashFile, offerUndo } from './filedelete.js';
 import { canMove, openMove } from './move.js';
 import { showWelcome } from './welcome.js';
+import { toPrint } from './toprint.js';
 import { uploadedMessage } from './uploadmsg.js';
 import { gcodeLine, openGcode } from './gcodesheet.js';
 import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './catalogs.js';
@@ -430,7 +431,7 @@ function renderHomeQueue() {
   host.innerHTML = '';
   const items = (state.queueData && state.queueData.items) || [];
   const now = nowPrintingId();
-  const active = items.filter((it) => it.status !== 'printed' && !it.wont_print);
+  const active = toPrint(items);
   if (!active.length) return;
 
   const stOf = (it) => ((it.id === now || (badgeState.pf && it.gcode && baseName(it.gcode) === badgeState.pf)) ? 'printing' : it.status);

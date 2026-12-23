@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 ### Fixed
+- **One count for the queue.** The Queue tab, Up next on Home and the folder cards now all count what is still to print, including the one on the printer; printed and parked items no longer add to a folder's number.
 - **A first upload reads right.** The welcome card no longer says your library is empty beside the files you just added, it names the + button you see on a phone, and the message after an upload only asks you to pick a place when there is one.
 - **Times read the same way everywhere.** The queue, the printer, the history and messages now use your browser's 12- or 24-hour clock, and say today, tomorrow or the weekday in the same way.
 
