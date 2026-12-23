@@ -206,7 +206,8 @@ def _auto_estimate(qid, path, scale):
         if r.get("state") == "ready":
             it = next((x for x in QUEUE_STORE.load()["items"] if x["id"] == qid), None)
             if it is not None and not it.get("estimate") and float(it.get("scale", 100)) == float(scale):
-                q_change(qid, {"estimate": {"grams": r.get("grams"), "minutes": r.get("minutes"), "profile": profile}})
+                q_change(qid, {"estimate": {"grams": r.get("grams"), "minutes": r.get("minutes"),
+                                            "profile": "project" if r.get("profile") == "project" else profile}})
     except NotFound:
         pass
     except Exception as e:

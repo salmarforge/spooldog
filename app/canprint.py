@@ -346,7 +346,14 @@ def verdict(needs, spools, heads):
         return None
     parts = _merged(needs["parts"])
     total = sum(p["g"] for p in parts)
-    amount = f"{_grams(total)} sliced" if needs["sliced"] else f"about {_grams(total)} (estimate)"
+    short = ", not counting colour-change waste" if len(parts) > 1 and not needs.get("whole") else ""
+    if "queued" in needs:
+        at = "" if abs(needs["queued"] - 100) < 0.01 else f" at {needs['queued']:g} %"
+        amount = f"{_grams(total)} in the queue{at}{short}"
+    elif needs["sliced"]:
+        amount = f"{_grams(total)} sliced"
+    else:
+        amount = f"about {_grams(total)} (estimate{short})"
     sentence = amount[0].upper() + amount[1:]
     out = {"estimated": not needs["sliced"],
            "parts": [{"hex": p["hex"], "g": round(p["g"], 1), "material": p["material"]} for p in parts]}
@@ -395,7 +402,7 @@ def _queued_jobs(items):
 
 
 def _with_job(needs, job):
-    """The colours picked in the queue replace the file's; its slice (at 100 %) replaces an estimate."""
+    """The colours picked in the queue replace the file's; its figure for the queued size replaces an estimate."""
     if not needs or not job:
         return needs
     picked = [c for c in job.get("colours") or [] if isinstance(c, dict) and str(c.get("hex", "")).startswith("#")]
@@ -406,17 +413,18 @@ def _with_job(needs, job):
         if c:
             p = dict(p, hex=str(c["hex"]).upper(), material=str(c.get("material") or "").strip() or p["material"])
         parts.append(p)
-    sliced = needs["sliced"]
+    out = {"parts": parts, "sliced": needs["sliced"]}
     est = job.get("estimate") or {}
     try:
         g, scale = float(est.get("grams") or 0), float(job.get("scale") or 100)
     except (TypeError, ValueError):
         g, scale = 0, 100
     have = sum(p["g"] for p in parts)
-    if not sliced and g > 0 and have > 0 and abs(scale - 100) < 0.01:
-        parts = [dict(p, g=p["g"] * g / have) for p in parts]
-        sliced = True
-    return {"parts": parts, "sliced": sliced}
+    if not needs["sliced"] and g > 0 and have > 0:
+        out = {"parts": [dict(p, g=p["g"] * g / have) for p in parts], "sliced": True, "queued": scale,
+               # only a slice of the saved project or the sliced file has the colour changes in it
+               "whole": est.get("profile") in ("project", "file")}
+    return out
 
 
 def _beside(path):

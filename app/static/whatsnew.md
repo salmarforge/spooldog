@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 ### Fixed
+- **A multicolour model's grams no longer read as the whole need.** "Can I print this now?" uses the queue's figure when there is one, at any size, and says when colour-change waste is not counted.
 - **A red model finds your red spool.** "Can I print this now?" could say red was missing when a file painted in pure red met an ordinary red spool.
 - **A renamed or removed file no longer leaves a failed picture behind.** Recently printed, the list of filed uploads and other places that still name it show the plain model icon.
 - **One count for the queue.** The Queue tab, Up next on Home and the folder cards now all count what is still to print, including the one on the printer; printed and parked items no longer add to a folder's number.
