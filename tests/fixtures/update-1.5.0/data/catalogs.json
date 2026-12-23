@@ -1,0 +1,43 @@
+{
+ "version": 1,
+ "catalogs": [
+  {
+   "id": "d3c00001",
+   "kind": "folder",
+   "folder": "Toys & Games/Chess Set/source",
+   "exclude": [],
+   "made": "2026-11-14 19:40",
+   "notes": "Print each piece twice per colour, pawns eight times. 0.16 mm layers look best on the king."
+  },
+  {
+   "id": "d3c00002",
+   "kind": "hand",
+   "name": "Desk set",
+   "subtitle": "",
+   "custom": true,
+   "made": "2026-11-20 09:15",
+   "notes": "",
+   "files": [
+    "Home & Office/Pen Cup/source/pen_cup.stl",
+    "Home & Office/Phone Stand/source/phone_stand.stl",
+    "Home & Office/Cable Comb/source/cable_comb.stl"
+   ]
+  },
+  {
+   "kind": "hand",
+   "files": [
+    "Kitchen/Egg Cup/source/egg_cup.stl",
+    "Kitchen/Napkin Rings/source/napkin_ring.stl"
+   ],
+   "name": "Brunch table",
+   "subtitle": "",
+   "custom": true,
+   "id": "fc6852e1",
+   "made": "2026-12-23 02:45",
+   "notes": ""
+  }
+ ],
+ "packs": {},
+ "fixes": {},
+ "dismissed": {}
+}

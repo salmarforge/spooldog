@@ -55,8 +55,7 @@ Then follow [the first ten minutes](first-run.md).
 No account, no cloud, no database. Your library stays a plain folder, nothing leaves your server unless you
 switch it on, and Spooldog never starts, pauses or stops a print.
 
-The manual describes the newest features. Each page says at the top what is new after version 1.5.0 and comes
-to the stable version with its next release.
+Each page says at the top what came with version 1.6.0 (December 2026).
 
 - [The 3D view and AR](viewer.md): see a model in your own colours, at its real size, in your own room.
 - [The library](library.md): find, tag, collect and move models, and clear out duplicates.

@@ -1,8 +1,7 @@
 # Setup, backup and updating
 
-**New after version 1.5.0:** extra folders under Sources, Library scanning, time-lapses in a backup, and what
-stays on screen when the connection drops. The [nightly version](configuration.md#versions) has them first; the stable
-version gets them with its next release.
+**New in version 1.6.0:** extra folders under Sources, Library scanning, time-lapses in a backup, and what
+stays on screen when the connection drops.
 
 Everything is set on one page: **Setup** (under **More** on a phone). It starts with nothing set, and Spooldog
 works that way too. [Install and configure](configuration.md#setup-page) lists every section.
@@ -54,6 +53,13 @@ docker rm -f spooldog
 Removing the container does not remove the `spooldog-data` volume. The version you run is at the bottom of
 Setup, and **What's new** in the menu tells you what changed. `:latest` is the stable release, `:nightly` has
 the newest features ([versions](configuration.md#versions)).
+
+The first start after 1.5.0 reads the whole library once, and it looks empty until that is done: a few minutes with a
+big one. Later starts show it at once.
+
+Going back to 1.5.0 works on the same data: it opens, with your queue, notes and spools. What newer versions
+added does not show there, and saving anything in 1.5.0's Setup forgets the settings it does not know (currency,
+power price and AI suggestions among them), so set those again after updating.
 
 ## Phone, tablet and weak signal
 

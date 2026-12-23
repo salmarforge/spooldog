@@ -1,7 +1,6 @@
 # OrcaSlicer and print profiles
 
-**New after version 1.5.0:** sending an STL between about 115 and 300 MB.
-The [nightly version](configuration.md#versions) has them first; the stable version gets them with its next release.
+**New in version 1.6.0:** sending an STL between about 115 and 300 MB.
 
 Spooldog is not a slicer of its own: it reads grams, print time and thumbnails straight from files you have
 already sliced (G-code and sliced 3MF files). When you want estimates for unsliced STL/OBJ/3MF models—or

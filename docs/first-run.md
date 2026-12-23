@@ -1,7 +1,6 @@
 # Your first ten minutes with Spooldog
 
-**New after version 1.5.0:** installing it as an app. The [nightly version](configuration.md#versions) has them first;
-the stable version gets them with its next release.
+**New in version 1.6.0:** installing it as an app.
 
 Plain steps, in the order most people take them. Nothing here needs a printer.
 
