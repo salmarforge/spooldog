@@ -264,7 +264,11 @@ def _asked(part):
 def _fits(part, hx, material):
     if part["material"] and str(material or "").strip().upper() != part["material"].upper():
         return False
-    return not part["hex"] or spoolmatch.hexdist(part["hex"], hx) <= spoolmatch.CAP
+    if not part["hex"]:
+        return True
+    far = spoolmatch.hexdist(part["hex"], hx)
+    # a file's pure red is a little over CAP from a real red spool: the same colour word gets the wider limit
+    return far <= spoolmatch.CAP or (far <= spoolmatch.CAP_FINISH and colour_word(part["hex"]) == colour_word(hx))
 
 
 def _assign(parts, places):
