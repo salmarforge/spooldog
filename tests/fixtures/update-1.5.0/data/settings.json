@@ -1,0 +1,77 @@
+{
+ "categories": [
+  {
+   "name": "Tabletop Minis",
+   "short": "Minis",
+   "minis": true
+  },
+  {
+   "name": "Home & Office"
+  },
+  {
+   "name": "Garden"
+  },
+  {
+   "name": "Toys & Games",
+   "short": "Toys"
+  },
+  {
+   "name": "Workshop"
+  },
+  {
+   "name": "Kitchen"
+  }
+ ],
+ "protected": [
+  {
+   "path": "Tabletop Minis/Warband Library",
+   "label": "Warband Library",
+   "inbox": "_Mixed downloads",
+   "projects": "Tabletop Minis",
+   "catalog": true
+  }
+ ],
+ "filing": [],
+ "agents": [
+  {
+   "id": "2b6e0c",
+   "made": "2026-12-23",
+   "name": "Helper",
+   "perms": [
+    "queue",
+    "lists"
+   ],
+   "hash": "48d85c8dc83f100fe2bb0924eca468c846712e9a18ba826f1d8cb90dcf01d3db"
+  }
+ ],
+ "presets": [
+  {
+   "id": "6a28ad11",
+   "name": "My strong parts",
+   "base": "everyday",
+   "nozzle": 0.4,
+   "layer_height": 0.2,
+   "infill": 40,
+   "infill_pattern": "gyroid",
+   "walls": 5,
+   "top_layers": 4,
+   "bottom_layers": 3,
+   "supports": "off",
+   "support_style": "default",
+   "support_threshold": 30,
+   "support_on_build_plate_only": false,
+   "wall_generator": "classic",
+   "wall_order": "inner wall/outer wall",
+   "seam_position": "aligned",
+   "ironing": "no ironing",
+   "brim": "auto_brim",
+   "notes": "for hooks"
+  }
+ ],
+ "firstrunDismissed": true,
+ "pack_videos": true,
+ "filing_mode": "ask",
+ "priorityNames": {
+  "high": "Soon"
+ }
+}

@@ -1,0 +1,37 @@
+{
+ "version": 1,
+ "catalogs": {},
+ "orphaned": [],
+ "paths": {
+  "Toys & Games/Chess Set": {
+   "creator": "Maple Workshop",
+   "licence": "cc-by",
+   "source": "https://example.com/models/chess-set"
+  },
+  "Kitchen/Cookie Cutters/Cookie Cutters.zip": {
+   "creator": "Oven Mitt Models",
+   "licence": "commercial"
+  },
+  "Garden/Herb Planter/source/planter.stl": {
+   "creator": "Fern & Co",
+   "licence": "cc0"
+  },
+  "Garden/Herb Planter/source/planter_drip_tray.stl": {
+   "creator": "Fern & Co",
+   "licence": "cc0"
+  },
+  "Workshop/Storage Bins/source/bin_small.stl": {
+   "creator": "Maple Workshop",
+   "licence": "personal"
+  },
+  "Toys & Games/Maple Dragon/source/dragon.stl": {
+   "creator": "Maple Workshop",
+   "licence": "cc-by-nc",
+   "sell": "yes"
+  },
+  "Workshop/Drill Bit Holder": {
+   "creator": "Bench Models",
+   "licence": "cc-by"
+  }
+ }
+}

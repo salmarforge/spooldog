@@ -1,0 +1,49 @@
+{
+ "version": 1,
+ "collections": [
+  {
+   "id": "fav",
+   "name": "Favourites",
+   "items": [
+    "Toys & Games/Maple Dragon/source/dragon.stl",
+    "Garden/Herb Planter/source/planter.stl",
+    "Kitchen/Egg Cup/source/egg_cup.stl"
+   ]
+  },
+  {
+   "id": "d3m00001",
+   "name": "Gift ideas",
+   "items": [
+    "Home & Office/Pen Cup/source/pen_cup.stl",
+    "Toys & Games/Spinning Top/source/top.stl",
+    "Kitchen/Napkin Rings/source/napkin_ring.stl"
+   ]
+  },
+  {
+   "id": "2e534f3b",
+   "name": "To paint",
+   "items": [
+    "Toys & Games/Maple Dragon/source/dragon.stl"
+   ]
+  },
+  {
+   "id": "f92ed88f",
+   "name": "Under To paint",
+   "items": [],
+   "parent": "2e534f3b"
+  },
+  {
+   "id": "c10f635a",
+   "name": "All dragons",
+   "items": [],
+   "smart": {
+    "tags": [],
+    "formats": [],
+    "path": "",
+    "source": "",
+    "printed": "any",
+    "q": "dragon"
+   }
+  }
+ ]
+}
