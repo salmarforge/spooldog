@@ -54,7 +54,8 @@ def orient(tris):
 
     The double-precision work goes a slice of faces at a time; only each face's area and two bits per candidate side
     are kept for the whole part (see membudget.TURN_BYTES_PER_FACE). The areas are kept so that every sum adds the same numbers in the same order as
-    working on the whole mesh at once would: the chosen side must not depend on the slicing."""
+    working on the whole mesh at once would: the chosen side must not depend on the slicing.
+    A side that rests on nothing only wins when no candidate gets a base: a part standing on its own base is not stood on its tip."""
     t = np.asarray(tris)
     count = len(t)
     slices = [slice(i, min(i + _ORIENT_CHUNK, count)) for i in range(0, count, _ORIENT_CHUNK)]
@@ -120,16 +121,19 @@ def orient(tris):
     def area_of(bits):
         return area[np.unpackbits(bits, count=count).view(bool)].sum()
 
+    scored = [(area_of(on_bed[k]), area_of(hangs[k]), high[k] - low[k]) for k in range(len(rots))]
+    del on_bed, hangs
+    holds = max(contact for contact, _over, _h in scored)      # the best base any candidate gets
+
     best = as_is = None
-    for k, R in enumerate(rots):
-        contact, over = area_of(on_bed[k]), area_of(hangs[k])
-        h = high[k] - low[k]
+    for k, (contact, over, h) in enumerate(scored):
         score = over - 0.25 * min(contact, 4000) + 0.01 * h + (500 if contact < 30 else 0)
         if k == 0:
             as_is = score           # the first candidate is the part as the file has it
+        if contact < 30 <= holds:
+            continue        # a part resting on a tip or an edge has no base to print on, so it loses to any that has one
         if best is None or score < best[0] - 1e-6:
-            best = (score, R, contact)
-    del on_bed, hangs
+            best = (score, rots[k], contact)
 
     if as_is <= best[0] + max(50.0, 0.1 * abs(best[0])):
         out, how = np.asarray(tris, dtype=np.float32), "as the file has it"
