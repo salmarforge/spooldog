@@ -49,8 +49,14 @@ Open **Setup** (More, then Setup, on a phone).
 ## 4. Add files (two minutes)
 
 Use the **+** button (Add files) and pick one or more models, or drop files into your models folder and refresh.
-STL, 3MF and OBJ work, loose or inside zip, 7z and rar packs. A new upload is filed under a clean name by your
-filing rules; if Spooldog is unsure it asks you with one tap instead of guessing, and every move can be undone.
+STL, 3MF and OBJ work, loose or inside zip, 7z and rar packs.
+
+New uploads wait on Home under **New uploads**. To sort them, first make a category: **Setup**, then
+**Categories**, **Add a category**, **Save categories**. Each upload then offers it as a button.
+
+With `PRINTS_FILER=1` (set in the [Compose file](https://github.com/salmarforge/spooldog/blob/main/docker-compose.example.yml),
+not in the quickstart command), an upload whose place is clear is filed by itself under a clean name, and the move
+can be undone.
 
 If you mounted the folder read-only, Spooldog only looks and never moves anything.
 

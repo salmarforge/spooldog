@@ -1,5 +1,9 @@
 # What's new
 
+## 2026-12-23
+### Fixed
+- **A first upload reads right.** The welcome card no longer says your library is empty beside the files you just added, it names the + button you see on a phone, and the message after an upload only asks you to pick a place when there is one.
+
 ## 2026-12-22
 ### New
 - **Magnets and NFC tags in a nameplate.** Under Pockets on the back, pick round or block magnets or a 25 mm NFC tag, up to two sizes. The preview shows them on the back, clear of the name, the holes and the QR code, and the plate gets bigger or thicker when a pocket needs the room.
