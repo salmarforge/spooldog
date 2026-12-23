@@ -379,7 +379,7 @@ export function renderList(data) {
       title: 'This folder is empty',
       text: inSource(p40)
         ? 'This folder is only read by Spooldog.'
-        : 'Drop STL, 3MF, OBJ or zip files here, or use Add files in the top right.',
+        : 'Drop STL, 3MF, OBJ or zip files here, or use the + button (Add files) in the top right.',
     }));
   }
 }

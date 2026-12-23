@@ -20,4 +20,5 @@ test('no "your library is empty" beside models that are listed', () => {
   assert.equal(saysEmptyWrongly({ models: 0, loose: 0 }, 2), true);
   assert.equal(saysEmptyWrongly({ models: 0, loose: 0 }, 0), false);
   assert.equal(saysEmptyWrongly({ models: 2, loose: 2 }, 2), false);
+  assert.equal(saysEmptyWrongly({ models: 0, loose: 0, indexing: true }, 3), false);
 });

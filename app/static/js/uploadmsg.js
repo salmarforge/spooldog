@@ -10,4 +10,4 @@ export function uploadedMessage({ count, name, skipped = 0, filer = false, categ
 }
 
 // The welcome's counts come from the index, which is a few seconds behind the files the page already lists.
-export const saysEmptyWrongly = (counts, listed) => !counts.models && !counts.loose && listed > 0;
+export const saysEmptyWrongly = (counts, listed) => !counts.indexing && !counts.models && !counts.loose && listed > 0;
