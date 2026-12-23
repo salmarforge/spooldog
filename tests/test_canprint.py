@@ -85,6 +85,15 @@ class CanPrintTest(unittest.TestCase):
         self.assertEqual((got["sliced"], got["parts"][0]["g"], got["parts"][0]["hex"]), (True, 12, "#E8A33D"))
         self.assertIsNone(canprint.verdict(needs((1, None, None)), [], []))
 
+    def test_colour_change_waste_is_said_or_counted(self):
+        two = needs((10, "#1F2124", None), (5, "#E8A33D", None), sliced=False)
+        self.assertIn("(estimate, not counting colour-change waste)", state(two)["text"])
+        job = {"estimate": {"grams": 55, "profile": "standard"}, "scale": 75}
+        text = state(canprint._with_job(two, job))["text"]
+        self.assertIn("55 g in the queue at 75 %, not counting colour-change waste", text)
+        job["estimate"]["profile"] = "project"
+        self.assertNotIn("waste", state(canprint._with_job(two, job))["text"])
+
     def reads(self, fake):
         real, pause = canprint.needs_of, canprint.RETRY_S
         canprint.needs_of, canprint.RETRY_S = fake, 0.05

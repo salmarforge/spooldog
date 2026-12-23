@@ -22,7 +22,8 @@ a copy done. With a [printer connected](printers.md) this happens by itself.
 Every model says in its 3D view whether the loaded spools will do, whether a spool on your shelf will, or which
 colour is missing and how many grams. To ask it for a whole folder, open **Filters** and choose
 **With what's loaded**, **With spools I have** or **Missing something**. Grams marked "estimate" are worked out
-from the shape; a sliced file gives the real figure.
+from the shape; a sliced file gives the real figure, and so does the queue for a model that is in it. With several
+colours the line says when the filament wasted on colour changes is not counted.
 
 ![A folder filtered to what the loaded spools can print](screenshots/canprint-desktop.webp)
 
