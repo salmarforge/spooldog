@@ -18,6 +18,7 @@ import { printAgain } from './again.js';
 import { noticeRelease } from './release.js';
 import { suggestCatalog, libraryHasFolders } from './setup.js';
 import { rowCard, collectionCard, isCatId, TEXT as CAT } from './catalogs.js';
+import { whenText, stampText } from './when.js';
 
 // ================================================================== Printed history
 // A sideways strip of pictures gets ‹ › buttons when not all of it fits, so a mouse can page through it
@@ -165,7 +166,7 @@ export async function openHistory(keep) {
       if (l.note && !/^(Sent to the printer|U1 finished it|Claude: sliced|Print again)/.test(l.note)) {
         const n = document.createElement('div');
         n.className = 'hnote';
-        n.textContent = l.note;
+        n.textContent = stampText(l.note);
         c.append(n);
       }
     }
@@ -962,9 +963,7 @@ function printLog() {
     dot.className = 'pstatus-dot';
     const txt = document.createElement('div');
     txt.className = 'prow-txt';
-    const d = new Date(j.start * 1000);
-    const when = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-      + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    const when = whenText(j.start);
     const b = document.createElement('b');
     b.textContent = j.title || stem(j.file).replace(/_+/g, ' ');
     const sm = document.createElement('small');

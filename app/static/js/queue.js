@@ -16,6 +16,7 @@ import {
 import { printAgain, lastTime } from './again.js';
 import { checkBox, want } from './printcheck.js';
 import { wishCard } from './wishes.js';
+import { whenText, dayName, stampText } from './when.js';
 
 // One tap is one action: a write is busy until its answer has been drawn. aria-disabled, not disabled, so
 // keyboard focus stays where it is.
@@ -135,7 +136,7 @@ export function logView(log) {
       row.append(a);
     }
     const t = document.createElement('span');
-    t.textContent = `${l.t.slice(0, 10)}${l.note ? ' · ' + l.note : ''}`;
+    t.textContent = `${dayName(l.t)}${l.note ? ' · ' + stampText(l.note) : ''}`;
     row.append(t);
     d.append(row);
   }
@@ -160,8 +161,8 @@ export function photoStrip(it) {
     im.loading = 'lazy';
     a.append(im);
     const c = document.createElement('figcaption');
-    c.textContent = l.t.slice(5) + (l.note ? ' · ' + l.note : '');
-    c.title = l.note || '';
+    c.textContent = whenText(l.t) + (l.note ? ' · ' + stampText(l.note) : '');
+    c.title = stampText(l.note);
     f.append(a, c);
     w.append(f);
   }
@@ -321,7 +322,7 @@ export function askBox(it, after = () => openQueue()) {
     const t = document.createElement('span');
     t.textContent = a.state === 'waiting' ? `Waiting for ${who} to pick it up…`
       : a.state === 'working' ? `${who} is working on it (usually 3 to 10 minutes). You can leave this page.`
-      : a.state === 'done' ? `${who} (${(a.t1 || '').slice(5)}): ${a.msg}`
+      : a.state === 'done' ? `${who} (${stampText(a.t1)}): ${a.msg}`
       : `${who} couldn’t do it: ${a.msg}`;
     st.append(t);
     box.append(st);
@@ -400,25 +401,10 @@ function prepLegend() {
 
 // ---------- Lists: a header per list with its due date, copies done, time and grams left, ready by and late
 
-const pad2 = (n) => String(n).padStart(2, '0');
-const hhmm = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-const wday = (d) => d.toLocaleDateString(undefined, { weekday: 'short' });
-const dmon = (d) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+export const readyText = (t) => whenText(t.ready_by);
 
-// Ready by as "Sat 14:20" on the viewer's clock, like "done about"; more than six days away also with its day and month.
-export function readyText(t) {
-  const d = new Date(t.ready_by * 1000);
-  const far = t.ready_by * 1000 - Date.now() > 6 * 864e5;
-  return `${wday(d)}${far ? ' ' + dmon(d) : ''} ${hhmm(d)}`;
-}
-
-// 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM' as "Thu 24 Dec" / "Thu 24 Dec, 18:00"
-export function dueText(due) {
-  const [ds, t] = due.split(' ');
-  const [y, m, dd] = ds.split('-').map(Number);
-  const d = new Date(y, m - 1, dd);
-  return `${wday(d)} ${dmon(d)}${t ? ', ' + t : ''}`;
-}
+// 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM' as "Thu 31 Dec" / "tomorrow 6:00 PM"
+export const dueText = (due) => (due.includes(' ') ? whenText(due) : dayName(due));
 
 // Late on the viewer's clock, the one "ready by" is shown on; a bare due date means the end of that day.
 export function isLate(lst) {

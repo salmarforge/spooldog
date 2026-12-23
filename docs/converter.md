@@ -1,8 +1,7 @@
 # Convert a project for your printer
 
-**New after version 1.5.0:** PrusaSlicer projects, choosing which plates come along, and the grouped list of
-what was left out. The [nightly version](configuration.md#versions) has them first; the stable version gets them with its
-next release.
+**New in version 1.6.0:** PrusaSlicer projects, choosing which plates come along, and the grouped list of
+what was left out.
 
 A 3MF project from someone else is set up for their printer and their colours. **Convert for my printer** makes
 a copy for yours. The original stays as it is.

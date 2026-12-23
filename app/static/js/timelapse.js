@@ -3,6 +3,7 @@
 import { fmtSize } from './utils.js';
 import { qpost } from './api.js';
 import { svgIcon, toast } from './ui.js';
+import { clockText, whenText, dayName } from './when.js';
 
 const STEP_MS = 100;
 let cache = { on: true, keep: 30, bytes: 0, items: [] };
@@ -18,8 +19,8 @@ export async function loadTimelapses() {
 }
 
 const still = (l) => `/timelapse/${l.id}/${l.last}.jpg`;
-const dayText = (t) => new Date(t * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-const clock = (t, withDay) => new Date(t * 1000).toLocaleTimeString(undefined, { ...(withDay ? { weekday: 'short' } : {}), hour: '2-digit', minute: '2-digit' });
+const dayText = (t) => dayName(t);
+const clock = (t, withDay) => (withDay ? whenText(t) : clockText(t));
 const nameOf = (l) => l.title || l.file.split('/').pop().replace(/\.[^.]+$/, '').replace(/_+/g, ' ');
 
 function button(cls, icon, text, onclick) {

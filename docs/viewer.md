@@ -1,7 +1,6 @@
 # The 3D view and AR
 
-**New after version 1.5.0:** the layers of a sliced file, STEP files, and opening a file without adding it.
-The [nightly version](configuration.md#versions) has them first; the stable version gets them with its next release.
+**New in version 1.6.0:** the layers of a sliced file, STEP files, and opening a file without adding it.
 
 Tap a model to open it. STL, 3MF, OBJ and AMF files open in the browser, on a phone or a computer, also from
 inside a zip, 7z or rar pack. Drag to turn it, pinch or scroll to zoom. The bar at the bottom has the rest.
