@@ -5,6 +5,7 @@
 import { cfg, $, viewHash } from './utils.js';
 import { state, go, qpost } from './api.js';
 import { toast } from './ui.js';
+import { saysEmptyWrongly } from './uploadmsg.js';
 
 const SEEN = 'spooldog.welcome.later';
 const TIP_SEEN = 'spooldog.viewer.tip';
@@ -68,9 +69,9 @@ function build(f, card) {
     if (f.write && f.write !== 'ok') kids.push(el('p', { className: 'wl-sub', textContent:
       'To add models, put them in the models folder. They show up here by themselves.' }));
     else kids.push(el('p', { className: 'wl-sub' },
-      'To add models, put them in the models folder, or use ',
-      el('b', { textContent: 'Add files' }),
-      ' in the top right to upload. They show up here by themselves.'));
+      'To add models, put them in the models folder, or use the ',
+      el('b', { textContent: '+' }),
+      ' button (Add files) in the top right to upload. They show up here by themselves.'));
   } else {
     const withModels = f.folders.filter((x) => x.models).length;
     kids.push(el('p', { className: 'wl-line', textContent:
@@ -142,7 +143,7 @@ function build(f, card) {
 }
 
 // Puts the card at the top of `main` when the server says to show it. Returns nothing; failures are silent.
-export async function showWelcome(main) {
+export async function showWelcome(main, listed = 0) {
   try { if (sessionStorage.getItem(SEEN)) return; } catch { /* ignore */ }
   let f;
   try {
@@ -150,7 +151,7 @@ export async function showWelcome(main) {
     if (!r.ok) return;
     f = await r.json();
   } catch { return; }
-  if (!f.show || !main.isConnected) return;
+  if (!f.show || !main.isConnected || saysEmptyWrongly(f, listed)) return;
   const card = el('section', { className: 'scard welcome', id: 'welcome' });
   card.setAttribute('aria-label', 'Welcome');
   const empty = build(f, card);
