@@ -8,6 +8,7 @@ import {
 import { state, nowPrintingId, DEMO_MESSAGE } from './api.js';
 import { gcodeLine, openGcode } from './gcodesheet.js';
 import { TEXT } from './filters.js';
+import { stampText } from './when.js';
 
 // ------------------------------------------------------------------ SVG icon set
 const ICONS = {
@@ -187,7 +188,7 @@ function showPhoto() {
   $('pprev').disabled = gal.i === 0;
   $('pnext').disabled = gal.i === n - 1;
   $('pacts').hidden = !gal.remove;
-  const cap = [n > 1 ? `${gal.i + 1} of ${n}` : '', x.t, x.note].filter(Boolean).join(' · ');
+  const cap = [n > 1 ? `${gal.i + 1} of ${n}` : '', stampText(x.t), stampText(x.note)].filter(Boolean).join(' · ');
   $('pcap').textContent = cap;
   $('pcap').hidden = !cap;
 }

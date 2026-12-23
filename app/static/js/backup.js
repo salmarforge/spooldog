@@ -3,6 +3,7 @@
 import { cfg, enc, fmtSize, loadSettings } from './utils.js';
 import { state, qpost } from './api.js';
 import { sure, toast, toastAction, svgIcon } from './ui.js';
+import { whenText, stampText } from './when.js';
 
 // ---------- File list (CSV): everything, or one folder with all that is below it
 export const fileListUrl = (path = '') => '/api/files.csv?path=' + enc(path) + (state.showHidden ? '&hidden=1' : '');
@@ -18,7 +19,7 @@ export function downloadFileList(path = '') {
 }
 
 const REASON = { manual: 'Made by hand', scheduled: 'Scheduled', 'before-restore': 'Made before a restore' };
-const when = (e) => (e.made || '').slice(0, 16);
+const when = (e) => stampText(e.made);
 const count = (n) => (n === null || n === undefined ? '–' : String(n));
 
 async function getJson(url) {
@@ -93,7 +94,7 @@ export function backupCard({ el, section, changed }) {
     await reloadAll();
     if (undoOf) toast('Taken back: everything is as it was before the restore.', 5000);
     else {
-      toastAction(`Restored the backup of ${(r.made || '').slice(0, 16)}.`, 'Undo', async () => {
+      toastAction(`Restored the backup of ${stampText(r.made)}.`, 'Undo', async () => {
         try { await restore({ name: r.before }, true); } catch (e) { toast(e.message, 7000); }
       }, 12000);
     }
@@ -124,7 +125,7 @@ export function backupCard({ el, section, changed }) {
     let line = 'Backups are kept in the “backups” folder of the data folder. When there are more than you keep, the oldest go.';
     if (sch.every !== 'off' && d.next_ts) {
       const due = new Date(d.next_ts * 1000);
-      line = (due <= new Date() ? 'The next one is made within a few minutes. ' : `The next one is due ${due.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}. `) + line;
+      line = (due <= new Date() ? 'The next one is made within a few minutes. ' : `The next one is due ${whenText(due)}. `) + line;
     }
     body.append(el('p', { class: 'snote bknote' }, line));
 
