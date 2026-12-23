@@ -1,5 +1,9 @@
 # What's new
 
+## 2026-12-23
+### Fixed
+- **A red model finds your red spool.** "Can I print this now?" could say red was missing when a file painted in pure red met an ordinary red spool.
+
 ## 2026-12-22
 ### New
 - **Magnets and NFC tags in a nameplate.** Under Pockets on the back, pick round or block magnets or a 25 mm NFC tag, up to two sizes. The preview shows them on the back, clear of the name, the holes and the QR code, and the plate gets bigger or thicker when a pocket needs the room.
