@@ -54,6 +54,12 @@ class CanPrintTest(unittest.TestCase):
         self.assertEqual(state(needs((5, "#2F6B3A", "PLA")))["state"], "missing")     # the material counts
         self.assertIn("not noted", state(needs((5, "#2F6B3A", "PETG")))["text"])
 
+    def test_a_pure_colour_finds_the_spool_of_the_same_name(self):
+        red = canprint.spool_places([row("Red", "#E72F1D", 500)])
+        self.assertEqual(state(needs((10, "#FF0000", None)), red, [])["state"], "shelf")
+        orange = canprint.spool_places([row("Orange", "#FF4800", 500)])     # as far off, but not red
+        self.assertEqual(state(needs((10, "#FF0000", None)), orange, [])["state"], "missing")
+
     def test_multicolour(self):
         both = needs((100, "#1F2124", None), (15, "#E8A33D", None))
         self.assertEqual(state(both)["state"], "shelf")             # black is loaded, yellow is not

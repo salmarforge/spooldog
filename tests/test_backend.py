@@ -1103,6 +1103,11 @@ class BackendTestSuite(unittest.TestCase):
             for p in made:
                 os.remove(p)
 
+    def test_thumb_of_a_file_that_is_gone_is_quiet(self):
+        for rel in ("Home & Office/Test Bracket/renamed-since.3mf", "Home & Office/Test Bracket/source/gone.zip/part.3mf"):
+            st, _, raw = self.req("GET", "/thumb?path=" + urllib.parse.quote(rel) + "&v=1")
+            self.assertEqual((st, raw), (204, b""), rel)
+
     def test_amf_plain_and_zipped_two_colours(self):
         import meshio
         folder = os.path.join(self.root, "Home & Office/Test Bracket")
