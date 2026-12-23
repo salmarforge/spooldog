@@ -488,7 +488,7 @@ dialog.dlg.pk-video video { width: 100%; max-height: 64vh; border-radius: var(--
   min-width: 0;
   flex: 1;
 }
-.uprow img {
+.uprow img, .uprow .noimg {
   width: 50px;
   height: 50px;
   object-fit: contain;
@@ -497,6 +497,7 @@ dialog.dlg.pk-video video { width: 100%; max-height: 64vh; border-radius: var(--
   border: 1px solid var(--border-subtle);
   flex: none;
 }
+.uprow .noimg { display: grid; place-items: center; color: var(--dim); }
 .uprow span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .uprow b { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .uprow small { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
