@@ -52,7 +52,8 @@ dialog.dlg.bkdlg { width: min(520px, calc(100vw - 24px)); }
 .lcred .lby { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lcred.auto .lby { font-style: italic; }
 .card > .lcred { display: flex; padding: 0 10px 9px; }
-.card .name:has(+ .lcred), .card .sub:has(+ .lcred), .card .ctags:has(+ .lcred) { padding-bottom: 5px; }
+.card .name:has(+ .lcred) { margin-bottom: 5px; }
+.card .sub:has(+ .lcred), .card .ctags:has(+ .lcred) { padding-bottom: 5px; }
 .grid.cats .card > .lcred { display: none; }
 
 #vcredit {
@@ -381,7 +382,7 @@ dialog.dlg .cfrow input { width: 20px; height: 20px; padding: 0; flex: none; acc
 /* Layouts: Large, Medium (the default grid), Compact and List; Home's category tiles keep their own. */
 #list.lay-l .grid:not(.cats) { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
 #list.lay-c .grid:not(.cats) { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
-#list.lay-c .grid:not(.cats) .card .name { font-size: 12px; padding: 6px 8px 7px; -webkit-line-clamp: 1; }
+#list.lay-c .grid:not(.cats) .card .name { font-size: 12px; padding: 6px 8px 0; margin-bottom: 7px; -webkit-line-clamp: 1; }
 #list.lay-c .grid:not(.cats) .card .sub,
 #list.lay-c .grid:not(.cats) .card .ctags,
 #list.lay-c .grid:not(.cats) .card .stag { display: none; }
