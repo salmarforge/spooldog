@@ -1,8 +1,7 @@
 # Nameplates
 
-**New after version 1.5.0:** icons, screw holes and the lanyard slot, the QR code, pockets for magnets and NFC
-tags, letter boldness and flush letters. The [nightly version](configuration.md#versions) has them first; the stable
-version gets them with its next release.
+**New in version 1.6.0:** icons, screw holes and the lanyard slot, the QR code, pockets for magnets and NFC
+tags, letter boldness and flush letters.
 
 Press **Nameplate** at the top of the page (on a phone, under **⋯**). Type up to three lines, pick two colours
 from your spools and press **Preview** to see it in 3D. **Save to library** puts it in a folder called

@@ -62,26 +62,44 @@ top-level folders in the library.
 No account, no cloud, no database. Your library stays a plain folder, nothing leaves your server unless you
 switch it on, and Spooldog never starts, pauses or stops a print.
 
-Some of this is new after version 1.5.0 and comes to `:latest` with the next release; each page says which
-parts.
-
 - **[The 3D view and AR](docs/viewer.md).** Your spools' colours, size, section cut, X-ray, measuring, sliced
   files layer by layer, and STEP files.
 - **[The library](docs/library.md).** Search, tags, collections, moving files, duplicates and similar models,
-  over the folders you already have.
+  over the folders you already have, extra drives included. An original and its versions know each other.
 - **[The queue](docs/queue.md).** What to print next, whether your spools will do, a check for likely trouble,
   a sheet to take along, and a wish page for others at home.
 - **[Filaments](docs/filaments.md).** What is left on each spool, what a print costs, labels with a code, and
   Spoolman if you use it.
 - **[While it prints](docs/printing.md).** The camera, a message when it is done, a time-lapse, and reminders
   to look after the printer.
-- **[Nameplates](docs/nameplates.md)** and **[converting a project for your printer](docs/converter.md)**.
+- **[Nameplates](docs/nameplates.md).** With icons, a QR code, screw holes, and pockets for magnets or an NFC tag.
+- **[Converting a project for your printer](docs/converter.md).** Somebody else's 3MF, from PrusaSlicer too, set up
+  for your printer and your spools.
+- **[As an app](docs/first-run.md).** Install it from the browser on a phone or a computer, and open model files
+  with it without uploading them.
 
 ![The queue: what prints now, and what is next with time, grams and cost](docs/screenshots/queue-desktop.webp)
 
 Every print keeps its settings, photos and notes, so "which version worked?" has an answer.
 
 ![The Printed page: each print with its photos, note and cost](docs/screenshots/printed-desktop.webp)
+
+## New in 1.6.0
+
+The biggest update so far (December 2026):
+
+- **Can I print this now?** Every model says whether the spools you have will do, and what is missing.
+- **A check before you print** for models that are too big, too thin, in loose pieces or barely touch the bed.
+- **Find duplicates** and similar models, and move files and folders with Undo.
+- **Sliced files layer by layer**, and STEP files in the 3D view.
+- **Costs, labels and exact use** for every spool, also when a print stops part-way.
+- **Print messages, time-lapses and care reminders.**
+- **A wish page** where others at home ask for a print.
+- **Faster pages**, most of all with a big library or a slow connection.
+
+Everything else is in the [release notes](https://github.com/salmarforge/spooldog/releases) and under
+**What's new** in the site. To update, pull the image and replace the container; your data stays in `/data`
+([backup and updating](docs/setup.md)).
 
 ## Optional extras
 

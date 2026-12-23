@@ -1,8 +1,7 @@
 # Setup, backup and updating
 
-**New after version 1.5.0:** extra folders under Sources, Library scanning, time-lapses in a backup, and what
-stays on screen when the connection drops. The [nightly version](configuration.md#versions) has them first; the stable
-version gets them with its next release.
+**New in version 1.6.0:** extra folders under Sources, Library scanning, time-lapses in a backup, and what
+stays on screen when the connection drops.
 
 Everything is set on one page: **Setup** (under **More** on a phone). It starts with nothing set, and Spooldog
 works that way too. [Install and configure](configuration.md#setup-page) lists every section.
