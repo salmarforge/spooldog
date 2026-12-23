@@ -25,6 +25,7 @@ import {
 import { askDelete, trashFile, offerUndo } from './filedelete.js';
 import { canMove, openMove } from './move.js';
 import { showWelcome } from './welcome.js';
+import { uploadedMessage } from './uploadmsg.js';
 import { gcodeLine, openGcode } from './gcodesheet.js';
 import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './catalogs.js';
 import { saveSmart, collSelect } from './sheets.js';
@@ -354,7 +355,7 @@ export function renderList(data) {
   ].filter(Boolean);
 
   for (const p of parts) main.append(p);
-  if (p40 === '') { renderHomeRows(main, data.files || []); showWelcome(main); }
+  if (p40 === '') { renderHomeRows(main, data.files || []); showWelcome(main, data.models.length + (data.archives?.length ?? 0)); }
   applyBadges(main);
   creditCards(main, [...folders, ...data.models, ...data.archives]);
 
@@ -378,7 +379,7 @@ export function renderList(data) {
       title: 'This folder is empty',
       text: inSource(p40)
         ? 'This folder is only read by Spooldog.'
-        : 'Drop STL, 3MF, OBJ or zip files here, or use Add files in the top right.',
+        : 'Drop STL, 3MF, OBJ or zip files here, or use the + button (Add files) in the top right.',
     }));
   }
 }
@@ -1306,7 +1307,10 @@ export async function uploadFiles(files) {
     return;
   }
   if (failed.length) toast('Not added: ' + failed.join('; '), 8000);
-  else toast(`Added ${done === 1 ? good[0].name : done + ' files'}${skipped ? ` (${skipped} skipped: not a model)` : ''}. It is under New uploads${cfg.filer && cfg.filing_mode !== 'ask' ? ' and, when its place is clear, is filed within about 3 minutes' : ': pick where it goes there'}.`, 6000);
+  else toast(uploadedMessage({
+    count: done, name: good[0].name, skipped, filer: cfg.filer && cfg.filing_mode !== 'ask',
+    categories: cfg.categories.length || (state.uploadsData?.categories?.length ?? 0),
+  }), 6000);
   if (done) {
     if ($('viewer').hidden && !sheetOpen() && state.current !== '') go('#/');
     else refreshUploads();

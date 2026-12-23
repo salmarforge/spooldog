@@ -1,6 +1,7 @@
 // Shared application state, API requests, and persistence helpers.
 
 import { $, cfg, enc, dirHash, usable } from './utils.js';
+import { whenText } from './when.js';
 
 export const SPOT_KEY = 'prints.spot';
 export const RECENT_KEY = 'prints.recent';
@@ -168,9 +169,8 @@ export function paintStale(key) {
   const body = $(s.body);
   let line = body.querySelector(':scope > .stale');
   if (!s.lost) { if (line) line.remove(); return; }
-  const at = new Date(s.at);
   const text = s.at
-    ? `No connection, shown as of ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
+    ? `No connection, shown as of ${whenText(new Date(s.at))}`
     : 'No connection';
   if (!line) {
     line = document.createElement('p');

@@ -3,6 +3,8 @@
 ## 2026-12-23
 ### Fixed
 - **A renamed or removed file no longer leaves a failed picture behind.** Recently printed, the list of filed uploads and other places that still name it show the plain model icon.
+- **A first upload reads right.** The welcome card no longer says your library is empty beside the files you just added, it names the + button you see on a phone, and the message after an upload only asks you to pick a place when there is one.
+- **Times read the same way everywhere.** The queue, the printer, the history and messages now use your browser's 12- or 24-hour clock, and say today, tomorrow or the weekday in the same way.
 
 ## 2026-12-22
 ### New

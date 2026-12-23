@@ -1,0 +1,27 @@
+{
+ "version": 1,
+ "items": [
+  {
+   "id": "f8ea6463",
+   "kind": "tags",
+   "target": "Kitchen/Egg Cup",
+   "change": {
+    "paths": [
+     "Kitchen/Egg Cup"
+    ],
+    "add": [
+     "brunch"
+    ],
+    "remove": []
+   },
+   "summary": "Add tags brunch to Egg Cup",
+   "source": "agent",
+   "reason": "",
+   "created": "2026-12-23 02:45",
+   "state": "pending",
+   "message": "",
+   "by": "Helper",
+   "agent": "2b6e0c"
+  }
+ ]
+}

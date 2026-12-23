@@ -10,6 +10,7 @@ import {
 import { printAgain } from './again.js';
 import { toast, toastAction, svgIcon, emptyState, skeletonRows, openPhoto, errorState } from './ui.js';
 import { loadTimelapses, timelapseButton, takeLapse } from './timelapse.js';
+import { clockText } from './when.js';
 
 // ---------- Priorities: urgent, high, normal, low; their names can be changed in Setup
 
@@ -222,14 +223,14 @@ const day = (s) => {
   const yest = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
   if (dt.toDateString() === today.toDateString()) return 'Today';
   if (dt.toDateString() === yest.toDateString()) return 'Yesterday';
-  return dt.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: y === today.getFullYear() ? undefined : 'numeric' });
+  return dt.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: y === today.getFullYear() ? undefined : 'numeric' });
 };
 
 function monthHead(m, cost) {
   const h = document.createElement('div');
   h.className = 'hdayh hmonth';
   const t = document.createElement('h2');
-  t.textContent = new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  t.textContent = new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
   const s = document.createElement('small');
   s.textContent = `Cost: ${costBits(cost).join(' · ')}`;
   if (cost.power) s.textContent += ` · ${fmtCost(cost.power)} of it electricity`;
@@ -280,7 +281,7 @@ function dayRow(r, set, lapse) {
   t.className = 'hdtitle';
   t.textContent = r.title;
   const s = document.createElement('small');
-  s.textContent = [r.time, r.copies > 1 ? `${r.copies} copies` : '', r.minutes ? fmtMin(r.minutes) : '', r.grams ? `${Math.round(r.grams)} g` : '', r.cost != null ? fmtCost(r.cost * r.copies) : ''].filter(Boolean).join(' · ');
+  s.textContent = [r.time && clockText(`2000-01-01 ${r.time}`), r.copies > 1 ? `${r.copies} copies` : '', r.minutes ? fmtMin(r.minutes) : '', r.grams ? `${Math.round(r.grams)} g` : '', r.cost != null ? fmtCost(r.cost * r.copies) : ''].filter(Boolean).join(' · ');
   mid.append(t, s);
   const b = document.createElement('span');
   b.className = 'qout o-' + r.outcome;

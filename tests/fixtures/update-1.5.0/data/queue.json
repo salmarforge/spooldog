@@ -1,0 +1,369 @@
+{
+ "version": 2,
+ "items": [
+  {
+   "id": "d3e00007",
+   "path": "Garden/Bird Feeder/source/feeder_roof.stl",
+   "title": "Bird Feeder roof",
+   "scale": 100.0,
+   "copies": 1,
+   "colours": [
+    {
+     "slot": 1,
+     "hex": "#2F6B3A",
+     "colour": "Forest",
+     "finish": "",
+     "brand": "",
+     "material": "PETG"
+    }
+   ],
+   "note": "Roof first, then the tray",
+   "info": "",
+   "status": "queued",
+   "added": "2026-12-08 12:00",
+   "by": "site",
+   "history": [],
+   "log": [
+    {
+     "t": "2026-12-08 12:00",
+     "note": "Waiting for a free evening."
+    }
+   ],
+   "estimate": {
+    "grams": 62,
+    "minutes": 185
+   },
+   "list": "main",
+   "copies_done": 0,
+   "updated": "2026-12-23 02:45"
+  },
+  {
+   "id": "d3e00001",
+   "path": "Home & Office/Wall Hook/source/hook.stl",
+   "title": "Wall Hook",
+   "scale": 100.0,
+   "copies": 2,
+   "colours": [
+    {
+     "slot": 1,
+     "hex": "#1F2124",
+     "colour": "Black",
+     "finish": "",
+     "brand": "",
+     "material": "PLA"
+    }
+   ],
+   "note": "",
+   "info": "",
+   "status": "printed",
+   "added": "2026-11-02 18:10",
+   "by": "site",
+   "history": [
+    {
+     "t": "2026-11-02 18:40",
+     "status": "sliced"
+    },
+    {
+     "t": "2026-11-03 07:55",
+     "status": "printed"
+    }
+   ],
+   "log": [
+    {
+     "t": "2026-11-03 07:55",
+     "note": "Two copies, tight fit on the screws."
+    }
+   ],
+   "list": "main",
+   "copies_done": 0
+  },
+  {
+   "id": "d3e00002",
+   "path": "Garden/Herb Planter/source/planter.stl",
+   "title": "Herb Planter",
+   "scale": 100.0,
+   "copies": 1,
+   "colours": [
+    {
+     "slot": 1,
+     "hex": "#2F6B3A",
+     "colour": "Forest",
+     "finish": "",
+     "brand": "",
+     "material": "PETG"
+    }
+   ],
+   "note": "",
+   "info": "",
+   "status": "printed",
+   "added": "2026-11-09 10:05",
+   "by": "site",
+   "history": [
+    {
+     "t": "2026-11-09 10:30",
+     "status": "sliced"
+    },
+    {
+     "t": "2026-11-10 06:20",
+     "status": "printed"
+    }
+   ],
+   "log": [
+    {
+     "t": "2026-11-10 06:20",
+     "note": "Leaked at the seam the first time; a 4th wall fixed it."
+    }
+   ],
+   "list": "main",
+   "copies_done": 0
+  },
+  {
+   "id": "d3e00003",
+   "path": "Toys & Games/Chess Set/source/rook.stl",
+   "title": "Chess rook",
+   "scale": 100.0,
+   "copies": 2,
+   "colours": [
+    {
+     "slot": 1,
+     "hex": "#ECEBE4",
+     "colour": "Chalk white",
+     "finish": "",
+     "brand": "",
+     "material": "PLA"
+    }
+   ],
+   "note": "",
+   "info": "",
+   "status": "printed",
+   "added": "2026-11-14 20:00",
+   "by": "site",
+   "history": [
+    {
+     "t": "2026-11-14 20:20",
+     "status": "sliced"
+    },
+    {
+     "t": "2026-11-15 01:30",
+     "status": "printed"
+    }
+   ],
+   "list": "main",
+   "copies_done": 0
+  },
+  {
+   "id": "d3e00004",
+   "path": "Kitchen/Egg Cup/source/egg_cup.stl",
+   "title": "Egg Cup",
+   "scale": 100.0,
+   "copies": 4,
+   "colours": [
+    {
+     "slot": 1,
+     "hex": "#C0392B",
+     "colour": "Signal red",
+     "finish": "",
+     "brand": "",
+     "material": "PLA"
+    }
+   ],
+   "note": "",
+   "info": "",
+   "status": "printed",
+   "added": "2026-11-21 08:15",
+   "by": "site",
+   "history": [
+    {
+     "t": "2026-11-21 08:40",
+     "status": "sliced"
+    },
+    {
+     "t": "2026-11-21 11:50",
+     "status": "printed"
+    }
+   ],
+   "log": [
+    {
+     "t": "2026-11-21 11:50",
+     "note": "Nice with a bit of silk filament."
+    }
+   ],
+   "list": "main",
+   "copies_done": 0
+  },
+  {
+   "id": "d3e00005",
+   "path": "Tabletop Minis/Warband Library/Fantasy/Monsters/dragon_whelp.stl",
+   "title": "Dragon whelp",
+   "scale": 100.0,
+   "copies": 1,
+   "colours": [
+    {
+     "slot": 1,
+     "hex": "#6B7280",
+     "colour": "Slate",
+     "finish": "",
+     "brand": "",
+     "material": "PLA"
+    }
+   ],
+   "note": "",
+   "info": "",
+   "status": "printed",
+   "added": "2026-11-27 19:30",
+   "by": "site",
+   "history": [
+    {
+     "t": "2026-11-27 19:50",
+     "status": "sliced"
+    },
+    {
+     "t": "2026-11-28 02:10",
+     "status": "printed"
+    }
+   ],
+   "log": [
+    {
+     "t": "2026-11-28 02:10",
+     "note": "Wings needed supports."
+    }
+   ],
+   "list": "main",
+   "copies_done": 0
+  },
+  {
+   "id": "d3e00006",
+   "path": "Workshop/Drill Bit Holder/source/drill_holder.stl",
+   "title": "Drill Bit Holder",
+   "scale": 100.0,
+   "copies": 1,
+   "colours": [
+    {
+     "slot": 1,
+     "hex": "#E8A33D",
+     "colour": "Sunny",
+     "finish": "",
+     "brand": "",
+     "material": "PLA"
+    }
+   ],
+   "note": "",
+   "info": "",
+   "status": "printed",
+   "added": "2026-12-04 17:45",
+   "by": "site",
+   "history": [
+    {
+     "t": "2026-12-04 18:05",
+     "status": "sliced"
+    },
+    {
+     "t": "2026-12-05 00:40",
+     "status": "printed"
+    }
+   ],
+   "list": "main",
+   "copies_done": 0
+  },
+  {
+   "id": "2abf0a0c",
+   "path": "Workshop/Drill Bit Holder/source/drill_holder.stl",
+   "title": "drill_holder",
+   "scale": 100.0,
+   "copies": 3,
+   "copies_done": 1,
+   "colours": [],
+   "note": "Leave a gap for the big bits",
+   "info": "",
+   "status": "queued",
+   "added": "2026-12-23 02:45",
+   "by": "site",
+   "history": [],
+   "v": "1797993946-28684",
+   "priority": "high",
+   "list": "main",
+   "log": [
+    {
+     "t": "2026-12-23 02:45",
+     "note": "first one done"
+    },
+    {
+     "t": "2026-12-23 02:45",
+     "photo": "2abf0a0c-6df6ca.jpg",
+     "note": "came out well"
+    }
+   ],
+   "updated": "2026-12-23 02:45"
+  },
+  {
+   "id": "1a0b61cc",
+   "path": "Kitchen/Egg Cup/source/egg_cup.stl",
+   "title": "Egg cups for brunch",
+   "scale": 80.0,
+   "copies": 1,
+   "copies_done": 0,
+   "colours": [
+    {
+     "slot": 1,
+     "hex": "#C0392B",
+     "colour": "Signal red",
+     "finish": "",
+     "brand": "",
+     "material": "PLA"
+    }
+   ],
+   "note": "",
+   "info": "",
+   "status": "queued",
+   "added": "2026-12-23 02:45",
+   "by": "site",
+   "history": [],
+   "v": "1797993946-12084",
+   "list": "a75f1112",
+   "updated": "2026-12-23 02:45"
+  },
+  {
+   "id": "ef4a0167",
+   "path": "Toys & Games/Chess Set/source/rook.stl",
+   "title": "rook",
+   "scale": 100.0,
+   "copies": 1,
+   "copies_done": 0,
+   "colours": [],
+   "note": "",
+   "info": "",
+   "status": "printed",
+   "added": "2026-12-23 02:45",
+   "by": "site",
+   "history": [
+    {
+     "t": "2026-12-23 02:45",
+     "status": "printed"
+    }
+   ],
+   "v": "1797993946-14484",
+   "list": "main",
+   "updated": "2026-12-23 02:45",
+   "log": [
+    {
+     "t": "2026-12-23 02:45",
+     "note": "Failed (marked by hand).",
+     "outcome": "failed"
+    }
+   ],
+   "outcome": "failed"
+  }
+ ],
+ "lists": [
+  {
+   "id": "main",
+   "name": "Queue",
+   "due": null
+  },
+  {
+   "id": "a75f1112",
+   "name": "Gifts",
+   "due": "2027-01-15"
+  }
+ ]
+}
