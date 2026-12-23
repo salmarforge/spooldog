@@ -5511,11 +5511,23 @@ class SlicerAndProfilesTest(unittest.TestCase):
             v, t = mesh
             return np.array([[v[a] for a in tri] for tri in t], dtype=np.float32)
 
+        def tipped(tris, axis, deg):                          # the same tree, saved tipped over
+            c, s = np.cos(np.deg2rad(deg)), np.sin(np.deg2rad(deg))
+            R = {"x": [[1, 0, 0], [0, c, -s], [0, s, c]], "y": [[c, 0, s], [0, 1, 0], [-s, 0, c]]}[axis]
+            return tris @ np.array(R, dtype=np.float64).T
+
         for h in (70, 120):                                   # a tree is a cone of branches on a trunk
-            turned, sets, how = qs._layout(faces(dl.tree(h)), False, None)
+            base = faces(dl.tree(h))
+            turned, sets, how = qs._layout(base, False, None)
             self.assertEqual(how.split(",")[0], "as the file has it", how)
             self.assertIn("enable_support=1", sets)           # its branch undersides get tree supports instead
             self.assertGreater(float(np.ptp(turned.reshape(-1, 3), axis=0)[2]), h)
+
+            for axis, deg in (("y", 90), ("x", 180)):        # the same tree saved on its side, and upside down
+                turned, sets, how = qs._layout(tipped(base, axis, deg), False, None)
+                self.assertIn("turned onto", how)             # Send tips it back onto its trunk
+                self.assertIn("enable_support=1", sets)       # with tree supports
+                self.assertGreater(float(np.ptp(turned.reshape(-1, 3), axis=0)[2]), h)   # at full height
 
         for mesh in (dl.on_base(dl.figure(60)), dl.on_base(dl.figure(95))):
             self.assertEqual(qs.orient(faces(mesh))[2], "as the file has it")      # two minis on round bases

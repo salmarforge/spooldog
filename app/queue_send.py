@@ -135,7 +135,7 @@ def orient(tris):
         if best is None or score < best[0] - 1e-6:
             best = (score, rots[k], contact)
 
-    if as_is <= best[0] + max(50.0, 0.1 * abs(best[0])):
+    if not (scored[0][0] < 30 <= holds) and as_is <= best[0] + max(50.0, 0.1 * abs(best[0])):
         out, how = np.asarray(tris, dtype=np.float32), "as the file has it"
     else:
         out = np.empty((count, 3, 3), np.float32)
