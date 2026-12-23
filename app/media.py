@@ -9,7 +9,8 @@ import threading
 import time
 import traceback
 
-from PIL import Image
+import numpy as np
+from PIL import Image, ImageChops
 
 import gcode
 import membudget
@@ -274,8 +275,28 @@ def cover_for(rel, depth=0):
     return [m["path"] for m in lst["models"] if ext_of(m["path"]) in CAD_EXT and _has_thumb(m["path"])][:3]
 
 
+def _is_container(disk, inner):
+    """A folder, a pack or anything else a cover is picked out of, as opposed to one file whose own picture is shown."""
+    return (
+        (inner is None and os.path.isdir(disk))
+        or inner == ""
+        or (inner and ext_of(inner) not in MODEL_EXT | CAD_EXT | IMAGE_EXT | GCODE_EXT)
+    )
+
+
+def _cover_rev(rel):
+    """A cover is cut around the models it shows, so a folder or pack picture drawn before that change must not be
+    served from the cache: its key carries rev 4. A file's own picture keeps rev 3, so those stay drawn."""
+    try:
+        disk, inner = resolve(rel)
+    except (AppError, OSError):
+        return "3"
+    return "4" if _is_container(disk, inner) else "3"
+
+
 def thumb_key(rel, size):
-    return hashlib.sha1(f"{rel}|{version_of(rel)}|{size}|3{ownthumb.suffix(rel)}".encode()).hexdigest()
+    return hashlib.sha1(
+        f"{rel}|{version_of(rel)}|{size}|{_cover_rev(rel)}{ownthumb.suffix(rel)}".encode()).hexdigest()
 
 
 def make_thumb(rel, size=320):
@@ -291,11 +312,7 @@ def make_thumb(rel, size=320):
         return _save_thumb(im, path)
     disk, inner = resolve(rel)
     target = rel
-    is_container = (
-        (inner is None and os.path.isdir(disk))
-        or (inner == "")
-        or (inner and ext_of(inner) not in MODEL_EXT | CAD_EXT | IMAGE_EXT | GCODE_EXT)
-    )
+    is_container = _is_container(disk, inner)
     if is_container:
         failed = None
         for cand in cover_for(rel):
@@ -308,6 +325,10 @@ def make_thumb(rel, size=320):
                 continue
             if not sub:
                 continue
+            zoomed = _zoom_to_models(sub, size) if ext_of(cand) in GCODE_EXT or ext_of(cand) == ".3mf" else None
+            if zoomed is not None:
+                _save_thumb(zoomed, path)
+                return path
             os.makedirs(os.path.dirname(path), exist_ok=True)
             tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
             try:
@@ -374,6 +395,76 @@ def _render_thumb(target, size, path):
     if im is None:
         return None
     return _save_thumb(im, path)
+
+
+def _biggest_drawn(mask):
+    """The bounds of the biggest drawn thing in a 0/255 mask, found on a coarse grid: (left, top, right, bottom)."""
+    w, h = mask.size
+    cell = 8
+    gw, gh = w // cell, h // cell
+    if gw < 2 or gh < 2:
+        return None
+    a = np.asarray(mask, dtype=bool)[:gh * cell, :gw * cell].reshape(gh, cell, gw, cell).any(axis=(1, 3))
+    seen = np.zeros_like(a)
+    best = None
+    for cy in range(gh):
+        for cx in range(gw):
+            if not a[cy, cx] or seen[cy, cx]:
+                continue
+            seen[cy, cx] = True
+            stack, cells = [(cx, cy)], [(cx, cy)]
+            while stack:
+                x, y = stack.pop()
+                for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                    if 0 <= nx < gw and 0 <= ny < gh and a[ny, nx] and not seen[ny, nx]:
+                        seen[ny, nx] = True
+                        stack.append((nx, ny))
+                        cells.append((nx, ny))
+            xs = [c[0] for c in cells]
+            ys = [c[1] for c in cells]
+            box = (min(xs) * cell, min(ys) * cell, (max(xs) + 1) * cell, (max(ys) + 1) * cell)
+            if best is None or len(cells) > best[0]:
+                best = (len(cells), box)
+    return None if best is None else best[1]
+
+
+def _drawn_mask(im):
+    """What is drawn on the picture as a 0/255 mask. A picture with transparency is measured by its alpha: there the
+    empty bed is see-through, and dropping the alpha would make it black, so a dark model would read as empty bed.
+    An opaque picture is measured against the colour its corners share."""
+    w, h = im.size
+    alpha = im.getchannel("A")
+    if alpha.getextrema()[0] < 255:
+        return alpha.point(lambda v: 255 if v > 18 else 0)
+    rgb = im.convert("RGB")
+    corners = [rgb.getpixel(p) for p in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1))]
+    bg = max(set(corners), key=corners.count)
+    return ImageChops.difference(rgb, Image.new("RGB", (w, h), bg)).convert("L").point(lambda v: 255 if v > 18 else 0)
+
+
+def _zoom_to_models(path, size):
+    """A cover taken from a slicer's picture of its whole bed keeps small models small: the models are specks in a
+    big empty frame. Cut the bed away around the biggest model and square the cut, so the cover shows the model at
+    the size of the tile. A picture that already shows its model big enough is left alone."""
+    try:
+        with Image.open(path) as got:
+            im = got.convert("RGBA")
+    except Exception:
+        return None
+    w, h = im.size
+    if w < 64 or h < 64:
+        return None
+    mask = _drawn_mask(im)
+    drawn = _biggest_drawn(mask)
+    if not drawn:
+        return None
+    bw, bh = drawn[2] - drawn[0], drawn[3] - drawn[1]
+    side = max(bw, bh) + 8
+    if bw * bh * 20 >= w * h * 7 or side * 10 >= min(w, h) * 9:
+        return None
+    left = min(max(0, (drawn[0] + drawn[2]) // 2 - side // 2), w - side)
+    top = min(max(0, (drawn[1] + drawn[3]) // 2 - side // 2), h - side)
+    return im.crop((left, top, left + side, top + side)).resize((size, size), Image.LANCZOS)
 
 
 def _save_thumb(im, path):

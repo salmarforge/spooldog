@@ -219,7 +219,8 @@ dialog.gsheet h3 { overflow-wrap: anywhere; }
   overflow: hidden;
   white-space: nowrap;
 }
-.card .name:has(+ .ctags), .card .sub:has(+ .ctags) { padding-bottom: 5px; }
+.card .name:has(+ .ctags) { margin-bottom: 5px; }
+.card .sub:has(+ .ctags) { padding-bottom: 5px; }
 .card .ctag {
   min-width: 0;
   overflow: hidden;
