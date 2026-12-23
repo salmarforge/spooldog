@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 ### Fixed
+- **A tree stands the way it prints.** Send used to turn a cone-shaped tree onto its tip, standing it upside down and balanced on a point. It now keeps it standing on its trunk and puts tree supports under the branch undersides. Anything that does need turning still turns, onto a side that really touches the bed.
 - **A folder's picture shows the model.** A folder or category cover taken from a slicer's picture of a whole bed is now cut around the model it shows, at the size of the tile, instead of a model too small to see. A cover made the old way is replaced.
 - **Card names end at a whole line.** A long name in a card stops at the end of a line instead of cutting a line in half.
 - **A multicolour model's grams no longer read as the whole need.** "Can I print this now?" uses the queue's figure when there is one, at any size, and says when colour-change waste is not counted.

@@ -5501,6 +5501,76 @@ class SlicerAndProfilesTest(unittest.TestCase):
         self.assertIs(kept, tris)
         self.assertIn("enable_support=1", sets)
 
+    def test_send_stands_a_cone_shaped_tree_on_its_trunk(self):
+        import numpy as np
+        self._app_ready()
+        import demo_library as dl
+        import queue_service as qs
+
+        def faces(mesh):
+            v, t = mesh
+            return np.array([[v[a] for a in tri] for tri in t], dtype=np.float32)
+
+        def tipped(tris, axis, deg):                          # the same tree, saved tipped over
+            c, s = np.cos(np.deg2rad(deg)), np.sin(np.deg2rad(deg))
+            R = {"x": [[1, 0, 0], [0, c, -s], [0, s, c]], "y": [[c, 0, s], [0, 1, 0], [-s, 0, c]]}[axis]
+            return tris @ np.array(R, dtype=np.float64).T
+
+        for h in (70, 120):                                   # a tree is a cone of branches on a trunk
+            base = faces(dl.tree(h))
+            turned, sets, how = qs._layout(base, False, None)
+            self.assertEqual(how.split(",")[0], "as the file has it", how)
+            self.assertIn("enable_support=1", sets)           # its branch undersides get tree supports instead
+            self.assertGreater(float(np.ptp(turned.reshape(-1, 3), axis=0)[2]), h)
+
+            for axis, deg in (("y", 90), ("x", 180)):        # the same tree saved on its side, and upside down
+                turned, sets, how = qs._layout(tipped(base, axis, deg), False, None)
+                self.assertIn("turned onto", how)             # Send tips it back onto its trunk
+                self.assertIn("enable_support=1", sets)       # with tree supports
+                self.assertGreater(float(np.ptp(turned.reshape(-1, 3), axis=0)[2]), h)   # at full height
+
+        for mesh in (dl.on_base(dl.figure(60)), dl.on_base(dl.figure(95))):
+            self.assertEqual(qs.orient(faces(mesh))[2], "as the file has it")      # two minis on round bases
+
+        self.assertEqual(qs.orient(faces(dl.box(80, 80, 4)))[2], "as the file has it")   # a plate already flat
+
+        turned, _sets, how = qs._layout(faces(dl.box(80, 4, 60)), False, None)    # a plate on its edge still turns
+        self.assertIn("turned onto", how)
+        self.assertLess(float(np.ptp(turned.reshape(-1, 3), axis=0)[2]), 5)
+
+    def test_no_demo_model_is_turned_onto_nothing(self):
+        import re
+
+        import numpy as np
+        tmp = self._app_ready()
+        import demo_library as dl
+        import meshio
+        import queue_service as qs
+        root = os.path.join(tmp, "demo", "root")
+        dl.build(os.path.join(tmp, "demo"))
+        standing = ("Toys & Games/Tabletop Terrain/source/pine_tree.stl",
+                    "Tabletop Minis/Warband Library/Scenery/Trees/pine_tree.stl",
+                    "Tabletop Minis/Warband Library/Scenery/Trees/pine_tree_tall.stl")
+        seen = turned = 0
+        for dirpath, _dirs, files in os.walk(root):
+            for fn in sorted(files):
+                rel = os.path.relpath(os.path.join(dirpath, fn), root)
+                if rel.startswith(".spooldog") or not rel.lower().endswith((".stl", ".obj", ".3mf")):
+                    continue
+                with open(os.path.join(root, rel), "rb") as f:
+                    tris, _s, _p = meshio.read_mesh(f.read(), os.path.splitext(fn)[1])
+                _out, _over, how = qs.orient(np.asarray(tris, dtype=np.float32))
+                seen += 1
+                if rel in standing:
+                    self.assertEqual(how, "as the file has it", f"{rel}: {how}")
+                    continue
+                if "turned onto" in how:
+                    turned += 1
+                    base = float(re.search(r"\((\d+) mm² on the bed\)", how).group(1))
+                    self.assertGreater(base, 0, f"{rel}: {how}")      # nothing rests on a tip or an edge
+        self.assertGreater(seen, 50)
+        self.assertGreater(turned, 10)
+
     def test_turning_a_part_is_lean_and_the_same_in_any_slices(self):
         import tracemalloc
 
