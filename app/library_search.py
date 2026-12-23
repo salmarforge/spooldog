@@ -171,6 +171,8 @@ def _search_hits(snap, q, show_hidden=False):
 # ------------------------------------------------------------------ The library grid: one listing for the toolbar
 GRID_SORTS = ("name", "name_desc", "added", "modified", "size")
 GRID_PRINTED = ("any", "printed", "never", "failed")
+GRID_THUMB_REV = "2"      # the grid's /thumb addresses carry the same revision the page uses, so a cover a browser
+                          # kept for a year is asked for again under its new address
 
 
 def _iso(t):
@@ -323,7 +325,7 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
         items.append({
             "path": p, "name": _grid_name(p, cat), "format": ext_of(p).lstrip("."), "size": size,
             "added": _iso(ctime), "modified": _iso(mtime), "tags": list(ov.tags.get(p) or ()),
-            "printed": pr, "thumb": f"/thumb?path={urllib.parse.quote(p, safe='')}&v={urllib.parse.quote(v + ownthumb.suffix(p), safe='')}",
+            "printed": pr, "thumb": f"/thumb?path={urllib.parse.quote(p, safe='')}&v={urllib.parse.quote(v + ownthumb.suffix(p), safe='')}&r={GRID_THUMB_REV}",
             "project": proj, "hidden": h,
         })
         if can != "any":

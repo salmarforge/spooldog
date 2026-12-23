@@ -115,7 +115,9 @@ class OwnPicture(unittest.TestCase):
         self.assertNotEqual(r["v"], before)
         self.assertEqual(colour(HOOK, r["v"]), BLUE)
         grid = json.loads(req("GET", "/api/library/grid?flat=1&limit=100")[2])["items"]
-        self.assertTrue(next(x for x in grid if x["path"] == HOOK)["thumb"].endswith("&v=" + got["v"]))
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(next(x for x in grid if x["path"] == HOOK)["thumb"]).query)
+        self.assertEqual(q["v"], [got["v"]])
+        self.assertTrue(q.get("r"), "the address carries the cover revision, so an old cached cover is asked for again")
         self.assertIn("immutable", req("GET", f"/thumb?path={HOOK}&v={r['v']}")[1]["Cache-Control"])
         h = req("GET", f"/thumb?path={HOOK}&v={before}")[1]
         self.assertEqual(h["Cache-Control"], "private, no-cache")

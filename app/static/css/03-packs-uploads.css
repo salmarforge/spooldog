@@ -319,6 +319,7 @@ main#list > h2:first-child,
   font-size: 13.5px;
   line-height: 1.25;
   padding: 4px 0 0;
+  margin-bottom: 0;
   min-width: 0;
 }
 .grid.cats .card .name:last-child,

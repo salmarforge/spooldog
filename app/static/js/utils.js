@@ -120,8 +120,12 @@ export const projName = (p) => parentOf(p).replace(/\/source$/i, '').split('/').
 export const baseName = (p) => p.split('/').pop();
 export const stem = (p) => baseName(p).replace(/\.[^.]+$/, '');
 // Pictures changed on this page get a new address, so no card goes on showing the old one.
+// Covers are cut around their models now: THUMB_REV moves the address once, so a cover a browser kept for a year
+// (immutable) is not shown as the speck it used to be.
+const THUMB_REV = '2';
 const changed = new Map();
-export const thumbUrl = (p, v) => `/thumb?path=${enc(p)}&v=${enc(v || '')}${changed.has(p) ? '&n=' + changed.get(p) : ''}`;
+export const thumbUrl = (p, v) =>
+  `/thumb?path=${enc(p)}&v=${enc(v || '')}&r=${THUMB_REV}${changed.has(p) ? '&n=' + changed.get(p) : ''}`;
 export function freshThumb(path) {
   const stamp = Date.now();
   const hit = new Set(path.split('/').map((_, i, parts) => parts.slice(0, i + 1).join('/')));   // folder covers too

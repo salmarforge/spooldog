@@ -421,7 +421,7 @@ dialog.dlg .cfrow input { width: 20px; height: 20px; padding: 0; flex: none; acc
 #list.lay-list .grid:not(.cats) .card .img > img,
 #list.lay-list .grid:not(.cats) .card .img > .ph { grid-area: 1 / 1; position: static; }
 #list.lay-list .grid:not(.cats) .card .img .ph svg { width: 20px; height: 20px; }
-#list.lay-list .grid:not(.cats) .card .name { grid-column: 2; padding: 0; -webkit-line-clamp: 1; }
+#list.lay-list .grid:not(.cats) .card .name { grid-column: 2; padding: 0; margin-bottom: 0; -webkit-line-clamp: 1; }
 #list.lay-list .grid:not(.cats) .card .sub { grid-column: 2; padding: 2px 0 0; }
 #list.lay-list .grid:not(.cats) .card .ctags { grid-column: 3; grid-row: 1; padding: 0; margin: 0; justify-content: flex-end; }
 #list.lay-list .grid:not(.cats) .card .badge,
