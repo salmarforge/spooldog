@@ -401,7 +401,6 @@ function prepLegend() {
 
 // ---------- Lists: a header per list with its due date, copies done, time and grams left, ready by and late
 
-
 export const readyText = (t) => whenText(t.ready_by);
 
 // 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM' as "Thu 31 Dec" / "tomorrow 6:00 PM"
