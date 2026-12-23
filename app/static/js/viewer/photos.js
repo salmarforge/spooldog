@@ -6,6 +6,7 @@ import { logPhotos, openPhoto, svgIcon, sure, toast, toastAction } from '../ui.j
 import { enc, $, baseName, inSource, inLib, thumbUrl, parentOf, viewHash } from '../utils.js';
 import { setMenuOpen } from './scene.js';
 import { V, later } from './state.js';
+import { stampText } from '../when.js';
 
 async function loadRefs(md, fresh) {
   if (!fresh && state.refsCache.has(md.path)) return state.refsCache.get(md.path);
@@ -71,7 +72,7 @@ function buildPrintPics(md) {
     im.loading = 'lazy';
     im.src = x.p;
     im.alt = x.note || 'Photo of the print';
-    im.title = [x.t, x.note].filter(Boolean).join(' · ');
+    im.title = [stampText(x.t), stampText(x.note)].filter(Boolean).join(' · ');
     im.onclick = () => openPhoto(x.p, set);
     w.append(im);
     g.append(w);

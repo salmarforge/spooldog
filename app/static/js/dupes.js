@@ -6,10 +6,10 @@ import { changeVersions } from './versions.js';
 import { $, baseName, parentOf, dirHash, viewHash, thumbUrl, fmtSize } from './utils.js';
 import { state, back, forget } from './api.js';
 import { sure, toast, toastAction, svgIcon, emptyState, errorState } from './ui.js';
+import { whenText } from './when.js';
 
 const POLL_MS = 900;
 const HIDE_BESIDE_KEY = 'spooldog.dupes.hideBeside';
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const IMG_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|svg)$/i;
 const VID_EXT_RE = /\.(mp4|mov|webm|mkv|avi)$/i;
 const DEFAULT_LABELS = {
@@ -105,11 +105,7 @@ function fmtDateTime(iso) {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const now = new Date();
-  const yr = d.getFullYear() !== now.getFullYear() ? ` ${d.getFullYear()}` : '';
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${d.getDate()} ${MONTHS[d.getMonth()]}${yr}, ${hh}:${mm}`;
+  return whenText(d);
 }
 
 function fmtGroupMeta(g) {
