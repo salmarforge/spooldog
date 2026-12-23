@@ -55,6 +55,10 @@ Removing the container does not remove the `spooldog-data` volume. The version y
 Setup, and **What's new** in the menu tells you what changed. `:latest` is the stable release, `:nightly` has
 the newest features ([versions](configuration.md#versions)).
 
+Going back to 1.5.0 works on the same data: it opens, with your queue, notes and spools. What newer versions
+added does not show there, and saving anything in 1.5.0's Setup forgets the settings it does not know (currency,
+power price and AI suggestions among them), so set those again after updating.
+
 ## Phone, tablet and weak signal
 
 The site fits a phone, a tablet and a computer. When the connection drops, Queue, Printer and Filaments keep

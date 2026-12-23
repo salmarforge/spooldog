@@ -1,0 +1,66 @@
+{
+ "labels": {
+  "group": "Theme",
+  "subgroup": "Set",
+  "type": "Kind"
+ },
+ "group": {
+  "folders": {
+   "Fantasy": "Fantasy",
+   "SciFi": "Sci-fi",
+   "Scenery": "Terrain",
+   "_Mixed downloads": null
+  },
+  "words": [
+   [
+    "Fantasy",
+    "dragon|knight|wizard|goblin|dwarf|elf\\b|troll"
+   ],
+   [
+    "Sci-fi",
+    "robot|mech|walker|tank"
+   ]
+  ],
+  "unknown": "Unsorted",
+  "last": [
+   "Terrain",
+   "Unsorted"
+  ]
+ },
+ "type": {
+  "folders": [
+   [
+    "^heroes$",
+    "Hero"
+   ],
+   [
+    "monsters?",
+    "Monster"
+   ],
+   [
+    "vehicles?",
+    "Vehicle"
+   ]
+  ],
+  "words": [
+   [
+    "Bits & parts",
+    "weapons?|shields?"
+   ],
+   [
+    "Hero",
+    "captain|wizard|ranger|commander"
+   ]
+  ],
+  "order": [
+   "Hero",
+   "Monster",
+   "Vehicle",
+   "Bits & parts"
+  ]
+ },
+ "flag": {
+  "label": "Presupported",
+  "match": "pre.?support"
+ }
+}
