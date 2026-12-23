@@ -3,6 +3,7 @@
 ## 2026-12-23
 ### Fixed
 - **A tree stands the way it prints.** Send used to turn a cone-shaped tree onto its tip, standing it upside down and balanced on a point. It now keeps it standing on its trunk and puts tree supports under the branch undersides. A model already resting on a flat base keeps that base, and anything that does need turning still turns, onto a side that really touches the bed.
+- **A multicolour model's grams no longer read as the whole need.** "Can I print this now?" uses the queue's figure when there is one, at any size, and says when colour-change waste is not counted.
 - **A red model finds your red spool.** "Can I print this now?" could say red was missing when a file painted in pure red met an ordinary red spool.
 - **A renamed or removed file no longer leaves a failed picture behind.** Recently printed, the list of filed uploads and other places that still name it show the plain model icon.
 - **One count for the queue.** The Queue tab, Up next on Home and the folder cards now all count what is still to print, including the one on the printer; printed and parked items no longer add to a folder's number.
