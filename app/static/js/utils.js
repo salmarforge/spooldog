@@ -1,5 +1,7 @@
 // Shared constants and pure formatting/path/colour helpers.
 
+import { whenText } from './when.js';
+
 export const $ = (id) => document.getElementById(id);
 export const enc = (p) => encodeURIComponent(p);
 
@@ -193,17 +195,7 @@ export function fmtEst(e) {
     + (e.profile === 'minis' ? ' (fine, for figures)' : e.profile === 'minis02' ? ' (0.2 mm nozzle, 0.08 mm)' : e.profile === 'project' ? ` (${e.colours || 'multi'}-colour project)` : '');
 }
 
-export function doneAt(min) {
-  const d = new Date(Date.now() + min * 60000);
-  const now = new Date();
-  const tomorrow = new Date(now.getTime() + 864e5);
-  const day = d.toDateString() === now.toDateString()
-    ? ''
-    : (d - now < 36 * 3600e3 && d.getDate() !== now.getDate() && tomorrow.toDateString() === d.toDateString()
-      ? 'tomorrow '
-      : d.toLocaleDateString(undefined, { weekday: 'short' }) + ' ');
-  return day + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-}
+export const doneAt = (min) => whenText(new Date(Date.now() + min * 60000));
 
 export function supportTag(p) {
   const t = (p || '').split('/').slice(-2).join(' ');

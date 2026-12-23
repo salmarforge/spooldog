@@ -4,6 +4,7 @@
 import { $, cfg, baseName, parentOf, dirHash, enc, setExtraSources } from './utils.js';
 import { state, hooks, go } from './api.js';
 import { ask, sure, toast } from './ui.js';
+import { whenText } from './when.js';
 
 let refreshScanCard = null;
 let refreshSourcesCard = null;
@@ -32,7 +33,7 @@ function fmtHM(iso) {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return whenText(d);
 }
 
 function fmtSecs(s) {

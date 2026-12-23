@@ -1,5 +1,9 @@
 # What's new
 
+## 2026-12-23
+### Fixed
+- **Times read the same way everywhere.** The queue, the printer, the history and messages now use your browser's 12- or 24-hour clock, and say today, tomorrow or the weekday in the same way.
+
 ## 2026-12-22
 ### New
 - **Magnets and NFC tags in a nameplate.** Under Pockets on the back, pick round or block magnets or a 25 mm NFC tag, up to two sizes. The preview shows them on the back, clear of the name, the holes and the QR code, and the plate gets bigger or thicker when a pocket needs the room.

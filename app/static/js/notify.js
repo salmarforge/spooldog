@@ -2,6 +2,7 @@
 
 import { qpost } from './api.js';
 import { toast } from './ui.js';
+import { stampText } from './when.js';
 
 export function notifyCard({ el, section, field }) {
   const s = section('Print messages',
@@ -47,7 +48,7 @@ export function notifyCard({ el, section, field }) {
     body.replaceChildren(el('p', { class: 'sline' }, status),
       field('Webhook address', url, 'In Discord: channel settings > Integrations > Webhooks > Copy Webhook URL. Any other webhook works too.'),
       acts, said);
-    if (d.last) say(d.last.ok ? 'ok' : 'warn', `Last message, ${d.last.at}: ${d.last.text}`);
+    if (d.last) say(d.last.ok ? 'ok' : 'warn', `Last message, ${stampText(d.last.at)}: ${d.last.text}`);
   };
 
   fetch('/api/notify').then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
