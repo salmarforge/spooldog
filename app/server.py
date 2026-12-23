@@ -192,9 +192,11 @@ def accepts_gzip(header):
 
 
 def send_thumb(h, path, v):
-    """A model's picture; 204 when the site cannot draw one (the card shows its placeholder)."""
+    """A model's picture; 204 when there is none to show (the card shows its placeholder)."""
     try:
         p = make_thumb(path)
+    except NotFound:        # the queue and the filing log keep naming files that were renamed or removed since
+        p = None
     except AppError:
         raise
     except Exception:       # a model the site cannot read has no picture

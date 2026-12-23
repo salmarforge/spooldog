@@ -785,7 +785,12 @@ function uploadRows(which) {
       a.innerHTML = '<img alt=""><span><b></b><small></small></span>';
       const im = a.querySelector('img');
       im.src = thumbUrl(e.dst, e.t);
-      im.onerror = () => im.remove();
+      im.onerror = () => {
+        const ph = document.createElement('i');
+        ph.className = 'noimg';
+        ph.append(svgIcon('model', 22));
+        im.replaceWith(ph);
+      };
       a.querySelector('b').textContent = (d.inboxes || []).includes(e.category) ? baseName(e.dst) : e.project.split('/').pop();
       a.querySelector('small').textContent = `${e.category}${e.collection_name ? ` · in ${e.collection_name}` : ''} · was ${e.src}`;
       if ((e.why || '').trim()) {
