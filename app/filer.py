@@ -475,11 +475,11 @@ def file_one(root, data_dir, rel, category, name=None, auto=False, targets=None,
     if "/" in rel or rel.startswith("."):
         raise ValueError("only files in the top folder can be filed")
     src = os.path.join(root, rel)
-    if not os.path.isfile(src) or _split(rel)[1] not in UPLOAD_EXT:
-        raise ValueError("not an upload")
     if category not in targets:
         raise ValueError("unknown category")
     with _lock:
+        if not os.path.isfile(src) or _split(rel)[1] not in UPLOAD_EXT:     # inside the lock: two may file it at once
+            raise ValueError("not an upload")
         dst_dir, dst, project = _dest(root, rel, category, name, into, targets)
         _mkdirs(dst_dir)
         os.rename(src, dst)

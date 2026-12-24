@@ -76,6 +76,9 @@ def refs_add(path, name, raw):
         im = ImageOps.exif_transpose(im)
     except Exception:
         raise ValidationError("That file is not a picture the site can read (use JPG, PNG or WebP).")
+    if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:     # see-through turns white, not black
+        im = im.convert("RGBA")
+        im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im)
     im = im.convert("RGB")
     im.thumbnail((2400, 2400))
 

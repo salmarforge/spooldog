@@ -27,9 +27,13 @@ os.makedirs(os.environ["PRINTS_ROOT"])
 os.makedirs(os.environ["PRINTS_DATA"])
 
 import backup  # noqa: E402  (needs the temp folders above)
+from config import ValidationError  # noqa: E402
+import filer  # noqa: E402
 import library  # noqa: E402
+import mcp  # noqa: E402
 import printer  # noqa: E402
 import queue_items  # noqa: E402
+import queue_send  # noqa: E402
 import server  # noqa: E402
 import spoollabel  # noqa: E402
 import store  # noqa: E402
@@ -161,6 +165,43 @@ class BackupPaths(unittest.TestCase):
         write("other.json", now)
         backup.restore({"name": name})
         self.assertEqual(read("other.json"), {"paths": {"Gadgets/Secret": {"token": "new", "note": "n"}}, "password": "new"})
+
+class StoppedPrintGrams(unittest.TestCase):
+    def test_history_shows_only_what_a_stopped_print_used(self):
+        import queue_history
+        item = {"id": "a", "path": "a.stl", "estimate": {"grams": 30}, "log": [
+            {"t": "2026-01-02 10:00", "note": "", "outcome": "failed", "grams": 30},
+            {"t": "2026-01-02 11:00", "note": "", "outcome": "cancelled", "grams": 30, "used_g": 4}]}
+        self.assertEqual([r["grams"] for r in queue_history._history_rows([item])], [None, 4])
+
+
+class SeeThroughReferencePhoto(unittest.TestCase):
+    def test_it_turns_white(self):
+        import library_photos
+        from PIL import Image
+        os.makedirs(os.path.join(library.ROOT, "Shed", "Clear", "source"), exist_ok=True)
+        with open(os.path.join(library.ROOT, "Shed", "Clear", "source", "a.stl"), "w") as f:
+            f.write("solid a\nendsolid a\n")
+        raw = io.BytesIO()
+        Image.new("RGBA", (20, 20), (0, 0, 0, 0)).save(raw, "PNG")
+        got = library_photos.refs_add("Shed/Clear/source/a.stl", "clear.png", raw.getvalue())
+        with Image.open(os.path.join(library.ROOT, got["items"][0]["path"])) as im:
+            self.assertEqual(im.getpixel((5, 5)), (255, 255, 255))
+
+
+class HugeModelAR(unittest.TestCase):
+    def test_a_mesh_far_over_the_budget_is_thinned_first(self):
+        import arscene
+        import meshio
+        import numpy as np
+        x = np.linspace(0, 100, 101, dtype=np.float32)
+        p = np.stack([*np.meshgrid(x, x), np.zeros((101, 101), np.float32)], -1)
+        a, b, c, d = p[:-1, :-1], p[:-1, 1:], p[1:, :-1], p[1:, 1:]
+        tris = np.concatenate([np.stack([a, b, d], 2).reshape(-1, 3, 3), np.stack([a, d, c], 2).reshape(-1, 3, 3)])
+        with mock.patch.object(meshio, "simplify", wraps=meshio.simplify) as thin:
+            arscene.build_glb([{"tris": tris}], max_faces=2000)
+        self.assertEqual(thin.call_args_list[0].args[2], 4000)
+
 
 class FirstSpool(unittest.TestCase):
     ROW = {"colour": "Red", "hex": "#CC0000", "left_g": 500, "price": "20", "price_g": 1000}
@@ -706,6 +747,91 @@ class RestoreIntoRunningSite(unittest.TestCase):
         settings.update({"ai": {"url": "http://other.example/v1", "api_key": "k2"}})
         backup.restore({"name": made})          # a key is never used for another address
         self.assertEqual((settings.ai()["url"], settings.ai()["api_key"]), ("http://ai.example/v1", ""))
+
+    def test_a_folder_just_added_is_waiting_until_it_is_read(self):
+        import sources
+        other = tempfile.mkdtemp(dir=_TMP)
+        with mock.patch.object(library, "sources_changed"):
+            st, out = sources.add({"name": "Just added", "path": other})
+            sid = out["source"]["id"]
+            self.addCleanup(sources.reload)
+            self.addCleanup(sources.remove, sid)
+            self.assertEqual((st, out["source"]["state"]), (201, "waiting"))
+            sources.read_done(sid, 3)
+            self.assertEqual(sources._entry(sources.get(sid))["state"], "ok")
+            sources.change(sid, {"on": False})
+            self.assertEqual(sources.change(sid, {"on": True})[1]["source"]["state"], "waiting")
+
+    def test_a_broken_amf_says_it_is_damaged(self):
+        import meshio
+        with self.assertRaises(meshio.MeshError) as e:
+            meshio.read_mesh(b'<amf><object id="1">', ".amf")
+        self.assertEqual(str(e.exception), meshio.DAMAGED)
+
+
+class DoorSendAndFiling(unittest.TestCase):
+    AGENT = {"id": "a1", "name": "helper", "perms": ["queue", "lists"], "mode": "trusted"}
+
+    def setUp(self):
+        self.root = os.environ["PRINTS_ROOT"]
+        os.makedirs(os.path.join(self.root, "Cat", "Proj"), exist_ok=True)
+        with open(os.path.join(self.root, "Cat", "Proj", "part.stl"), "wb") as f:
+            f.write(b"solid x\nendsolid x\n")
+        had = store.QUEUE_STORE.load()
+        self.addCleanup(store.QUEUE_STORE.save, had)
+
+    def tool(self, name, args):
+        res = mcp.call_tool(self.AGENT, name, args)
+        return res.get("isError", False), res["content"][0]["text"]
+
+    def test_a_note_left_out_does_not_empty_the_note(self):
+        it = queue_items.q_add({"path": "Cat/Proj/part.stl", "note": "keep me"})
+        self.assertTrue(self.tool("propose_note", {"queue_item": it["id"]})[0])
+        self.assertEqual([x["note"] for x in store.QUEUE_STORE.load()["items"] if x["id"] == it["id"]], ["keep me"])
+
+    def test_a_folder_is_not_a_job(self):
+        n = len(store.QUEUE_STORE.load()["items"])
+        with self.assertRaises(ValidationError):
+            queue_items.q_add({"path": "Cat/Proj"})
+        self.assertIn("folder", self.tool("propose_queue_add", {"path": "Cat"})[1])
+        self.assertEqual(len(store.QUEUE_STORE.load()["items"]), n)
+
+    def test_wrong_values_get_a_plain_line(self):
+        n = len(store.QUEUE_STORE.load()["items"])
+        for copies in (0, 2.7, float("inf")):
+            err, said = self.tool("propose_queue_add", {"path": "Cat/Proj/part.stl", "copies": copies})
+            self.assertTrue(err and said.startswith("Copies must"), said)
+        err, said = self.tool("propose_tags", {"paths": ["Cat"], "add": {"a": 1}})
+        self.assertTrue(err and said == "Give the tags as text.", said)
+        self.assertFalse(self.tool("search_library", {"words": "part", "limit": float("inf")})[0])
+        self.assertEqual(len(store.QUEUE_STORE.load()["items"]), n)
+
+    def test_marked_printed_while_sliced_stays_printed(self):
+        it = queue_items.q_add({"path": "Cat/Proj/part.stl"})
+        q = store.QUEUE_STORE.load()
+        row = next(x for x in q["items"] if x["id"] == it["id"])
+        row.update(status="printed", sending={"job": "send-1", "t0": time.time()})
+        store.QUEUE_STORE.save(q)
+        done = {"ok": True, "grams": 5, "minutes": 9, "head": 1, "gcode": "part.gcode", "project": "p.3mf"}
+        with mock.patch.object(queue_send, "estimate") as helper:
+            helper.result.return_value = done
+            queue_send._send_watch(it["id"], "send-1")
+        row = next(x for x in store.QUEUE_STORE.load()["items"] if x["id"] == it["id"])
+        self.assertEqual((row["status"], row.get("estimate"), row["gcode"]), ("printed", None, "part.gcode"))
+
+    def test_an_upload_filed_meanwhile_is_refused_plainly(self):
+        src = os.path.join(self.root, "twice.stl")
+        open(src, "wb").close()
+
+        class OtherWinsFirst:
+            def __enter__(self):
+                os.remove(src)
+
+            def __exit__(self, *a):
+                return False
+
+        with mock.patch.object(filer, "_lock", OtherWinsFirst()), self.assertRaisesRegex(ValueError, "not an upload"):
+            filer.file_one(self.root, os.environ["PRINTS_DATA"], "twice.stl", "Cat", targets={"Cat": ""})
 
 
 class AskedTwice(unittest.TestCase):

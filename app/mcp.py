@@ -29,7 +29,7 @@ import descriptions
 import profiles
 import settings
 import tags
-from library import get_index, list_dir, path_exists, gcode_facts
+from library import get_index, list_dir, path_exists, gcode_facts, resolve
 from media import make_thumb
 from queue_service import file_estimate, history_for, q_list, queue_totals
 from store import COLL_STORE, FILAMENT_STORE, LOW_G, QUEUE_STORE
@@ -110,14 +110,14 @@ def _row(r):
 
 
 def search_library(agent, words="", tags=None, format="", limit=30):
-    tag_list = tags if isinstance(tags, list) else ([tags] if tags else [])
+    tag_list = _strs(tags, "tags")
     q = " ".join([str(words or "")] + ["tag:" + "".join(str(t).split()) for t in tag_list if str(t).strip()]).strip()
     if not q:
         raise ToolError("Give some words or a tag to search for.")
     fmt = str(format or "").strip().lower().lstrip(".")
     try:
         limit = max(1, min(int(limit or 30), 100))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         limit = 30
     out = []
     for r in catalogs.search(q):
@@ -267,6 +267,8 @@ def list_presets(agent):
 # ------------------------------------------------------------------ the tools that ask for a change
 def _strs(v, what, most=40):
     xs = v if isinstance(v, list) else ([v] if v not in (None, "") else [])
+    if not all(isinstance(x, (str, int, float)) for x in xs):
+        raise ToolError(f"Give the {what} as text.")
     xs = [" ".join(str(x).split()) for x in xs if str(x).strip()]
     if len(xs) > most:
         raise ToolError(f"At most {most} {what} at a time.")
@@ -327,9 +329,12 @@ def propose_collection_add(agent, collection="", path="", reason=""):
 def propose_queue_add(agent, path="", copies=1, list="", title="", note="", reason=""):
     settings.need(agent, "queue")
     p = _file(agent, path)
+    disk, inner = resolve(p)
+    if inner is None and os.path.isdir(disk):
+        raise ToolError(f"“{p}” is a folder; queue the models in it one by one.")
     try:
-        n = int(copies or 1)
-    except (TypeError, ValueError):
+        n = 1 if copies in (None, "") else int(str(copies))      # not 2.7 as 2, nor 0 as 1
+    except ValueError:
         raise ToolError("Copies must be a whole number.")
     if not 1 <= n <= 100:
         raise ToolError("Copies must be between 1 and 100.")
@@ -348,11 +353,13 @@ def propose_queue_add(agent, path="", copies=1, list="", title="", note="", reas
     return _propose(agent, "queue_add", change, reason)
 
 
-def propose_note(agent, note="", queue_item="", catalog="", reason=""):
+def propose_note(agent, note=None, queue_item="", catalog="", reason=""):
     qid, cid = str(queue_item or "").strip(), str(catalog or "").strip().strip("/")
     if bool(qid) == bool(cid):
         raise ToolError("Give either a queue_item id or a catalog (an id or a pack path), not both.")
-    text = str(note or "").strip()
+    if not isinstance(note, str):      # left out is not "empty it"
+        raise ToolError("Give the new note as text (\"\" empties it).")
+    text = note.strip()
     if qid:
         settings.need(agent, "queue")
         it = next((x for x in QUEUE_STORE.load()["items"] if x["id"] == qid), None)

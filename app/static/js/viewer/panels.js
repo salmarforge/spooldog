@@ -1,6 +1,5 @@
 // Model viewer: the side panel, compare pills and the toolbar buttons.
 
-import { updateStar } from '../sheets.js';
 import { sure, toast } from '../ui.js';
 import { buildSimilarPane } from '../similar.js';
 import { $, stem, mm } from '../utils.js';
@@ -64,7 +63,7 @@ function renderPills() {
     b.className = 'pill' + (i === V.active ? ' on' : '');
     const s = scaledSize(md);
     b.textContent = `${'AB'[i]}: ${stem(md.name || md.path)} · ${mm(s.z)} mm`;
-    b.onclick = () => { V.active = i; V.selSlotIdx = 0; layout(false); refreshPanels(); if (!md.draft) updateStar(md.path); };
+    b.onclick = () => { V.active = i; V.selSlotIdx = 0; layout(false); refreshPanels(); later.followActive(); };
     p.append(b);
   });
   const x = document.createElement('button');
@@ -79,7 +78,7 @@ function renderPills() {
     V.active = 0;
     layout(true);
     refreshPanels();
-    if (V.models[0] && !V.models[0].draft) updateStar(V.models[0].path);
+    later.followActive();
   };
   p.append(x);
 }
@@ -99,7 +98,7 @@ export function wire() {
   $('tSimilar').onclick = () => openPanel('similar');
   $('tRefs').onclick = () => openPanel('refs');
   $('tAR').onclick = () => {
-    if (!V.localFile) { import('./ar.js').then((m) => m.startAR()); return; }
+    if (!V.localFile || !V.models[V.active]?.draft) { import('./ar.js').then((m) => m.startAR()); return; }
     if ($('tKeep').hidden) { toast('AR works for STL, 3MF and OBJ files.', 4000); return; }
     sure({
       title: 'Add to the library first?',

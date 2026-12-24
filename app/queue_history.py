@@ -51,7 +51,7 @@ def _history_rows(items):
                     continue
                 o, mins = "printed", int(m.group(2)) * 60 + int(m.group(3))
             mine.append({"t": m.group(1) if not e.get("outcome") else e["t"], "outcome": o, "minutes": mins,
-                         "grams": e.get("grams") if o == "printed" else e.get("used_g", e.get("grams")),
+                         "grams": e.get("grams" if o == "printed" else "used_g"),     # stopped: only what it used
                          "used_g": e.get("used_g"), "copies": 1, **({"spools": _spools_of(e)} if _spools_of(e) else {}),
                          **({"loose_g": e["loose_g"]} if e.get("loose_g") else {})})
         left = int(it.get("copies", 1)) - sum(r["outcome"] == "printed" for r in mine)    # done with +1 or the status menu

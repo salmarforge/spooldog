@@ -93,7 +93,9 @@ def q_list():
 
 def q_add(body):
     path = str(body.get("path", "")).strip("/")
-    resolve(path)
+    disk, inner = resolve(path)
+    if inner is None and os.path.isdir(disk):
+        raise ValidationError("That is a folder. Open it and add the models you want.")
     if ext_of(path) in CAD_EXT:
         raise ValidationError(CAD_REFUSED)
     if ext_of(path) in IMAGE_EXT:
