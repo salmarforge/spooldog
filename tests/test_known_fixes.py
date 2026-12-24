@@ -6,10 +6,12 @@ import os
 import shutil
 import tempfile
 import threading
+import re
 import unittest
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 from http.server import ThreadingHTTPServer
 
 _TMP = tempfile.mkdtemp(prefix="spooldog-fixes-")
@@ -194,12 +196,65 @@ class SheetNamesTest(unittest.TestCase):
     def test_letters_keep_their_shape_in_names(self):
         import names
         import pdflib
-        self.assertEqual(pdflib.latin("Święta mała łódź Đorđe ışık é ø"), "Swieta mala lódz Dorde isik é ø")
+        self.assertEqual(pdflib.drawable("Święta mała łódź Đorđe ışık é ø"), "Swieta mala lódz Dorde isik é ø")
         self.assertEqual(names.sheet_name("Święta: mała łódź é"), "Święta mała łódź é")
         self.assertEqual(names.sheet_name("Подарки"), "Подарки")
         self.assertEqual(names.sheet_name('../a\\b"c\r\n'), "abc")
         self.assertEqual(names.sheet_name("🎄 ?"), "list")
         self.assertLessEqual(len(names.sheet_name("赠" * 300).encode()), 200)
+
+    def read_pdf(self, raw):
+        """(text of each line as a reader copies it, the embedded font files) of a sheet."""
+        streams = []
+        for m in re.finditer(rb"/FlateDecode[^\n]*>>\nstream\n", raw):
+            streams.append(zlib.decompress(raw[m.end():raw.index(b"\nendstream", m.end())]))
+        maps = [{int(g, 16): chr(int(c, 16)) for g, c in re.findall(rb"<(\w{4})> <(\w{4})>", s)}
+                for s in streams if b"begincmap" in s]                        # regular first, then bold
+        lines = []
+        for page in (s for s in streams if b" BT " in s):
+            for block in re.findall(rb"BT (.*?) ET", page):
+                line = ""
+                for font, hexed in re.findall(rb"/F(\d) [\d.]+ Tf <(\w+)> Tj", block):
+                    if font in b"12":
+                        line += bytes.fromhex(hexed.decode()).decode("cp1252")
+                    else:
+                        table = maps[-1] if font == b"4" else maps[0]
+                        line += "".join(table[int(hexed[i:i + 4], 16)] for i in range(0, len(hexed), 4))
+                lines.append(line)
+        return lines, [s for s in streams if s.startswith(b"\x00\x01\x00\x00")]
+
+    def test_greek_and_cyrillic_names_are_in_the_sheet_with_their_font(self):
+        import pdffont
+        import pdflib
+        doc = pdflib.Doc("Подарки")
+        page = doc.new_page()
+        names = ("Ваза для Ёлки №2", "Βάζο ᾠδή", "Lamp Лампа 3 (v2)")
+        for i, name in enumerate(names):
+            page.text(40, 50 + 20 * i, name, bold=i == 0)
+        raw = doc.bytes()
+        lines, fonts = self.read_pdf(raw)
+        self.assertEqual(lines, list(names))
+        self.assertEqual(len(fonts), 2)                                       # regular and bold
+        self.assertLess(len(raw), 30000)                                      # only the letters used
+        self.assertIn("<feff%s>" % "Подарки".encode("utf-16-be").hex(), raw.decode("latin-1"))
+        self.assertGreater(pdflib.width("Щ", 10), pdflib.width("г", 10))
+        # an accented letter keeps the parts it is put together from
+        full = pdffont.font()
+        gid = full.cmap[ord("Ё")]
+        self.assertTrue(list(full._parts(gid)))
+        data = full.subset([gid])
+        for part in (gid, *full._parts(gid)):
+            self.assertIn(full.glyphs[part], data)
+
+    def test_letters_no_font_has_are_marked_and_explained(self):
+        import pdflib
+        self.assertEqual(pdflib.drawable("花瓶 v2 🎄"), "[...] v2 [...]")
+        doc = pdflib.Doc("x")
+        doc.new_page().text(40, 50, "花瓶")
+        doc.new_page().text(40, 50, "Vase [...]")
+        lines, fonts = self.read_pdf(doc.bytes())
+        self.assertEqual(lines, ["[...]", pdflib._LOST_NOTE, "Vase [...]"])   # explained on its own page only
+        self.assertEqual(fonts, [])                                           # Latin alone embeds nothing
 
 
 if __name__ == "__main__":
