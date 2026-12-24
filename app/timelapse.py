@@ -204,6 +204,13 @@ class Recorder:
             if cur:
                 self._close(cur, now)
             return
+        # Not heard of for long: it broke off, unless the printer says it is still that same print.
+        if cur and state in ("printing", "paused", *_ENDED) and now - cur["seen"] > self._stale(cur):
+            elapsed = st.get("total_duration", st.get("print_duration"))
+            if state in _ENDED or (elapsed is not None and now - elapsed > cur["seen"] + 120):
+                with self.lock:
+                    self._close(cur, cur["seen"])
+                cur = None
         if state in ("printing", "paused") and fname:
             if cur and cur["file"] != fname:
                 self._close(cur, cur["seen"])
@@ -247,13 +254,17 @@ class Recorder:
                             self._close(r, r["seen"])
 
     # ---------------------------------------------------------- For the page
+    @staticmethod
+    def _stale(r):
+        return max(900, 3 * r["every"])
+
     def view(self, r, frames=False):
         out = {"id": r["id"], "file": r["file"], "title": r["title"], "queue_id": r["queue_id"],
                "start": r["start"], "end": r["end"], "keep": bool(r.get("keep")), "count": len(r["frames"]),
                "last": r["frames"][-1],
                # in the server's clock, like the History's own times; the browser's may be another zone
                "ended": time.strftime("%Y-%m-%d %H:%M", time.localtime(r["end"] or r["start"])),
-               "recording": r["end"] is None and self.clock() - r["seen"] < max(900, 3 * r["every"])}
+               "recording": r["end"] is None and self.clock() - r["seen"] < self._stale(r)}
         if frames:
             out["frames"] = r["frames"]
         return out

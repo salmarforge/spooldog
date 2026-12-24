@@ -2,6 +2,11 @@
 
 ## 2026-12-24
 ### Fixed
+- **A time-lapse that breaks off is closed where it stopped.** After a power cut it could gain a picture hours later, or run on into the next print of the same file.
+- **A tag you typed is kept when you press Done.** It was dropped unless you pressed Add first.
+- **The same wish sent twice is one wish.**
+- **The wish page says when there is no connection**, and loads the models once it is back.
+- **A catalog shows a file once**, even when it was listed twice.
 - **A folder or a search no longer waits for the pictures of the page before.** While pictures were being drawn for the first time, the next page could show grey boxes for many seconds.
 - **The history's rows add up to their day.** Several copies of a print showed the time and grams of one beside the cost of all; the Printed page now says “each”, and the PDF shows the same cents as the site.
 - **“Done about” in the queue counts the copies still to print**, not the ones already done.

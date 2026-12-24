@@ -8,6 +8,7 @@ let offset = 0;
 let colours = [];
 let chosen = null;
 let token = 0;
+let failed = false;     // the models did not arrive: asked again when there is a connection
 
 function el(tag, props = {}, ...kids) {
   const e = Object.assign(document.createElement(tag), props);
@@ -16,7 +17,12 @@ function el(tag, props = {}, ...kids) {
 }
 
 async function api(url, body) {
-  const r = await fetch(url, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  let r;
+  try {
+    r = await fetch(url, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch {
+    throw new Error('No connection. Try again when you are back on your home network.');
+  }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || 'That did not work. Try again in a moment.');
   return j;
@@ -30,6 +36,7 @@ async function load(fresh) {
   try {
     const j = await api(`/api/models?q=${enc($('q').value.trim())}&offset=${offset}`);
     if (mine !== token) return;
+    failed = false;
     if (fresh) $('grid').replaceChildren();
     for (const m of j.models) {
       const b = el('button', { type: 'button', className: 'card' }, thumb(m), el('b', { textContent: m.title }),
@@ -41,6 +48,8 @@ async function load(fresh) {
     $('more').hidden = offset >= j.total;
     $('msg').textContent = j.total ? '' : $('q').value.trim() ? 'Nothing found. Try another word.' : 'No models here yet.';
   } catch (e) {
+    if (mine !== token) return;
+    failed = true;
     $('msg').textContent = e.message;
   }
 }
@@ -101,7 +110,9 @@ $('cancel').onclick = () => $('ask').close();
 $('more').onclick = () => load(false);
 let typing;
 $('q').oninput = () => { clearTimeout(typing); typing = setTimeout(() => load(true), 250); };
-setInterval(() => { if (!document.hidden) follow(); }, 20000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) follow(); });
+const again = () => { if (failed) load(true); follow(); };
+window.addEventListener('online', again);
+setInterval(() => { if (!document.hidden) again(); }, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) again(); });
 follow();
 load(true);

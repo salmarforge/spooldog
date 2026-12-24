@@ -402,11 +402,15 @@ export async function openTagEditor(items) {
   document.body.append(d);
   leaveCloses(d);
   inp.disabled = addB.disabled = true;      // until the tags are loaded
-  f.onsubmit = (e) => {
+  let addTypedTag = null;
+  f.onsubmit = async (e) => {
     e.preventDefault();
-    if (document.activeElement === inp || inp.disabled) return;   // Enter in the input adds, never closes
-    if (desc && desc.editing()) desc.flush().then((ok) => { if (ok) d.close(); });
-    else d.close();
+    if (inp.disabled) return;
+    // Enter in the input adds (see onkeydown) and never closes; Done keeps what was typed but not yet added
+    if (document.activeElement === inp && !inp.value.trim()) return;
+    if (addTypedTag && !(await addTypedTag())) return;
+    if (desc && desc.editing() && !(await desc.flush())) return;
+    d.close();
   };
   let downOn = null;
   d.onpointerdown = (e) => { downOn = e.target; };
@@ -454,8 +458,8 @@ export async function openTagEditor(items) {
       for (const t of add) {
         if (!used.some((u) => u.tag.toLowerCase() === t.toLowerCase())) used.push({ tag: t, count: 1 });
       }
-    } catch (e) { toast(e.message, 5000); }
-    draw();
+    } catch (e) { toast(e.message, 5000); return false; } finally { draw(); }
+    return true;
   }
 
   function drawSugg() {
@@ -548,12 +552,16 @@ export async function openTagEditor(items) {
     }
   }
 
-  const addTyped = () => {
-    const ts = inp.value.split(',').map((t) => t.trim()).filter(Boolean);
-    if (!ts.length) return;
+  const addTyped = async () => {
+    const typed = inp.value;
+    const ts = typed.split(',').map((t) => t.trim()).filter(Boolean);
+    if (!ts.length) return true;
     inp.value = '';
-    change(ts, []);
+    const ok = await change(ts, []);
+    if (!ok && !inp.value) inp.value = typed;
+    return ok;
   };
+  addTypedTag = addTyped;
   addB.onclick = () => { addTyped(); inp.focus(); };
   inp.onkeydown = (e) => {
     if (e.key === 'Enter' && inp.value.trim()) { e.preventDefault(); addTyped(); }
