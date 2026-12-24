@@ -26,7 +26,7 @@ export const TEXT = {
   parts: (n) => `${n} part${n === 1 ? '' : 's'}`,
   kind: { pack: 'Pack', folder: 'Folder', hand: 'Made by hand' },
   suggestTitle: 'These files may be one printable model',
-  suggestText: (n) => `This folder has ${n} 3D files. As a catalog they show as one card with its own page. Nothing is moved or renamed.`,
+  suggestText: (n) => `3D files in this folder: ${n}. As a catalog they show as one card with its own page. Nothing is moved or renamed.`,
   review: 'Review files',
   notCatalog: 'Not a catalog',
   needTwo: 'A catalog needs at least two 3D files.',

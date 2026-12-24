@@ -143,6 +143,23 @@ def left_grams(v):
         return None
 
 
+def size_grams(v):
+    """A Spool size cell ("1 kg", "250 g x 4") -> the grams it holds, or None when it doesn't say."""
+    m = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*(k?g)(?:\s*x\s*(\d+))?", str(v or "").strip().lower())
+    if not m:
+        return None
+    return round(float(m[1].replace(",", ".")) * (1000 if m[2] == "kg" else 1) * int(m[3] or 1)) or None
+
+
+def check_left(g, spool, full):
+    """Refuses more grams left than the spool can hold. A new roll often weighs a little over its label: 10 % over is
+    let through, and with no size written down only what no spool holds is refused."""
+    holds = max(size_grams(spool) or 0, full or 0)
+    if g > (holds * 1.1 if holds else 50000):
+        what = f"this spool holds ({holds} g)" if holds else "any spool holds"
+        raise ValidationError(f"{g} g left is more than {what}. Correct the grams left or the spool size.")
+
+
 def temps_pair(v):
     """A Temps cell -> (nozzle °C, bed °C), each a whole number or None. "210 / 60" gives both; one number on its
     own is the nozzle; a part with no number in it is not known."""
@@ -342,6 +359,11 @@ class FilamentStore:
                         vals[LEFT_COL] = vals[FULL_COL]
                         if g is not None:
                             self._add_column(lines, LEFT_COL, LEFT_HEAD)
+                if "left_g" in r or LEFT_COL in vals:
+                    g = left_grams(vals.get(LEFT_COL))
+                    if g is not None:
+                        full = vals[FULL_COL] if FULL_COL in vals else cur and cur.get(FULL_COL)
+                        check_left(g, vals["spool"], left_grams(full))
                 if "nozzle_c" in r or "bed_c" in r:     # the maker's temperatures, sent as two numbers
                     temps = {k: left_grams(r.get(k)) for k in ("nozzle_c", "bed_c")}
                     for k in temps:

@@ -6,6 +6,9 @@
 - **The details panel keeps its picture.** With much to show, it was squashed to nothing.
 - **A second upload of the same name is named as saved.** The message gave the old file's name.
 - **Head spool, picture, text and video boxes close with their page.** After Back they stayed open over the page before.
+- **A print you marked keeps what you said.** One changed to failed stays failed when the printer's job is read, and one noted with “How did it end?” is counted once.
+- **A spool cannot hold more than its size.** The spool form says so and saves nothing until the grams left or the size is corrected.
+- **The Source link box looks like the others**, and a folder's catalog suggestion reads more clearly.
 - **Greek and Cyrillic names print on spool labels.** They came out as empty boxes; a letter no font has now shows as “?”, and the dialog says so.
 - **Setup keeps the other cards.** Saving one threw away what you had typed and not yet saved in another.
 - **Setup names a category it cannot save.** One typed twice or with a “/” no longer goes unsaved under “Categories saved”.
