@@ -2,6 +2,10 @@
 
 ## 2026-12-24
 ### Fixed
+- **A found file shows its format and size.** Its details, opened from a search, gave the folder as the format and no file size.
+- **Ticked files that left the page are counted.** After a new search the selection bar said how many were ticked, but not that some were no longer listed.
+- **A missing folder has no folder buttons.** The page for a moved or renamed folder still offered Rename, Move and Delete.
+- **Folders stay in name order.** In a folder's grid, one holding only a zip or pictures could drop to the end.
 - **Folder counts are right at once.** For a few seconds after you moved or deleted files, a folder's count and its sorted or flat view still showed them.
 - **Backup times are in your own time.** When the server's clock was in another time zone, the times of your backups were off.
 - **A red model is queued with your red spool.** A file painted in pure red was listed as "file colour" when you added it to the print queue, although an ordinary red spool was there.

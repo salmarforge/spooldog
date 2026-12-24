@@ -134,7 +134,7 @@ function showLastCrumb() {
   if (c.lastChild) c.scrollLeft = c.lastChild.offsetLeft - c.offsetLeft;
 }
 
-export function crumbs(path) {
+export function crumbs(path, gone) {
   const c = $('crumbs');
   c.innerHTML = '';
   const parts = path ? path.split('/') : [];
@@ -160,7 +160,7 @@ export function crumbs(path) {
   const locked = state.write === 'readonly';
   $('roTag').hidden = !ro;
   $('addBtn').hidden = ro || locked;
-  const target = currentFolderTarget(path);
+  const target = gone ? '' : currentFolderTarget(path);
   $('renBtn').hidden = locked || !(target && target.split('/').length === 2);
   $('delBtn').hidden = locked || !target;
   $('moveBtn').hidden = !target || !canMove(target);
@@ -209,7 +209,7 @@ export async function showDir(path, opts = {}) {
       main.append(errorState(`Could not open this: ${e.message}`, () => showDir(path)));
     }
     state.current = path;
-    crumbs(path);
+    crumbs(path, e.notFound);
     return;
   }
   clearTimeout(skelT);
@@ -260,6 +260,12 @@ export function gridRest(path, plain, data, flat) {
     pictures: plain.pictures,
     files: plain.files,
   };
+}
+
+// Folders without models come from another listing: they take their place by name, not at the end.
+export function folderRows(counted, others) {
+  const key = (f) => f.name.toLowerCase();
+  return [...counted, ...others].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
 }
 
 export function renderList(data) {
@@ -1091,7 +1097,7 @@ async function showGrid(path, opts = {}) {
       main.append(errorState(`Could not open this: ${e.message}`, () => showDir(path)));
     }
     state.current = path;
-    crumbs(path);
+    crumbs(path, e.notFound);
     return;
   }
   // Sorting and flat view list models only: what else the folder holds stays with them.
@@ -1106,7 +1112,7 @@ async function showGrid(path, opts = {}) {
   counterText(count, data.total + folderSum(data, 'models'), data.bytes + folderSum(data, 'bytes'), narrowed, !narrowed);
   libCount = data.library;
   const rest = gridRest(path, plain, data, tb.flat);
-  const fs = section('Folders', [...data.folders, ...rest.folders].map((f) => card({
+  const fs = section('Folders', folderRows(data.folders, rest.folders).map((f) => card({
     href: dirHash(f.path),
     thumb: thumbUrl(f.path, f.v || ''),
     name: f.name,

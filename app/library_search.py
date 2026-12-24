@@ -95,6 +95,8 @@ def search(q, limit=200, show_hidden=False):
     cat = snap.catalog
     for *_r, kind, p, name, v in res[:limit]:
         row = {"kind": kind, "path": p, "name": name, "v": v}
+        if p in snap.stats:
+            row["size"] = snap.stats[p][0]
         e = cat.get(p)
         if e:
             row["title"] = e["name"]
