@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 import threading
+import unicodedata
 import unittest
 import urllib.error
 import urllib.request
@@ -200,6 +201,121 @@ class SheetNamesTest(unittest.TestCase):
         self.assertEqual(names.sheet_name('../a\\b"c\r\n'), "abc")
         self.assertEqual(names.sheet_name("🎄 ?"), "list")
         self.assertLessEqual(len(names.sheet_name("赠" * 300).encode()), 200)
+
+
+class OddNames(unittest.TestCase):
+    """File names from old computers, and accents written the way a Mac writes them."""
+
+    def setUp(self):
+        import library
+        self.root = os.environ["PRINTS_ROOT"]
+        self.dir = os.path.join(self.root, "Shelf", "Odd", "source")
+        os.makedirs(self.dir)
+        self.library = library
+
+    def tearDown(self):
+        shutil.rmtree(os.path.join(self.root, "Shelf"))
+        self.library.build_index()
+
+    def put(self, name, body=b"solid x\nendsolid x\n"):
+        with open(os.path.join(os.fsencode(self.dir), name if isinstance(name, bytes) else os.fsencode(name)), "wb") as f:
+            f.write(body)
+
+    def test_a_name_that_is_not_utf8_does_not_stop_its_folder(self):
+        import filer
+        import scanner
+        self.put(b"caf\xe9.stl")
+        self.put("good.stl")
+        os.makedirs(os.path.join(os.fsencode(self.dir), b"d\xe9j\xe0"))
+        self.library.build_index()
+        got = self.library.list_dir("Shelf/Odd/source")
+        self.assertEqual([m["name"] for m in got["models"]], ["good.stl"])
+        self.assertEqual(got["folders"], [])
+        json.dumps([got, self.library.recent(), self.library.search("odd"), self.library.grid(flat=True)],
+                   ensure_ascii=False).encode()
+        left = [i["path"] for i in scanner.issues()["items"]]
+        self.assertIn("Shelf/Odd/source/caf\ufffd.stl", left)
+        self.assertIn("Shelf/Odd/source/d\ufffdj\ufffd", left)
+        top = os.path.join(os.fsencode(self.root), b"\xe9.stl")
+        with open(top, "wb") as f:
+            f.write(b"solid x\nendsolid x\n")
+        self.addCleanup(os.remove, top)
+        self.assertEqual(filer.pending(self.root, os.environ["PRINTS_DATA"]), [])
+        json.dumps(self.library.list_dir(""), ensure_ascii=False).encode()
+
+    def test_a_file_with_such_a_name_in_a_pack_opens(self):
+        import tarfile
+        with tarfile.open(os.path.join(self.dir, "old.tar"), "w", encoding="latin-1", format=tarfile.GNU_FORMAT) as t:
+            info = tarfile.TarInfo("caf\xe9.stl")
+            info.size = 5
+            t.addfile(info, io.BytesIO(b"solid"))
+        got = self.library.list_dir("Shelf/Odd/source/old.tar")["models"]
+        self.assertEqual([m["name"] for m in got], ["caf\ufffd.stl"])
+        self.assertEqual(self.library.read_bytes(got[0]["path"]), b"solid")
+
+    def test_search_finds_an_accent_written_either_way(self):
+        self.put(unicodedata.normalize("NFD", "\xe9tui.stl"))
+        self.put("caf\xe9.stl")
+        self.library.build_index()
+        for q in ("\xe9tui", "caf\xe9"):
+            for form in ("NFC", "NFD"):
+                word = unicodedata.normalize(form, q)
+                self.assertEqual(len(self.library.search(word)), 1, (q, form))
+                self.assertEqual(self.library.grid(flat=True, q=word)["total"], 1, (q, form))
+
+    def test_a_damaged_pack_says_so(self):
+        self.put("bad.zip", b"not a zip")
+        with self.assertRaises(server.AppError) as e:
+            self.library.list_dir("Shelf/Odd/source/bad.zip")
+        self.assertEqual((str(e.exception), e.exception.code), ("The zip is damaged and can't be opened.", "bad_archive"))
+
+
+class RestoreIntoRunningSite(unittest.TestCase):
+    """A restore reaches what the running site keeps in memory, and keeps this site's own keys."""
+
+    def test_extra_folders_and_scan_choices_come_back_at_once(self):
+        import scanner
+        import sources
+        extra = os.path.join(_TMP, "extra")
+        os.makedirs(extra, exist_ok=True)
+        write("sources.json", {"sources": [{"id": "s1", "name": "Second", "path": extra, "on": True}]})
+        write("scan_issues.json", {"ignored": {"A/x.stl": "1-2"}})
+        write("scan_state.json", {"paused": True})
+        made = backup.create("manual")["name"]
+        for n in ("sources.json", "scan_issues.json", "scan_state.json"):
+            os.remove(os.path.join(os.environ["PRINTS_DATA"], n))
+        sources.reload()
+        scanner.reload()
+        self.assertEqual((sources.extras(), scanner.paused()), ([], False))
+        try:
+            backup.restore({"name": made})
+            self.assertEqual([s["name"] for s in sources.extras()], ["Second"])
+            self.assertTrue(scanner.paused())
+            self.assertEqual(scanner._ignored_map(), {"A/x.stl": "1-2"})
+        finally:
+            for n in ("sources.json", "scan_issues.json", "scan_state.json"):
+                os.remove(os.path.join(os.environ["PRINTS_DATA"], n))
+            sources.reload()
+            scanner.reload()
+
+    def test_the_key_of_the_ai_address_stays(self):
+        import settings
+        had = settings.load()
+        self.addCleanup(settings._save, dict(had))
+        settings._save({"siteUrl": "http://old.example"})
+        before_ai = backup.create("manual")["name"]
+        settings.update({"ai": {"on": True, "url": "http://ai.example/v1", "model": "m", "api_key": "k1"}})
+        made = backup.create("manual")["name"]
+        backup.restore({"name": made})
+        self.assertEqual(settings.ai()["api_key"], "k1")
+        undo = backup.restore({"name": before_ai})["before"]
+        self.assertFalse(settings.ai()["on"])
+        self.assertEqual(settings.ai()["api_key"], "")
+        backup.restore({"name": undo})
+        self.assertEqual(settings.ai()["api_key"], "k1")
+        settings.update({"ai": {"url": "http://other.example/v1", "api_key": "k2"}})
+        backup.restore({"name": made})          # a key is never used for another address
+        self.assertEqual((settings.ai()["url"], settings.ai()["api_key"]), ("http://ai.example/v1", ""))
 
 
 if __name__ == "__main__":

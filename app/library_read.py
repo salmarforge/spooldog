@@ -14,6 +14,7 @@ from config import (
     ARCH_EXT, CACHE, GCODE_EXT, MAX_MODEL_BYTES, ROOT, ext_of, ForbiddenError, is_junk, libarchive, NotFound,
     PayloadTooLarge,
 )
+from names import shown_name
 
 fs_lock = threading.Lock()
 INDEX_WAKE = threading.Event()
@@ -63,7 +64,7 @@ def resolve(rel):
 
 
 def _add_archive_entry(tree, name, size, full, is_dir):
-    name = name.replace("\\", "/")
+    name = shown_name(name.replace("\\", "/"))      # full keeps the real name, to read the file by
     if is_junk(name):
         return
     parts = [p for p in name.split("/") if p and p != "."]

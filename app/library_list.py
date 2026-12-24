@@ -5,8 +5,9 @@ import catalogs
 import credits
 import settings
 import sources
+import scanner
 import tags
-from config import ARCH_EXT, CAD_EXT, FILAMENT_FILE, GCODE_EXT, IMAGE_EXT, MODEL_EXT, ext_of, is_junk, NotFound
+from config import ARCH_EXT, CAD_EXT, FILAMENT_FILE, GCODE_EXT, IMAGE_EXT, MODEL_EXT, ext_of, is_junk, NotFound, ValidationError
 from library_read import archive_tree, file_kind, gcode_facts, resolve, version_of
 from library_index import get_index
 
@@ -101,7 +102,10 @@ def list_dir(rel, show_hidden=False):
         return out
 
     # Inside a pack; skip single-folder levels
-    tree = archive_tree(disk)
+    try:
+        tree = archive_tree(disk)
+    except Exception as e:
+        raise ValidationError(scanner.pack_reason(disk, e), code="bad_archive")
     pack_rel = rel[:len(rel) - len(inner)].rstrip("/") if inner else rel
     while True:
         node = tree.get(inner)
