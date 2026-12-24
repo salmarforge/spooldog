@@ -7,6 +7,7 @@ import secrets
 import time
 
 import settings
+import spoolmatch
 import tags
 from config import CAD_EXT, DATA, NotFound, PHOTO_DIR, ValidationError, ext_of
 from library import get_index
@@ -64,11 +65,11 @@ def models(q="", offset=0):
 
 
 def colours():
-    """The colours at hand: one of each name and hex among the spools that are not used up."""
+    """The colours at hand: one of each name and hex among the spools that could be printed with."""
     out = {}
     for r in spool_rows()[0]:
-        name, hx = str(r.get("colour") or "").strip()[:60], str(r.get("hex") or "")
-        if name and hx.startswith("#") and len(hx) == 7 and not r.get("out"):
+        name, hx = str(r.get("colour") or "").strip()[:120], str(r.get("hex") or "")
+        if name and hx.startswith("#") and len(hx) == 7 and spoolmatch.usable(r):
             out.setdefault((name.lower(), hx.upper()), {"name": name, "hex": hx.upper()})
     return sorted(out.values(), key=lambda c: c["name"].lower())[:40]
 

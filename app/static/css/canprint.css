@@ -3,6 +3,7 @@
 .can-loaded { border-left-color: #6fbf73; }
 .can-shelf { border-left-color: var(--acc); }
 .can-missing { border-left-color: #e7907f; }
+.can-big { border-left-color: #e0a84a; }
 .can-card { margin: 0 8px 8px; font-size: 11.5px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .can-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--border-strong); margin-right: 4px; }
 .can-note { margin: 8px 0; color: var(--dim); }

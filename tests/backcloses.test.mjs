@@ -1,5 +1,6 @@
 // node tests/backcloses.test.mjs: Back closes a preview and stays on the page under it.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { backCloses, leaveCloses } from '../app/static/js/backcloses.js';
 
 const steps = [null];
@@ -35,4 +36,7 @@ leaveCloses(sheet);
 window.dispatchEvent(new Event('hashchange'));      // the page under the sheet went away
 window.dispatchEvent(new Event('hashchange'));
 assert.equal(shut, 1);
+
+// the label sheet goes with its page
+assert.match(readFileSync(new URL('../app/static/js/spoollabel.js', import.meta.url), 'utf8'), /showModal\(\);\n  leaveCloses\(d\);/);
 console.log('back closes: ok');
