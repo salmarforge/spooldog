@@ -331,6 +331,9 @@ def _build_parts(items, ref=None, max_faces=400_000):
             return np.stack([(V[:, 0] - cx) * k + x0, (V[:, 1] - cy) * k, (V[:, 2] - V[:, 2].min()) * k], axis=1)
 
         budget = max(500, int(budget_all * n / total))
+        if n > 2 * budget:      # a huge mesh does not fit the helper's memory at full size: thin it first
+            import meshio
+            tris, slots = meshio.simplify(tris, slots, 2 * budget)
         V, F, S = _decimate(tris, slots, budget)
         parts += _prepare(V, F, S, keymap, place)
 
