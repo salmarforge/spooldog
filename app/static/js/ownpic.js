@@ -6,6 +6,7 @@ import { state, loadQueue } from './api.js';
 import { toast, toastAction } from './ui.js';
 import { itemsFor } from './planner.js';
 import { refresh } from './tags.js';
+import { leaveCloses } from './backcloses.js';
 
 function el(tag, props = {}, ...kids) {
   const n = document.createElement(tag);
@@ -69,6 +70,7 @@ export async function openPictureSheet(path, name) {
   d.onclick = (e) => { if (e.target === d) d.close(); };
   d.onclose = () => d.remove();
   d.showModal();
+  leaveCloses(d);
 
   // The listing above says whether it has its own picture; its own listing and reference photos give choices.
   const list = (p) => getJson('/api/list?path=' + enc(p)).catch(() => ({}));
