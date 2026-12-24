@@ -6656,6 +6656,15 @@ class Convert3mfTest(unittest.TestCase):
             with zipfile.ZipFile(src) as a, zipfile.ZipFile(place, "w") as b:
                 for n in a.namelist():
                     b.writestr(n, a.read(n).replace(b"0 0 0 1 50 50 0", b"0 0 0 1 fifty 50 0"))
+            for part in ("Metadata/project_settings.config", "Metadata/model_settings.config"):
+                cut = os.path.join(td, "cut.3mf")
+                with zipfile.ZipFile(src) as a, zipfile.ZipFile(cut, "w") as b:
+                    for n in set(a.namelist()) | {part}:
+                        whole = a.read(n) if n in a.namelist() else b"<config><object/></config>"
+                        b.writestr(n, whole[:len(whole) // 2] if n == part else whole)
+                with self.assertRaises(convert3mf.ConvertError) as bad:
+                    convert3mf.read_project(cut)
+                self.assertEqual(str(bad.exception), convert3mf.DAMAGED)
             queue = mock.Mock(spool_rows=mock.Mock(return_value=([], None)))
             target = {"id": "m1", "printer": "My Printer", "nozzle": 0.4, "default": True, "base_config": None}
             for path, call, body in ((scrambled, convert3mf.api_inspect, {}), (scrambled, convert3mf.api_convert, {}),

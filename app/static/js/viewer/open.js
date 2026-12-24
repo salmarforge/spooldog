@@ -105,7 +105,7 @@ export async function openViewer(path, opts = {}) {
     $('tOrig').hidden = true;
   }
   $('vinfo').textContent = '';
-  viewerCanLine(local ? '' : path);
+  viewerCanLine(isDraft ? '' : path);
   viewerVersions(isDraft ? '' : path);
 
   let md;
