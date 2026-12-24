@@ -4,6 +4,7 @@
 import { enc, swatchBg } from './utils.js';
 import { qpost } from './api.js';
 import { toast } from './ui.js';
+import { leaveCloses } from './backcloses.js';
 
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -234,6 +235,7 @@ export function openHeadSpoolSheet(head, match, onUpdated) {
   d.onclose = () => { clearTimeout(timer); d.remove(); };
 
   d.showModal();
+  leaveCloses(d);
   if (matchMedia('(hover: hover) and (pointer: fine)').matches) search.focus();
   load('');
 }

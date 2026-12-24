@@ -185,7 +185,7 @@ def clamp_layer(v, nozzle: float, fallback: float) -> float:
 def _clamp_int(v, lo: int, hi: int, default: int) -> int:
     try:
         return max(lo, min(hi, int(round(float(v)))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
 
 

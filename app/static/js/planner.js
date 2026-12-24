@@ -255,6 +255,7 @@ function dayHead(dd) {
   return h;
 }
 
+// Time, grams and cost are of all copies together, so the rows add up to the day's line.
 function dayRow(r, set, lapse) {
   const row = document.createElement('div');
   row.className = 'hdrow o-' + r.outcome;
@@ -281,7 +282,7 @@ function dayRow(r, set, lapse) {
   t.className = 'hdtitle';
   t.textContent = r.title;
   const s = document.createElement('small');
-  s.textContent = [r.time && clockText(`2000-01-01 ${r.time}`), r.copies > 1 ? `${r.copies} copies` : '', r.minutes ? fmtMin(r.minutes) : '', r.grams ? `${Math.round(r.grams)} g` : '', r.cost != null ? fmtCost(r.cost * r.copies) : ''].filter(Boolean).join(' · ');
+  s.textContent = [r.time && clockText(`2000-01-01 ${r.time}`), r.copies > 1 ? `${r.copies} copies` : '', r.minutes ? fmtMin(r.minutes * r.copies) : '', r.grams ? `${Math.round(r.grams * r.copies)} g` : '', r.cost_all != null ? fmtCost(r.cost_all) : ''].filter(Boolean).join(' · ');
   mid.append(t, s);
   const b = document.createElement('span');
   b.className = 'qout o-' + r.outcome;

@@ -32,6 +32,7 @@ import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './cata
 import { saveSmart, collSelect } from './sheets.js';
 import { readmeBox, fileRows } from './packfiles.js';
 import { similarSection } from './similar.js';
+import { loadPicture } from './pictures.js';
 import { filedToast, refreshApprovals } from './approvals.js';
 
 let listToken = 0;
@@ -475,12 +476,11 @@ function renderHomeQueue() {
     const img = document.createElement('div');
     img.className = 'hq-img';
     const im = document.createElement('img');
-    im.loading = 'lazy';
     im.decoding = 'async';
     im.alt = '';
     im.onload = () => im.classList.add('ok');
     im.onerror = () => im.remove();
-    im.src = thumbUrl(it.path, '');
+    loadPicture(im, thumbUrl(it.path, ''));
     const ph = document.createElement('div');
     ph.className = 'ph';
     ph.append(svgIcon('model', 22));
@@ -1021,14 +1021,14 @@ function pagedModels(main, data, urlAt, title, listPath) {
       models.push(...d.items.filter((m) => m.format !== 'gcode'));
       next = d.next;
       sen.textContent = 'Loading more…';
+      if (next == null) { io.disconnect(); sen.remove(); return; }
+      io.unobserve(sen);          // observing again checks at once whether the end is still near
+      io.observe(sen);
     } catch {
       sen.textContent = 'Could not load more. Scroll up and down to try again.';
     } finally {
       busy = false;
     }
-    if (next == null) { io.disconnect(); sen.remove(); return; }
-    io.unobserve(sen);          // observing again checks at once whether the end is still near
-    io.observe(sen);
   }, { rootMargin: '1500px 0px' });
   io.observe(sen);
 }
@@ -1330,16 +1330,18 @@ export async function uploadFiles(files) {
   }
   let done = 0;
   const failed = [];
+  const saved = [];     // the server renames a second file of the same name
   for (const f of good) {
     const label = good.length > 1 ? `${done + 1}/${good.length} ` : '';
     try {
-      await uploadOne(f, (p) => toast(`Adding ${label}${f.name}… ${Math.round(p * 100)} %`, 60000), '', here);
+      const r = await uploadOne(f, (p) => toast(`Adding ${label}${f.name}… ${Math.round(p * 100)} %`, 60000), '', here);
+      saved.push(r.name || f.name);
       done++;
     } catch (e) { failed.push(`${f.name}: ${e.message}`); }
   }
   if (here) {
     toast(
-      failed.length ? 'Not added: ' + failed.join('; ') : `Added ${done === 1 ? good[0].name : done + ' files'} to this folder (${baseName(here)}).`,
+      failed.length ? 'Not added: ' + failed.join('; ') : `Added ${done === 1 ? saved[0] : done + ' files'} to this folder (${baseName(here)}).`,
       failed.length ? 8000 : 5000,
     );
     if (done && state.current === here) showDir(here);
@@ -1347,7 +1349,7 @@ export async function uploadFiles(files) {
   }
   if (failed.length) toast('Not added: ' + failed.join('; '), 8000);
   else toast(uploadedMessage({
-    count: done, name: good[0].name, skipped, filer: cfg.filer && cfg.filing_mode !== 'ask',
+    count: done, name: saved[0], skipped, filer: cfg.filer && cfg.filing_mode !== 'ask',
     categories: cfg.categories.length || (state.uploadsData?.categories?.length ?? 0),
   }), 6000);
   if (done) {

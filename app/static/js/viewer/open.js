@@ -81,6 +81,7 @@ export async function openViewer(path, opts = {}) {
   V.models = [];
   V.active = 0;
   $('vpills').hidden = true;
+  $('viewer').classList.remove('gone');
   setDraftChrome(isDraft);
   setCadChrome((!isDraft || !!local) && isCad(path));
   localChrome(local);
@@ -117,6 +118,7 @@ export async function openViewer(path, opts = {}) {
     const gone = e.code === 'not_found' || /not found/i.test(e.message);
     if (!isDraft && gone) forget(path);
     if (token === V.loadToken) {
+      if (!isDraft && gone) { openPanel(null); $('viewer').classList.add('gone'); }     // nothing to queue, size or star
       $('vbar').hidden = true;
       $('vmsg').textContent = !isDraft && gone
         ? 'This file is not there any more. It may have been moved or renamed.'

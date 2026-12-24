@@ -939,11 +939,12 @@ function queueRow(it, i, n) {
     mid.append(nn);
   }
   if (it.estimate && it.estimate.grams) {
+    const left = (it.copies || 1) - (it.copies_done || 0);
     const nn = document.createElement('div');
     nn.className = 'qinfo';
     nn.textContent = `Estimate: ${fmtEst(it.estimate)}`
       + (it.copies > 1 ? ` each · ${Math.round(it.estimate.grams * it.copies)} g · ${fmtMin(it.estimate.minutes * it.copies)} for ${it.copies}` : '')
-      + (it.status !== 'printed' && it.estimate.minutes ? ` · if it starts now, done about ${doneAt(it.estimate.minutes * (it.copies || 1))}` : '');
+      + (it.status !== 'printed' && it.estimate.minutes && left > 0 ? ` · if it starts now, done about ${doneAt(it.estimate.minutes * left)}` : '');
     mid.append(nn);
   }
   if (it.cost) {

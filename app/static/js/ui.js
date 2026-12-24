@@ -10,6 +10,7 @@ import { gcodeLine, openGcode } from './gcodesheet.js';
 import { TEXT } from './filters.js';
 import { stampText } from './when.js';
 import { leaveCloses } from './backcloses.js';
+import { loadPicture } from './pictures.js';
 import { toPrint } from './toprint.js';
 
 // ------------------------------------------------------------------ SVG icon set
@@ -288,12 +289,11 @@ export function card({ href, thumb, name, sub, badge, onclick, icon, path, kind,
   img.className = 'img';
   if (thumb) {
     const im = document.createElement('img');
-    im.loading = 'lazy';
     im.decoding = 'async';
     im.alt = '';
     im.onload = () => im.classList.add('ok');
     im.onerror = () => im.remove();
-    im.src = thumb;
+    loadPicture(im, thumb);
     img.append(im);
   }
   const ph = document.createElement('div');

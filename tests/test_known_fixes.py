@@ -27,9 +27,13 @@ os.makedirs(os.environ["PRINTS_ROOT"])
 os.makedirs(os.environ["PRINTS_DATA"])
 
 import backup  # noqa: E402  (needs the temp folders above)
+from config import ValidationError  # noqa: E402
+import filer  # noqa: E402
 import library  # noqa: E402
+import mcp  # noqa: E402
 import printer  # noqa: E402
 import queue_items  # noqa: E402
+import queue_send  # noqa: E402
 import server  # noqa: E402
 import spoollabel  # noqa: E402
 import store  # noqa: E402
@@ -125,6 +129,23 @@ class BackupPaths(unittest.TestCase):
         backup.restore({"name": name})
         for n, doc in docs.items():
             self.assertEqual(read(n), doc, n)
+
+    def test_a_backup_by_hand_holds_what_is_ticked_and_says_that_time_lapses_stay(self):
+        d = os.path.join(os.environ["PRINTS_DATA"], "timelapses", "ab12cd34")
+        os.makedirs(d)
+        self.addCleanup(shutil.rmtree, d)
+        with open(os.path.join(d, "1.jpg"), "wb") as f:
+            f.write(b"\xff\xd8\xff\xe0 a picture")
+        with open(os.path.join(d, "timelapse.json"), "w", encoding="utf-8") as f:
+            f.write("{}")
+        names = {}
+        for ticked in (True, False):
+            names[ticked] = backup.create("manual", timelapses=ticked)["name"]
+            with zipfile.ZipFile(os.path.join(backup.BACKUP_DIR, names[ticked])) as z:
+                self.assertEqual("data/timelapses/ab12cd34/1.jpg" in z.namelist(), ticked)
+        self.assertTrue([n for n in backup.preview({"name": names[False]})["notes"] if n.startswith("Time-lapses here now stay")])
+        backup.restore({"name": names[False]})
+        self.assertTrue(os.path.isfile(os.path.join(d, "1.jpg")))
 
     def test_a_backups_time_is_sent_free_of_the_servers_zone(self):
         made = backup.create("manual")
@@ -513,6 +534,7 @@ class SheetNamesTest(unittest.TestCase):
         import names
         import pdflib
         self.assertEqual(pdflib.drawable("Święta mała łódź Đorđe ışık é ø"), "Swieta mala lódz Dorde isik é ø")
+        self.assertEqual(pdflib.drawable("5½″ × 3′"), "5½\" × 3'")
         self.assertEqual(names.sheet_name("Święta: mała łódź é"), "Święta mała łódź é")
         self.assertEqual(names.sheet_name("Подарки"), "Подарки")
         self.assertEqual(names.sheet_name('../a\\b"c\r\n'), "abc")
@@ -688,6 +710,91 @@ class RestoreIntoRunningSite(unittest.TestCase):
         settings.update({"ai": {"url": "http://other.example/v1", "api_key": "k2"}})
         backup.restore({"name": made})          # a key is never used for another address
         self.assertEqual((settings.ai()["url"], settings.ai()["api_key"]), ("http://ai.example/v1", ""))
+
+    def test_a_folder_just_added_is_waiting_until_it_is_read(self):
+        import sources
+        other = tempfile.mkdtemp(dir=_TMP)
+        with mock.patch.object(library, "sources_changed"):
+            st, out = sources.add({"name": "Just added", "path": other})
+            sid = out["source"]["id"]
+            self.addCleanup(sources.reload)
+            self.addCleanup(sources.remove, sid)
+            self.assertEqual((st, out["source"]["state"]), (201, "waiting"))
+            sources.read_done(sid, 3)
+            self.assertEqual(sources._entry(sources.get(sid))["state"], "ok")
+            sources.change(sid, {"on": False})
+            self.assertEqual(sources.change(sid, {"on": True})[1]["source"]["state"], "waiting")
+
+    def test_a_broken_amf_says_it_is_damaged(self):
+        import meshio
+        with self.assertRaises(meshio.MeshError) as e:
+            meshio.read_mesh(b'<amf><object id="1">', ".amf")
+        self.assertEqual(str(e.exception), meshio.DAMAGED)
+
+
+class DoorSendAndFiling(unittest.TestCase):
+    AGENT = {"id": "a1", "name": "helper", "perms": ["queue", "lists"], "mode": "trusted"}
+
+    def setUp(self):
+        self.root = os.environ["PRINTS_ROOT"]
+        os.makedirs(os.path.join(self.root, "Cat", "Proj"), exist_ok=True)
+        with open(os.path.join(self.root, "Cat", "Proj", "part.stl"), "wb") as f:
+            f.write(b"solid x\nendsolid x\n")
+        had = store.QUEUE_STORE.load()
+        self.addCleanup(store.QUEUE_STORE.save, had)
+
+    def tool(self, name, args):
+        res = mcp.call_tool(self.AGENT, name, args)
+        return res.get("isError", False), res["content"][0]["text"]
+
+    def test_a_note_left_out_does_not_empty_the_note(self):
+        it = queue_items.q_add({"path": "Cat/Proj/part.stl", "note": "keep me"})
+        self.assertTrue(self.tool("propose_note", {"queue_item": it["id"]})[0])
+        self.assertEqual([x["note"] for x in store.QUEUE_STORE.load()["items"] if x["id"] == it["id"]], ["keep me"])
+
+    def test_a_folder_is_not_a_job(self):
+        n = len(store.QUEUE_STORE.load()["items"])
+        with self.assertRaises(ValidationError):
+            queue_items.q_add({"path": "Cat/Proj"})
+        self.assertIn("folder", self.tool("propose_queue_add", {"path": "Cat"})[1])
+        self.assertEqual(len(store.QUEUE_STORE.load()["items"]), n)
+
+    def test_wrong_values_get_a_plain_line(self):
+        n = len(store.QUEUE_STORE.load()["items"])
+        for copies in (0, 2.7, float("inf")):
+            err, said = self.tool("propose_queue_add", {"path": "Cat/Proj/part.stl", "copies": copies})
+            self.assertTrue(err and said.startswith("Copies must"), said)
+        err, said = self.tool("propose_tags", {"paths": ["Cat"], "add": {"a": 1}})
+        self.assertTrue(err and said == "Give the tags as text.", said)
+        self.assertFalse(self.tool("search_library", {"words": "part", "limit": float("inf")})[0])
+        self.assertEqual(len(store.QUEUE_STORE.load()["items"]), n)
+
+    def test_marked_printed_while_sliced_stays_printed(self):
+        it = queue_items.q_add({"path": "Cat/Proj/part.stl"})
+        q = store.QUEUE_STORE.load()
+        row = next(x for x in q["items"] if x["id"] == it["id"])
+        row.update(status="printed", sending={"job": "send-1", "t0": time.time()})
+        store.QUEUE_STORE.save(q)
+        done = {"ok": True, "grams": 5, "minutes": 9, "head": 1, "gcode": "part.gcode", "project": "p.3mf"}
+        with mock.patch.object(queue_send, "estimate") as helper:
+            helper.result.return_value = done
+            queue_send._send_watch(it["id"], "send-1")
+        row = next(x for x in store.QUEUE_STORE.load()["items"] if x["id"] == it["id"])
+        self.assertEqual((row["status"], row.get("estimate"), row["gcode"]), ("printed", None, "part.gcode"))
+
+    def test_an_upload_filed_meanwhile_is_refused_plainly(self):
+        src = os.path.join(self.root, "twice.stl")
+        open(src, "wb").close()
+
+        class OtherWinsFirst:
+            def __enter__(self):
+                os.remove(src)
+
+            def __exit__(self, *a):
+                return False
+
+        with mock.patch.object(filer, "_lock", OtherWinsFirst()), self.assertRaisesRegex(ValueError, "not an upload"):
+            filer.file_one(self.root, os.environ["PRINTS_DATA"], "twice.stl", "Cat", targets={"Cat": ""})
 
 
 if __name__ == "__main__":

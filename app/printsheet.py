@@ -232,14 +232,15 @@ def _cost_line(totals):
     if totals.get("failed"):
         bits.append(_money(totals["failed"]) + " on failed or cancelled")
     if totals.get("unknown"):
-        bits.append(f"{totals['unknown']} prints without a known cost not counted")
+        bits.append(f"{totals['unknown']} {'print' if totals['unknown'] == 1 else 'prints'} without a known cost not counted")
     return "   ·   ".join(bits)
 
 
 def _history_row(p, r, y):
     """One print; its time, grams and cost are of all its copies together, so the rows add up to the day's line."""
     n = r.get("copies", 1)
-    minutes, grams, cost = (None if r.get(k) is None else float(r[k]) * n for k in ("minutes", "grams", "cost"))
+    minutes, grams = (None if r.get(k) is None else float(r[k]) * n for k in ("minutes", "grams"))
+    cost = r.get("cost_all")
     pic = _photo(r.get("photo")) or (_thumb(r["path"]) if r.get("path") else None)
     if pic:
         p.picture(pic, LEFT, y + 4, PIC, PIC)
