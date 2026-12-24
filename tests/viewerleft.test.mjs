@@ -40,3 +40,13 @@ finger('pointerdown', true, 10); finger('pointerdown', false, 80);      // a zoo
 finger('pointerup', true, 10); finger('pointerup', false, 80);
 assert.equal(taps, 1);
 console.log('two fingers: ok');
+
+const src = (n) => readFileSync(new URL('../app/static/js/viewer/' + n, import.meta.url), 'utf8');
+assert.match(css, /#viewer\.nomodel :is\(#vtools,/);                      // a file that will not draw has no tools
+assert.match(src('open.js'), /classList\.add\('nomodel'\)[^\n]*\n\s*openPanel\(null\)/);   // nor the last file's panel
+assert.match(src('open.js'), /later\.followActive = [\s\S]{0,300}viewerCanLine\(md\.path\)/);
+assert.match(src('compare.js'), /later\.followActive\(\)/);
+assert.match(src('panels.js'), /later\.followActive\(\)/);             // the spool line follows the picked model
+console.log('broken file and compare: ok');
+assert.match(src('menu.js'), /document\.addEventListener\('pointerdown'[\s\S]{0,120}#vmenu, #tMore[^\n]*setMenuOpen\(false\)/);   // the menu does not stay open
+console.log('menu closes: ok');

@@ -697,3 +697,6 @@
 .check { font: inherit; font-size: 12.5px; line-height: 1.4; text-align: left; color: var(--text); background: none; border: 0; border-left: 3px solid #e0a030; border-radius: 0; padding: 3px 0 3px 8px; margin: 0; }
 button.check { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 button.check[aria-pressed="true"] { background: rgba(255, 176, 32, 0.14); }
+
+/* a file that would not draw */
+#viewer.nomodel :is(#vtools, #tCut, #tXray, #tMeasure, #tSpin, #tReset, .vmenu-views) { display: none; }

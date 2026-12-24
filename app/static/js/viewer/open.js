@@ -15,7 +15,7 @@ import { openPanel, refreshPanels, arHide } from './panels.js';
 import { offerDelete } from './photos.js';
 import { initGL, resize, loop, measureReset, setSpin, setMenuOpen, setMeasure } from './scene.js';
 import { layout } from './size.js';
-import { V } from './state.js';
+import { V, later } from './state.js';
 import { viewerCanLine } from '../canprint.js';
 import { viewerVersions } from '../versions.js';
 
@@ -57,6 +57,7 @@ let localUrl = '';
 export async function openViewer(path, opts = {}) {
   initGL();
   $('viewer').hidden = false;
+  $('viewer').classList.remove('nomodel');
   resize();
   if (!V.running) { V.running = true; loop(); }
   const local = opts.local || null;      // a file from this device: a draft that is not in the library
@@ -134,6 +135,9 @@ export async function openViewer(path, opts = {}) {
       backBtn.onclick = () => $('vclose').click();
       act.append(retry, backBtn);
       act.hidden = false;
+      $('viewer').classList.add('nomodel');     // no tool has anything to work on
+      openPanel(null);
+      setMeasure(false);
       if (!isDraft) offerDelete(path, token);
     }
     return;
@@ -177,6 +181,18 @@ export async function openViewer(path, opts = {}) {
     }
   }
 }
+
+// In compare, what is said about a model follows the one that is picked.
+later.followActive = () => {
+  const md = V.models[V.active];
+  if (!md || md.draft) return;
+  setDraftChrome(false);
+  setCadChrome(isCad(md.path));
+  $('tMove').hidden = !canMove(md.path);
+  viewerCanLine(md.path);
+  viewerVersions(md.path);
+  updateStar(md.path);
+};
 
 export function closeViewer() {
   if ($('viewer').hidden) return;

@@ -55,7 +55,7 @@ export function handleViewerEscape() {
 export function handleViewerKey(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return false;
   if (e.key === '?') { e.preventDefault(); setKeysOpen($('vkeys').hidden); return true; }
-  if (!$('vkeys').hidden) return false;
+  if (!$('vkeys').hidden || !V.models.length) return false;
   const k = e.key.toLowerCase();
   if (k === 'm') { e.preventDefault(); setMeasure(!measure.on); return true; }
   if (k === 'c') { e.preventDefault(); cycleCut(); return true; }
@@ -79,7 +79,9 @@ export function wire() {
   }
   $('tMore').onclick = (e) => { e.stopPropagation(); setMenuOpen($('vmenu').hidden); };
   $('vmenu').addEventListener('click', () => { setTimeout(() => setMenuOpen(false), 100); });
-  canvas.addEventListener('pointerdown', () => setMenuOpen(false));
+  document.addEventListener('pointerdown', (e) => {      // a press anywhere else closes the menu
+    if (!$('vmenu').hidden && !e.target.closest('#vmenu, #tMore')) setMenuOpen(false);
+  });
 
   $('tStar').onclick = () => {
     const md = V.models[V.active];
