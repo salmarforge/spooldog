@@ -94,6 +94,9 @@ export async function labelDialog(f) {
     if (!cfg.siteUrl) return;
     img.src = src('png');
     for (const a of [pdf, png]) a.href = src(a.dataset.format);
+    fetch(src('check')).then((r) => r.json()).then(({ lost }) => {
+      if (lost && !local) note.textContent = `This label can’t draw some letters (${lost}); they print as “?”.`;
+    }).catch(() => {});
   };
   const saveAddress = async () => {
     const u = address.value.trim();

@@ -57,6 +57,32 @@ export function unfinished(list, key, say) {
   return bad;
 }
 
+// What the server would drop or change in a category, said by its row; '' when every row can be saved as typed.
+export function categoryFault(list) {
+  const seen = new Map();
+  for (const [i, c] of list.entries()) {
+    if (c.name.includes('/')) return `Row ${i + 1}, “${c.name}”: a folder name can’t have a “/”.`;
+    const name = c.name.replace(/[\\:*?"<>|]/g, '').trim().replace(/^\.+/, '').slice(0, 60).trim().toLowerCase();
+    if (!name) return `Row ${i + 1}, “${c.name}”, is not a folder name.`;
+    if (seen.has(name)) return `Row ${i + 1}, “${c.name}”, is already there in row ${seen.get(name)}.`;
+    seen.set(name, i + 1);
+  }
+  return '';
+}
+
+// After a save the cards are made again, but one holding something typed and not saved stays as it is.
+export function makeCards(makers, before, saved, again) {
+  return makers.map((make, i) => {
+    const old = before[i];
+    if (old && old.typed && old !== saved && saved !== 'all') return old;
+    const card = make(() => again(card));
+    const mark = (e) => { if (!e.target.dataset?.atonce) card.typed = true; };
+    card.addEventListener('input', mark);
+    card.addEventListener('change', mark);
+    return card;
+  });
+}
+
 // True when the library has at least one folder holding models (the catalog starter needs folders to work from).
 export async function libraryHasFolders() {
   try {
@@ -108,23 +134,24 @@ function section(title, intro) {
 function rows(items, build, addLabel, blank) {
   const list = el('div', { class: 'srows' });
   const readers = [];
+  const touched = () => list.dispatchEvent(new Event('input', { bubbles: true }));
   const add = (item) => {
     const row = el('div', { class: 'srow' });
     const read = build(row, item);
     const rm = el('button', { type: 'button', class: 'mini', textContent: 'Remove' });
     const entry = { read };
-    rm.onclick = () => { row.remove(); readers.splice(readers.indexOf(entry), 1); };
+    rm.onclick = () => { touched(); row.remove(); readers.splice(readers.indexOf(entry), 1); };
     row.append(rm);
     readers.push(entry);
     list.append(row);
   };
   items.forEach(add);
   const addBtn = el('button', { type: 'button', class: 'mini', textContent: addLabel });
-  addBtn.onclick = () => add(blank());
+  addBtn.onclick = () => { add(blank()); touched(); };
   return { list, addBtn, read: () => readers.map((r) => r.read()) };
 }
 
-function topCard() {
+function topCard(again) {
   const s = section('This site',
     'What this site is set up with. Everything below can be changed here and takes effect straight away.');
   if (cfg.demo) s.prepend(el('p', { class: 'sdemo' }, 'Demo library'));
@@ -140,7 +167,7 @@ function topCard() {
     s.append(el('p', { class: 'sline' }, canSend() ? 'OrcaSlicer helper: connected' : 'OrcaSlicer helper: connected (estimates only)'));
   }
   const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Suggest catalog rules from my folders' });
-  b.onclick = async () => { b.disabled = true; const ok = await suggestCatalog(); b.disabled = false; if (ok) render(); };
+  b.onclick = async () => { b.disabled = true; const ok = await suggestCatalog(); b.disabled = false; if (ok) again(); };
   libraryHasFolders().then((ok) => {
     if (ok) return;
     b.hidden = true;
@@ -154,7 +181,7 @@ function topCard() {
   return s;
 }
 
-function categoriesCard() {
+function categoriesCard(again) {
   const s = section('Categories',
     'The top-level folders of the library that hold your projects. New uploads are filed into one of them. '
     + '“Figures” marks a category for miniatures: those get the fine profile and start out grey.');
@@ -173,13 +200,15 @@ function categoriesCard() {
   b.onclick = async () => {
     const list = r.read();
     if (unfinished(list, 'name', 'Give each category a folder name, or remove its row.')) return;
-    if (await save({ categories: list }, 'Categories saved')) render();
+    const fault = categoryFault(list);
+    if (fault) { toast(fault, 6000); return; }
+    if (await save({ categories: list }, 'Categories saved')) again();
   };
   s.append(r.list, el('div', { class: 'sacts' }, r.addBtn, b), note);
   return s;
 }
 
-function librariesCard() {
+function librariesCard(again) {
   const s = section('Read-only libraries',
     'Folders you want to keep exactly as they are. The site never changes them: nothing in it can be renamed, replaced or deleted from here. '
     + 'A print made from it becomes a project in one of your categories, and matching uploads go to its inbox folder under their own name. '
@@ -200,10 +229,10 @@ function librariesCard() {
   b.onclick = async () => {
     const list = r.read();
     if (unfinished(list, 'path', 'Give each library its folder, or remove its row.')) return;
-    if (await save({ protected: list }, 'Libraries saved')) render();
+    if (await save({ protected: list }, 'Libraries saved')) again();
   };
   // Videos inside packs can be large, so they play on the site only when asked for.
-  const vids = el('input', { type: 'checkbox', checked: !!cfg.pack_videos });
+  const vids = el('input', { type: 'checkbox', checked: !!cfg.pack_videos, 'data-atonce': '1' });
   vids.onchange = async () => {
     const on = vids.checked;
     await save({ pack_videos: on }, on ? 'Videos inside packs now play on the site' : 'Videos inside packs are off');
@@ -216,14 +245,14 @@ function librariesCard() {
 
 // Filing: what the site does by itself, one choice, what it learned, a box to try a name, and the typed word
 // rules folded away under Advanced (they work as before and still come first).
-function filingCard() {
+function filingCard(again) {
   const s = section('Filing',
     'New uploads are filed by what you chose before, by what is already in your library and by what the file says about itself. '
     + 'An upload it cannot place waits for you on the home page.');
   if (cfg.filer === false) s.append(el('p', { class: 'snote sfoff', textContent: "This server doesn't file uploads by itself; they wait on Home for you." }));
   s.append(modeChoice());
   const learnedBox = el('div', { class: 'slearned' });
-  s.append(learnedBox, tryBox(), wordRules());
+  s.append(learnedBox, tryBox(), wordRules(again));
   learnedList(learnedBox);
   return s;
 }
@@ -235,7 +264,7 @@ function modeChoice() {
   const modes = [['auto', 'File by itself when sure', 'Clear matches are filed within about 3 minutes, with Undo; the rest wait on Home'],
     ['ask', 'Always ask me', 'Every upload waits on Home with its suggestion']];
   const radios = modes.map(([v, label, hint]) => {
-    const r = el('input', { type: 'radio', name: 'filing-mode', value: v, checked: filingMode() === v });
+    const r = el('input', { type: 'radio', name: 'filing-mode', value: v, checked: filingMode() === v, 'data-atonce': '1' });
     r.onchange = () => { if (r.checked) save({ filing_mode: v }, v === 'ask' ? 'Uploads will wait for you' : 'Sure uploads will file themselves'); };
     return el('label', { class: 'scheck' }, r, el('span', {}, label, el('small', { class: 'sdim', textContent: ' · ' + hint })));
   });
@@ -287,7 +316,7 @@ function tryAnswer(r) {
 }
 
 // The typed word rules, unchanged inside: tried from the top, first match wins, before anything learned.
-function wordRules() {
+function wordRules(again) {
   const targets = [...cfg.categories.map((c) => c.name), ...cfg.protected.filter((p) => p.inbox).map((p) => p.label)];
   const r = rows(cfg.filing, (row, f) => {
     const to = select(f.to, [...new Set([...targets, f.to].filter(Boolean))].map((t) => [t, t]));
@@ -306,7 +335,7 @@ function wordRules() {
     const list = r.read();
     if (unfinished(list, 'match', 'Give each rule its words, or remove it.')) return;
     advOpen = true;
-    if (await save({ filing: list }, 'Rules saved')) render();
+    if (await save({ filing: list }, 'Rules saved')) again();
   };
   const n = (cfg.filing || []).length;
   const d = el('details', { class: 'sadv', open: advOpen }, el('summary', {}, 'Advanced: match by pattern',
@@ -344,6 +373,7 @@ async function learnedList(box) {
         } catch (e) { coll.value = r.collection || ''; toast(e.message, 6000); }
       },
     });
+    coll.dataset.atonce = '1';
     const collLine = el('label', { class: 'upcollrow', hidden: true }, el('span', { textContent: 'Also add to' }), coll);
     coll.onready = (k) => { collLine.hidden = !k; };
     const rm = el('button', { type: 'button', class: 'mini', textContent: 'Remove' });
@@ -445,7 +475,7 @@ function integrationsCard() {
   return s;
 }
 
-function agentsCard() {
+function agentsCard(again) {
   const s = section('Agents',
     'A helper that works on the site for you, such as an AI assistant running on another machine. Each agent has its own token and can only do what you tick here. '
     + 'An agent that may answer the Ask button puts an “Ask <name>” button on every queue item while its helper is running.');
@@ -457,11 +487,11 @@ function agentsCard() {
       ? (alive.get(a.id) ? 'Helper is running' : 'Helper is not running right now')
       : 'Does not answer the Ask button';
     const saveB = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save' });
-    saveB.onclick = async () => { if (await save({ agent: { id: a.id, perms: p.read(), ...sc.read() } }, `${a.name} updated`)) render(); };
+    saveB.onclick = async () => { if (await save({ agent: { id: a.id, perms: p.read(), ...sc.read() } }, `${a.name} updated`)) again(); };
     const ren = el('button', { type: 'button', class: 'mini', textContent: 'Rename' });
     ren.onclick = async () => {
       const n = await ask({ title: 'Agent name', text: 'The button on a queue item reads “Ask <name>”.', value: a.name, ok: 'Save', mustChange: true });
-      if (n && await save({ agent: { id: a.id, name: n } }, 'Renamed')) render();
+      if (n && await save({ agent: { id: a.id, name: n } }, 'Renamed')) again();
     };
     const tok = el('button', { type: 'button', class: 'mini', textContent: 'New token' });
     tok.onclick = async () => {
@@ -472,7 +502,7 @@ function agentsCard() {
     const rm = el('button', { type: 'button', class: 'mini danger-btn', textContent: 'Remove' });
     rm.onclick = async () => {
       if (!await sure({ title: `Remove ${a.name}?`, text: 'Its token stops working at once and its Ask button disappears.', ok: 'Remove', danger: true })) return;
-      if (await save({ agent: { id: a.id, remove: true } }, `${a.name} removed`)) render();
+      if (await save({ agent: { id: a.id, remove: true } }, `${a.name} removed`)) again();
     };
     s.append(el('div', { class: 'sagent' },
       el('div', { class: 'shead' }, el('b', {}, a.name), el('small', {}, `${st} · added ${a.made || ''}`)),
@@ -485,7 +515,7 @@ function agentsCard() {
     const n = name.value.trim();
     if (!n) { toast('Give the agent a name first.'); name.focus(); return; }
     const r = await save({ agent: { name: n, perms: p.read() } }, `${n} added`);
-    if (r && r.token) { await showToken(n, r.token); render(); }
+    if (r && r.token) { await showToken(n, r.token); again(); }
   };
   s.append(el('div', { class: 'sagent new' }, el('div', { class: 'shead' }, el('b', {}, 'Add an agent')), field('Name', name), p.wrap, el('div', { class: 'sacts' }, add)));
   s.append(el('p', { class: 'snote' },
@@ -494,18 +524,18 @@ function agentsCard() {
   return s;
 }
 
-function siteCard() {
+function siteCard(again) {
   const s = section('This site’s address', 'The codes on spool labels open this address. Use the one your phone opens the site with.');
   const url = el('input', { type: 'text', value: cfg.siteUrl || '', placeholder: location.origin, autocomplete: 'off', spellcheck: false, autocapitalize: 'off', inputMode: 'url' });
   const saveB = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save' });
-  saveB.onclick = async () => { if (await save({ siteUrl: url.value.trim() }, 'Address saved')) render(); };
+  saveB.onclick = async () => { if (await save({ siteUrl: url.value.trim() }, 'Address saved')) again(); };
   s.append(field('Address', url), el('div', { class: 'sacts' }, saveB));
   return s;
 }
 
 // Spoolman, the free spool tracker: when an address is set, the Filaments page and the queue's stock lines read
 // spools from it. Empty address = off.
-function spoolmanCard() {
+function spoolmanCard(again) {
   const s = section('Spoolman',
     'Spoolman is the free spool tracker. Give its address to see your spools from there; leave it empty to use your filament list.');
   const url = el('input', { type: 'text', value: cfg.spoolmanUrl || '', placeholder: 'http://spoolman.local:7912', autocomplete: 'off', spellcheck: false, autocapitalize: 'off', inputMode: 'url' });
@@ -534,7 +564,7 @@ function spoolmanCard() {
     const u = url.value.trim();
     if (await save({ spoolmanUrl: u, spoolmanTracksPrints: tracks.checked }, u ? 'Spoolman saved' : 'Spoolman off: using your filament list')) {
       state.filaments = null;
-      render();
+      again();
     }
   };
   s.append(field('Spoolman address', url, 'Empty = off.'),
@@ -544,7 +574,7 @@ function spoolmanCard() {
   return s;
 }
 
-function costsCard() {
+function costsCard(again) {
   const s = section('Print costs',
     'Type what you paid on each spool (Filaments page, or in Spoolman) and every print shows what it cost. Electricity is added when you give a price per hour.');
   const cur = el('input', { type: 'text', value: cfg.currency || '', placeholder: '$', maxLength: 5, autocomplete: 'off' });
@@ -555,7 +585,7 @@ function costsCard() {
     if (power.validity.badInput) { toast('Electricity per hour is a number, like 0.05, or empty.', 6000); power.focus(); return; }
     if (await save({ currency: cur.value.trim(), powerPerHour: power.value }, 'Print costs saved')) {
       state.filaments = null;
-      render();
+      again();
     }
   };
   s.append(field('Currency sign', cur, 'Shown beside every amount.'), field('Electricity per printing hour', power, 'Empty = not counted.'),
@@ -563,7 +593,7 @@ function costsCard() {
   return s;
 }
 
-function presetsCard() {
+function presetsCard(again) {
   const cat = profileCatalog();
   const s = section('Print presets (OrcaSlicer)',
     'A preset is a saved set of print settings. Draft, Everyday, Strong and Fine detail are built in and fit themselves to your printer and nozzle. '
@@ -590,7 +620,7 @@ function presetsCard() {
     editAll.onclick = () => openOrcaModal({
       profile: p,
       values: p,
-      onSaved: () => render(),
+      onSaved: () => again(),
     });
     row.append(
       field('Name', name),
@@ -619,7 +649,7 @@ function presetsCard() {
   saveB.onclick = async () => {
     const list = r.read();
     if (unfinished(list, 'name', 'Give each preset a name, or remove it.')) return;
-    if (await save({ presets: list }, 'Presets saved')) render();
+    if (await save({ presets: list }, 'Presets saved')) again();
   };
   s.append(r.list, el('div', { class: 'sacts' }, r.addBtn, saveB));
   return s;
@@ -631,13 +661,35 @@ function installCard() {
   return s;
 }
 
-function render() {
+let shown = [];
+
+function render(saved = 'all') {
   const body = $('setupBody');
   const y = $('setup').scrollTop;
-  body.innerHTML = '';
-  body.append(topCard(), installCard(), scanCard({ el, section, save }), sourcesCard({ el, section, onChange }), presetsCard(), categoriesCard(), librariesCard(), filingCard(), siteCard(), spoolmanCard(), costsCard(), filamentListCard({ el, section }), aiCard({ el, section, save, render }), priorityCard({ el, section, save, render }), wishSetupCard({ el, section, save, render }), agentsCard(), integrationsCard(), timelapseCard({ el, section }), notifyCard({ el, section, field }));
-  body.append(backupCard({ el, section, changed: () => { onChange(); render(); } }), fileListCard({ el, section }));
-  body.append(el('p', { class: 'snote' }, `Spooldog ${cfg.version || ''}`));
+  shown = makeCards([
+    topCard,
+    installCard,
+    () => scanCard({ el, section, save }),
+    () => sourcesCard({ el, section, onChange }),
+    presetsCard,
+    categoriesCard,
+    librariesCard,
+    filingCard,
+    siteCard,
+    spoolmanCard,
+    costsCard,
+    () => filamentListCard({ el, section }),
+    (again) => aiCard({ el, section, save, render: again }),
+    (again) => priorityCard({ el, section, save, render: again }),
+    (again) => wishSetupCard({ el, section, save, render: again }),
+    agentsCard,
+    integrationsCard,
+    () => timelapseCard({ el, section }),
+    () => notifyCard({ el, section, field }),
+    () => backupCard({ el, section, changed: () => { onChange(); render(); } }),
+    () => fileListCard({ el, section }),
+  ], shown, saved, render);
+  body.replaceChildren(...shown, el('p', { class: 'snote' }, `Spooldog ${cfg.version || ''}`));
   $('setup').scrollTop = y;
 }
 

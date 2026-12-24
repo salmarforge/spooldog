@@ -85,7 +85,8 @@ export async function openHistory(keep) {
       title: all.length ? 'No matching prints' : 'Nothing printed yet',
       text: all.length
         ? 'Try a shorter search or clear the search box to see every finished print.'
-        : 'Finished prints show up here automatically with their camera photos.',
+        : hasPrinter() ? 'Finished prints show up here automatically with their camera photos.'
+          : 'Prints you mark as done in the queue show up here, and you can add photos of them.',
       actionLabel: all.length ? 'Clear search' : undefined,
       onAction: all.length ? () => { $('hq').value = ''; openHistory(); } : undefined,
     }));

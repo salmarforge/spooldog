@@ -788,7 +788,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not site:
                     raise ValidationError("Give this site's address first, so the code knows where to go.")
                 code = q("code")
-                body, ctype = spoollabel.render(spoollabel.find(code, spool_rows()[0]), spoollabel.link(site, code),
+                spool = spoollabel.find(code, spool_rows()[0])
+                if q("format") == "check":
+                    return self.send_json({"lost": spoollabel.lost(spool)})
+                body, ctype = spoollabel.render(spool, spoollabel.link(site, code),
                                                 q("size") or "50x30", q("format") or "png")
                 name = f"spool-label-{code}.{ctype.rsplit('/', 1)[-1]}"
                 return self.send_bytes(body, ctype, extra={"Content-Disposition": f'inline; filename="{name}"'})

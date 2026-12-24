@@ -1,11 +1,15 @@
 """A spool's label: its colour, name and material beside a QR code that opens the spool's page, as PNG or PDF."""
+import functools
 import io
+import itertools
 import os
 import re
+import unicodedata
 
 from PIL import Image, ImageDraw, ImageFont
 
 import nameplate
+import pdffont
 from config import NotFound, ValidationError
 from store import CODE_COL
 
@@ -32,25 +36,68 @@ def link(site, code):
     return f"{site}/#l/{code}"
 
 
-def _font(mm):
-    return ImageFont.truetype(nameplate.DEFAULT_FONT, _px(mm))
+# The label's own letters, and the PDF sheets' Greek and Cyrillic ones for what those lack.
+_FONTS = (nameplate.DEFAULT_FONT, os.path.join(os.path.dirname(pdffont.__file__), "fonts", "Arimo-GreekCyrillic-Bold.ttf"))
+
+
+@functools.lru_cache(maxsize=None)
+def _has():
+    """The code points each of _FONTS can draw."""
+    return (pdffont.Font(os.path.splitext(os.path.basename(_FONTS[0]))[0]).cmap, pdffont.font(True).cmap)
+
+
+def _face(c):
+    """Which of _FONTS draws this letter, or None."""
+    own, other = _has()
+    return 1 if ord(c) in other else 0 if ord(c) in own else None
+
+
+def _clean(value):
+    return " ".join(unicodedata.normalize("NFC", str(value or "")).split())
+
+
+def lost(spool):
+    """The letters of this spool's names that no label font has; the label shows each as "?"."""
+    text = "".join(_clean(spool.get(k)) for k in ("colour", "material", "finish", "brand"))
+    return "".join(dict.fromkeys(c for c in text if c != " " and _face(c) is None))
+
+
+def _font(mm, face=0):
+    return ImageFont.truetype(_FONTS[face], _px(mm))
+
+
+def _runs(text):
+    """text as (font number, letters) stretches."""
+    text = "".join(c if _face(c) is not None else "?" for c in text)
+    return [(face, "".join(run)) for face, run in itertools.groupby(text, _face)]
+
+
+def _length(draw, text, mm):
+    return sum(draw.textlength(run, font=_font(mm, face)) for face, run in _runs(text))
+
+
+def _write(draw, x, y, text, mm):
+    base = y + _font(mm).getmetrics()[0]
+    for face, run in _runs(text):
+        font = _font(mm, face)
+        draw.text((x, base), run, font=font, fill="black", anchor="ls")
+        x += draw.textlength(run, font=font)
 
 
 def _fit(draw, text, width, mm, least):
-    """(text, font): the biggest letters from mm down to least that fit the width, else cut off with an ellipsis."""
-    while mm > least and draw.textlength(text, font=_font(mm)) > width:
+    """(text, mm): the biggest letters from mm down to least that fit the width, else cut off with an ellipsis."""
+    while mm > least and _length(draw, text, mm) > width:
         mm -= 0.25
-    font = _font(mm)
-    if draw.textlength(text, font=font) > width:
-        while text and draw.textlength(text + "…", font=font) > width:
+    if _length(draw, text, mm) > width:
+        while text and _length(draw, text + "…", mm) > width:
             text = text[:-1]
         text = text.rstrip() + "…"
-    return text, font
+    return text, mm
 
 
 def _two_lines(draw, text, width, mm):
     words = text.split()
-    if draw.textlength(text, font=_font(mm)) <= width or len(words) < 2:
+    if _length(draw, text, mm) <= width or len(words) < 2:
         return [text]
     cut = min(range(1, len(words)), key=lambda i: max(len(" ".join(words[:i])), len(" ".join(words[i:]))))
     return [" ".join(words[:cut]), " ".join(words[cut:])]
@@ -84,14 +131,14 @@ def _label(spool, url, w_mm, h_mm):
         draw.rectangle([pad, y, pad + width, y + bar_h], outline="black")
         y += bar_h + _px(1.2 * scale)
 
-    finish = spool.get("finish") or ""
-    kind = " ".join(x for x in (spool.get("material"), "" if finish.lower() == "plain" else finish) if x)
-    lines = [(part, 5.2, 3.0) for part in _two_lines(draw, str(spool.get("colour") or "Spool"), width, _px(4) / _px(1))]
-    lines += [(t, mm, 2.2) for t, mm in ((kind, 3.8), (str(spool.get("brand") or ""), 3.2)) if t]
+    finish = _clean(spool.get("finish"))
+    kind = " ".join(x for x in (_clean(spool.get("material")), "" if finish.lower() == "plain" else finish) if x)
+    lines = [(part, 5.2, 3.0) for part in _two_lines(draw, _clean(spool.get("colour")) or "Spool", width, _px(4) / _px(1))]
+    lines += [(t, mm, 2.2) for t, mm in ((kind, 3.8), (_clean(spool.get("brand")), 3.2)) if t]
     for text, mm, least in lines:
-        text, font = _fit(draw, text, width, mm * scale, least * scale)
-        draw.text((pad, y), text, font=font, fill="black")
-        y += int(font.size * 1.18)
+        text, size = _fit(draw, text, width, mm * scale, least * scale)
+        _write(draw, pad, y, text, size)
+        y += int(_px(size) * 1.18)
     return img
 
 
