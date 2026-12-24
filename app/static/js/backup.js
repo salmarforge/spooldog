@@ -134,8 +134,8 @@ export function backupCard({ el, section, changed }) {
 
     const now = el('button', { type: 'button', class: 'mini sendb', textContent: 'Back up now' });
     now.onclick = () => run(now, async () => {
-      const r = await qpost('/api/backup/now', {});
-      fill(Object.assign(d, r));
+      Object.assign(d, await qpost('/api/backup/now', { pictures: pics.checked, timelapses: lapses.checked }));
+      drawList();             // the choices above stay as they are, saved or not
       toast('Backup made');
     });
     const file = el('input', { type: 'file', accept: '.zip,application/zip', hidden: true });
@@ -156,30 +156,36 @@ export function backupCard({ el, section, changed }) {
     body.append(el('div', { class: 'sacts' }, now, up, file));
 
     const list = el('div', { class: 'bklist' });
-    if (!d.backups.length) list.append(el('p', { class: 'sline bkempty' }, 'No backups yet. “Back up now” makes the first one.'));
-    for (const e of d.backups) {
-      const dl = el('a', { class: 'mini', href: '/api/backup/file?name=' + enc(e.name), textContent: 'Download' });
-      dl.setAttribute('download', e.name);
-      dl.prepend(svgIcon('down', 14));
-      const rs = el('button', { type: 'button', class: 'mini', textContent: 'Restore…' });
-      rs.disabled = !e.ok;
-      rs.onclick = () => run(rs, async () => {
-        await askAndRestore(await qpost('/api/backup/preview', { name: e.name }));
-        await load();
-      });
-      const rm = el('button', { type: 'button', class: 'mini danger-btn', textContent: 'Delete' });
-      rm.onclick = () => run(rm, async () => {
-        if (!await sure({ title: 'Delete this backup?', text: `The backup of ${when(e)} is removed for good.`, ok: 'Delete', danger: true })) return;
-        fill(Object.assign(d, await qpost('/api/backup/delete', { name: e.name })));
-        toast('Backup deleted');
-      });
-      list.append(el('div', { class: 'bkitem' },
-        el('div', { class: 'bkwhat' }, el('b', {}, when(e)),
-          el('small', {}, [e.ok ? (REASON[e.reason] || 'Backup') : 'This file cannot be read', fmtSize(e.size), e.ok && !e.pictures ? 'without photos' : '']
-            .filter(Boolean).join(' · '))),
-        el('div', { class: 'bkacts' }, dl, rs, rm)));
-    }
     body.append(list);
+    drawList();
+
+    function drawList() {
+      list.replaceChildren();
+      if (!d.backups.length) list.append(el('p', { class: 'sline bkempty' }, 'No backups yet. “Back up now” makes the first one.'));
+      for (const e of d.backups) {
+        const dl = el('a', { class: 'mini', href: '/api/backup/file?name=' + enc(e.name), textContent: 'Download' });
+        dl.setAttribute('download', e.name);
+        dl.prepend(svgIcon('down', 14));
+        const rs = el('button', { type: 'button', class: 'mini', textContent: 'Restore…' });
+        rs.disabled = !e.ok;
+        rs.onclick = () => run(rs, async () => {
+          await askAndRestore(await qpost('/api/backup/preview', { name: e.name }));
+          await load();
+        });
+        const rm = el('button', { type: 'button', class: 'mini danger-btn', textContent: 'Delete' });
+        rm.onclick = () => run(rm, async () => {
+          if (!await sure({ title: 'Delete this backup?', text: `The backup of ${when(e)} is removed for good.`, ok: 'Delete', danger: true })) return;
+          Object.assign(d, await qpost('/api/backup/delete', { name: e.name }));
+          drawList();
+          toast('Backup deleted');
+        });
+        list.append(el('div', { class: 'bkitem' },
+          el('div', { class: 'bkwhat' }, el('b', {}, when(e)),
+            el('small', {}, [e.ok ? (REASON[e.reason] || 'Backup') : 'This file cannot be read', fmtSize(e.size), e.ok && !e.pictures ? 'without photos' : '']
+              .filter(Boolean).join(' · '))),
+          el('div', { class: 'bkacts' }, dl, rs, rm)));
+      }
+    }
   }
 
   async function load() {

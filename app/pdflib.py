@@ -31,7 +31,7 @@ _B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 334, 278,
 
 # Marks a PDF's Helvetica cannot draw, and the plain one to put in their place.
 _SWAP = {"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", "…": "...",
-         "•": "·", " ": " ", "−": "-",
+         "•": "·", " ": " ", "−": "-", "′": "'", "″": '"',
          # letters with a stroke or no dot, which have no accent to take off
          "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ħ": "h", "Ħ": "H", "ŧ": "t", "Ŧ": "T", "ı": "i", "ĸ": "k",
          "ŋ": "n", "Ŋ": "N", "ẞ": "SS"}

@@ -40,6 +40,7 @@ async function save(body, done) {
   try {
     const r = await qpost('/api/settings', body);
     Object.assign(cfg, r);
+    drawn = lists();
     state.uploadsData = null;
     onChange();
     toast(done || 'Saved');
@@ -483,15 +484,23 @@ function agentsCard(again) {
   for (const a of cfg.agents) {
     const p = permBoxes(a.perms);
     const sc = scopeBoxes(a);
-    const st = a.perms.includes('ask')
-      ? (alive.get(a.id) ? 'Helper is running' : 'Helper is not running right now')
-      : 'Does not answer the Ask button';
+    // Saved without making the card again: another agent's ticks and a new one's name may still be waiting.
+    const nm = el('b', {}, a.name);
+    const st = el('small');
+    const about = (perms) => {
+      st.textContent = (perms.includes('ask') ? (alive.get(a.id) ? 'Helper is running' : 'Helper is not running right now')
+        : 'Does not answer the Ask button') + ` · added ${a.made || ''}`;
+    };
+    about(a.perms);
     const saveB = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save' });
-    saveB.onclick = async () => { if (await save({ agent: { id: a.id, perms: p.read(), ...sc.read() } }, `${a.name} updated`)) again(); };
+    saveB.onclick = async () => {
+      const perms = p.read();
+      if (await save({ agent: { id: a.id, perms, ...sc.read() } }, `${a.name} updated`)) about(perms);
+    };
     const ren = el('button', { type: 'button', class: 'mini', textContent: 'Rename' });
     ren.onclick = async () => {
       const n = await ask({ title: 'Agent name', text: 'The button on a queue item reads “Ask <name>”.', value: a.name, ok: 'Save', mustChange: true });
-      if (n && await save({ agent: { id: a.id, name: n } }, 'Renamed')) again();
+      if (n && await save({ agent: { id: a.id, name: n } }, 'Renamed')) { a.name = n.trim(); nm.textContent = a.name; }
     };
     const tok = el('button', { type: 'button', class: 'mini', textContent: 'New token' });
     tok.onclick = async () => {
@@ -505,7 +514,7 @@ function agentsCard(again) {
       if (await save({ agent: { id: a.id, remove: true } }, `${a.name} removed`)) again();
     };
     s.append(el('div', { class: 'sagent' },
-      el('div', { class: 'shead' }, el('b', {}, a.name), el('small', {}, `${st} · added ${a.made || ''}`)),
+      el('div', { class: 'shead' }, nm, st),
       p.wrap, sc.wrap, el('div', { class: 'sacts' }, saveB, ren, tok, rm)));
   }
   const name = text('', 'Name, for example Claude');
@@ -663,9 +672,15 @@ function installCard() {
 
 let shown = [];
 
+// The lists a card saves whole. One changed on another page since the cards were made: a card kept from before would
+// put the old list back.
+const lists = () => JSON.stringify([cfg.categories, cfg.protected, cfg.filing, cfg.agents, profileCatalog().presets]);
+let drawn = '';
+
 function render(saved = 'all') {
   const body = $('setupBody');
   const y = $('setup').scrollTop;
+  drawn = lists();
   shown = makeCards([
     topCard,
     installCard,
@@ -696,7 +711,7 @@ function render(saved = 'all') {
 export async function openSetup() {
   $('setup').hidden = false;
   await loadSettings();
-  render();
+  render(lists() === drawn ? 'none' : 'all');      // what was typed and not saved is still there after a look elsewhere
 }
 
 export function initSetup(changed) {
