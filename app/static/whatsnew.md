@@ -9,6 +9,10 @@
 - **“Back up now” does what is ticked.** Ticking “With time-lapses” without saving first was undone by the button. The restore window also says that time-lapses here now stay.
 - **A long folder whose next part does not load asks again when you scroll**, not without end.
 - **Inch and foot marks print on list and history PDFs.**
+- **A file that is gone offers nothing to queue.** Its 3D view kept the buttons and the star.
+- **The details panel keeps its picture.** With much to show, it was squashed to nothing.
+- **A second upload of the same name is named as saved.** The message gave the old file's name.
+- **Head spool, picture, text and video boxes close with their page.** After Back they stayed open over the page before.
 - **A print you marked keeps what you said.** One changed to failed stays failed when the printer's job is read, and one noted with “How did it end?” is counted once.
 - **A spool cannot hold more than its size.** The spool form says so and saves nothing until the grams left or the size is corrected.
 - **The Source link box looks like the others**, and a folder's catalog suggestion reads more clearly.

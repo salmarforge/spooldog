@@ -4,6 +4,7 @@
 import { enc, cfg, fmtSize, ARCH_RE } from './utils.js';
 import { svgIcon, toast } from './ui.js';
 import { renderMarkdown } from './help.js';
+import { leaveCloses } from './backcloses.js';
 
 const PACK_AT = /^(.*?\.(?:zip|7z|rar|tar|tgz|tar\.gz))(?:\/|$)/i;
 const raw = (p) => '/raw?path=' + enc(p);
@@ -143,6 +144,7 @@ export async function openText(f) {
   d.onclick = (e) => { if (e.target === d && downOn === d) d.close(); };
   d.onclose = () => d.remove();
   d.showModal();
+  leaveCloses(d);
   close.focus();
 }
 
@@ -174,6 +176,7 @@ function openVideo(f) {
   d.onclick = (e) => { if (e.target === d && downOn === d) d.close(); };
   d.onclose = () => { v.pause(); v.removeAttribute('src'); d.remove(); };
   d.showModal();
+  leaveCloses(d);
   v.play().catch(() => {});
 }
 

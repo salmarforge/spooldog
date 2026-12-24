@@ -1330,16 +1330,18 @@ export async function uploadFiles(files) {
   }
   let done = 0;
   const failed = [];
+  const saved = [];     // the server renames a second file of the same name
   for (const f of good) {
     const label = good.length > 1 ? `${done + 1}/${good.length} ` : '';
     try {
-      await uploadOne(f, (p) => toast(`Adding ${label}${f.name}… ${Math.round(p * 100)} %`, 60000), '', here);
+      const r = await uploadOne(f, (p) => toast(`Adding ${label}${f.name}… ${Math.round(p * 100)} %`, 60000), '', here);
+      saved.push(r.name || f.name);
       done++;
     } catch (e) { failed.push(`${f.name}: ${e.message}`); }
   }
   if (here) {
     toast(
-      failed.length ? 'Not added: ' + failed.join('; ') : `Added ${done === 1 ? good[0].name : done + ' files'} to this folder (${baseName(here)}).`,
+      failed.length ? 'Not added: ' + failed.join('; ') : `Added ${done === 1 ? saved[0] : done + ' files'} to this folder (${baseName(here)}).`,
       failed.length ? 8000 : 5000,
     );
     if (done && state.current === here) showDir(here);
@@ -1347,7 +1349,7 @@ export async function uploadFiles(files) {
   }
   if (failed.length) toast('Not added: ' + failed.join('; '), 8000);
   else toast(uploadedMessage({
-    count: done, name: good[0].name, skipped, filer: cfg.filer && cfg.filing_mode !== 'ask',
+    count: done, name: saved[0], skipped, filer: cfg.filer && cfg.filing_mode !== 'ask',
     categories: cfg.categories.length || (state.uploadsData?.categories?.length ?? 0),
   }), 6000);
   if (done) {
