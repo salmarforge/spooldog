@@ -23,8 +23,8 @@ signature(tris)   a shape signature that ignores position, rotation and scale:
                     same size spread their surface alike, but not their edges;
                   - around each principal axis that the shape sets (its spread unlike the other two), how
                     strongly the surface repeats 2..HARMONICS times: a hexagon 6 times, a gear with 8 teeth 8.
-                  A few milliseconds of numpy per model; dupes.py remembers it between scans. Mirror images look
-                  the same to it.
+                  A few milliseconds of numpy per model; dupes.py remembers it between scans. A mirror image scores
+                  the same; how() says "Mirrored" where the shape leans clearly enough to tell.
 
 compare(a, b)     0..1, how alike two signatures are: one minus half the histograms' difference, less
                   penalties for different proportions and repeats. A pair from SHAPE_MIN up is the same shape. Pairs are only compared within cheap buckets - the
@@ -43,7 +43,7 @@ import math
 
 import numpy as np
 
-VERSION = 1                 # raise when a signature changes meaning, so remembered ones are made again
+VERSION = 2                 # raise when a signature changes meaning, so remembered ones are made again
 BINS = 16                   # histogram bins over 0 .. RADIUS_MAX x the size
 TILTS = 4                   # ... times bins of how square the surface faces the centre
 RADIUS_MAX = 3.0
@@ -54,6 +54,7 @@ GRID = 0.05                 # proportions bucket size
 SHAPE_MIN = 0.935           # a pair at least this alike is "the same shape"
 PROPORTION_WEIGHT = 4.0     # how much a different proportion costs the score
 FAST_FACES = 200_000        # a big 3MF is signed from this many of its triangles when the fast comparison is on
+HAND_LEAN = 0.002           # how far the surface must lean to one side of an axis to tell a mirror image
 SAMPLES = 8_000             # at most this many samples over the surface (at least one per triangle)
 MAX_CUT = 48                # a triangle is cut into at most this x this pieces
 # the four proper sign flips of a set of principal axes, used to read a turn off two of them
@@ -102,6 +103,12 @@ def signature(tris, fast=False):
     proj = np.einsum("nd,dk->nk", d, vecs)
     skew = (w[:, None] * proj ** 3).sum(axis=0)
     vecs = vecs * np.where(skew < 0, -1.0, 1.0)
+    # left- or right-handed: only said when the surface leans clearly along all three axes, else a mirror
+    # image is just the shape turned
+    spread = np.sqrt(vals)
+    clear = (np.abs(skew) > HAND_LEAN * size ** 3).all() and all(
+        spread[i] - spread[i + 1] > ISOLATED * spread[i] for i in (0, 1))
+    hand = (1 if np.linalg.det(vecs) > 0 else -1) if clear else 0
     if np.linalg.det(vecs) < 0:
         vecs[:, 2] = -vecs[:, 2]
     dist = np.linalg.norm(d, axis=1)
@@ -117,7 +124,6 @@ def signature(tris, fast=False):
     hist = hist / (hist.sum() or 1.0)
     span = flat.max(axis=0) - flat.min(axis=0)
     l1 = math.sqrt(vals[0]) or 1.0
-    spread = np.sqrt(vals)
     harm = []
     for i in range(3):
         others = [spread[j] for j in range(3) if j != i]
@@ -127,7 +133,7 @@ def signature(tris, fast=False):
             harm.append(None)       # this axis is not set by the shape: turning about it is not comparable
     return {"size": size, "shape": [math.sqrt(vals[1]) / l1, math.sqrt(vals[2]) / l1],
             "hist": hist.round(6).tolist(), "axes": vecs.round(6).tolist(),
-            "span": span.round(4).tolist(), "faces": faces, "harm": harm,
+            "hand": hand, "span": span.round(4).tolist(), "faces": faces, "harm": harm,
             "low": flat.min(axis=0).round(4).tolist()}
 
 
@@ -232,6 +238,10 @@ def _turn(a, b):
     return best
 
 
+def _mirrored(a, b):
+    return a.get("hand", 0) * b.get("hand", 0) < 0
+
+
 def how(a, b):
     """What differs from a to b, in plain words (b is the copy, a the one it is compared with)."""
     parts = []
@@ -241,7 +251,9 @@ def how(a, b):
     sa = np.array(a["span"]) * scale
     sb = np.array(b["span"])
     tol = 0.03 * max(sb.max(), 1e-9)
-    if np.abs(sa - sb).max() > tol:
+    if _mirrored(a, b):
+        parts.append("mirrored")        # a turn read off a mirror image's axes would mean nothing
+    elif np.abs(sa - sb).max() > tol:
         if np.abs(np.sort(sa) - np.sort(sb)).max() <= tol:
             parts.append("turned 90°")
         else:
@@ -260,7 +272,7 @@ def how(a, b):
 def only_moved(a, b):
     """True when b looks like a's very triangles at another place: the same shape, size, extent, way round
     and number of triangles (the moved key can miss when a coordinate's rounding tips over)."""
-    return (compare(a, b) >= 0.999 and a["faces"] == b["faces"] and abs(b["size"] / a["size"] - 1) < 1e-3
+    return (not _mirrored(a, b) and compare(a, b) >= 0.999 and a["faces"] == b["faces"] and abs(b["size"] / a["size"] - 1) < 1e-3
             and max(abs(x - y) for x, y in zip(a["span"], b["span"])) < 0.02 and _turn(a, b) < 1.0)
 
 

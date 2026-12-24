@@ -135,13 +135,14 @@ def _read_obj(data: bytes):
     nverts = 0
     nfaces = 0
     for line in _lines(data):
-        if line.startswith(b"v "):
+        line = line.lstrip()
+        if line.startswith((b"v ", b"v\t")):
             p = line.split()
             verts.append(float(p[1]))
             verts.append(float(p[2]))
             verts.append(float(p[3]))
             nverts += 1
-        elif line.startswith(b"f "):
+        elif line.startswith((b"f ", b"f\t")):
             # negative indices count back from the vertices read so far
             idx = [k if k > 0 else nverts + k + 1 for k in (int(t.split(b"/")[0]) for t in line.split()[1:])]
             for i in range(1, len(idx) - 1):
@@ -212,6 +213,11 @@ _VERT_FAST = re.compile(rb'<(?:\w+:)?vertex\s+x="([^"]+)"\s+y="([^"]+)"\s+z="([^
 _VERT_ANY = re.compile(rb"<(?:\w+:)?vertex\b([^>]*?)/?>")
 _TRI = re.compile(rb"<(?:\w+:)?triangle\b([^>]*?)/?>")
 _TRI_FAST = re.compile(rb'<(?:\w+:)?triangle\s+v1="(\d+)"\s+v2="(\d+)"\s+v3="(\d+)"(?:[^>]*?\b(?:paint_color|slic3rpe:mmu_segmentation)="([0-9A-Fa-f]*)")?')
+
+
+# a 3MF says what its numbers are measured in; millimetres when it says nothing
+_UNIT = re.compile(rb"""<(?:\w+:)?model\b[^>]*?\sunit\s*=\s*["'](\w+)["']""")
+_MM = {b"micron": 0.001, b"millimeter": 1.0, b"centimeter": 10.0, b"inch": 25.4, b"foot": 304.8, b"meter": 1000.0}
 
 
 _OBJ_OPEN = re.compile(rb"<((?:\w+:)?object)\b([^>]*)>")
@@ -374,6 +380,7 @@ def _read_3mf(data: bytes):
     objects = {}   # (file, id) -> dict(mesh=(v, f, paint_uint8) or None, comps=[(file, id, matrix)], pid, pindex)
     base_mats = {}   # (file, id) -> [displaycolor, ...]
     root_items = []
+    unit = [1.0]
     xml_budget = [MAX_3MF_XML_BYTES]
     parsed_faces = [0]
 
@@ -390,6 +397,8 @@ def _read_3mf(data: bytes):
                 if ba.get("id") and cols:
                     base_mats[(file, ba["id"])] = cols
         if file == root_model:
+            said = _UNIT.search(raw, 0, 1 << 16)
+            unit[0] = _MM.get(said.group(1).lower(), 1.0) if said else 1.0
             root_items.extend(attrs(m.group(1)) for m in _ITEM.finditer(raw))
         for a_raw, body in _objects(raw):
             a = attrs(a_raw)
@@ -461,6 +470,8 @@ def _read_3mf(data: bytes):
     tris = out_t[0] if len(out_t) == 1 else np.concatenate(out_t)
     slots = out_s[0] if len(out_s) == 1 else np.concatenate(out_s)
     del out_t, out_s
+    if unit[0] != 1.0:
+        tris = tris * np.float32(unit[0])
     if not fil_colors and bm_colors:
         fil_colors = bm_colors
     palette = []

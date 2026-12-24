@@ -12,6 +12,11 @@
 - **The same wish sent twice is one wish.**
 - **The wish page says when there is no connection**, and loads the models once it is back.
 - **A catalog shows a file once**, even when it was listed twice.
+- **A 3MF saved in inches or another unit shows its real size.** It was read as millimetres, so size, estimate and AR were far too small.
+- **A mirrored copy is named “Mirrored” among duplicates** where the shape shows it, not as a turned one. The next search reads every model once more.
+- **A size past the limits shows what was used.** The box kept the typed number while the model was held at 1 % or 2000 %.
+- **An OBJ file written with tabs or indents opens** and can be compared, not “no faces”.
+- **Empty files are no longer listed as copies of each other.** The duplicate search names them as empty.
 - **AR works for very large models.** A model with millions of triangles opened in the viewer but could not be made into an AR file.
 - **The print log no longer looks empty while the printer is silent.** It keeps what it had, or says it could not be read, and fills in when the printer answers again.
 - **A stopped print no longer shows the whole file’s grams** in the history when the printer did not say how much it used.

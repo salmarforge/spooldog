@@ -86,7 +86,7 @@ export async function loadModel(path, token, draftKey = '', local = null) {
   } else {
     const url = draftKey
       ? ('/api/nameplate/mesh?key=' + enc(draftKey))
-      : ('/mesh?r=2&path=' + enc(path));
+      : ('/mesh?r=3&path=' + enc(path));
     const buf = await fetchWithProgress(url, token);
     if (!buf || token !== V.loadToken) return null;
     $('vmsg').textContent = 'Building 3D view…';
@@ -178,7 +178,7 @@ const prefetched = new Set();
 export function prefetchMesh(p) {
   if (!p || isCad(p) || prefetched.has(p) || prefetched.size > 60) return;
   prefetched.add(p);
-  fetch('/mesh?r=2&path=' + enc(p)).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => prefetched.delete(p));
+  fetch('/mesh?r=3&path=' + enc(p)).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => prefetched.delete(p));
 }
 
 export function wire() {

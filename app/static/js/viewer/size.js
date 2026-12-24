@@ -185,7 +185,11 @@ function setScale(v, reframe) {
   if (!md) return;
   md.scale = Math.round(Math.max(1, Math.min(2000, v)) * 10) / 10;
   layout(reframe);
-  if (reframe) buildSizePane();
+  if (!reframe) return;
+  buildSizePane();
+  // a typed number that was held to the limits: the box being typed in says what was used too
+  $('scaleNum').value = md.scale;
+  $('heightNum').value = mm(scaledSize(md).z);
 }
 
 export function wire() {

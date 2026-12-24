@@ -39,7 +39,7 @@ async function getJSON(url) {
 
 // The size in mm from the mesh's header (the same address as the viewer's, so a double-click finds it ready).
 async function sizeOf(path) {
-  const r = await fetch('/mesh?r=2&path=' + enc(path));
+  const r = await fetch('/mesh?r=3&path=' + enc(path));
   if (!r.ok) throw new Error(r.status);
   const buf = await r.arrayBuffer();
   const dv = new DataView(buf);
