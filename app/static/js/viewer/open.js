@@ -171,6 +171,10 @@ export async function openViewer(path, opts = {}) {
   measureReset();
   if (!isDraft) updateStar(md.path);
   arHide();
+  if (md.cut) {
+    $('vcad').hidden = false;
+    $('vcad').textContent = 'This file is cut off, so part of the model is missing. Copy or download it again. ' + $('vcad').textContent;
+  }
   if (md.cad) {
     if (md.partial) $('vcad').textContent = 'Some surfaces could not be read. ' + $('vcad').textContent;
     if (!local) import('./cad.js').then((m) => m.sendPicture(md)).catch(() => {});     // no picture, the card keeps its placeholder

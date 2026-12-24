@@ -137,8 +137,8 @@ def _apply(kind, c, why=""):
     if kind == "file":
         return _file(c, why)
     if kind == "tags":
-        tags.change_tags({"paths": c["paths"], "add": c.get("add") or [], "remove": c.get("remove") or []}, path_exists)
-        return "Tags changed."
+        r = tags.change_tags({"paths": c["paths"], "add": c.get("add") or [], "remove": c.get("remove") or []}, path_exists)
+        return r.get("message") or "Tags changed."
     if kind == "collection_add":
         if not any(x["id"] == c["collection"] for x in c_list()):
             raise ValidationError("That collection is not there any more.")

@@ -36,6 +36,11 @@ export function layerBounds(nozzle) {
   const hi = Math.max(lo, Math.round(0.75 * n * 100) / 100);
   return [lo, hi];
 }
+// The layer height that is used for a typed one: the nearest the nozzle can print, as the server does it.
+export function usedLayer(v, nozzle) {
+  const [lo, hi] = layerBounds(nozzle);
+  return Math.round(Math.max(lo, Math.min(hi, v)) * 100) / 100;
+}
 export function defaultLayerFor(nozzle, ratio = 0.5) {
   const [lo, hi] = layerBounds(nozzle);
   const snapped = Math.round(((Number(nozzle) || 0.4) * ratio) / 0.02) * 0.02;

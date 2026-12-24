@@ -21,6 +21,8 @@ function readStl(buf) {
     if (!n) throw damaged();
     check(n);
     const pos = new Float32Array(n * 9);
+    const said = dv.getUint32(80, true);
+    pos.cut = said > n && buf.byteLength < 84 + said * 50;
     for (let t = 0; t < n; t++) {
       for (let i = 0; i < 9; i++) pos[t * 9 + i] = dv.getFloat32(84 + t * 50 + 12 + i * 4, true);
     }
@@ -33,7 +35,9 @@ function readStl(buf) {
     out.push(+m[1], +m[2], +m[3]);
     if (out.length > MAX_TRIANGLES * 9) throw tooBig();
   }
-  return Float32Array.from(out.slice(0, out.length - (out.length % 9)));
+  const pos = Float32Array.from(out.slice(0, out.length - (out.length % 9)));
+  pos.cut = !/endsolid/i.test(text.slice(-4096));
+  return pos;
 }
 
 // ------------------------------------------------------------------ OBJ
@@ -182,6 +186,7 @@ export async function readModel(buf, name) {
   const ext = name.toLowerCase().split('.').pop();
   let pos = ext === 'stl' ? readStl(buf) : ext === 'obj' ? readObj(buf) : await read3mf(buf);
   if (!pos.length) throw new Refused('There is no model in this file.');
+  const cut = !!pos.cut;
   // Faces with scrambled numbers are left out, as the server does; when that is half of them the file is damaged.
   const fine = (v) => Math.abs(v) < 1e9;
   if (!pos.every(fine)) {
@@ -190,7 +195,7 @@ export async function readModel(buf, name) {
     if (2 * pos.length <= all) throw damaged();
   }
   const n = pos.length / 9;
-  return { pos, groups: [{ start: 0, count: n, slot: 0, hex: null, name: '' }], n, total: n };
+  return { pos, groups: [{ start: 0, count: n, slot: 0, hex: null, name: '' }], n, total: n, cut };
 }
 
 if (typeof self !== 'undefined' && self.postMessage) {

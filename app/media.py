@@ -156,8 +156,8 @@ def child_job(req):
     """The helper's side of run_child: build the preview and write it to the cache."""
     job, rel = req["job"], req["rel"]
     if job == "mesh":
-        tris, slots, palette, total = load_simplified(rel, int(req["mf"]))
-        _cache_put(req["out"], meshio.encode(tris, slots, palette, total))
+        tris, slots, palette, total, cut = load_simplified(rel, int(req["mf"]))
+        _cache_put(req["out"], meshio.encode(tris, slots, palette, total, cut))
         return {"faces": total}
     if job == "thumb":
         _render_thumb(rel, int(req["size"]), req["out"])
@@ -604,10 +604,11 @@ def warmer():
 def load_simplified(rel, max_faces):
     data = read_bytes(rel)
     tris, slots, palette = meshio.read_mesh(data, ext_of(rel))
+    cut = meshio.cut_off(data, ext_of(rel))
     del data
     total = len(tris)
     tris, slots = meshio.simplify(tris, slots, max_faces)
-    return tris, slots, palette, total
+    return tris, slots, palette, total, cut
 
 
 def make_mesh(rel, max_faces=MAX_FACES):
@@ -637,8 +638,8 @@ def make_mesh(rel, max_faces=MAX_FACES):
             return hit
         t = time.time()
         try:
-            tris, slots, palette, total = load_simplified(rel, mf)
-            out = meshio.encode(tris, slots, palette, total)
+            tris, slots, palette, total, cut = load_simplified(rel, mf)
+            out = meshio.encode(tris, slots, palette, total, cut)
             del tris, slots
         finally:
             release_memory()
@@ -667,7 +668,7 @@ def _usdz_colours(cspec):
 
 
 def _usdz_bytes(rel, sc, colours):
-    tris, slots, palette, _total = load_simplified(rel, AR_FACES)
+    tris, slots, palette, _total, _cut = load_simplified(rel, AR_FACES)
     if slots is not None:
         for i, h in enumerate(palette):
             colours.setdefault(i + 1, (h, "plain"))

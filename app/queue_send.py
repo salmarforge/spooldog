@@ -30,6 +30,9 @@ from queue_estimate import _fine_nozzle
 from queue_items import q_change
 
 SENDS = {}
+SEND_POLL_S = 5
+SEND_LOST_S = 30        # a job the helper has neither queued nor answered for this long is gone
+SEND_LOST = "the slicer helper lost this job, so it did not go out. Send it again."
 send_lock = threading.Lock()
 SPOOL_PRESET = [
     (r"petg", "Generic PETG @U1"),
@@ -358,12 +361,19 @@ def _send_watch(qid, jid):
     SENDS[jid] = True
     try:
         t0 = time.time()
-        r = None
+        r = gone = None
         while time.time() - t0 < 3600:
             r = estimate.result(jid)
             if r and not r.get("pending"):
                 break
-            time.sleep(5)
+            if r or not estimate.configured():      # still queued, or the shared folder itself is away
+                gone = None
+            elif gone is None:
+                gone = time.time()
+            elif time.time() - gone >= SEND_LOST_S:
+                r = {"ok": False, "error": SEND_LOST, "lost": True}
+                break
+            time.sleep(SEND_POLL_S)
         with QUEUE_STORE.lock:
             q = QUEUE_STORE.load()
             it = next((x for x in q["items"] if x["id"] == qid), None)
@@ -409,7 +419,10 @@ def _send_watch(qid, jid):
             q_change(qid, done)
         else:
             err = (r or {}).get("error") or "timed out waiting to prepare the job"
-            q_change(qid, {"log": f"Send to printer failed: {err}"})
+            failed = {"log": f"Send to printer failed: {err}"}
+            if r and r.get("lost"):
+                failed["info"] = f"Not sent: {err}"         # on the card itself, not only in the log
+            q_change(qid, failed)
     except Exception:
         traceback.print_exc()
     finally:

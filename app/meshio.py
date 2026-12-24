@@ -27,6 +27,7 @@ class MeshTooLarge(MeshError):
 
 FAR = 1e9       # no real model reaches this far, in mm; scrambled numbers do
 DAMAGED = "This file could not be read. It may be damaged."
+NO_MODEL = "There is no model in this file."
 # What a cut-off or scrambled file makes the readers below raise
 _BROKEN = (ValueError, LookupError, EOFError, RuntimeError, struct.error, zlib.error, zipfile.BadZipFile)
 
@@ -35,6 +36,8 @@ _BROKEN = (ValueError, LookupError, EOFError, RuntimeError, struct.error, zlib.e
 def read_mesh(data: bytes, ext: str):
     """Return (tris float32 (n,3,3), slots uint8 (n,) filament number per face or None, palette ['#RRGGBB', ...]
     for filaments 1..N). A damaged file raises MeshError in words a person can read."""
+    if not data[:4096].strip() and not data.strip():
+        raise MeshError(NO_MODEL)
     try:
         tris, slots, palette = _read_any(data, ext.lower())
     except _BROKEN as e:
@@ -45,7 +48,7 @@ def read_mesh(data: bytes, ext: str):
             raise MeshError(DAMAGED)
         tris, slots = tris[good], slots[good] if slots is not None else None
     if not len(tris):
-        raise MeshError(DAMAGED)
+        raise MeshError(NO_MODEL)
     return tris, slots, palette
 
 
@@ -72,6 +75,18 @@ def _check_faces(n):
         raise MeshTooLarge("This model has too many faces to open safely in the viewer.")
 
 
+def cut_off(data: bytes, ext: str) -> bool:
+    """True for an STL that ends before it should: read_mesh still gives the triangles that are there."""
+    if ext.lower() != ".stl" or len(data) < 84:
+        return False
+    n = int.from_bytes(data[80:84], "little")
+    if 84 + 50 * n == len(data):
+        return False
+    if data[:512].lstrip().lower().startswith(b"solid") and _STL_VERTEX.search(data, 0, 4096):
+        return b"endsolid" not in data[-4096:].lower()
+    return n > (len(data) - 84) // 50
+
+
 def _read_stl(data: bytes):
     if len(data) >= 84:
         n = int.from_bytes(data[80:84], "little")
@@ -85,6 +100,9 @@ def _read_stl(data: bytes):
         if v is not None:
             v = v[: len(v) // 3 * 3]
             return v.reshape(-1, 3, 3)
+    if (len(data) == 84 and data[80:] == bytes(4)) or (data[:512].lstrip().lower().startswith(b"solid")
+                                                       and b"endsolid" in data[-4096:].lower()):
+        raise MeshError(NO_MODEL)
     # binary with a wrong count in the header: trust the size
     n = (len(data) - 84) // 50
     if n <= 0:
@@ -153,7 +171,7 @@ def _read_obj(data: bytes):
                 faces.append(idx[i] - 1)
                 faces.append(idx[i + 1] - 1)
     if not nfaces:
-        raise MeshError("no faces in OBJ")
+        raise MeshError(NO_MODEL)
     v = np.frombuffer(verts, dtype=np.float32).reshape(-1, 3).copy()
     f = np.frombuffer(faces, dtype=np.int32).reshape(-1, 3)
     if f.size and (f.min() < 0 or f.max() >= len(v)):
@@ -343,11 +361,11 @@ def _read_3mf(data: bytes):
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
-        raise MeshError("Could not read this 3MF file.")
+        raise MeshError(DAMAGED)
     names = z.namelist()
     models = [n for n in names if n.lower().endswith(".model")]
     if not models:
-        raise MeshError("no model in 3MF")
+        raise MeshError(NO_MODEL)
     root_model = next((n for n in models if n.lower() == "3d/3dmodel.model"), models[0])
 
     # filament colours and per-object/part extruders (Orca, Bambu)
@@ -466,7 +484,7 @@ def _read_3mf(data: bytes):
                 emit(file, oid, np.eye(4), oid)
     objects.clear()
     if not out_t:
-        raise MeshError("3MF has no triangles")
+        raise MeshError(NO_MODEL)
     tris = out_t[0] if len(out_t) == 1 else np.concatenate(out_t)
     slots = out_s[0] if len(out_s) == 1 else np.concatenate(out_s)
     del out_t, out_s
@@ -581,7 +599,7 @@ def simplify(tris, cols, max_faces):  # cols: any per-face array (slots or colou
 
 
 # ---------------------------------------------------------------- encode for the browser
-def encode(tris, slots, palette, total_faces):
+def encode(tris, slots, palette, total_faces, cut=False):
     """b'PMSH', uint32 2, uint32 header length, JSON header (padded to 4), uint16 quantized positions.
     Faces are sorted by filament; header 'groups' = [{slot, start, count, hex}] (hex from the file, may be null)."""
     n = len(tris)
@@ -602,7 +620,7 @@ def encode(tris, slots, palette, total_faces):
     scale = np.maximum(hi - lo, 1e-6).astype(np.float32) / 65535.0
     q = np.round((flat - lo) / scale).clip(0, 65535).astype("<u2")
     head = json.dumps({"n": n, "total": int(total_faces), "lo": lo.tolist(), "scale": scale.tolist(),
-                       "groups": groups, "palette": palette}).encode()
+                       "groups": groups, "palette": palette, **({"cut": True} if cut else {})}).encode()
     head += b" " * ((-len(head)) % 4)
     return b"PMSH" + np.array([2, len(head)], dtype="<u4").tobytes() + head + q.tobytes()
 
