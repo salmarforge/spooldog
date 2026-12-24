@@ -2,6 +2,11 @@
 
 ## 2026-12-24
 ### Fixed
+- **A 3MF saved in inches or another unit shows its real size.** It was read as millimetres, so size, estimate and AR were far too small.
+- **A mirrored copy is named “Mirrored” among duplicates** where the shape shows it, not as a turned one. The next search reads every model once more.
+- **A size past the limits shows what was used.** The box kept the typed number while the model was held at 1 % or 2000 %.
+- **An OBJ file written with tabs or indents opens** and can be compared, not “no faces”.
+- **Empty files are no longer listed as copies of each other.** The duplicate search names them as empty.
 - **A file that cannot be drawn shows no tools.** The panel kept the last model's size and spools.
 - **Comparing two models, the spool line follows the one you pick.** It stayed on the first. Back on a file opened from your device, its own name and download show again.
 - **The ⋯ menu in the 3D view closes when you press elsewhere.** It stayed open over panels and the next model.

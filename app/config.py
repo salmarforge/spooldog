@@ -133,7 +133,7 @@ QUEUE_ID_RE = re.compile(r"^[0-9a-f]{8}$")
 COLL_ID_RE = re.compile(r"^[0-9a-z]{3,8}$")
 EST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
-MESH_VERSION = 4
+MESH_VERSION = 5
 TRASH = ".trash"
 TRASH_DAYS = 30
 STATUSES = ("queued", "sliced", "uploaded", "printed")

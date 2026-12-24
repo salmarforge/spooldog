@@ -61,6 +61,7 @@ import meshio
 from config import MAX_MODEL_BYTES, MODEL_EXT, GCODE_EXT, ext_of, is_junk
 from names import odd_name
 
+EMPTY = "This file is empty."
 CHUNK = 1 << 20                       # files are read this big, never all at once
 MESH_EXT = frozenset({".stl", ".obj"})          # the mesh tier of part 1
 SHAPE_EXT = MESH_EXT | {".3mf", ".amf"}         # the Likely tiers also read slicer projects
@@ -151,6 +152,9 @@ def _add_file(out, skipped, full, rel):
                 for info in z.infolist():
                     if info.is_dir() or ext_of(info.filename) not in MODEL_EXT | GCODE_EXT:
                         continue
+                    if not info.file_size:
+                        skipped.append({"file": rel + "/" + info.filename, "reason": EMPTY})
+                        continue
                     out.append(_File(rel + "/" + info.filename, info.file_size, full, info.filename,
                                      _zip_time(info, full)))
         except READ_ERRORS as e:
@@ -158,6 +162,9 @@ def _add_file(out, skipped, full, rel):
         return
     if ext in MODEL_EXT | GCODE_EXT:
         st = os.stat(full)
+        if not st.st_size:
+            skipped.append({"file": rel, "reason": EMPTY})      # two empty files are not copies of a model
+            return
         out.append(_File(rel, st.st_size, full, mtime=st.st_mtime))
     # anything else (pictures, PDFs, notes, packs that are not zips) is not compared at all
 

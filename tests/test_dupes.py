@@ -410,5 +410,56 @@ class LikelyTest(unittest.TestCase):
         self.assertEqual(fast["faces"], len(fine))
         self.assertGreaterEqual(dupeshape.compare(dupeshape.signature(tris), fast), dupeshape.SHAPE_MIN)
 
+class ModelFiles(unittest.TestCase):
+    """Units, loose OBJ spacing, empty files and mirror images."""
+
+    # an L with a post: no plane or axis of symmetry
+    BOXES = [((-20, -5, 0), (20, 5, 8)), ((-20, 5, 0), (-10, 31, 14)), ((11, -3, 0), (17, 3, 30))]
+
+    def shape(self):
+        faces = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4), (2, 3, 7), (2, 7, 6),
+                 (0, 4, 7), (0, 7, 3), (1, 2, 6), (1, 6, 5)]
+        out = []
+        for (x0, y0, z0), (x1, y1, z1) in self.BOXES:
+            v = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
+                 (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
+            out += [[v[i] for i in f] for f in faces]
+        return np.array(out, dtype=np.float32)
+
+    def test_3mf_in_inches_reads_in_millimetres(self):
+        model = ('<model unit="inch"><resources><object id="1"><mesh><vertices>'
+                 '<vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="2" z="1"/></vertices>'
+                 '<triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources>'
+                 '<build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 1 0 0"/></build></model>')
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            z.writestr("3D/3dmodel.model", model)
+        tris = dupes.meshio.read_mesh(b.getvalue(), ".3mf")[0].reshape(-1, 3)
+        np.testing.assert_allclose(tris.max(axis=0), [50.8, 50.8, 25.4], rtol=1e-6)
+
+    def test_obj_with_tabs_and_indents(self):
+        obj = b"v\t0 0 0\n  v 10 0 0\nv\t0 10 0\n  f\t1 2 3\n"
+        self.assertEqual(len(dupes.meshio.read_mesh(obj, ".obj")[0]), 1)
+
+    def test_empty_files_are_not_copies(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        for name in ("one.stl", "two.obj"):
+            open(os.path.join(root, name), "wb").close()
+        out = dupes.find_duplicates(root)
+        self.assertEqual(out["groups"], [])
+        self.assertEqual([s["reason"] for s in out["skipped"]], [dupes.EMPTY] * 2)
+
+    def test_a_mirror_image_is_called_mirrored(self):
+        ds = dupes.dupeshape
+        tris = self.shape()
+        mirror = tris[:, [0, 2, 1]] * np.array([-1, 1, 1], dtype=np.float32)
+        turned = tris[:, :, [1, 0, 2]] * np.array([-1, 1, 1], dtype=np.float32)
+        a = ds.signature(tris)
+        self.assertIn("irrored", ds.how(a, ds.signature(mirror)))
+        self.assertFalse(ds.only_moved(a, ds.signature(mirror)))
+        self.assertNotIn("irrored", ds.how(a, ds.signature(turned)))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
