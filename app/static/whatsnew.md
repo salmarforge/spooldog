@@ -2,6 +2,8 @@
 
 ## 2026-12-24
 ### Fixed
+- **Folder counts are right at once.** For a few seconds after you moved or deleted files, a folder's count and its sorted or flat view still showed them.
+- **Backup times are in your own time.** When the server's clock was in another time zone, the times of your backups were off.
 - **A red model is queued with your red spool.** A file painted in pure red was listed as "file colour" when you added it to the print queue, although an ordinary red spool was there.
 - **Code words read right.** What's new and Help showed the marks around some of them.
 - **Sorting a folder keeps everything in it.** With any sort but Name A-Z, zips without models, pictures and other files vanished, and a folder with only a zip said it had no models. Flat view in such a folder shows them too.

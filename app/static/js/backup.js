@@ -19,7 +19,8 @@ export function downloadFileList(path = '') {
 }
 
 const REASON = { manual: 'Made by hand', scheduled: 'Scheduled', 'before-restore': 'Made before a restore' };
-const when = (e) => stampText(e.made);
+// made_ts has no zone to get wrong; "made" is the server's clock, for a backup that says nothing else.
+const when = (e) => (e.made_ts ? whenText(e.made_ts) : stampText(e.made));
 const count = (n) => (n === null || n === undefined ? '–' : String(n));
 
 async function getJson(url) {
@@ -94,7 +95,7 @@ export function backupCard({ el, section, changed }) {
     await reloadAll();
     if (undoOf) toast('Taken back: everything is as it was before the restore.', 5000);
     else {
-      toastAction(`Restored the backup of ${stampText(r.made)}.`, 'Undo', async () => {
+      toastAction(`Restored the backup of ${when(r)}.`, 'Undo', async () => {
         try { await restore({ name: r.before }, true); } catch (e) { toast(e.message, 7000); }
       }, 12000);
     }

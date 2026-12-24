@@ -102,6 +102,36 @@ class Mover(unittest.TestCase):
     def item(self, i):
         return next(x for x in store.QUEUE_STORE.load()["items"] if x["id"] == self.ids[i])
 
+    def known(self, folder):
+        return sorted(e[1] for e in library.get_index().entries if e[1].startswith(folder + "/") and e[0] == "model")
+
+    def test_counts_are_right_before_the_library_is_read_again(self):
+        hooks = ["Garden/Hook/source/hook.stl", "Garden/Hook/source/hook_wide.stl"]
+        library.build_index()
+        mover.move({"paths": [HOOK], "to": "Workshop/Rack/source"})
+        self.assertEqual(self.known("Garden/Hook"), hooks[1:])
+        self.assertIn("Workshop/Rack/source/hook.stl", self.known("Workshop/Rack"))
+        gone = library.delete_file(hooks[1])
+        self.assertEqual(self.known("Garden/Hook"), [])
+        self.assertEqual(library.grid("Garden/Hook", flat=True)["total"], 0)
+        library.undelete_file(gone["trash"], gone["was"])
+        self.assertEqual(self.known("Garden/Hook"), hooks[1:])
+        library.delete_folder("Garden/Pot")
+        self.assertEqual(self.known("Garden/Pot"), [])
+
+    def test_a_delete_during_a_read_is_not_undone_by_it(self):
+        library.build_index()
+        put("Garden/Pot/new.stl")
+        walk = library._walk
+
+        def read_then_delete(*a):
+            part = walk(*a)
+            library.delete_file("Garden/Pot/pot.stl")
+            return part
+        with mock.patch.object(library.library_index, "_walk", read_then_delete):
+            library.build_index()
+        self.assertEqual(self.known("Garden/Pot"), ["Garden/Pot/new.stl"])
+
     def refused(self, words, paths, to="Workshop/Rack", **more):
         before, moves = tree(), mover.STORE.load()
         with self.assertRaisesRegex(AppError, words):

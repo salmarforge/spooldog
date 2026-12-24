@@ -32,7 +32,8 @@ from library_changes import (
     trash_purge, undelete_file, why_not_deletable, write_state,
 )
 from library_index import (
-    _walk, build_index, get_index, indexer, IndexSnapshot, source_dropped, source_renamed, sources_changed,
+    _walk, build_index, get_index, indexer, IndexSnapshot, path_deleted, path_restored, paths_moved, source_dropped,
+    source_renamed, sources_changed,
 )
 from library_list import categories, list_dir
 from library_search import GRID_PRINTED, GRID_SORTS, grid, library_counts, recent, search
