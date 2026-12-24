@@ -15,7 +15,7 @@ import numpy as np
 
 from config import BED, CACHE, MODEL_EXT, ext_of, log
 
-CHECK_VERSION = 1
+CHECK_VERSION = 2
 SAMPLES = 2000              # surface points measured for wall thickness
 _GRID = 128
 _lock = threading.Lock()
