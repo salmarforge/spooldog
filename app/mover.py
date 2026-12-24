@@ -298,6 +298,7 @@ def _run(rels, work, record):
     finally:
         if free:
             queue_service.send_lock.release()
+    library.paths_moved(moved)
     library.INDEX_WAKE.set()
 
 

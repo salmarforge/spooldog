@@ -169,6 +169,8 @@ def delete_folder(path):
             dst = f"{base}.{i}"
             i += 1
         os.rename(disk, dst)
+    import library           # late: the index imports this module
+    library.path_deleted(rel)
     log(f"deleted folder {rel} (in {TRASH} for {TRASH_DAYS} days)")
     INDEX_WAKE.set()
     return {"ok": True, "trash": os.path.relpath(dst, ROOT).replace(os.sep, "/"), "was": rel, "folder": True}
@@ -254,6 +256,8 @@ def delete_file(path):
             dst = f"{base}.{i}"
             i += 1
         os.rename(disk, dst)
+    import library           # late: the index imports this module
+    library.path_deleted(rel)
     log(f"deleted {rel} (in {TRASH} for {TRASH_DAYS} days)")
     INDEX_WAKE.set()
     return {"ok": True, "trash": os.path.relpath(dst, ROOT).replace(os.sep, "/"), "was": rel}
@@ -284,6 +288,8 @@ def undelete_file(trash, was):
         if os.path.exists(dst) or not os.path.isdir(os.path.dirname(dst)):
             raise ValidationError("It can't be put back: its place is taken or its folder is gone.")
         os.rename(src, dst)
+    import library           # late: the index imports this module
+    library.path_restored(rel)
     log(f"restored {was}")
     INDEX_WAKE.set()
     return {"ok": True}
@@ -384,6 +390,8 @@ def rename_project(path, name):
     repath(path, new)
     if filer is not None:
         filer.repath(DATA, path, new)
+    import library           # late: the index imports this module
+    library.paths_moved({path: new})
     log(f"project renamed: {path} -> {new}")
     INDEX_WAKE.set()
     return {"path": new}
