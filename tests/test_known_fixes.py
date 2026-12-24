@@ -141,6 +141,21 @@ class FirstSpool(unittest.TestCase):
         with open(self.fil.path, encoding="utf-8") as f:
             self.assertTrue(f.read().startswith("My shelf\n"))
 
+    def assert_refused_and_unchanged(self, text):
+        with open(self.fil.path, "wb") as f:
+            f.write(text)
+        with self.assertRaisesRegex(store.ValidationError, "no table to add to"):
+            self.add()
+        with open(self.fil.path, "rb") as f:
+            self.assertEqual(f.read(), text)
+
+    def test_another_table_is_not_written_into(self):
+        self.assert_refused_and_unchanged(b"| Shop | Phone |\r\n|---|---|\r\n| Corner | 1 |\r\n")
+
+    def test_a_key_above_the_spool_table_is_not_written_into(self):
+        self.assert_refused_and_unchanged(b"| Mark | Means |\n|---|---|\n| * | dry it |\n\n"
+                                          b"| Colour | Hex |\n|---|---|\n| Red | #CC0000 |\n")
+
 
 class EstimateFigures(unittest.TestCase):
     def test_a_figure_that_is_no_number_does_not_break_the_queue(self):

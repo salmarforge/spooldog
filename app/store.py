@@ -279,6 +279,8 @@ class FilamentStore:
                 lines = self._read_lines()
             if op == "add" and self._header(lines)[0] is None:
                 lines += self._new_table(lines)
+            if op == "add" and not {"colour", "hex"} <= set(self._header(lines)[1]):
+                raise ValidationError("Filaments.md has no table to add to.")    # the first table is something else
             rows = self._parse_lines(lines)
             cur = None
             if op in ("save", "delete", "weigh", "code"):
