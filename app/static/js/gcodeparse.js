@@ -243,9 +243,16 @@ export class GcodeParser {
     const f = Math.fround;
     if (a[o + 3] !== f(x0) || a[o + 4] !== f(y0) || a[o + 5] !== f(z0)) return false;
     if (Math.hypot(a[o + 3] - a[o], a[o + 4] - a[o + 1]) >= this.join) return false;
-    if (Math.hypot(x1 - a[o], y1 - a[o + 1]) < this.join / 4) return false;     // a tiny loop would fold to a dot
+    if (this.folds(o, x1, y1)) return false;
     a[o + 3] = x1; a[o + 4] = y1; a[o + 5] = z1;
     return true;
+  }
+
+  // A tiny loop would fold to a dot: a line still this short only grows while it heads away from its start.
+  folds(o, x, y) {
+    const a = this.seg.a;
+    const d = Math.hypot(x - a[o], y - a[o + 1]);
+    return d < this.join / 4 && d <= Math.hypot(a[o + 3] - a[o], a[o + 4] - a[o + 1]);
   }
 
   coarsen() {
@@ -274,7 +281,7 @@ export class GcodeParser {
           const p = (n - 1) * 6;
           if (a[p + 3] === a[o] && a[p + 4] === a[o + 1] && a[p + 5] === a[o + 2]
               && Math.hypot(a[p + 3] - a[p], a[p + 4] - a[p + 1]) < this.join
-              && Math.hypot(a[o + 3] - a[p], a[o + 4] - a[p + 1]) >= this.join / 4) {
+              && !this.folds(p, a[o + 3], a[o + 4])) {
             a[p + 3] = a[o + 3]; a[p + 4] = a[o + 4]; a[p + 5] = a[o + 5];
             continue;
           }

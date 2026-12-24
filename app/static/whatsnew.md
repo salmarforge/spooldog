@@ -2,6 +2,7 @@
 
 ## 2026-12-24
 ### Fixed
+- **Fine models open in the layer view on a phone.** A sliced file made almost wholly of very short lines was refused as having too many. Its curves are now simplified until it fits.
 - **Greek and Cyrillic names on PDF sheets.** A list or model named in these letters printed as question marks. It now reads right. Letters the sheet still cannot draw, such as Chinese, show as [...] with a line at the foot of the page saying so.
 - **Many names swap filament on every plate.** A list of nameplates that took more than one plate had the filament change on the first plate only, so the others came out in one colour. If you saved such a list before, open Nameplate and save it again.
 - **A QR code fits behind a short name.** "Sam" with a link or with a magnet pocket beside the code was often refused for lack of room. The plate now gets as big as the code needs, and a keyring or screw hole stays at the end of the plate.

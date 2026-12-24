@@ -73,3 +73,34 @@ test('a print past the limit loses infill first, then says it is too big', () =>
   assert.throws(() => read(text, { limit: 10 }, 999), TooBig);
   assert.throws(() => read('GCDE\u0001\u0000'), TooBig);
 });
+
+test('a print of very short lines is joined until it fits, without joining across a break', () => {
+  const at = (i) => { const a = i / 200; return `X${(10 * Math.cos(a)).toFixed(4)} Y${(10 * Math.sin(a)).toFixed(4)}`; };   // 0.05 mm each
+  let text = `M83\n;LAYER_CHANGE\nG1 Z0.2\n;TYPE:Outer wall\nG1 ${at(0)}\n`;
+  for (let i = 1; i <= 400; i++) text += `G1 ${at(i)} E0.01\n`;
+  text += `G1 ${at(500)}\n`;                       // travel
+  for (let i = 501; i <= 700; i++) text += `G1 ${at(i)} E0.01\n`;
+  text += 'T1\n';
+  for (let i = 701; i <= 900; i++) text += `G1 ${at(i)} E0.01\n`;
+  const r = read(text, { limit: 200 }, 999);
+  assert.ok(r.count <= 200, `${r.count} lines`);
+  let length = 0;
+  for (let i = 0; i < r.count; i++) {
+    const [x0, y0, , x1, y1] = r.pos.subarray(i * 6, i * 6 + 5);
+    length += Math.hypot(x1 - x0, y1 - y0);
+    assert.ok(10 - Math.hypot((x0 + x1) / 2, (y0 + y1) / 2) < 0.05, 'a line cuts inside the curve');
+  }
+  assert.ok(Math.abs(length - 40) < 0.1, `${length} mm drawn of 40`);           // 800 lines of 0.05, the travel not drawn
+  assert.equal([...r.meta].filter((m) => m >> 4 === 1).length > 0, true);
+});
+
+test('a tiny loop is not folded to a dot', () => {
+  let text = 'M83\n;LAYER_CHANGE\nG1 Z0.2\n;TYPE:Outer wall\n';
+  for (let n = 0; n < 20; n++) {
+    text += `G1 X${n} Y0\nG1 X${n}.05 Y0 E0.01\nG1 X${n}.05 Y0.05 E0.01\nG1 X${n} Y0.05 E0.01\nG1 X${n} Y0 E0.01\n`;
+  }
+  const r = read(text, { limit: 70 }, 999);
+  for (let i = 0; i < r.count; i++) {
+    assert.ok(Math.hypot(r.pos[i * 6 + 3] - r.pos[i * 6], r.pos[i * 6 + 4] - r.pos[i * 6 + 1]) > 0.04);
+  }
+});
