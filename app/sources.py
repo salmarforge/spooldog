@@ -11,7 +11,7 @@ import re
 import threading
 import time
 
-from config import CACHE, DATA, ROOT, AppError, log
+from config import CACHE, DATA, ROOT, AppError, log, NotFound
 
 MAIN_NAME = "Library"
 _lock = threading.RLock()
@@ -79,6 +79,14 @@ def get(sid):
 
 def reachable(path):
     return os.path.isdir(path) and os.access(path, os.R_OK | os.X_OK)
+
+
+def assert_there(rel):
+    """A folder of an extra source whose drive is gone says so, not that it was moved."""
+    src, _rest = split(rel)
+    if src is not None and not reachable(src["path"]):
+        raise NotFound(f"Spooldog can't reach “{src['name']}” right now. Check that the drive or share is connected.",
+                       code="source_gone")
 
 
 def split(rel):

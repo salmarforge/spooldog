@@ -40,6 +40,7 @@ def _mark(out, show_hidden):
 
 def list_dir(rel, show_hidden=False):
     rel = (rel or "").strip("/")
+    sources.assert_there(rel)
     disk, inner = resolve(rel)
     out = {
         "path": rel, "folders": [], "archives": [], "models": [], "gcode": [],

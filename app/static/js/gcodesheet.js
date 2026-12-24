@@ -79,11 +79,7 @@ export async function openGcode(item) {
   row(dl, 'Printer', f.printer || '');
   row(dl, 'Sliced with', f.slicer || '');
   row(dl, 'File size', item.size ? fmtSize(item.size) : '');
-  if (!dl.children.length) {
-    const p = document.createElement('p');
-    p.textContent = 'This file does not say how long it prints or how much filament it uses.';
-    dl.append(p);
-  }
+  const silent = !f.time && !f.grams && !(f.filaments || []).some((x) => x.g != null || x.mm != null);
 
   const btns = document.createElement('div');
   btns.className = 'dbtns';
@@ -101,6 +97,11 @@ export async function openGcode(item) {
   layers.onclick = () => { d.close(); showLayers(item); };
   btns.append(close, dlw, layers);
   form.append(h, pic, dl, btns);
+  if (silent) {
+    const p = document.createElement('p');
+    p.textContent = 'This file does not say how long it prints or how much filament it uses.';
+    btns.before(p);
+  }
   d.append(form);
   document.body.append(d);
   let downOn = null;

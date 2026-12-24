@@ -2,6 +2,11 @@
 
 ## 2026-12-24
 ### Fixed
+- **Back from a folder to your search results lands where you were**, not at the top.
+- **An added folder whose drive is gone says the drive or share is not there**, not that it was moved or renamed.
+- **A G-code file that says nothing about its print says so**, beside its size.
+- **“Keep what the files say” no longer claims to have saved** when nothing changed.
+- **A job with no color and no listed spool reads “head 1” once**, and its file is no longer named after the head.
 - **A file that cannot be drawn shows no tools.** The panel kept the last model's size and spools.
 - **Comparing two models, the spool line follows the one you pick.** It stayed on the first. Back on a file opened from your device, its own name and download show again.
 - **The ⋯ menu in the 3D view closes when you press elsewhere.** It stayed open over panels and the next model.

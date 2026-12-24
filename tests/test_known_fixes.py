@@ -27,7 +27,7 @@ os.makedirs(os.environ["PRINTS_ROOT"])
 os.makedirs(os.environ["PRINTS_DATA"])
 
 import backup  # noqa: E402  (needs the temp folders above)
-from config import ValidationError  # noqa: E402
+from config import NotFound, ValidationError  # noqa: E402
 import filer  # noqa: E402
 import library  # noqa: E402
 import mcp  # noqa: E402
@@ -410,7 +410,7 @@ class PageDetails(unittest.TestCase):
         self.assertRegex(self.read("css/06-filaments.css"), r"\.frow b \{[^}]*overflow-wrap: anywhere")
 
     def test_search_results_drop_the_folder_buttons(self):
-        search = self.read("js/browse.js").split("export async function runSearch()", 1)[1]
+        search = self.read("js/browse.js").split("export async function runSearch(", 1)[1]
         self.assertIn("for (const id of ['renBtn', 'moveBtn', 'delBtn']) $(id).hidden = true;",
                       search.split("const t = ++listToken;", 1)[0])
 
@@ -452,6 +452,57 @@ class PageDetails(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("node"), "needs node")
+class ListFolderAndGcodeFaults(unittest.TestCase):
+    def _page(self, name):
+        with open(os.path.join(os.path.dirname(__file__), "..", "app", "static", name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_back_to_search_results_keeps_the_place(self):
+        self.assertIn("y: window.scrollY, n:", self._page("app.js"))
+        self.assertIn("await runSearch({ y, n });", self._page("app.js"))
+        page = self._page("js/browse.js")
+        self.assertIn("data.items.length < back.n", page)
+        self.assertEqual(page.count("window.scrollTo(0, back?.y || 0);"), 2)
+
+    def test_an_added_folder_whose_drive_is_gone_says_so(self):
+        import sources
+        other = tempfile.mkdtemp(dir=_TMP)
+        with mock.patch.object(library, "sources_changed"):
+            sid = sources.add({"name": "Gone drive", "path": other})[1]["source"]["id"]
+            self.addCleanup(sources.reload)
+            self.addCleanup(sources.remove, sid)
+            os.rmdir(other)
+            for ask in (library.list_dir, library.grid):
+                for path in ("Gone drive", "Gone drive/Sub"):
+                    with self.assertRaises(NotFound) as e:
+                        ask(path)
+                    self.assertEqual(e.exception.code, "source_gone")
+                    self.assertIn("drive or share", str(e.exception))
+
+    def test_a_silent_gcode_file_with_a_size_is_explained(self):
+        page = self._page("js/gcodesheet.js")
+        self.assertNotIn("!dl.children.length", page)
+        self.assertIn("const silent = !f.time && !f.grams", page)
+
+    def test_keeping_what_silent_files_say_counts_no_change(self):
+        import credits
+        paths = ["a.stl", "b.stl"]
+        out = credits.change({"paths": paths, "keep": True}, lambda p: True)
+        self.assertEqual(out["changed"], 0)
+        self.assertIn("bodyJson.keep && !r.changed", self._page("js/credits.js"))
+
+    def test_a_job_with_no_colour_and_no_listed_spool_names_the_head_once(self):
+        os.makedirs(os.path.join(os.environ["PRINTS_ROOT"], "Cat", "Proj"), exist_ok=True)
+        open(os.path.join(os.environ["PRINTS_ROOT"], "Cat", "Proj", "bare.stl"), "wb").close()
+        for heads in ([{"head": 1, "present": True, "hex": "#123456", "type": "PLA"}], []):
+            with mock.patch.object(queue_send, "printer_loaded", return_value={"heads": heads}), \
+                    mock.patch.object(queue_send, "_spool_row", return_value={}), \
+                    mock.patch.object(queue_send.settings, "is_filed", return_value=True):
+                plan = queue_send.send_plan({"path": "Cat/Proj/bare.stl"})
+            self.assertEqual((plan["colour_name"], plan["gcode"], plan["project_name"]),
+                             ("", "bare_SMOOTH.gcode", "bare (U1 slot 1, SMOOTH plate).3mf"))
+
+
 class SortedFolder(unittest.TestCase):
     """What the page adds to a sorted folder, worked out by its own function from the server's two answers."""
 

@@ -171,6 +171,16 @@ export function crumbs(path, gone) {
 
 let rootEmpty = false;
 
+function notHere(e) {
+  return emptyState({
+    icon: 'folder',
+    title: e.gone ? 'The drive or share is not there' : 'That folder is not here',
+    text: e.gone ? e.message : 'It may have been moved or renamed.',
+    actionLabel: 'Go to Home',
+    onAction: () => go('#/'),
+  });
+}
+
 export async function showDir(path, opts = {}) {
   const silent = opts.silent === true;        // a live refresh: keep what is on screen until the new listing is ready
   if (path && tbGridOn(false)) return showGrid(path, opts);
@@ -191,6 +201,7 @@ export async function showDir(path, opts = {}) {
       const j = await r.json().catch(() => ({}));
       const er = new Error(j.error || r.status);
       er.notFound = r.status === 404;
+      er.gone = j.code === 'source_gone';
       throw er;
     }
     data = await r.json();
@@ -199,13 +210,7 @@ export async function showDir(path, opts = {}) {
     if (t !== listToken) return;
     main.innerHTML = '';
     if (e.notFound) {
-      main.append(emptyState({
-        icon: 'folder',
-        title: 'That folder is not here',
-        text: 'It may have been moved or renamed.',
-        actionLabel: 'Go to Home',
-        onAction: () => go('#/'),
-      }));
+      main.append(notHere(e));
     } else {
       main.append(errorState(`Could not open this: ${e.message}`, () => showDir(path)));
     }
@@ -1068,6 +1073,7 @@ async function showGrid(path, opts = {}) {
         const j = await r.json().catch(() => ({}));
         const er = new Error(j.error || r.status);
         er.notFound = r.status === 404;
+        er.gone = j.code === 'source_gone';
         throw er;
       }
       return r.json();
@@ -1092,7 +1098,7 @@ async function showGrid(path, opts = {}) {
     if (t !== listToken) return;
     main.innerHTML = '';
     if (e.notFound) {
-      main.append(emptyState({ icon: 'folder', title: 'That folder is not here', text: 'It may have been moved or renamed.', actionLabel: 'Go to Home', onAction: () => go('#/') }));
+      main.append(notHere(e));
     } else {
       main.append(errorState(`Could not open this: ${e.message}`, () => showDir(path)));
     }
@@ -1146,7 +1152,7 @@ async function showGrid(path, opts = {}) {
 }
 
 // Search through the listing: the words and tags, with the toolbar's filters and sort.
-async function searchGrid(q, sel, t) {
+async function searchGrid(q, sel, t, back) {
   const main = $('list');
   const skelT = setTimeout(() => {
     if (t === listToken && state.searchMode) { main.innerHTML = ''; main.append(skeletonGrid(8)); }
@@ -1165,22 +1171,30 @@ async function searchGrid(q, sel, t) {
     main.append(errorState(`Search failed (${e.message}).`, () => runSearch()));
     return;
   }
+  const first = data.items.slice();
+  // coming back: fetch as far as the list had got, so the old place exists again
+  while (back && data.next != null && data.items.length < back.n) {
+    const d = await fetch(urlAt(data.next)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (!d) break;
+    data.items.push(...d.items);
+    data.next = d.next;
+  }
   clearTimeout(skelT);
   if (t !== listToken || !state.searchMode) return;
   const redo = () => runSearch();
   main.innerHTML = '';
   libToolbar(main, true);
-  const row = chipRow(tally(data.items.map((x) => ({ tagged: x.tags }))), (tg) => { toggleTag(tg); redo(); }, () => { state.tagSel.length = 0; redo(); });
+  const row = chipRow(tally(first.map((x) => ({ tagged: x.tags }))), (tg) => { toggleTag(tg); redo(); }, () => { state.tagSel.length = 0; redo(); });
   if (row) main.append(row);
   canNote(main, data, redo);
   pagedModels(main, data, urlAt, !q && sel.length ? TEXT.tagMatches(sel) : !q && creditActive() ? creditTitle() : 'Matches', null);
   if (!data.total && !data.checking) noMatch(main, redo);
   applyBadges(main);
-  window.scrollTo(0, 0);
+  window.scrollTo(0, back?.y || 0);
 }
 
 // ------------------------------------------------------------------ Search
-export async function runSearch() {
+export async function runSearch(back) {
   const q = $('q').value.trim();
   const sel = state.tagSel;
   $('qClear').hidden = !q;
@@ -1200,7 +1214,7 @@ export async function runSearch() {
   const main = $('list');
   await loadSources();
   if (t !== listToken) return;
-  if (tbGridOn(true)) { searchGrid(q, sel, t); return; }
+  if (tbGridOn(true)) { await searchGrid(q, sel, t, back); return; }
   const skelT = setTimeout(() => {
     if (t === listToken && state.searchMode) {
       main.innerHTML = '';
@@ -1288,7 +1302,7 @@ export async function runSearch() {
     }));
   }
   applyBadges(main);
-  window.scrollTo(0, 0);
+  window.scrollTo(0, back?.y || 0);
 }
 
 // ------------------------------------------------------------------ File uploads & drag-and-drop
