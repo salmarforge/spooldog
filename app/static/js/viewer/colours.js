@@ -1,20 +1,31 @@
 // Model viewer: colours per filament.
 
 import * as THREE from 'three';
-import { state, loadFilaments } from '../api.js';
+import { state, loadFilaments, request } from '../api.js';
 import { groupBy, headName } from '../filaments.js';
-import { usable, hexDist, DEFAULT_COLOUR, $, swatchBg } from '../utils.js';
+import { usable, DEFAULT_COLOUR, $, swatchBg } from '../utils.js';
 import { xray, V, cut } from './state.js';
 
 let colourBuild = 0;
 
 // ------------------------------------------------------------------ Colours per filament
-function spoolFor(hex) {
-  const list = ((state.filaments && state.filaments.filaments) || []).filter(usable);
-  let best = null;
-  let d = 1e9;
-  for (const f of list) { const dd = hexDist(f.hex, hex); if (dd < d) { d = dd; best = f; } }
-  return best && d < 60 ? best : null;
+// The server says which spool a file colour is, by the rule "Can I print this" uses.
+let named = new Map();
+let namedFrom = null;
+const spoolFor = (hex) => named.get(hex) || null;
+
+export async function nameColours(md) {
+  await loadFilaments();
+  if (state.filaments !== namedFrom) { named = new Map(); namedFrom = state.filaments; }
+  const ask = [...new Set(md.groups.map((g) => g.hex).filter((h) => h && !named.has(h)))];
+  if (!ask.length) return false;
+  try {
+    const r = await request('/api/filaments/match?hex=' + encodeURIComponent(ask.join(',')));
+    if (!r.ok) return false;
+    const { matches } = await r.json();
+    ask.forEach((h, i) => named.set(h, matches[i]));
+  } catch { return false; }
+  return true;
 }
 
 function fileOpt(g) {
@@ -99,6 +110,7 @@ export async function buildColourPane() {
   const md = V.models[V.active];
   if (!md) return;
   if (V.selSlotIdx >= md.groups.length) V.selSlotIdx = 0;
+  nameColours(md).then((news) => { if (news && bt === colourBuild) buildColourPane(); });
   const tabs = $('slotTabs');
   tabs.innerHTML = '';
   if (md.groups.length > 1) {

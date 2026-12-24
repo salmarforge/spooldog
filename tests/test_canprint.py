@@ -17,6 +17,7 @@ os.environ.setdefault("PRINTS_PRINTER_URL", "")
 import numpy as np  # noqa: E402
 
 import canprint  # noqa: E402
+import spoolmatch  # noqa: E402
 from config import ROOT, Busy  # noqa: E402
 from library import version_of  # noqa: E402
 
@@ -59,6 +60,11 @@ class CanPrintTest(unittest.TestCase):
         self.assertEqual(state(needs((10, "#FF0000", None)), red, [])["state"], "shelf")
         orange = canprint.spool_places([row("Orange", "#FF4800", 500)])     # as far off, but not red
         self.assertEqual(state(needs((10, "#FF0000", None)), orange, [])["state"], "missing")
+
+    def test_the_queue_names_a_file_colour_by_the_same_rule(self):
+        rows = [row("Red", "#E72F1D", 500), row("Orange", "#FF4800", 500, line=2)]
+        self.assertEqual(spoolmatch.spool_for_colour("#FF0000", rows)["colour"], "Red")
+        self.assertIsNone(spoolmatch.spool_for_colour("#FF0000", rows[1:]))
 
     def test_multicolour(self):
         both = needs((100, "#1F2124", None), (15, "#E8A33D", None))

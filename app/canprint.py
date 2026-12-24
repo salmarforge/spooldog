@@ -235,40 +235,20 @@ def needs_for(files, wait=2.0, first=False):
 
 # ------------------------------------------------------------------ against the spools
 
-_HUES = ((15, "red"), (40, "orange"), (68, "yellow"), (165, "green"), (195, "teal"), (255, "blue"), (290, "purple"),
-         (340, "pink"), (361, "red"))
-
-
-def colour_word(hx):
-    r, g, b = (int(hx[i:i + 2], 16) / 255 for i in (1, 3, 5))
-    hi, lo = max(r, g, b), min(r, g, b)
-    if hi < 0.2:
-        return "black"
-    if hi - lo < 0.12:
-        return "white" if lo > 0.82 else "grey"
-    d = hi - lo
-    hue = 60 * (((g - b) / d) % 6 if hi == r else (b - r) / d + 2 if hi == g else (r - g) / d + 4)
-    return next(name for top, name in _HUES if hue < top)
-
-
 def _name(spool):
     colour = str(spool.get("colour") or "").split("(")[0].strip()
     return " ".join(x for x in (colour, str(spool.get("material") or "").strip()) if x) or "a spool"
 
 
 def _asked(part):
-    colour = colour_word(part["hex"]) if part["hex"] else "any colour"
+    colour = spoolmatch.colour_word(part["hex"]) if part["hex"] else "any colour"
     return " ".join(x for x in (colour, part["material"]) if x)
 
 
 def _fits(part, hx, material):
     if part["material"] and str(material or "").strip().upper() != part["material"].upper():
         return False
-    if not part["hex"]:
-        return True
-    far = spoolmatch.hexdist(part["hex"], hx)
-    # a file's pure red is a little over CAP from a real red spool: the same colour word gets the wider limit
-    return far <= spoolmatch.CAP or (far <= spoolmatch.CAP_FINISH and colour_word(part["hex"]) == colour_word(hx))
+    return not part["hex"] or spoolmatch.same_colour(part["hex"], hx)
 
 
 def _assign(parts, places):
@@ -331,7 +311,7 @@ def head_places(heads, rows):
             continue
         out.append({"hex": hx, "material": (row or {}).get("material") or h.get("type"),
                     "left": (row or {}).get("left_g"), "sealed": False, "head": h["head"], "line": (row or {}).get("line"),
-                    "name": _name(row) if row else _name({"colour": colour_word(hx), "material": h.get("type")})})
+                    "name": _name(row) if row else _name({"colour": spoolmatch.colour_word(hx), "material": h.get("type")})})
     return out
 
 

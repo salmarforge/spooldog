@@ -161,6 +161,7 @@ body:has(#photo:not([hidden])) #tabs {
 .newday h3 { font-size: 14px; margin: 12px 0 6px; }
 .newday ul { margin: 0; padding: 0 0 0 20px; display: flex; flex-direction: column; gap: 8px; }
 .newday li { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.newday code { font-size: 13px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
 
 /* ---------- Approvals: changes an assistant asked for */
 .ncount {

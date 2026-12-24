@@ -2,6 +2,8 @@
 
 ## 2026-12-24
 ### Fixed
+- **A red model is queued with your red spool.** A file painted in pure red was listed as "file colour" when you added it to the print queue, although an ordinary red spool was there.
+- **Code words read right.** What's new and Help showed the marks around some of them.
 - **Fine models open in the layer view on a phone.** A sliced file made almost wholly of very short lines was refused as having too many. Its curves are now simplified until it fits.
 - **Greek and Cyrillic names on PDF sheets.** A list or model named in these letters printed as question marks. It now reads right. Letters the sheet still cannot draw, such as Chinese, show as [...] with a line at the foot of the page saying so.
 - **Many names swap filament on every plate.** A list of nameplates that took more than one plate had the filament change on the first plate only, so the others came out in one colour. If you saved such a list before, open Nameplate and save it again.
