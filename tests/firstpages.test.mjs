@@ -51,4 +51,23 @@ const { unfinished } = await import('../app/static/js/setup.js');
 assert.equal(unfinished([{ name: 'Draft' }], 'name', 'x'), false);
 assert.equal(unfinished([{ name: 'Draft' }, { name: '' }], 'name', 'x'), true);
 assert.match(readFileSync(new URL('../app/static/js/setup.js', import.meta.url), 'utf8'), /power\.validity\.badInput/);
+// a category the server would drop or change is named by its row
+const { categoryFault, makeCards } = await import('../app/static/js/setup.js');
+assert.equal(categoryFault([{ name: 'Toys' }, { name: 'Tools' }]), '');
+assert.match(categoryFault([{ name: 'Toys' }, { name: 'toys' }]), /^Row 2, “toys”.*row 1/);
+assert.match(categoryFault([{ name: 'Home/Garden' }]), /^Row 1.*“\/”/);
+assert.match(categoryFault([{ name: '..' }]), /^Row 1/);
+
+// saving one Setup card leaves what was typed in another
+const makers = [() => new EventTarget(), () => new EventTarget()];
+const first = makeCards(makers, [], 'all');
+first[0].dispatchEvent(new Event('input'));
+const next = makeCards(makers, first, first[1]);
+assert.equal(next[0], first[0]);
+assert.notEqual(next[1], first[1]);
+assert.notEqual(makeCards(makers, next, next[0])[0], next[0]);
+assert.notEqual(makeCards(makers, next, 'all')[0], next[0]);
+
+// an empty Printed page promises camera photos only where there is a printer
+assert.match(readFileSync(new URL('../app/static/js/sheets.js', import.meta.url), 'utf8'), /hasPrinter\(\) \? 'Finished prints.*camera photos/);
 console.log('first pages: ok');
