@@ -3,6 +3,7 @@
 
 import { enc, thumbUrl, fmtSize, fmtMin } from './utils.js';
 import { toast } from './ui.js';
+import { leaveCloses } from './backcloses.js';
 
 export function gcodeLine(f) {
   if (!f) return '';
@@ -107,5 +108,6 @@ export async function openGcode(item) {
   d.onclick = (e) => { if (e.target === d && downOn === d) d.close(); };
   d.onclose = () => d.remove();
   d.showModal();
+  leaveCloses(d);
   close.focus();
 }

@@ -242,14 +242,13 @@ export function measureReset() {
   measure.objs = [];
   measure.a = measure.b = null;
   $('mlabel').hidden = true;
+  $('mhint').textContent = 'Tap two points on the model to measure';
 }
 
 export function setMeasure(on) {
   measure.on = on;
   syncToolButtons();
   $('mhint').hidden = !on;
-  if (on) {
-    setSpin(false);
-    $('mhint').textContent = 'Tap two points on the model to measure';
-  } else measureReset();
+  if (on) setSpin(false);
+  else measureReset();
 }

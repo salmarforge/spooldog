@@ -4,6 +4,7 @@
 
 import { baseName, swatchBg, colourWithFinish, viewHash } from './utils.js';
 import { keepPicks, pickSpool } from './convertpick.js';
+import { leaveCloses } from './backcloses.js';
 import { convertInspect, convertProject, go } from './api.js';
 
 const el = (tag, cls, text) => {
@@ -475,5 +476,6 @@ export function openConvertSheet(path) {
   d.onclose = () => { reqId++; d.remove(); };
 
   d.showModal();
+  leaveCloses(d);
   loadInspect();
 }

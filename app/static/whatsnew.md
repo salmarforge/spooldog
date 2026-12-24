@@ -2,6 +2,10 @@
 
 ## 2026-12-24
 ### Fixed
+- **Back closes the Convert sheet and a G-code file's sheet with the page.** They stayed open over the page you went back to.
+- **The measure hint starts over.** After a cut, another model or a second model removed, it still said to tap again for a new measurement.
+- **Zooming while you measure adds no point.** Two fingers on the model could set one by mistake.
+- **Comparing on a phone keeps its close button.** With two names side by side, the ✕ slid off the screen.
 - **Folder counts are right at once.** For a few seconds after you moved or deleted files, a folder's count and its sorted or flat view still showed them.
 - **Backup times are in your own time.** When the server's clock was in another time zone, the times of your backups were off.
 - **A red model is queued with your red spool.** A file painted in pure red was listed as "file colour" when you added it to the print queue, although an ordinary red spool was there.
