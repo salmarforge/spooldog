@@ -249,6 +249,19 @@ const pictureSection = (pictures) => section('Pictures', pictures.map((p) => car
   hidden: p.hidden,
 })));
 
+// What a sorted or flat folder shows besides its models. A listing that skipped down into an only folder is
+// left to that folder's card, when there is one.
+export function gridRest(path, plain, data, flat) {
+  if (!plain || (plain.path !== path && data.folders.length)) plain = { folders: [], archives: [], pictures: [], files: [] };
+  const shown = new Set(data.folders.map((f) => f.path));
+  return {
+    folders: flat ? [] : plain.folders.filter((f) => !shown.has(f.path)),
+    archives: plain.archives.filter((z) => !shown.has(z.path)),
+    pictures: plain.pictures,
+    files: plain.files,
+  };
+}
+
 export function renderList(data) {
   const main = $('list');
   main.innerHTML = '';
@@ -1041,6 +1054,7 @@ async function showGrid(path, opts = {}) {
   const urlAt = (offset) => tbQuery({ path, offset });
   let data;
   let up;
+  const listing = () => fetch('/api/list?path=' + enc(path) + hidQ()).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   try {
     const get = async () => {
       const r = await fetch(urlAt(0));
@@ -1055,7 +1069,8 @@ async function showGrid(path, opts = {}) {
     data = await get();
     // A project opens on its source folder, as the plain folder view does; back then goes to the category.
     const f0 = data.folders[0];
-    if (!tb.flat && !data.items.length && data.folders.length === 1 && /^source$/i.test(f0.name)) {
+    if (!tb.flat && !data.items.length && data.folders.length === 1 && /^source$/i.test(f0.name)
+        && (await listing())?.path === f0.path) {
       up = parentOf(path);
       path = f0.path;
       data = await get();
@@ -1080,9 +1095,7 @@ async function showGrid(path, opts = {}) {
     return;
   }
   // Sorting and flat view list models only: what else the folder holds stays with them.
-  const plain = !tbNarrowed(false) && (!tb.flat || !data.total)
-    ? await fetch('/api/list?path=' + enc(path) + hidQ()).then((r) => (r.ok ? r.json() : null)).catch(() => null)
-    : null;
+  const plain = !tbNarrowed(false) && (!tb.flat || !data.total) ? await listing() : null;
   clearTimeout(skelT);
   if (t !== listToken) return;
   state.current = path;
@@ -1092,29 +1105,32 @@ async function showGrid(path, opts = {}) {
   const narrowed = tbNarrowed(false) || tb.flat;
   counterText(count, data.total + folderSum(data, 'models'), data.bytes + folderSum(data, 'bytes'), narrowed, !narrowed);
   libCount = data.library;
-  const fs = section('Folders', data.folders.map((f) => card({
+  const rest = gridRest(path, plain, data, tb.flat);
+  const fs = section('Folders', [...data.folders, ...rest.folders].map((f) => card({
     href: dirHash(f.path),
-    thumb: thumbUrl(f.path, ''),
+    thumb: thumbUrl(f.path, f.v || ''),
     name: f.name,
-    sub: `${f.models.toLocaleString('en-US')} model${f.models === 1 ? '' : 's'}`,
+    sub: f.models === undefined ? '' : `${f.models.toLocaleString('en-US')} model${f.models === 1 ? '' : 's'}`,
     icon: 'folder',
     path: f.path,
     kind: 'dir',
+    tagged: f.tagged,
+    hidden: f.hidden,
   })));
   if (fs) main.append(fs);
   canNote(main, data, () => showDir(path, { silent: true }));
   pagedModels(main, data, urlAt, tb.flat ? 'Every model in this folder' : 'Models', path);
-  const rest = plain ? [
-    packSection(plain.archives.filter((z) => !data.folders.some((f) => f.path === z.path))),
-    pictureSection(plain.pictures),
-    plain.files.length ? section('Other files', fileRows(plain.files), 'files') : null,
-  ].filter(Boolean) : [];
-  main.append(...rest);
+  const others = [
+    packSection(rest.archives),
+    pictureSection(rest.pictures),
+    rest.files.length ? section('Other files', fileRows(rest.files), 'files') : null,
+  ].filter(Boolean);
+  main.append(...others);
   if (up !== undefined) {
     state.lastList.up = up;
     crumbs(path);      // the header's rename and delete act on the project, not on `source`
   }
-  if (!data.total && !data.folders.length && !rest.length) {
+  if (!data.total && !fs && !others.length) {
     if (tbNarrowed(false)) { if (!data.checking) noMatch(main, () => showDir(path)); }
     else main.append(emptyState({ icon: 'folder', title: 'No models here', text: 'There are no model files under this folder.' }));
   }
