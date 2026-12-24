@@ -131,8 +131,9 @@ class Sheet:
     def _head(self):
         self.page = self.doc.new_page()
         p, first = self.page, self.first
-        p.text(LEFT, 52 if first else 44, self.title if first else self.title + "  (continued)",
-               15 if first else 11.5, True)
+        size, tail = (15, "") if first else (11.5, "  (continued)")
+        room = RIGHT - LEFT - pdflib.width(tail, size, True)
+        p.text(LEFT, 52 if first else 44, pdflib.clip(self.title, size, room, True) + tail, size, True)
         y = 68 if first else 57
         if self.summary:
             p.text(LEFT, y, self.summary, 9, color=FAINT, max_width=RIGHT - LEFT)

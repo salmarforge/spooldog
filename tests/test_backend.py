@@ -2048,6 +2048,10 @@ class BackendTestSuite(unittest.TestCase):
         self.addCleanup(lambda: [self.json_req("DELETE", f"/api/queue/{i}") for i in made])
         raw, text = sheet(f"/api/queue/lists/{long['id']}.pdf")
         self.assertGreater(len(re.findall(rb"/Type /Page[^s]", raw)), 1)     # it runs onto a second sheet
+        self.json_req("POST", f"/api/queue/lists/{long['id']}", {"name": "W" * 80})
+        text = sheet(f"/api/queue/lists/{long['id']}.pdf")[1]          # the title stops at the edge of the page
+        self.assertNotIn("W" * 45, text)
+        self.assertRegex(text, r"W{20,}\.\.\.  \(continued\)")
         self.assertIn("(continued)", text)
         self.assertEqual(len([w for w in text.split(" | ") if w.startswith("Part ")]), 25)
         self.assertEqual(self.req("GET", "/api/queue/lists/nolist00.pdf")[0], 404)

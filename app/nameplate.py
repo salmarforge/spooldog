@@ -3346,11 +3346,11 @@ def build(spec: dict, font_path: str = DEFAULT_FONT, _room=None) -> dict:
         half_slot_w = _SLOT_W_MM * 0.5
         slot_wall = max(margin_mm, _SLOT_WALL_MM)
 
-        def slot_layout(wall: float):
+        def slot_layout(wall: float, swell: float = 1.0):
             top = text_h * 0.5 + wall + _SLOT_H_MM + wall
             bottom = -(text_h * 0.5 + margin_mm)
-            w = max(text_w + 2.0 * margin_mm, _SLOT_W_MM + 2.0 * wall)
-            h = top - bottom
+            w = max(text_w + 2.0 * margin_mm, _SLOT_W_MM + 2.0 * wall) * swell
+            h = (top - bottom) * swell
             dy = -0.5 * (top + bottom)
             cy = text_h * 0.5 + wall + _SLOT_H_MM * 0.5 + dy
             outer = (_rounded_rect_contour(w, h, corner_mm, flat_tol=flat_tol) if shape == "rounded"
@@ -3358,27 +3358,32 @@ def build(spec: dict, font_path: str = DEFAULT_FONT, _room=None) -> dict:
             slot = _slot_hole_contour(0.0, cy, _SLOT_W_MM, _SLOT_H_MM, flat_tol=flat_tol)
             return w, h, dy, outer, slot
 
+        def slot_fits():
+            if not (min(_min_dist_to_contour(px, py, plate_outer) for px, py in slot) >= slot_wall
+                    and all(_point_in_polygon(px, py, plate_outer) for px, py in slot)):
+                return False
+            if shape != "oval":
+                return True
+            ea = max(plate_w * 0.5 - margin_mm, 0.5)
+            eb = max(plate_h * 0.5 - margin_mm, 0.5)
+            return all(math.hypot(x / ea, (y + text_dy) / eb) <= 1.001 for o, _ in content_groups for x, y in o)
+
+        first_wall = slot_wall
         plate_w, plate_h, text_dy, plate_outer, slot = slot_layout(slot_wall)
         for _ in range(8):
-            wall_ok = (
-                min(_min_dist_to_contour(px, py, plate_outer) for px, py in slot) >= slot_wall
-                and all(_point_in_polygon(px, py, plate_outer) for px, py in slot)
-            )
-            if wall_ok and shape != "oval":
+            if slot_fits():
                 break
-            if wall_ok:
-                ea = max(plate_w * 0.5 - margin_mm, 0.5)
-                eb = max(plate_h * 0.5 - margin_mm, 0.5)
-                max_u = 0.0
-                for o, _ in content_groups:
-                    for x, y in o:
-                        u = math.hypot(x / ea, (y + text_dy) / eb)
-                        if u > max_u:
-                            max_u = u
-                if max_u <= 1.001:
-                    break
             slot_wall += _SLOT_WALL_MM * 0.5
             plate_w, plate_h, text_dy, plate_outer, slot = slot_layout(slot_wall)
+        if shape == "oval" and not slot_fits():
+            # A long name: a taller oval is no wider where the letters' corners are, so it grows both ways.
+            slot_wall, swell = first_wall, 1.0
+            plate_w, plate_h, text_dy, plate_outer, slot = slot_layout(slot_wall)
+            for _ in range(60):
+                if slot_fits():
+                    break
+                swell *= 1.03
+                plate_w, plate_h, text_dy, plate_outer, slot = slot_layout(slot_wall, swell)
 
         plate_holes = [slot]
     else:
@@ -4694,7 +4699,7 @@ def _normalize_batch_spec(spec) -> tuple[dict | None, str | None]:
 
 
 # Raise it when the same choices give another file, so a draft kept from before an update is not used again.
-_BUILD_VERSION = b"2"
+_BUILD_VERSION = b"3"
 
 
 def _spec_key(norm_spec: dict) -> str:

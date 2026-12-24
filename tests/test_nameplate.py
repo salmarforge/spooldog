@@ -815,5 +815,17 @@ class NameplateQRTest(unittest.TestCase):
         self.assertEqual(err, nameplate._QR_TEXT_ERROR)
 
 
+class NameplateOvalSlotTest(unittest.TestCase):
+    def test_the_letters_stay_on_an_oval_plate_with_a_lanyard_slot(self):
+        for text in ("Al", "Maximiliane Featherstonehaugh"):
+            res = nameplate.build({"lines": [{"text": text, "size_mm": 14}, {"text": "Team Blue", "size_mm": 9}],
+                                   "shape": "oval", "fixing": "slot"})
+            self.assertTrue(res["ok"], res)
+            plate, letters = res["bodies"]["plate"][0], res["bodies"]["text"][0]
+            half = (plate[:, :2].max(axis=0) - plate[:, :2].min(axis=0)) / 2
+            centre = plate[:, :2].min(axis=0) + half
+            self.assertLessEqual(float(np.linalg.norm((letters[:, :2] - centre) / half, axis=1).max()), 1.0, text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
