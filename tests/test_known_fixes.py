@@ -207,6 +207,30 @@ class EstimateFigures(unittest.TestCase):
         json.dumps(queue_items.q_list(), allow_nan=False)
 
 
+class SpoolGramsLeft(unittest.TestCase):
+    def test_more_than_the_spool_holds_is_refused_and_nothing_is_saved(self):
+        fil = store.FILAMENT_STORE
+        fil.edit({"op": "add", "row": {"colour": "Red", "hex": "#CC0000", "spool": "1 kg", "left_g": 500}})
+        self.addCleanup(os.remove, fil.path)
+
+        def save(**row):
+            cur = fil.parse()[0][0]
+            fil.edit({"op": "save", "line": cur["line"], "was": {"colour": "Red", "hex": cur["hex"]},
+                      "row": {"colour": "Red", "hex": "#CC0000", "spool": "1 kg", **row}})
+
+        with open(fil.path, encoding="utf-8") as f:
+            before = f.read()
+        for row in ({"left_g": 5000000}, {"left_g": 900, "spool": "250 g"}, {"left_g": 60000, "spool": ""}):
+            with self.assertRaisesRegex(store.ValidationError, "more than"):
+                save(**row)
+        with open(fil.path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)
+        for row in ({"left_g": 1040}, {"left_g": 900, "spool": "250 g x 4"}, {"left_g": 2900, "full_g": 3000},
+                    {"left_g": 800, "spool": "1 kg refill"}):
+            save(**row)
+            self.assertEqual(int(fil.parse()[0][0]["left_g"]), row["left_g"])
+
+
 class CopiesMarkedByHand(unittest.TestCase):
     def test_plus_one_and_the_status_menu_take_grams_and_give_them_back(self):
         os.makedirs(os.path.join(os.environ["PRINTS_ROOT"], "Things"), exist_ok=True)
@@ -307,6 +331,30 @@ class PrinterJobAfterPlusOne(unittest.TestCase):
         self.marked(qid, {"done": -1}, job)
         self.read(job)
         self.assertEqual((self.get(qid)["copies_done"], self.left()), (1, 468))
+
+
+    def test_a_copy_changed_to_failed_stays_failed_when_its_job_is_read(self):
+        for body in ({"done": 1}, {"outcome": "printed"}, {"status": "printed"}):
+            before = self.left()
+            qid, job = self.add(1)
+            self.marked(qid, body, job)
+            self.marked(qid, {"outcome": "failed", "relabel": True}, job)
+            self.read(job)
+            got = self.get(qid)
+            self.assertEqual(([e["outcome"] for e in got["log"] if e.get("outcome")], got["outcome"], got["copies_done"],
+                              got["status"] == "printed", self.left()), (["failed"], "failed", 0, False, before - 32), body)
+
+    def test_how_did_it_end_counts_once_with_its_job(self):
+        for colours in (({"hex": "#CC0000"},), ()):
+            before = self.left()
+            qid, job = self.add(3, colours=colours)
+            self.marked(qid, {"outcome": "printed"}, job)
+            self.read(job)
+            got = self.get(qid)
+            self.assertEqual((got["copies_done"], sum(e.get("outcome") == "printed" for e in got["log"]), self.left()),
+                             (1, 1, before - (32 if colours else 0)))
+            self.read(job, after=3600)
+            self.assertEqual(self.get(qid)["copies_done"], 2)
 
 
 class FileReplacedInPlace(unittest.TestCase):

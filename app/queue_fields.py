@@ -349,6 +349,9 @@ def _outcome(item, body):
     if job:
         entry["job"] = job
         item["jobs"] = (item.get("jobs") or [])[-49:] + [job]
+    elif o == "printed":        # marked like +1, so the printer's job for it is not counted again
+        entry.update(hand="+1", at=time.time())
+        item["marked"] = (item.get("marked", []) + [{"at": entry["at"], "hand": "+1"}])[-100:]
     used = _clean_used(body.get("used")) if job else None
     mark = marked_for(item, body.get("end")) if job and o == "printed" else None
     hand = mark and next((e for e in log_ if e.get("hand") == mark["hand"] and e.get("at") == mark["at"]), None)
@@ -357,14 +360,20 @@ def _outcome(item, body):
             _give_back(hand)
         entry.update({k: hand[k] for k in ("spool", "spools", "loose_g") if k in hand})
         log_.remove(hand)
+    # changed by hand before the job was read: the person's word stays, the job's filament still comes off
+    said = hand["outcome"] if hand else o
     # one marked failed by hand used an unknown amount: nothing is taken
     if (used is not None or o == "printed") and not _spools_of(entry):
         words = _use_spool(item, entry, used)
         if words:
             entry["note"] = f"{entry['note'].rstrip('.')}. {words}"[:1000]
+    if said != o:
+        entry.update(outcome=said, note=f"{entry['note']} Changed to {said} by hand."[:1000])
     log_.append(entry)
-    item["outcome"] = o
-    if mark:
+    item["outcome"] = said
+    if said != o:
+        item["marked"].remove(mark)
+    elif mark:
         settle(item, mark)
     elif o == "printed":
         _tick(item, 1)

@@ -2,6 +2,9 @@
 
 ## 2026-12-24
 ### Fixed
+- **A print you marked keeps what you said.** One changed to failed stays failed when the printer's job is read, and one noted with “How did it end?” is counted once.
+- **A spool cannot hold more than its size.** The spool form says so and saves nothing until the grams left or the size is corrected.
+- **The Source link box looks like the others**, and a folder's catalog suggestion reads more clearly.
 - **Greek and Cyrillic names print on spool labels.** They came out as empty boxes; a letter no font has now shows as “?”, and the dialog says so.
 - **Setup keeps the other cards.** Saving one threw away what you had typed and not yet saved in another.
 - **Setup names a category it cannot save.** One typed twice or with a “/” no longer goes unsaved under “Categories saved”.
