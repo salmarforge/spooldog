@@ -2,11 +2,13 @@
 
 ## 2026-12-24
 ### Fixed
+- **A file that cannot be drawn shows no tools.** The panel kept the last model's size and spools.
+- **Comparing two models, the spool line follows the one you pick.** It stayed on the first. Back on a file opened from your device, its own name and download show again.
+- **The ⋯ menu in the 3D view closes when you press elsewhere.** It stayed open over panels and the next model.
 - **An assistant can no longer empty a note by leaving it out**, and copies of 0 or 2.7 and other wrong values get a plain answer.
 - **A folder cannot be queued as a print job.** An assistant could add one that nothing could print.
 - **A job you mark printed while it is being sent stays printed.** It went back to “On the printer”.
 - **Filing the same upload twice at once no longer says something went wrong.**
-- **A file that will not load offers nothing to queue.** Its “Add to print queue” button did nothing, and so did Colour.
 - **Naming a preset can be cancelled without losing your settings.** Escape in the name box also closed all the OrcaSlicer settings.
 - **Back closes the OrcaSlicer settings.** They stayed open over the page.
 - **A folder just added shows its files.** Setup said “0 files” and “Up to date” before it had read it.

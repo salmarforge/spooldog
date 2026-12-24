@@ -14,6 +14,7 @@ let deleting = false;
 
 async function deleteShown(goNext) {
   setMenuOpen(false);
+  if (V.models[V.active] && V.models[V.active].draft) return;
   const path = V.models[V.active] ? V.models[V.active].path : V.unloadedPath;
   if (!path || deleting) return;
   deleting = true;

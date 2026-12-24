@@ -1,14 +1,13 @@
 // Model viewer: the second model and its picker (loaded when first opened).
 
 import { state, RECENT_KEY } from '../api.js';
-import { updateStar } from '../sheets.js';
 import { toast, card, section, emptyState } from '../ui.js';
 import { $, thumbUrl, baseName, fmtSize, parentOf, enc } from '../utils.js';
 import { applyColours } from './colours.js';
 import { loadModel, disposeModel } from './load.js';
 import { refreshPanels } from './panels.js';
 import { layout } from './size.js';
-import { V } from './state.js';
+import { V, later } from './state.js';
 
 async function addCompare(path) {
   $('picker').hidden = true;
@@ -26,7 +25,7 @@ async function addCompare(path) {
   layout(true);
   $('vload').hidden = true;
   refreshPanels();
-  updateStar(md.path);
+  later.followActive();
 }
 
 function pickerCard(path, v, sub) {

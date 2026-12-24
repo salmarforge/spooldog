@@ -15,7 +15,7 @@ import { openPanel, refreshPanels, arHide } from './panels.js';
 import { offerDelete } from './photos.js';
 import { initGL, resize, loop, measureReset, setSpin, setMenuOpen, setMeasure } from './scene.js';
 import { layout } from './size.js';
-import { V } from './state.js';
+import { V, later } from './state.js';
 import { viewerCanLine } from '../canprint.js';
 import { viewerVersions } from '../versions.js';
 
@@ -29,7 +29,7 @@ const OPEN_VIEWS = {
 };
 
 function setDraftChrome(isDraft) {
-  for (const id of ['tStar', 'tRefs', 'tAR', 'tQueue', 'tSimilar', 'tTags', 'tCredit', 'tMade', 'vtags']) {
+  for (const id of ['tStar', 'tRefs', 'tAR', 'tQueue', 'tSimilar', 'tTags', 'tCredit', 'tMade', 'tPic', 'vtags']) {
     const el = $(id);
     if (el) el.hidden = isDraft;
   }
@@ -54,9 +54,11 @@ function setCadChrome(cad) {
 // ------------------------------------------------------------------ Open / close viewer
 let localOpens = 0;
 let localUrl = '';
+let draftFile = null;      // the draft's title and download, for coming back to it from compare
 export async function openViewer(path, opts = {}) {
   initGL();
   $('viewer').hidden = false;
+  $('viewer').classList.remove('nomodel');
   resize();
   if (!V.running) { V.running = true; loop(); }
   const local = opts.local || null;      // a file from this device: a draft that is not in the library
@@ -79,17 +81,17 @@ export async function openViewer(path, opts = {}) {
   V.models = [];
   V.active = 0;
   $('vpills').hidden = true;
-  $('viewer').classList.remove('gone', 'broken');
+  $('viewer').classList.remove('gone');
   setDraftChrome(isDraft);
   setCadChrome((!isDraft || !!local) && isCad(path));
   localChrome(local);
   const displayName = isDraft ? (path || 'Nameplate.3mf') : baseName(path);
   const dlName = isDraft && !local ? (/\.3mf$/i.test(displayName) ? displayName : displayName + '.3mf') : displayName;
-  $('vtitle').textContent = displayName;
-  $('vdl').href = local ? localUrl : isDraft
+  const href = local ? localUrl : isDraft
     ? ('/api/nameplate/draft?key=' + enc(draftKey) + '&name=' + enc(dlName))
     : ('/raw?path=' + enc(path));
-  $('vdl').setAttribute('download', dlName);
+  draftFile = isDraft ? { title: displayName, href, name: dlName } : null;
+  showFile(displayName, href, dlName);
   $('vdlAll').hidden = true;
   $('tAddVer').hidden = true;
   $('tDelete').hidden = $('tDeleteNext').hidden = true;
@@ -117,7 +119,6 @@ export async function openViewer(path, opts = {}) {
     if (!isDraft && gone) forget(path);
     if (token === V.loadToken) {
       if (!isDraft && gone) { openPanel(null); $('viewer').classList.add('gone'); }     // nothing to queue, size or star
-      else { openPanel(null); $('viewer').classList.add('broken'); }     // no model to colour, size or queue
       $('vbar').hidden = true;
       $('vmsg').textContent = !isDraft && gone
         ? 'This file is not there any more. It may have been moved or renamed.'
@@ -137,6 +138,9 @@ export async function openViewer(path, opts = {}) {
       backBtn.onclick = () => $('vclose').click();
       act.append(retry, backBtn);
       act.hidden = false;
+      $('viewer').classList.add('nomodel');     // no tool has anything to work on
+      openPanel(null);
+      setMeasure(false);
       if (!isDraft) offerDelete(path, token);
     }
     return;
@@ -180,6 +184,33 @@ export async function openViewer(path, opts = {}) {
     }
   }
 }
+
+function showFile(title, href, name) {
+  $('vtitle').textContent = title;
+  $('vdl').href = href;
+  $('vdl').setAttribute('download', name);
+}
+
+// In compare, what is said about a model follows the one that is picked.
+later.followActive = () => {
+  const md = V.models[V.active];
+  if (!md) return;
+  setDraftChrome(!!md.draft);
+  if (md.draft) {
+    setCadChrome(!!V.localFile && isCad(md.path));
+    localChrome(V.localFile);
+    showFile(draftFile.title, draftFile.href, draftFile.name);
+    viewerCanLine('');
+    viewerVersions('');
+    return;
+  }
+  localChrome(null);
+  setCadChrome(isCad(md.path));
+  $('tMove').hidden = !canMove(md.path);
+  viewerCanLine(md.path);
+  viewerVersions(md.path);
+  updateStar(md.path);
+};
 
 export function closeViewer() {
   if ($('viewer').hidden) return;

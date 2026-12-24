@@ -41,9 +41,15 @@ finger('pointerup', true, 10); finger('pointerup', false, 80);
 assert.equal(taps, 1);
 console.log('two fingers: ok');
 
-// a file that fails to load shows no tool that needs its model
-const openJs = readFileSync(new URL('../app/static/js/viewer/open.js', import.meta.url), 'utf8');
-assert.match(openJs, /openPanel\(null\); \$\('viewer'\)\.classList\.add\('broken'\)/);
-assert.match(openJs, /classList\.remove\('gone', 'broken'\)/);
-assert.match(css, /#viewer\.broken :is\(#tColour, #tSize, #tAR, #tQueue\) \{ display: none; \}/);
-console.log('broken file: ok');
+const src = (n) => readFileSync(new URL('../app/static/js/viewer/' + n, import.meta.url), 'utf8');
+assert.match(css, /#viewer\.nomodel :is\(#vtools,/);                      // a file that will not draw has no tools
+assert.match(src('open.js'), /classList\.add\('nomodel'\)[^\n]*\n\s*openPanel\(null\)/);   // nor the last file's panel
+assert.match(src('open.js'), /later\.followActive = [\s\S]{0,700}viewerCanLine\(md\.path\)/);
+assert.match(src('compare.js'), /later\.followActive\(\)/);
+assert.match(src('panels.js'), /later\.followActive\(\)/);             // the spool line follows the picked model
+console.log('broken file and compare: ok');
+// Back on a file that is not in the library, the library model's tools and name go again.
+assert.match(src('open.js'), /setDraftChrome\(!!md\.draft\);\s*if \(md\.draft\) \{[\s\S]{0,200}localChrome\(V\.localFile\);\s*showFile\(draftFile\./);
+assert.match(src('delete.js'), /V\.models\[V\.active\]\.draft\) return;/);
+assert.match(src('menu.js'), /document\.addEventListener\('pointerdown'[\s\S]{0,120}#vmenu, #tMore[^\n]*setMenuOpen\(false\)/);   // the menu does not stay open
+console.log('menu closes: ok');
