@@ -2,6 +2,9 @@
 
 ## 2026-12-24
 ### Fixed
+- **A copy marked with +1 is not counted again when the printer's job is read.** It added a second copy and took the grams off the spool twice.
+- **A replaced file gets a new estimate.** A queued job kept the old file's time, grams and cost.
+- **Search results have no folder buttons.** Rename, Move and Delete of the folder behind them stayed in the header.
 - **A found file shows its format and size.** Its details, opened from a search, gave the folder as the format and no file size.
 - **Ticked files that left the page are counted.** After a new search the selection bar said how many were ticked, but not that some were no longer listed.
 - **A missing folder has no folder buttons.** The page for a moved or renamed folder still offered Rename, Move and Delete.
