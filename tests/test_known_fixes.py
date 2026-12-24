@@ -103,6 +103,12 @@ class BackupPaths(unittest.TestCase):
         for n, doc in docs.items():
             self.assertEqual(read(n), doc, n)
 
+    def test_a_backups_time_is_sent_free_of_the_servers_zone(self):
+        made = backup.create("manual")
+        ts = made["made_ts"]
+        self.assertEqual(backup.preview({"name": made["name"]})["made_ts"], ts)
+        self.assertEqual(backup.restore({"name": made["name"]})["made_ts"], ts)
+
     def test_secrets_are_still_left_out_and_kept(self):
         write("settings.json", {"api_key": "s3cret-1", "agents": []})
         write("other.json", {"paths": {"Gadgets/Secret": {"token": "s3cret-2", "note": "n"}}, "password": "s3cret-3"})

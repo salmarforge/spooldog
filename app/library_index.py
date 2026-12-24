@@ -61,6 +61,9 @@ _main_cat = [{}, b'{"rows": null}', {}, None]       # catalog, its JSON, search 
 _publish_lock = threading.RLock()
 _made_of = [None]               # what the current snapshot was made from (_ingredients)
 _saved = [None]                 # the snapshot index_cache has
+_since = []                     # while a source is read: what was moved or deleted meanwhile, for its listing too
+_reading = [False]
+_taken = {}                     # deleted path -> [(source id, what it was in that part)], for Undo
 
 
 def _recent_kind(kind, p):
@@ -216,7 +219,10 @@ def _build_index(found):
                     _parts.pop(sid, None)
                 sources.read_done(sid, None)
                 continue
-            old = _parts.get(sid)
+            with _publish_lock:
+                _since.clear()
+                _reading[0] = True
+                old = _parts.get(sid)
             part = _walk(os.path.realpath(base), pre, {}, old)
             if old and part == dict(old, read=part["read"]):
                 old["read"] = part["read"]
@@ -224,6 +230,9 @@ def _build_index(found):
             if sid == "main":
                 _main_catalog()
             with _publish_lock:
+                _reading[0] = False
+                for edit in _since:
+                    part = edit(sid, part)
                 if sid == "main" or _still(sid, pre):
                     _parts[sid] = part
             sources.read_done(sid, part["files"])
@@ -233,6 +242,7 @@ def _build_index(found):
         _publish(found)
         _save_index()
     finally:
+        _reading[0] = False
         sources.pass_end()
 
 
@@ -374,6 +384,88 @@ def _snapshot(raw_items, recent, stats, cat, catalog_json, tags, cat_lib):
         catalog_json=catalog_json,
         stats=stats,
     )
+
+
+# ------------------------------------------------------------------ Moved and deleted: known at once
+def _split(part, new_path):
+    """part with every path run through new_path (None: it is gone); the same object when nothing changes."""
+    paths = [p for _k, p, _v in part["items"]] + part["notes"]
+    if all(new_path(p) == p for p in paths):
+        return part
+    items = [(k, new_path(p), v) for k, p, v in part["items"] if new_path(p) is not None]
+    return dict(
+        part, items=items,
+        recent=[(t, new_path(p), k, v) for t, p, k, v in part["recent"] if new_path(p) is not None],
+        notes=[new_path(p) for p in part["notes"] if new_path(p) is not None],
+        stats={new_path(p): st for p, st in part["stats"].items() if new_path(p) is not None},
+        found={new_path(p): it for p, it in part["found"].items() if new_path(p) is not None},
+        files=sum(1 for k, _p, _v in items if k != "folder"))
+
+
+def _edit_parts(edit):
+    """edit(source id, part) -> part, for what is known now and for what is being read."""
+    with _publish_lock:
+        if _reading[0]:
+            _since.append(edit)
+        changed = False
+        for sid, part in list(_parts.items()):
+            _parts[sid] = edit(sid, part)
+            changed = changed or _parts[sid] is not part
+        if changed:
+            _publish()
+
+
+def _under(path, top):
+    return path == top or path.startswith(top + "/")
+
+
+def paths_moved(moved):
+    """moved: {old path: new path}. The next reading confirms it."""
+    def new_path(p):
+        top = p
+        while top:
+            if top in moved:
+                return moved[top] + p[len(top):]
+            top = top.rpartition("/")[0]
+        return p
+    _edit_parts(lambda _sid, part: _split(part, new_path))
+
+
+def path_deleted(path):
+    had = []
+
+    def edit(sid, part):
+        inside = lambda p: _under(p, path)    # noqa: E731
+        out = _split(part, lambda p: None if inside(p) else p)
+        if out is not part:
+            had.append((sid, {
+                "items": [it for it in part["items"] if inside(it[1])],
+                "recent": [r for r in part["recent"] if inside(r[1])],
+                "notes": [p for p in part["notes"] if inside(p)],
+                "stats": {p: st for p, st in part["stats"].items() if inside(p)},
+                "found": {p: it for p, it in part["found"].items() if inside(p)}}))
+        return out
+    _edit_parts(edit)
+    _taken[path] = list(had)
+    while len(_taken) > 20:
+        del _taken[next(iter(_taken))]
+
+
+def path_restored(path):
+    """Undo of a delete: put back what path_deleted took out."""
+    had = _taken.pop(path, [])
+
+    def edit(sid, part):
+        for s, was in had:
+            if s != sid:
+                continue
+            base = _split(part, lambda p: None if _under(p, path) else p)
+            items = base["items"] + was["items"]
+            part = dict(base, items=items, recent=base["recent"] + was["recent"], notes=base["notes"] + was["notes"],
+                        stats={**base["stats"], **was["stats"]}, found={**base["found"], **was["found"]},
+                        files=sum(1 for k, _p, _v in items if k != "folder"))
+        return part
+    _edit_parts(edit)
 
 
 # ------------------------------------------------------------------ Extra sources switched off, removed, renamed

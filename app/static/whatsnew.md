@@ -2,6 +2,8 @@
 
 ## 2026-12-24
 ### Fixed
+- **Folder counts are right at once.** For a few seconds after you moved or deleted files, a folder's count and its sorted or flat view still showed them.
+- **Backup times are in your own time.** When the server's clock was in another time zone, the times of your backups were off.
 - **A red model is queued with your red spool.** A file painted in pure red was listed as "file colour" when you added it to the print queue, although an ordinary red spool was there.
 - **Code words read right.** What's new and Help showed the marks around some of them.
 - **A wrong names file is refused.** A spreadsheet renamed to .csv filled a nameplate list with gibberish. It now says it is not a text file. A project with a cut-off settings part also says it is damaged, without the programmer's message.

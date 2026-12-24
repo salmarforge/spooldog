@@ -431,6 +431,12 @@ def _manifest_of(path):
     return m
 
 
+def _made_ts(manifest):
+    """When a backup was made, in Unix seconds, which the page shows in its own zone; None when it doesn't say."""
+    ts = manifest.get("made_ts")
+    return ts if isinstance(ts, int) else None
+
+
 _entries = {}       # name -> ((mtime_ns, size), entry): manifests are read once per file
 
 
@@ -741,7 +747,7 @@ def preview(body):
     notes.append("Your library's files are not touched.")
     return {
         "source": {"token": body["token"]} if body.get("token") else {"name": os.path.basename(path)},
-        "made": str(manifest.get("made", ""))[:19], "version": str(manifest.get("version", ""))[:40],
+        "made": str(manifest.get("made", ""))[:19], "made_ts": _made_ts(manifest), "version": str(manifest.get("version", ""))[:40],
         "reason": str(manifest.get("reason", ""))[:20], "format": manifest["format"],
         "size": os.path.getsize(path), "areas": rows, "notes": notes,
     }
@@ -948,7 +954,8 @@ def restore(body):
         if body.get("token"):
             _remove(path)
         log(f"backup: restored {os.path.basename(path)} (made {manifest.get('made')}); state before it is in {before['name']}")
-        return {"ok": True, "before": before["name"], "made": str(manifest.get("made", ""))[:19], "areas": areas_now(),
+        return {"ok": True, "before": before["name"], "made": str(manifest.get("made", ""))[:19],
+                "made_ts": _made_ts(manifest), "areas": areas_now(),
                 "backups": list_backups()}
 
 
