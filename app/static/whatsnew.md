@@ -6,6 +6,9 @@
 - **Setup keeps the other cards.** Saving one threw away what you had typed and not yet saved in another.
 - **Setup names a category it cannot save.** One typed twice or with a “/” no longer goes unsaved under “Categories saved”.
 - **An empty Printed page without a printer** no longer promises camera photos.
+- **A copy marked with +1 is not counted again when the printer's job is read.** It added a second copy and took the grams off the spool twice.
+- **A replaced file gets a new estimate.** A queued job kept the old file's time, grams and cost.
+- **Search results have no folder buttons.** Rename, Move and Delete of the folder behind them stayed in the header.
 - **Letters stay on an oval plate with a lanyard slot.** On that nameplate they could run off both ends.
 - **A long list name fits its PDF.** The title ran off the right edge of the page.
 - **Duplicates buttons work after a move.** After files went to the trash, the other Keep and Move buttons stayed greyed out until you reloaded.
@@ -39,6 +42,10 @@
 - **Try asks for a name.** In Setup, pressing Try with the box empty did nothing.
 - **A wrong names file is refused.** A spreadsheet renamed to .csv filled a nameplate list with gibberish. It now says it is not a text file. A project with a cut-off settings part also says it is damaged, without the programmer's message.
 - **Fine models open in the layer view on a phone.** A sliced file made almost wholly of very short lines was refused as having too many. Its curves are now simplified until it fits.
+- **A model too big for the printer says so.** "Can I print this" called it ready or on the shelf and only the queue warned.
+- **Wish colours are ones you have.** The wish page also offered spools that are only on the wishlist.
+- **The label sheet closes with its page.** After Back it stayed open over another page.
+- **A long colour name is whole on the wish page.** It stopped mid-word and squeezed its colour dot.
 - **Greek and Cyrillic names on PDF sheets.** A list or model named in these letters printed as question marks. It now reads right. Letters the sheet still cannot draw, such as Chinese, show as [...] with a line at the foot of the page saying so.
 - **Many names swap filament on every plate.** A list of nameplates that took more than one plate had the filament change on the first plate only, so the others came out in one colour. If you saved such a list before, open Nameplate and save it again.
 - **A QR code fits behind a short name.** "Sam" with a link or with a magnet pocket beside the code was often refused for lack of room. The plate now gets as big as the code needs, and a keyring or screw hole stays at the end of the plate.

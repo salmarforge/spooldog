@@ -19,7 +19,7 @@ import membudget
 import headspool
 import meshio
 import spoolmatch
-from config import CACHE, CAD_EXT, GCODE_EXT, MODEL_EXT, PRINTER_URL, Busy, ext_of, log
+from config import BED, CACHE, CAD_EXT, GCODE_EXT, MODEL_EXT, PRINTER_URL, Busy, ext_of, log
 from library import gcode_facts, read_bytes, version_of
 from library_read import path_exists
 from printer import printer_loaded
@@ -30,7 +30,7 @@ STATES = ("loaded", "shelf", "missing")
 MAX_READ = 150 * 1024 * 1024        # a bigger file is not read just to guess its grams
 DENSITY = 1.24                      # g/cm3, PLA
 SHELL_MM, INFILL = 0.84, 0.15       # two walls and 15 % infill
-RULES = 2                           # raise when the way needs are worked out changes
+RULES = 3                           # raise when the way needs are worked out changes
 TRIES, RETRY_S = 4, 3.0             # a read that fails for a passing reason: how often, and the pause
 GIVEN_UP_S = 600                    # and how long it is left alone after the last try
 
@@ -109,8 +109,10 @@ def needs_of(path, version=None):
         if not len(tris):
             return None
         grams, areas = estimate_grams(tris)
+        # a 3MF may hold several plates, so only a single mesh says how big the print is
+        size = None if x == ".3mf" else [round(float(v), 1) for v in np.ptp(tris.reshape(-1, 3), axis=0)]
     if slots is None:
-        return {"parts": [_part(1, grams)], "sliced": False}
+        return {"parts": [_part(1, grams)], "sliced": False, **({"size": size} if size else {})}
     total = float(areas.sum()) or 1.0
     parts = []
     for slot in np.unique(slots).tolist():
@@ -319,6 +321,11 @@ def _grams(g):
     return f"{g:.1f} g" if g < 10 else f"{round(g)} g"
 
 
+def _too_big(size):
+    """Longest side against longest, and so on: silent when turning the part could make it fit."""
+    return any(v > room + 0.5 for v, room in zip(sorted(size), sorted(BED)))
+
+
 def verdict(needs, spools, heads):
     """{"state", "text", "estimated", "parts"} or None when nothing is known about the model or the filament.
     spools and heads are spool_places() and head_places()."""
@@ -335,15 +342,18 @@ def verdict(needs, spools, heads):
     else:
         amount = f"about {_grams(total)} (estimate{short})"
     sentence = amount[0].upper() + amount[1:]
+    big = "Too big for the printer at this size. " if _too_big(needs.get("size") or ()) else ""
     out = {"estimated": not needs["sliced"],
            "parts": [{"hex": p["hex"], "g": round(p["g"], 1), "material": p["material"]} for p in parts]}
 
+    if big:
+        out["big"] = True
     on = _assign(parts, heads)
     if len(on) == len(parts):
         used = [heads[on[n]] for n in range(len(parts))]
         unknown = " Amount left not noted." if any(h["left"] is None for h in used) else ""
         names = ", ".join(f"{h['name']} (head {h['head']})" for h in used)
-        return dict(out, state="loaded", text=f"Ready with what's loaded: {names}. {sentence}.{unknown}")
+        return dict(out, state="loaded", text=f"{big}Ready with what's loaded: {names}. {sentence}.{unknown}")
 
     listed = {s["line"] for s in spools}
     spools = spools + [h for h in heads if h["line"] is None or h["line"] not in listed]
@@ -352,7 +362,7 @@ def verdict(needs, spools, heads):
         used = [spools[have[n]] for n in range(len(parts))]
         unknown = " Amount left not noted." if any(s["left"] is None for s in used) else ""
         names = ", ".join(s["name"] + (f" (head {s['head']})" if "head" in s else "") for s in used)
-        return dict(out, state="shelf", text=f"On the shelf: {names}. {sentence}.{unknown}")
+        return dict(out, state="shelf", text=f"{big}On the shelf: {names}. {sentence}.{unknown}")
 
     lines, lack, used = [], [], set(have.values())
     for n, p in enumerate(parts):
@@ -367,7 +377,7 @@ def verdict(needs, spools, heads):
             lines.append(f"{_grams(max(1, p['g'] - (s['left'] or 0)))} more {s['name']}")
         else:
             lines.append(f"{_asked(p)}, {_grams(p['g'])}")
-    return dict(out, state="missing", lack=lack, text=f"Missing: {'; '.join(lines)}. Needs {amount}.")
+    return dict(out, state="missing", lack=lack, text=f"{big}Missing: {'; '.join(lines)}. Needs {amount}.")
 
 
 # ------------------------------------------------------------------ for the library
@@ -399,9 +409,11 @@ def _with_job(needs, job):
         g, scale = float(est.get("grams") or 0), float(job.get("scale") or 100)
     except (TypeError, ValueError):
         g, scale = 0, 100
+    if "size" in needs:
+        out["size"] = [v * scale / 100 for v in needs["size"]]
     have = sum(p["g"] for p in parts)
     if not needs["sliced"] and g > 0 and have > 0:
-        out = {"parts": [dict(p, g=p["g"] * g / have) for p in parts], "sliced": True, "queued": scale,
+        out = {**out, "parts": [dict(p, g=p["g"] * g / have) for p in parts], "sliced": True, "queued": scale,
                # only a slice of the saved project or the sliced file has the colour changes in it
                "whole": est.get("profile") in ("project", "file")}
     return out

@@ -1194,6 +1194,8 @@ export async function runSearch() {
     return;
   }
   state.searchMode = true;
+  // they act on the folder behind the results; leaving the search lists it again, which brings them back
+  for (const id of ['renBtn', 'moveBtn', 'delBtn']) $(id).hidden = true;
   const t = ++listToken;
   const main = $('list');
   await loadSources();

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import re
 import unicodedata
 import unittest
@@ -15,6 +16,7 @@ import urllib.request
 import zipfile
 import zlib
 from http.server import ThreadingHTTPServer
+from unittest import mock
 
 _TMP = tempfile.mkdtemp(prefix="spooldog-fixes-")
 os.environ.update(PRINTS_ROOT=os.path.join(_TMP, "root"), PRINTS_DATA=os.path.join(_TMP, "data"),
@@ -26,6 +28,7 @@ os.makedirs(os.environ["PRINTS_DATA"])
 
 import backup  # noqa: E402  (needs the temp folders above)
 import library  # noqa: E402
+import printer  # noqa: E402
 import queue_items  # noqa: E402
 import server  # noqa: E402
 import spoollabel  # noqa: E402
@@ -240,6 +243,91 @@ class CopiesMarkedByHand(unittest.TestCase):
         self.assertEqual(left(), 500)
 
 
+class PrinterJobAfterPlusOne(unittest.TestCase):
+    def setUp(self):
+        os.makedirs(os.path.join(os.environ["PRINTS_ROOT"], "Things"), exist_ok=True)
+        with open(os.path.join(os.environ["PRINTS_ROOT"], "Things", "c.stl"), "w", encoding="utf-8") as f:
+            f.write("solid c\nendsolid c\n")
+        self.fil = store.FILAMENT_STORE
+        self.fil.edit({"op": "add", "row": {"colour": "Red", "hex": "#CC0000", "left_g": 500}})
+        self.addCleanup(os.remove, self.fil.path)
+
+    def add(self, copies, colours=({"hex": "#CC0000"},)):
+        item = queue_items.q_add({"path": "Things/c.stl", "copies": copies, "colours": list(colours), "gcode": "c.gcode",
+                                  "estimate": {"grams": 30, "minutes": 9}})
+        self.addCleanup(queue_items.q_delete, item["id"])
+        later = time.time() + 120       # the queue's times are to the minute: the job ends well after the item was added
+        job = {"job_id": item["id"], "filename": "c.gcode", "status": "completed", "end_time": later,
+               "print_duration": 60, "metadata": {"filament_weight_total": 32}}
+        return item["id"], job
+
+    def get(self, qid):
+        return next(it for it in queue_items.q_list()["items"] if it["id"] == qid)
+
+    def left(self):
+        return int(self.fil.parse()[0][0]["left_g"])
+
+    def read(self, job, after=0):
+        printer.mark_finished([dict(job, job_id=f"{job['job_id']}{after}", end_time=job["end_time"] + after)],
+                              queue_items.q_change)
+
+    def marked(self, qid, body, job):
+        with mock.patch("time.time", return_value=job["end_time"] + 10):
+            queue_items.q_change(qid, body)
+
+    def test_the_job_settles_the_marked_copy_and_a_second_print_counts(self):
+        qid, job = self.add(3)
+        self.marked(qid, {"done": 1}, job)
+        self.read(job)
+        got = self.get(qid)
+        self.assertEqual((got["copies_done"], self.left()), (1, 468))       # the printer's own grams, once
+        self.assertEqual(sum(e.get("outcome") == "printed" for e in got["log"]), 1)
+        self.read(job, after=3600)
+        self.assertEqual((self.get(qid)["copies_done"], self.left()), (2, 436))
+
+    def test_the_only_copy_and_the_status_menu(self):
+        for body in ({"done": 1}, {"status": "printed"}):
+            before = self.left()
+            qid, job = self.add(1)
+            self.marked(qid, body, job)
+            self.read(job)
+            got = self.get(qid)
+            self.assertEqual((got["copies_done"], got["status"], got["jobs"], self.left()),
+                             (1, "printed", [qid + "0"], before - 32), body)
+
+    def test_a_copy_that_took_nothing_off_a_spool_is_settled_too(self):
+        qid, job = self.add(3, colours=())
+        self.marked(qid, {"done": 1}, job)
+        self.read(job)
+        self.assertEqual(self.get(qid)["copies_done"], 1)
+
+    def test_a_mark_taken_back_settles_nothing(self):
+        qid, job = self.add(3)
+        self.marked(qid, {"done": 1}, job)
+        self.marked(qid, {"done": -1}, job)
+        self.read(job)
+        self.assertEqual((self.get(qid)["copies_done"], self.left()), (1, 468))
+
+
+class FileReplacedInPlace(unittest.TestCase):
+    def test_its_estimate_is_worked_out_again(self):
+        path = os.path.join(os.environ["PRINTS_ROOT"], "Things", "d.gcode")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+
+        def write_gcode(grams):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("G1 X1\n; estimated printing time (normal mode) = 10m 0s\n"
+                        f"; total filament used [g] = {grams}\n")
+
+        write_gcode(5)
+        item = queue_items.q_add({"path": "Things/d.gcode"})
+        self.addCleanup(queue_items.q_delete, item["id"])
+        self.assertEqual(item["estimate"]["grams"], 5)
+        write_gcode(125)
+        got = next(it for it in queue_items.q_list()["items"] if it["id"] == item["id"])
+        self.assertEqual(got["estimate"]["grams"], 125)
+
+
 class PageDetails(unittest.TestCase):
     def read(self, name):
         with open(os.path.join(os.path.dirname(server.__file__), "static", name), encoding="utf-8") as f:
@@ -251,6 +339,11 @@ class PageDetails(unittest.TestCase):
 
     def test_a_long_spool_name_wraps_instead_of_running_under_the_buttons(self):
         self.assertRegex(self.read("css/06-filaments.css"), r"\.frow b \{[^}]*overflow-wrap: anywhere")
+
+    def test_search_results_drop_the_folder_buttons(self):
+        search = self.read("js/browse.js").split("export async function runSearch()", 1)[1]
+        self.assertIn("for (const id of ['renBtn', 'moveBtn', 'delBtn']) $(id).hidden = true;",
+                      search.split("const t = ++listToken;", 1)[0])
 
     def test_the_colour_picker_shows_whole_spool_names(self):
         css = self.read("css/09-viewer.css")

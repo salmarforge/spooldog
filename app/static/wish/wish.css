@@ -44,7 +44,7 @@ fieldset label { display: flex; align-items: center; gap: 8px; min-height: 44px;
 fieldset input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 fieldset label:has(:checked) { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc); }
 fieldset label:has(:focus-visible) { outline: 2px solid var(--acc); outline-offset: 2px; }
-fieldset i { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line); }
+fieldset i { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line); }
 fieldset i.any { background: conic-gradient(#e4605a, #e8c14b, #5bc47c, #7ab6eb, #a77be0, #e4605a); }
 #askErr { color: #ef746e; margin: 8px 0; }
 #askErr:empty { margin: 0 0 12px; }

@@ -2,6 +2,7 @@
 
 import { $, cfg, swatchBg, hasPrinter } from './utils.js';
 import { qpost, loadFilaments, state } from './api.js';
+import { leaveCloses } from './backcloses.js';
 import { toast, emptyState, errorState, skeletonRows } from './ui.js';
 import { sameSpool, weighSpool, leftText, dayText } from './filaments.js';
 import { tagForSpool } from './nameplate.js';
@@ -120,6 +121,7 @@ export async function labelDialog(f) {
   document.body.append(d);
   d.onclose = () => d.remove();
   d.showModal();
+  leaveCloses(d);
   await saveAddress();
 }
 

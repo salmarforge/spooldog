@@ -84,6 +84,14 @@ class CanPrintTest(unittest.TestCase):
         # parts of one colour add up
         self.assertEqual(state(needs((15, "#E8A33D", None), (15, "#E8A33D", None)))["state"], "missing")
 
+    def test_a_model_too_big_for_the_bed_is_said_to_be(self):
+        n = {**needs((10, None, None), sliced=False), "size": [420, 300, 40]}
+        self.assertTrue(state(n)["big"])
+        self.assertTrue(state(n)["text"].startswith("Too big for the printer at this size. "))
+        half = canprint._with_job(n, {"scale": 50, "estimate": {"grams": 4}})
+        self.assertNotIn("Too big", state(half)["text"])
+        self.assertNotIn("Too big", state({**n, "size": [10, 260, 260]})["text"])     # fits turned
+
     def test_estimate_is_marked_and_queue_overrides(self):
         self.assertIn("(estimate)", state(needs((10, None, None), sliced=False))["text"])
         job = {"colours": [{"slot": 1, "hex": "#e8a33d", "material": "PLA"}], "estimate": {"grams": 12}, "scale": 100}

@@ -6,7 +6,7 @@ import { $, enc, isCad } from './utils.js';
 // The line itself; short on a card, where the whole sentence is its tooltip too.
 export function canLine(can, card) {
   const d = document.createElement('div');
-  d.className = `canline can-${can.state}` + (card ? ' can-card' : '');
+  d.className = `canline can-${can.state}` + (card ? ' can-card' : '') + (can.big ? ' can-big' : '');
   if (can.state === 'missing') {
     for (const hex of can.lack) {
       const dot = document.createElement('i');
