@@ -227,6 +227,42 @@ def _tick(item, n):
         _set_status(item, "uploaded" if item.get("gcode") else "queued")
 
 
+def _book_by_hand(item, body, was_done, was_status):
+    """Copies marked with +1 or the status menu take their grams off a spool as "How did it end?" does; taking the
+    mark back gives them back. A log entry is kept only for a copy that took something, under "hand"."""
+    log_ = item.setdefault("log", [])
+    done, printed = int(item.get("copies_done", 0)), item.get("status") == "printed"
+
+    def take_back(entry):
+        _give_back(entry)
+        if not _spools_of(entry):       # else Spoolman did not take it back: kept, to try again
+            log_.remove(entry)
+
+    def book(n, hand):
+        for _ in range(n):
+            entry = {"t": time.strftime("%Y-%m-%d %H:%M"), "note": _BY_HAND["printed"], "outcome": "printed", "hand": hand}
+            _use_spool(item, entry)
+            if not _spools_of(entry):
+                return
+            log_.append(entry)
+
+    def mine(*hands):
+        return [e for e in reversed(log_) if e.get("hand") in hands and e.get("outcome") == "printed"]
+
+    if "done" in body or "copies_done" in body:
+        if done > was_done and was_status != "printed":
+            book(done - was_done, "+1")
+        for entry in mine("+1", "menu")[:max(0, was_done - done)]:
+            take_back(entry)
+    if "status" in body and printed != (was_status == "printed"):
+        if printed:
+            counted = sum(e.get("outcome") == "printed" for e in log_)
+            book(int(item.get("copies", 1)) - max(done, counted), "menu")
+        else:
+            for entry in mine("menu"):
+                take_back(entry)
+
+
 def _clean_used(u):
     """What a printer job took, as jobgrams.work_out() says it; None when it is not there."""
     if not isinstance(u, dict):

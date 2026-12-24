@@ -90,6 +90,12 @@ class Care(unittest.TestCase):
         with self.assertRaises(ValidationError):
             care.change(t["id"], {"do": "undo"})
 
+    def test_a_double_tap_on_done_counts_once(self):
+        t = self.plate()
+        for _ in range(2):
+            care.change(t["id"], {"do": "done"})
+        self.assertEqual(len(self.plate()["log"]), 1)
+
     def test_change_add_remove(self):
         t = self.plate()
         care.change(t["id"], {"do": "change", "name": " Wash  the plate ", "every": 10})

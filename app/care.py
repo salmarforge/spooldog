@@ -149,7 +149,9 @@ def change(tid, body):
             if t is None:
                 raise NotFound("That reminder is not there any more. Reload the page.")
             do = body.get("do")
-            if do == "done":
+            if do == "done" and t["log"] and t["at"] == data["minutes"] and time.time() - t["log"][-1]["t"] < 10:
+                pass        # a double tap: recorded already, with nothing printed since
+            elif do == "done":
                 t["log"] = (t["log"] + [{"t": int(time.time()), "min": round(_since(data, t), 1)}])[-MAX_LOG:]
                 t["at"] = data["minutes"]
             elif do == "undo":
