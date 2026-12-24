@@ -162,6 +162,43 @@ class BackupPaths(unittest.TestCase):
         backup.restore({"name": name})
         self.assertEqual(read("other.json"), {"paths": {"Gadgets/Secret": {"token": "new", "note": "n"}}, "password": "new"})
 
+class StoppedPrintGrams(unittest.TestCase):
+    def test_history_shows_only_what_a_stopped_print_used(self):
+        import queue_history
+        item = {"id": "a", "path": "a.stl", "estimate": {"grams": 30}, "log": [
+            {"t": "2026-01-02 10:00", "note": "", "outcome": "failed", "grams": 30},
+            {"t": "2026-01-02 11:00", "note": "", "outcome": "cancelled", "grams": 30, "used_g": 4}]}
+        self.assertEqual([r["grams"] for r in queue_history._history_rows([item])], [None, 4])
+
+
+class SeeThroughReferencePhoto(unittest.TestCase):
+    def test_it_turns_white(self):
+        import library_photos
+        from PIL import Image
+        os.makedirs(os.path.join(library.ROOT, "Shed", "Clear", "source"), exist_ok=True)
+        with open(os.path.join(library.ROOT, "Shed", "Clear", "source", "a.stl"), "w") as f:
+            f.write("solid a\nendsolid a\n")
+        raw = io.BytesIO()
+        Image.new("RGBA", (20, 20), (0, 0, 0, 0)).save(raw, "PNG")
+        got = library_photos.refs_add("Shed/Clear/source/a.stl", "clear.png", raw.getvalue())
+        with Image.open(os.path.join(library.ROOT, got["items"][0]["path"])) as im:
+            self.assertEqual(im.getpixel((5, 5)), (255, 255, 255))
+
+
+class HugeModelAR(unittest.TestCase):
+    def test_a_mesh_far_over_the_budget_is_thinned_first(self):
+        import arscene
+        import meshio
+        import numpy as np
+        x = np.linspace(0, 100, 101, dtype=np.float32)
+        p = np.stack([*np.meshgrid(x, x), np.zeros((101, 101), np.float32)], -1)
+        a, b, c, d = p[:-1, :-1], p[:-1, 1:], p[1:, :-1], p[1:, 1:]
+        tris = np.concatenate([np.stack([a, b, d], 2).reshape(-1, 3, 3), np.stack([a, d, c], 2).reshape(-1, 3, 3)])
+        with mock.patch.object(meshio, "simplify", wraps=meshio.simplify) as thin:
+            arscene.build_glb([{"tris": tris}], max_faces=2000)
+        self.assertEqual(thin.call_args_list[0].args[2], 4000)
+
+
 class FirstSpool(unittest.TestCase):
     ROW = {"colour": "Red", "hex": "#CC0000", "left_g": 500, "price": "20", "price_g": 1000}
 

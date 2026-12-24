@@ -167,6 +167,15 @@ class OwnPicture(unittest.TestCase):
         own({"undo": got["undo"]})
         self.assertEqual(colour("Garden/New/source/a.stl"), "drawn")
 
+    def test_a_large_photo_is_taken_and_a_too_large_one_says_so(self):
+        big = io.BytesIO()
+        Image.new("RGB", (10000, 7000), RED).save(big, "JPEG")
+        self.assertTrue(ownthumb._store(big.getvalue()).endswith(".webp"))
+        wide = io.BytesIO()
+        Image.new("1", (9000, 8000)).save(wide, "PNG")
+        with self.assertRaisesRegex(ownthumb.ValidationError, "too many pixels"):
+            ownthumb._store(wide.getvalue())
+
     def test_refusals(self):
         self.assertEqual(own(b"hello", HOOK)[0], 400)
         for src in ({"file": "Garden/Hook/references/notes.png"}, {"file": HOOK}, {"photo": "../x"}, None):

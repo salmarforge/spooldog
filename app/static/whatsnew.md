@@ -2,6 +2,11 @@
 
 ## 2026-12-24
 ### Fixed
+- **AR works for very large models.** A model with millions of triangles opened in the viewer but could not be made into an AR file.
+- **The print log no longer looks empty while the printer is silent.** It keeps what it had, or says it could not be read, and fills in when the printer answers again.
+- **A stopped print no longer shows the whole file’s grams** in the history when the printer did not say how much it used.
+- **Large phone pictures can be a model’s own picture**, and one that is still too large now says so.
+- **A see-through picture added as a reference photo** gets a white background instead of a black one.
 - **A folder or a search no longer waits for the pictures of the page before.** While pictures were being drawn for the first time, the next page could show grey boxes for many seconds.
 - **The history's rows add up to their day.** Several copies of a print showed the time and grams of one beside the cost of all; the Printed page now says “each”, and the PDF shows the same cents as the site.
 - **“Done about” in the queue counts the copies still to print**, not the ones already done.
