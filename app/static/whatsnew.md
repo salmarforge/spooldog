@@ -17,6 +17,11 @@
 - **More files open straight from your device.** 3MF files from some CAD programs were called too big, a slicer's modifiers and support shapes showed up as part of the model, and an STL with a wrong number in its header didn't open.
 - **The layer view starts with the whole print in view.** On a phone the first print you opened was cut off at the sides until you pressed Reset view.
 - **A damaged file says it is damaged.** The 3D view and the converter showed a programmer's message instead, and a model with a few broken faces now opens without them.
+- **A restored backup brings back your extra library folders.** They stayed away until the site was restarted, and changing them in Setup before that lost them for good. The same goes for a paused scan and the scan issues you ignored.
+- **A restore keeps the key of your AI address.** Restoring a backup threw it away, so suggestions stopped until you typed it again.
+- **One file with a damaged name can't close a folder.** A file name from an old computer with letters the site can't read made its whole folder fail to open. The file is now left out and listed under scan issues, and such files inside a pack open as usual.
+- **Search finds accents in names from a Mac.** "étui" did not find a file called étui when a Mac had written the name.
+- **A damaged pack says so in plain words** when you open it.
 
 ## 2026-12-23
 ### Fixed

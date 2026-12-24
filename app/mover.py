@@ -25,7 +25,7 @@ from config import (
     ARCH_EXT, CAD_EXT, DATA, FILAMENT_FILE, GCODE_EXT, IMAGE_EXT, MODEL_EXT, ROOT, AppError, NotFound, ValidationError, ext_of,
     filer, is_junk, log, stem_of,
 )
-from names import clip_name, path_fixer
+from names import clip_name, fold, path_fixer
 from store import QUEUE_STORE, JsonStore
 
 KEEP = 50                       # moves that can be undone
@@ -452,14 +452,14 @@ def targets(q="", for_path=""):
     here = {path, _parent(path)}
     if _name(_parent(path)) == MODELS:
         here.add(_parent(_parent(path)))
-    words = str(q or "").lower().split()
+    words = fold(str(q or "")).split()
 
     def fits(p):
         parts = p.split("/")
         return not ((p + "/").startswith(closed) or p in here or (path and p.startswith(path + "/"))
                     or PICTURES in parts[2:] or (len(parts) == 3 and parts[2] == MODELS)
                     or any(x.startswith(".") or is_junk(x) for x in parts)
-                    or not all(w in p.lower() for w in words))
+                    or not all(w in fold(p) for w in words))
 
     found = {e[1] for e in library.get_index().entries if e[0] == "folder"} | set(lately)
     alike = _alike(path)

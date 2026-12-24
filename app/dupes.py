@@ -59,6 +59,7 @@ import numpy as np
 import dupeshape
 import meshio
 from config import MAX_MODEL_BYTES, MODEL_EXT, GCODE_EXT, ext_of, is_junk
+from names import odd_name
 
 CHUNK = 1 << 20                       # files are read this big, never all at once
 MESH_EXT = frozenset({".stl", ".obj"})          # the mesh tier of part 1
@@ -176,7 +177,7 @@ def _walk_tree(root, name="", leave=()):
                             else "This folder can't be read."})
 
     for dirpath, dirnames, filenames in os.walk(root, onerror=unreadable):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not odd_name(d))
         rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
         rel_dir = "" if rel_dir == "." else rel_dir
         if not rel_dir:

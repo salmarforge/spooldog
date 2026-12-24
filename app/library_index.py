@@ -19,6 +19,7 @@ from config import (
     ARCH_EXT, CACHE, CAD_EXT, DATA, GCODE_EXT, MODEL_EXT, ROOT, AppError, catalog, ext_of, is_junk, log, mem_mb,
 )
 from library_read import INDEX_WAKE, archive_index, archive_tree, fs_lock, is_protected, path_exists, read_member
+from names import fold, odd_name, shown_name
 from library_changes import repath, trash_purge
 
 
@@ -109,6 +110,10 @@ def _walk(base, pre, found, old=None):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
         rel_dir = os.path.relpath(dirpath, base).replace(os.sep, "/")
         rel_dir = (pre + ("" if rel_dir == "." else rel_dir)).strip("/")
+        for n in [n for n in dirnames + filenames if odd_name(n) and not n.startswith(".")]:
+            scanner.found(found, f"{rel_dir}/{shown_name(n)}".strip("/"),
+                          "The name has letters that can't be read here, so it is left out. Rename it to see it.")
+        dirnames[:] = [d for d in dirnames if not odd_name(d)]
         for d in dirnames:
             full_d = os.path.join(dirpath, d)
             try:
@@ -190,7 +195,7 @@ def _set_catalog(cat, cat_lib):
         for p, e in sorted(cat.items(), key=lambda kv: kv[1]["name"].lower())
     ]
     tags = {
-        p: " ".join(x for x in (e["name"], e["subtitle"], e["group"], e["subgroup"] or "", e["type"] or "") if x).lower()
+        p: fold(" ".join(x for x in (e["name"], e["subtitle"], e["group"], e["subgroup"] or "", e["type"] or "") if x))
         for p, e in cat.items()
     }
     _main_cat[:] = [cat, json.dumps({"built": int(time.time()), "rows": rows}, ensure_ascii=False).encode(), tags, cat_lib]
@@ -350,16 +355,16 @@ def _snapshot(raw_items, recent, stats, cat, catalog_json, tags, cat_lib):
     entries = []
     for kind, p, v in raw_items:
         name = p.rsplit("/", 1)[-1]
-        lp = p.lower()
+        lp = fold(p)
         t_str = tags.get(p)
         haystack = f"{lp} {t_str}" if t_str else lp
-        own = (f"{name.lower()} {t_str}" if t_str else name.lower()) if kind == "folder" else None
-        entries.append((kind, p, name, name.lower(), haystack, v, own))
+        own = (f"{fold(name)} {t_str}" if t_str else fold(name)) if kind == "folder" else None
+        entries.append((kind, p, name, fold(name), haystack, v, own))
     # a source's own top folder is in the library like any other folder
     for src in sources.extras():
         if src["id"] in _parts:
             n = src["name"]
-            entries.append(("folder", n, n, n.lower(), n.lower(), "", n.lower()))
+            entries.append(("folder", n, n, fold(n), fold(n), "", fold(n)))
 
     return IndexSnapshot(
         entries=tuple(entries),

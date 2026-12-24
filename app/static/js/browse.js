@@ -206,7 +206,7 @@ export async function showDir(path, opts = {}) {
         onAction: () => go('#/'),
       }));
     } else {
-      main.append(errorState(`Could not open this folder (${e.message}).`, () => showDir(path)));
+      main.append(errorState(`Could not open this: ${e.message}`, () => showDir(path)));
     }
     state.current = path;
     crumbs(path);
@@ -1069,7 +1069,7 @@ async function showGrid(path, opts = {}) {
     if (e.notFound) {
       main.append(emptyState({ icon: 'folder', title: 'That folder is not here', text: 'It may have been moved or renamed.', actionLabel: 'Go to Home', onAction: () => go('#/') }));
     } else {
-      main.append(errorState(`Could not open this folder (${e.message}).`, () => showDir(path)));
+      main.append(errorState(`Could not open this: ${e.message}`, () => showDir(path)));
     }
     state.current = path;
     crumbs(path);

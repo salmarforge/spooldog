@@ -41,6 +41,7 @@ import posixpath
 import zipfile
 
 from config import MODEL_EXT, ext_of, is_junk
+from names import odd_name
 
 CERTAIN = ("exact", "mesh")          # the dupes.py tiers that mean "this is one model"
 PACK_EXT = ".zip"                    # the only packs dupes.py can read inside
@@ -119,7 +120,7 @@ def _layout(root, extra=()):
 def _layout_tree(root, name, leave, folders, packs):
     """_layout for one folder, whose paths start with name; leave: folders right under it to pass by."""
     for dirpath, dirnames, filenames in os.walk(root, onerror=lambda err: None):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not odd_name(d))
         here = os.path.relpath(dirpath, root).replace(os.sep, "/")
         if here == ".":
             here = name

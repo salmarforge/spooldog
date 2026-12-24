@@ -46,6 +46,7 @@ import time
 
 import costs
 from config import BED, CAMERA_URL, DATA, DEMO, DEMO_READONLY, PRINTER_KIND, PRINTER_NAME, PRINTER_URL, ROOT, SEND_DRY, SLICER_DOC_URL, WISH_PORT, WISH_URL, ForbiddenError, ValidationError, catalog
+from names import odd_name
 import profiles
 
 FILE = os.path.join(DATA, "settings.json")
@@ -202,7 +203,8 @@ def _ai_update(cur, new):
 # ------------------------------------------------------------------ Categories
 def _folders():
     try:
-        return sorted(e.name for e in os.scandir(ROOT) if e.is_dir() and not e.name.startswith(".") and e.name != "Archive")
+        return sorted(e.name for e in os.scandir(ROOT) if e.is_dir() and not e.name.startswith(".") and not odd_name(e.name)
+                      and e.name != "Archive")
     except OSError:
         return []
 

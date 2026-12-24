@@ -15,7 +15,7 @@ import threading
 import time
 import zipfile
 
-from names import clip_name, path_fixer
+from names import clip_name, odd_name, path_fixer
 
 UPLOAD_EXT = {".stl", ".3mf", ".obj", ".amf", ".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz"}
 PACK_EXT = (".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz")
@@ -560,7 +560,7 @@ def pending(root, data_dir, inner_fn=None, rules=(), targets=None, library=None,
     taught = learned(data_dir)
     out = []
     for e in sorted(os.scandir(root), key=lambda e: e.name.lower()):
-        if not e.is_file() or e.name.startswith(".") or _split(e.name)[1] not in UPLOAD_EXT:
+        if not e.is_file() or e.name.startswith(".") or odd_name(e.name) or _split(e.name)[1] not in UPLOAD_EXT:
             continue
         try:
             st = e.stat()
