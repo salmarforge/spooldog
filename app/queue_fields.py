@@ -152,11 +152,13 @@ def _apply_fields(item, body, agent=None, new_fils=None):
     elif body.get("log"):
         item.setdefault("log", []).append({"t": time.strftime("%Y-%m-%d %H:%M"), "note": str(body["log"])[:1000]})
     if "estimate" in body and isinstance(body["estimate"], dict):
-        item["estimate"] = {
-            k: body["estimate"][k]
-            for k in ("grams", "minutes", "profile", "colours", "plates")
-            if k in body["estimate"]
-        }
+        est = {k: body["estimate"][k] for k in ("grams", "minutes", "profile", "colours", "plates") if k in body["estimate"]}
+        for k in ("grams", "minutes"):      # the totals add these up: one that is no number would break every page
+            if k in est and type(est[k]) not in (int, float):
+                est[k] = _num(est[k])
+            if k in est and _num(est[k]) is None:
+                del est[k]
+        item["estimate"] = est
     if isinstance(body.get("ask"), dict) and item.get("ask"):
         st = body["ask"].get("state")
         if agent is not None:       # an agent answers only what it may, and only what was asked of it
@@ -210,8 +212,8 @@ _BY_HAND = {"printed": "Printed (marked by hand).", "failed": "Failed (marked by
 
 def _num(v):
     try:
-        return round(float(v), 1) if v not in (None, "") and float(v) >= 0 else None
-    except (TypeError, ValueError):
+        return round(float(v), 1) if v not in (None, "") and 0 <= float(v) < 1e7 else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

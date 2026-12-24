@@ -273,7 +273,14 @@ class FilamentStore:
         with self.lock:
             # Force a fresh read under lock for optimistic concurrency validation
             self._sig = None
-            lines = self._read_lines()
+            if op == "add" and not os.path.exists(self.path):
+                lines = []      # a new library has no list yet: the first spool starts it
+            else:
+                lines = self._read_lines()
+            if op == "add" and self._header(lines)[0] is None:
+                lines += self._new_table(lines)
+            if op == "add" and not {"colour", "hex"} <= set(self._header(lines)[1]):
+                raise ValidationError("Filaments.md has no table to add to.")    # the first table is something else
             rows = self._parse_lines(lines)
             cur = None
             if op in ("save", "delete", "weigh", "code"):
@@ -306,8 +313,6 @@ class FilamentStore:
                     if g is None and r["left_g"] not in (None, ""):
                         raise ValidationError("Grams left is a whole number, or empty when not known.")
                     vals[LEFT_COL] = "" if g is None else str(g)
-                    if g is not None and not rows:
-                        raise ValidationError("Filaments.md has no table to add to.")
                     if g is not None:
                         self._add_column(lines, LEFT_COL, LEFT_HEAD)
                 if "empty_g" in r:      # the same: not sent leaves the cell as it is, empty clears it
@@ -324,7 +329,7 @@ class FilamentStore:
                     if paid is not None and not grams:
                         raise ValidationError("How many grams of filament did that price buy?")
                     vals[PRICE_COL] = "" if paid is None else f"{paid:.2f} / {grams} g"
-                    if paid is not None and rows:
+                    if paid is not None:
                         self._add_column(lines, PRICE_COL, PRICE_HEAD)
                 if "full_g" in r:       # what a new spool of this one holds; a new one starts with that much on it
                     g = left_grams(r["full_g"])
@@ -353,9 +358,11 @@ class FilamentStore:
                 if op == "save":
                     lines[cur["line"]] = self._row_text(lines, rows, vals, _cells(lines[cur["line"]]))
                 else:
-                    if not rows:
-                        raise ValidationError("Filaments.md has no table to add to.")
-                    lines.insert(max(x["line"] for x in rows) + 1, self._row_text(lines, rows, vals, []))
+                    end = self._header(lines)[0]
+                    while end < len(lines) and lines[end].strip().startswith("|") and lines[end].strip().endswith("|"):
+                        end += 1
+                    end = max([end] + [x["line"] + 1 for x in rows])
+                    lines.insert(end, self._row_text(lines, rows, vals, []))
             elif op == "weigh":
                 gross = body.get("gross")
                 g = left_grams(gross)
@@ -432,6 +439,13 @@ class FilamentStore:
         except OSError:
             raise ValidationError("The filament list can't be changed here: this site can only read the library.")
         self._sig = None
+
+    @staticmethod
+    def _new_table(lines):
+        """The lines that give a list without a table one, after whatever a person wrote in it."""
+        top = [""] if any(x.strip() for x in lines) else ["# Filaments", ""]
+        heads = [c.capitalize() for c in FIL_COLS]
+        return top + ["| " + " | ".join(heads) + " |", "|" + "---|" * len(heads)]
 
     @staticmethod
     def _header(lines):
