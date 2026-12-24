@@ -3,6 +3,7 @@
 import { $, cfg, hexDist, swatchBg, usable, hasPrinter } from './utils.js';
 import { state, qpost, loadFilaments, back, paintStale } from './api.js';
 import { dialog, sure, toast, toastAction, svgIcon, emptyState, errorState, skeletonRows } from './ui.js';
+import { backCloses } from './backcloses.js';
 import { colorPicker } from './colorpick.js';
 import { spoolPrints } from './spoolprints.js';
 import { labelDialog } from './spoollabel.js';
@@ -296,6 +297,8 @@ function usedShelf(spools) {
 // Show the list: what is known at once, then what a new read says.
 export function openFilaments(cached) {
   if (location.hash !== '#f') return undefined;
+  // a form left for another page keeps its step: coming back onto it goes on, not to the same list twice
+  if (!leaveView && history.state && history.state.backCloses) history.back();
   $('fil').hidden = false;
   const known = cached || state.filaments;
   if (known) drawList(known);
@@ -313,7 +316,20 @@ export async function refreshFilaments() {
   if (location.hash === '#f' && onList()) drawList(data);
 }
 
+// The form and the shopping list have no address of their own: one step of history, so Back returns to the list.
+let leaveView = null;
+function holdBack() {
+  if (leaveView) return;
+  const y = $('fil').scrollTop;
+  leaveView = backCloses(() => {
+    leaveView = null;
+    openFilaments();
+    $('fil').scrollTop = y;
+  });
+}
+
 function listHead() {
+  if (leaveView) { leaveView(); leaveView = null; }
   $('filAddBtn').hidden = false;
   $('filTitle').textContent = 'Filaments';
   $('filBody').dataset.view = 'list';
@@ -575,6 +591,7 @@ export function toBuy(list) {
 export function openShopping(list) {
   const body = $('filBody');
   const y = $('fil').scrollTop;
+  holdBack();
   $('filAddBtn').hidden = true;
   body.dataset.view = 'shopping';
   body.innerHTML = '';
@@ -658,6 +675,7 @@ export function likePreset(f) {
 export function filForm(f, preset, undo) {
   const body = $('filBody');
   const y = $('fil').scrollTop;
+  holdBack();
   $('filAddBtn').hidden = true;
   body.dataset.view = 'form';
   body.innerHTML = '';

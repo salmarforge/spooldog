@@ -8,6 +8,7 @@ import { $, dirHash, baseName, ARCH_RE, isCad } from './utils.js';
 import { itemsFor, pickOutcome } from './planner.js';
 import { state, sheetOpen, tagsOf, allTags, changeTags, setHidden, hiddenList, loadColl, qpost, loadQueue, go } from './api.js';
 import { toast, toastAction, svgIcon } from './ui.js';
+import { leaveCloses } from './backcloses.js';
 import { TEXT, setShowHidden } from './filters.js';
 import { showDir, runSearch, canDeleteFolder, deleteFolder } from './browse.js';
 import { openCollections, moveColl, openSaveTo } from './sheets.js';
@@ -399,6 +400,7 @@ export async function openTagEditor(items) {
   f.append(head, ownBox, addRow, sugg, more, descSlot, row);
   d.append(f);
   document.body.append(d);
+  leaveCloses(d);
   inp.disabled = addB.disabled = true;      // until the tags are loaded
   f.onsubmit = (e) => {
     e.preventDefault();

@@ -10,6 +10,7 @@
 import { $, enc, baseName } from './utils.js';
 import { state } from './api.js';
 import { toast, toastAction } from './ui.js';
+import { leaveCloses } from './backcloses.js';
 
 export const CTEXT = {
   title: 'Creator and licence',
@@ -278,6 +279,7 @@ export async function openCreditEditor(subjects, opt = {}) {
   d.onpointerdown = (e) => { downOn = e.target; };
   d.onclick = (e) => { if (e.target === d && downOn === d) d.close(); };
   d.onclose = () => d.remove();
+  leaveCloses(d);
   cancel.onclick = () => d.close();
   f.onsubmit = (e) => e.preventDefault();
   d.showModal();

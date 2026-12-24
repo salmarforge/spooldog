@@ -6,6 +6,10 @@
 - **Setup keeps the other cards.** Saving one threw away what you had typed and not yet saved in another.
 - **Setup names a category it cannot save.** One typed twice or with a “/” no longer goes unsaved under “Categories saved”.
 - **An empty Printed page without a printer** no longer promises camera photos.
+- **Back from a spool returns to your filament list.** From the spool form or the shopping list it left Filaments.
+- **Tag, creator and catalog boxes close with their page.** After Back they stayed open over the page before.
+- **A search with tags says when the words found nothing.** It blamed the tags.
+- **Round card buttons and catalog filters look right on touch.** The + and × were stretched into ovals, and the words in the filters sat at the top.
 - **A copy marked with +1 is not counted again when the printer's job is read.** It added a second copy and took the grams off the spool twice.
 - **A replaced file gets a new estimate.** A queued job kept the old file's time, grams and cost.
 - **Search results have no folder buttons.** Rename, Move and Delete of the folder behind them stayed in the header.
