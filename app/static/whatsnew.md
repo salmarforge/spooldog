@@ -2,6 +2,9 @@
 
 ## 2026-12-24
 ### Fixed
+- **Letters stay on an oval plate with a lanyard slot.** On that nameplate they could run off both ends.
+- **A long list name fits its PDF.** The title ran off the right edge of the page.
+- **Duplicates buttons work after a move.** After files went to the trash, the other Keep and Move buttons stayed greyed out until you reloaded.
 - **A found file shows its format and size.** Its details, opened from a search, gave the folder as the format and no file size.
 - **Ticked files that left the page are counted.** After a new search the selection bar said how many were ticked, but not that some were no longer listed.
 - **A missing folder has no folder buttons.** The page for a moved or renamed folder still offered Rename, Move and Delete.
