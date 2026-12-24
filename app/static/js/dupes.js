@@ -389,6 +389,7 @@ async function trashBatch(files, { labelForToast, btn } = {}) {
     }
   }
   if (moved.length) invalidateLibrary(moved.map((m) => m.path));
+  bulkBusy = false;   // before the redraw, which would otherwise leave every button on the page greyed out
   await load({ quiet: true });
   if (moved.length) {
     const movedBytes = moved.reduce((sum, m) => sum + m.bytes, 0);
