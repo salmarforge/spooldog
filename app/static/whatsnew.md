@@ -2,6 +2,10 @@
 
 ## 2026-12-24
 ### Fixed
+- **History counts every copy.** When one copy was marked with "How did it end?" and the rest with +1, the queue said 3 of 3 and History counted 1.
+- **The estimate for several copies reads right.** "Each" stood after the finish time, which is for all of them.
+- **The queue fits a phone with several lists.** The List menu ran off the card, and a long note showed half of a fifth line.
+- **History by day reads in order on a wide screen.** A month's heading sat beside the days of another column; it now runs across the page.
 - **Back closes the Convert sheet and a G-code file's sheet with the page.** They stayed open over the page you went back to.
 - **The measure hint starts over.** After a cut, another model or a second model removed, it still said to tap again for a new measurement.
 - **Zooming while you measure adds no point.** Two fingers on the model could set one by mistake.

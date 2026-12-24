@@ -33,7 +33,7 @@ def _day(v, name):
 
 def _history_rows(items):
     """One row per print outcome, from the items' log: outcome entries, and the printer's older 'finished' lines
-    (from before outcomes were kept); an item set Printed by hand with neither counts its copies on that day."""
+    (from before outcomes were kept); the copies of an item set Printed that none of these cover count on that day."""
     rows = []
     for it in items:
         title = it.get("title") or stem_of(it.get("path", ""))
@@ -54,10 +54,11 @@ def _history_rows(items):
                          "grams": e.get("grams") if o == "printed" else e.get("used_g", e.get("grams")),
                          "used_g": e.get("used_g"), "copies": 1, **({"spools": _spools_of(e)} if _spools_of(e) else {}),
                          **({"loose_g": e["loose_g"]} if e.get("loose_g") else {})})
-        if not any(r["outcome"] == "printed" for r in mine) and it.get("status") == "printed":
+        left = int(it.get("copies", 1)) - sum(r["outcome"] == "printed" for r in mine)    # done with +1 or the status menu
+        if left > 0 and it.get("status") == "printed":
             t = next((h["t"] for h in reversed(it.get("history", [])) if h.get("status") == "printed"), None)
             if t:
-                mine.append({"t": t, "outcome": "printed", "minutes": None, "grams": None, "copies": int(it.get("copies", 1))})
+                mine.append({"t": t, "outcome": "printed", "minutes": None, "grams": None, "copies": left, "by_hand": True})
         for r in mine:
             if r["outcome"] == "printed":       # the job's own numbers, else the saved estimate
                 r["minutes"] = r["minutes"] if r["minutes"] is not None else est.get("minutes")

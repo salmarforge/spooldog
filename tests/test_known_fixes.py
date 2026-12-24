@@ -220,6 +220,15 @@ class PageDetails(unittest.TestCase):
     def test_try_with_no_file_name_says_so(self):
         self.assertIn("Type a file name first.", self.read("js/setup.js"))
 
+    def test_queue_and_history_on_a_phone_and_a_wide_screen(self):
+        css = self.read("css/05-queue.css")
+        self.assertIn(".qlpick { max-width: 100%;", css)
+        self.assertIn("min-width: 0; max-width: 220px", css)
+        self.assertIn("border-block: 6px solid transparent", css)
+        self.assertIn("#histBody > :is(.hdtop, .hmonth) { grid-column: 1 / -1; }", self.read("css/10-dialogs-desktop.css"))
+        js = self.read("js/queue.js")
+        self.assertLess(js.index("each · ${Math.round"), js.index("if it starts now, done about ${doneAt"))
+
 
 @unittest.skipUnless(shutil.which("node"), "needs node")
 class SortedFolder(unittest.TestCase):
