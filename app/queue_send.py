@@ -401,13 +401,11 @@ def _send_watch(qid, jid):
                 f"{PROFILE_LABEL.get(r.get('profile'), '0.20 mm standard')}, smooth plate · "
                 f"{sd.get('how', '')} · {r['grams']} g, {h} h {m:02d} m · project saved as {r['project']}"
             )
-            q_change(qid, {
-                "status": "uploaded",
-                "gcode": r["gcode"],
-                "info": info,
-                "estimate": {"grams": r["grams"], "minutes": r["minutes"], "profile": r.get("profile")},
-                "log": "Sent to the printer from the site.",
-            })
+            done = {"gcode": r["gcode"], "info": info, "log": "Sent to the printer from the site."}
+            if it.get("status") != "printed":       # marked printed while it was sliced: that stays, with its numbers
+                done.update(status="uploaded",
+                            estimate={"grams": r["grams"], "minutes": r["minutes"], "profile": r.get("profile")})
+            q_change(qid, done)
         else:
             err = (r or {}).get("error") or "timed out waiting to prepare the job"
             q_change(qid, {"log": f"Send to printer failed: {err}"})
