@@ -244,6 +244,15 @@ def model_problem(full, mtime, ctime, size):
     return None
 
 
+def reload():
+    """Forget what was read from the data folder's files: a restore has put others there."""
+    global _paused, _ignored
+    with _lock:
+        _ignored = None
+        _paused = _read("scan_state.json").get("paused") is True
+        (_resume.clear if _paused else _resume.set)()
+
+
 # ------------------------------------------------------------------ Issues list
 def _ignored_map():
     global _ignored

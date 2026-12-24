@@ -13,6 +13,7 @@ import settings
 import sources
 import tags
 from config import ext_of, NotFound, stem_of, ValidationError
+from names import fold
 from library_read import gcode_facts
 from library_index import get_index
 
@@ -116,7 +117,7 @@ def _search_hits(snap, q, show_hidden=False):
     """search()'s matching: unsorted (-score, not a model, len(path), kind, path, name, version) per hit."""
     words, tag_words = [], []
     q, cwant = credits.split_query(q)       # creator:, licence: and sell: words
-    for w in (q or "").lower().split():
+    for w in fold(q or "").split():
         if w.startswith("tag:"):
             if w[4:]:
                 tag_words.append(w[4:])
@@ -190,7 +191,7 @@ def _query_hits(snap, q):
     """Paths the search would find for q (hidden ones too; the caller filters), and the parts of catalogs and packs
     found by their name, notes or tags, as the search page shows them."""
     hits = {p for _s, _m, _l, kind, p, _n, _v in _search_hits(snap, q, True) if kind in ("model", "gcode")}
-    words = [w for w in (q or "").lower().split() if not w.startswith("tag:") and ":" not in w]
+    words = [w for w in fold(q or "").split() if not w.startswith("tag:") and ":" not in w]
     packs = []
     try:
         lv = catalogs.live()
@@ -201,7 +202,7 @@ def _query_hits(snap, q):
                     continue
                 own = c["text"] + " " + " ".join(t.lower() for t in r.get("tagged", ()))
                 for part in c["parts"]:
-                    base = part.rsplit("/", 1)[-1].lower()
+                    base = fold(part.rsplit("/", 1)[-1])
                     if all(w in own or w in base for w in words):
                         hits.add(part)
             elif r["kind"] == "archive" and r.get("catalog"):

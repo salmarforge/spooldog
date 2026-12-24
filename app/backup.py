@@ -781,9 +781,9 @@ def _stores():
 
 
 def _other_locks():
-    """Locks of the modules that keep their own JSON file and cache (settings.py)."""
+    """Locks of the modules that keep their own JSON file and cache (settings.py, sources.py)."""
     out = []
-    for name in ("settings",):
+    for name in ("settings", "sources"):
         mod = sys.modules.get(name)
         lk = getattr(mod, "_lock", None)
         if lk is not None and hasattr(lk, "acquire"):
@@ -804,6 +804,10 @@ def forget_caches():
     if t is not None and isinstance(getattr(t, "_ov", None), list):
         with t._ov_lock:
             t._ov[:] = [None, None, None]
+    for name in ("sources", "scanner"):     # the extra library folders; the scan's pause and ignored issues
+        mod = sys.modules.get(name)
+        if mod is not None:
+            mod.reload()
     lib = sys.modules.get("library")
     if lib is not None:
         try:
@@ -832,6 +836,10 @@ def _stage(path, entries, stage):
                 obj = sanitise(rel, _scrub_file(rel, json.loads(_read_entry(z, info, MAX_JSON).decode("utf-8"))))
                 cur = _read_json(os.path.join(DATA, *rel.split("/")))
                 if rel == SETTINGS_NAME and isinstance(obj, dict):
+                    if isinstance(cur, dict):
+                        if isinstance(cur.get("ai"), dict):     # its key stays, for the address it was entered for
+                            obj.setdefault("ai", {})
+                        keep_secrets(obj, {k: v for k, v in cur.items() if k != "agents"})
                     obj["agents"] = _agents_now()           # who may do what never changes through a restore
                 elif cur is not None:
                     keep_secrets(obj, cur)

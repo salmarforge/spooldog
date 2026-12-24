@@ -13,7 +13,7 @@ from config import (
     ARCH_EXT, IMAGE_EXT, MAX_PHOTO_BYTES, ROOT, ext_of, ForbiddenError, log, PayloadTooLarge, stem_of,
     ValidationError,
 )
-from names import clip_name
+from names import clip_name, odd_name
 from store import QUEUE_STORE
 from library_read import assert_writable, fs_lock, read_bytes, resolve, version_of
 
@@ -48,7 +48,7 @@ def refs_list(path):
     if d:
         full = os.path.join(ROOT, d, "references")
         try:
-            names = sorted(n for n in os.listdir(full) if ext_of(n) in IMAGE_EXT and not n.startswith("."))
+            names = sorted(n for n in os.listdir(full) if ext_of(n) in IMAGE_EXT and not n.startswith(".") and not odd_name(n))
         except OSError:
             names = []
         for n in names:

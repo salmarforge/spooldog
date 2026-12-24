@@ -29,6 +29,8 @@ import json
 import os
 import re
 
+from names import odd_name
+
 FIXES = "_catalog-fixes.json"
 ITEM_EXT = {".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz", ".stl", ".3mf", ".obj", ".amf"}
 GENERIC_LABELS = frozenset({"new", "free", "updated", "remix", "supported", "presupported", "the", "a", "my", "files", "stl", "stls"})
@@ -221,11 +223,11 @@ def build(root, lib, d=None):
     for dirpath, dirnames, filenames in os.walk(base):
         rel_dir = os.path.relpath(dirpath, base).replace(os.sep, "/")
         if rel_dir == ".":
-            dirnames[:] = sorted(x for x in dirnames if x not in d.skip and not x.startswith("."))
+            dirnames[:] = sorted(x for x in dirnames if x not in d.skip and not x.startswith(".") and not odd_name(x))
             continue
-        dirnames[:] = sorted(x for x in dirnames if not x.startswith("."))
+        dirnames[:] = sorted(x for x in dirnames if not x.startswith(".") and not odd_name(x))
         for fn in sorted(filenames):
-            if fn.startswith(".") or (".tar.gz" if fn.lower().endswith(".tar.gz") else os.path.splitext(fn)[1].lower()) not in ITEM_EXT:
+            if fn.startswith(".") or odd_name(fn) or (".tar.gz" if fn.lower().endswith(".tar.gz") else os.path.splitext(fn)[1].lower()) not in ITEM_EXT:
                 continue
             rel = f"{rel_dir}/{fn}"
             e = describe(rel, d)

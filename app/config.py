@@ -4,6 +4,8 @@ import os
 import re
 import sys
 
+from names import odd_name
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
@@ -200,6 +202,8 @@ def stem_of(path):
 
 
 def is_junk(name):
+    if odd_name(name):
+        return True
     n = name.lower()
     base = n.rstrip("/").rsplit("/", 1)[-1]
     return JUNK[0] in n or base in JUNK or base.startswith("._") or base.startswith(".") or bool(JUNK_RE.match(base))

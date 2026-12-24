@@ -16,7 +16,7 @@ import threading
 from config import CACHE, MODEL_EXT, CAD_EXT, GCODE_EXT, ARCH_EXT, ROOT, log
 
 FILE = os.path.join(CACHE, "index.jsonl")
-FORMAT = 1              # raise it when what the index pass collects, or the lines here, change
+FORMAT = 2              # raise it when what the index pass collects, or the lines here, change
 _last = [None]          # digest of what is on disk
 
 

@@ -54,7 +54,7 @@ from config import (
     ext_of, filer, is_junk, log, stem_of,
 )
 from config import catalog as rules
-from names import path_fixer
+from names import fold, path_fixer
 from store import QUEUE_STORE, JsonStore
 
 ID_PREFIX = "@catalog/"
@@ -191,7 +191,7 @@ def _scan(folder):
     full = os.path.join(ROOT, folder)
     try:
         names = sorted(e.name for e in os.scandir(full)
-                       if not e.name.startswith(".") and ext_of(e.name) in MODEL_EXT and e.is_file())
+                       if not e.name.startswith(".") and ext_of(e.name) in MODEL_EXT and not is_junk(e.name) and e.is_file())
     except OSError:
         names = []
     _fresh[folder] = (_built, tuple(names))
@@ -304,7 +304,8 @@ def _resolved(b, doc, rec, cid, parts, att):
         "look": 1 if e and "group?" in e["guessed"] else 0,
     }
     _apply_fix(c, doc["fixes"].get(cid))
-    c["text"] = " ".join(x for x in (name, c["subtitle"], c["group"], c["subgroup"], c["type"], c["notes"]) if x).lower()
+    c["text"] = " ".join(x for x in (name, c["subtitle"], c["group"], c["subgroup"], c["type"], c["notes"]) if x)
+    c["text"] = fold(c["text"])
     return c
 
 
@@ -498,7 +499,7 @@ def _folder_attachments(folder, exclude=()):
     full = os.path.join(ROOT, folder)
     try:
         names = sorted((e.name for e in os.scandir(full)
-                        if not e.name.startswith(".") and ext_of(e.name) in ATTACH_EXT and e.is_file()), key=_nat)
+                        if not e.name.startswith(".") and ext_of(e.name) in ATTACH_EXT and not is_junk(e.name) and e.is_file()), key=_nat)
     except OSError:
         names = []
     return [f"{folder}/{n}" for n in names if f"{folder}/{n}" not in exclude]
@@ -684,7 +685,7 @@ def search(q, show_hidden=False, scope=""):
     only = scope == "catalogs"
     rows = library.search(q, limit=2000 if only else 200, show_hidden=show_hidden)
     words, tag_words = [], []
-    for w in (q or "").lower().split():
+    for w in fold(q or "").split():
         if w.startswith("tag:"):
             if w[4:]:
                 tag_words.append(w[4:])
@@ -710,7 +711,7 @@ def search(q, show_hidden=False, scope=""):
         for w in words:
             if w in own:
                 continue
-            hit = next((p for p in c["parts"] if w in _base(p).lower()), None)
+            hit = next((p for p in c["parts"] if w in fold(_base(p))), None)
             if hit is None:
                 ok = False
                 break
@@ -734,8 +735,8 @@ def search(q, show_hidden=False, scope=""):
         for p, o in doc["packs"].items():
             if p in seen or b.packs.get(p, 0) < MIN_PARTS or (ov.is_hidden(p) and not show_hidden):
                 continue
-            text = f"{o.get('name', '')} {o.get('notes', '')}".lower()
-            if any(w in text for w in words) and all(w in text or w in p.lower() for w in words):
+            text = fold(f"{o.get('name', '')} {o.get('notes', '')}")
+            if any(w in text for w in words) and all(w in text or w in fold(p) for w in words):
                 r = {"kind": "archive", "path": p, "name": _base(p), "v": "", "catalog": _pack_summary(b, doc, p)}
                 t = ov.tags.get(p)
                 if t:
