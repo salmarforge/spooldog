@@ -7,6 +7,7 @@ import { setCut, setXray, cycleCut } from './cut.js';
 import { arHide, openPanel } from './panels.js';
 import { setSpin, frameAll, setMeasure, setMenuOpen } from './scene.js';
 import { V, hasOpenPanel, measure, cut, xray, canvas } from './state.js';
+import { onTap } from './tap.js';
 
 // ------------------------------------------------------------------ Section cut, X-ray & camera views
 const CAMERA_VIEWS = {
@@ -88,12 +89,8 @@ export function wire() {
   $('tOrig').onclick = () => setMenuOpen(false);
   $('pkclose').onclick = () => { $('picker').hidden = true; history.back(); };
   window.addEventListener('popstate', () => { $('picker').hidden = true; });
-  // Measure pointer tap detection
-  let downAt = null;
-  canvas.addEventListener('pointerdown', (e) => { downAt = { x: e.clientX, y: e.clientY, t: performance.now() }; });
-  canvas.addEventListener('pointerup', (e) => {
-    if (!measure.on || !downAt || !V.models.length) return;
-    if (Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 8 || performance.now() - downAt.t > 500) return;
-    import('./measure.js').then((m) => m.tapMeasure(e.clientX, e.clientY));
+  onTap(canvas, (x, y) => {
+    if (!measure.on || !V.models.length) return;
+    import('./measure.js').then((m) => m.tapMeasure(x, y));
   });
 }

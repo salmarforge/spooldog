@@ -18,3 +18,10 @@ export function backCloses(close) {
   window.addEventListener('popstate', pop);
   return () => { if (stop() && history.state && history.state.backCloses === id) history.back(); };
 }
+
+// A sheet about the page under it goes when that page goes (Back, a link), so it never hangs over another one.
+export function leaveCloses(dialog) {
+  const close = () => dialog.close();
+  window.addEventListener('hashchange', close);
+  dialog.addEventListener('close', () => window.removeEventListener('hashchange', close), { once: true });
+}

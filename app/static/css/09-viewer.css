@@ -119,7 +119,8 @@
 }
 #vpills::-webkit-scrollbar { display: none; }
 .pill {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: 12.5px;
   font-weight: 600;
   padding: 6px 12px;
@@ -134,7 +135,7 @@
   font-variant-numeric: tabular-nums;
 }
 .pill.on { border-color: var(--acc); color: var(--acc); background: rgba(34, 181, 115, 0.16); }
-.pill.x { padding: 6px 10px; }
+.pill.x { flex: none; padding: 6px 10px; }
 
 .edge {
   position: absolute;

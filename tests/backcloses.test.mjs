@@ -1,6 +1,6 @@
 // node tests/backcloses.test.mjs: Back closes a preview and stays on the page under it.
 import assert from 'node:assert/strict';
-import { backCloses } from '../app/static/js/backcloses.js';
+import { backCloses, leaveCloses } from '../app/static/js/backcloses.js';
 
 const steps = [null];
 globalThis.window = new EventTarget();
@@ -28,4 +28,11 @@ history.back();
 assert.deepEqual([closes, steps.length], [1, 2]);
 history.back();
 assert.deepEqual([closes, steps.length], [2, 1]);
+const sheet = new EventTarget();
+let shut = 0;
+sheet.close = () => { shut++; sheet.dispatchEvent(new Event('close')); };
+leaveCloses(sheet);
+window.dispatchEvent(new Event('hashchange'));      // the page under the sheet went away
+window.dispatchEvent(new Event('hashchange'));
+assert.equal(shut, 1);
 console.log('back closes: ok');
