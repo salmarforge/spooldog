@@ -254,6 +254,7 @@ class OddNames(unittest.TestCase):
         self.assertEqual(self.library.read_bytes(got[0]["path"]), b"solid")
 
     def test_search_finds_an_accent_written_either_way(self):
+        import wishes
         self.put(unicodedata.normalize("NFD", "\xe9tui.stl"))
         self.put("caf\xe9.stl")
         self.library.build_index()
@@ -262,6 +263,7 @@ class OddNames(unittest.TestCase):
                 word = unicodedata.normalize(form, q)
                 self.assertEqual(len(self.library.search(word)), 1, (q, form))
                 self.assertEqual(self.library.grid(flat=True, q=word)["total"], 1, (q, form))
+                self.assertEqual(wishes.models(word)["total"], 1, (q, form))
 
     def test_a_damaged_pack_says_so(self):
         self.put("bad.zip", b"not a zip")

@@ -10,7 +10,7 @@ import settings
 import tags
 from config import CAD_EXT, DATA, NotFound, PHOTO_DIR, ValidationError, ext_of
 from library import get_index
-from names import path_fixer
+from names import fold, path_fixer
 from printer import printer_status
 from queue_service import _file_filaments, q_add, spool_rows
 from store import QUEUE_STORE, JsonStore
@@ -53,9 +53,9 @@ def _folder(path):
 
 
 def models(q="", offset=0):
-    words = q.lower().split()[:8]
+    words = fold(q).split()[:8]
     found = shown()
-    hits = [p for p in found if all(w in p.lower().replace("_", " ") for w in words)]
+    hits = [p for p in found if all(w in fold(p).replace("_", " ") for w in words)]
     hits.sort(key=lambda p: (-found[p][0], p.lower()))
     offset = max(0, offset)
     return {"total": len(hits), "models": [
