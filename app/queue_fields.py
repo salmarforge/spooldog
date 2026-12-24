@@ -246,13 +246,13 @@ def _book_by_hand(item, body, was_done, was_status):
                 return
             log_.append(entry)
 
-    def mine(*hands):
-        return [e for e in reversed(log_) if e.get("hand") in hands and e.get("outcome") == "printed"]
+    def mine(hand):
+        return [e for e in reversed(log_) if e.get("hand") == hand and e.get("outcome") == "printed"]
 
     if "done" in body or "copies_done" in body:
         if done > was_done and was_status != "printed":
             book(done - was_done, "+1")
-        for entry in mine("+1", "menu")[:max(0, was_done - done)]:
+        for entry in (mine("+1") + mine("menu"))[:max(0, was_done - done)]:
             take_back(entry)
     if "status" in body and printed != (was_status == "printed"):
         if printed:

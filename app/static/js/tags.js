@@ -264,9 +264,17 @@ function unmarkCards() {
   }
 }
 
+// A new search keeps what was ticked: say how much of it is no longer on the page.
+export function selText(picked, shown) {
+  if (!picked.length) return 'Tap cards to select';
+  const on = new Set(shown);
+  const away = picked.filter((p) => !on.has(p)).length;
+  return `${picked.length} selected${away ? `, ${away} not shown` : ''}`;
+}
+
 function renderBar() {
   const n = sel.size;
-  $('selCount').textContent = n ? `${n} selected` : 'Tap cards to select';
+  $('selCount').textContent = selText([...sel.keys()], [...document.querySelectorAll('#list a.card[data-path], #collBody a.card[data-path]')].map((a) => a.dataset.path));
   $('selTags').disabled = $('selCredit').disabled = $('selHide').disabled = $('selCat').disabled = $('selQueue').disabled = !n;
   $('selQueue').hidden = !onCatalogPage();     // parts ticked on a catalog's page go to the queue
   $('selCat').hidden = onCatalogPage();
@@ -287,7 +295,7 @@ export function startSelect() {
   $('selBtn').setAttribute('aria-pressed', 'true');
   markCards();
   renderBar();
-  mo = new MutationObserver(() => { if (selecting) markCards(); });
+  mo = new MutationObserver(() => { if (selecting) { markCards(); renderBar(); } });
   for (const id of ['list', 'collBody']) mo.observe($(id), { childList: true, subtree: true });
 }
 

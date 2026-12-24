@@ -385,7 +385,7 @@ export function fileCard(p, v, sub) {
 export function resultCard(x) {
   const where = parentOf(x.path) || ROOT_NAME;
   if (x.kind === 'model') {
-    return card({
+    const c = card({
       tagged: x.tagged,
       hidden: x.hidden,
       href: viewHash(x.path),
@@ -396,6 +396,8 @@ export function resultCard(x) {
       path: x.path,
       kind: 'model',
     });
+    if (x.size != null) c.dataset.size = x.size;      // for the details panel
+    return c;
   }
   if (x.kind === 'gcode') {
     return card({

@@ -215,6 +215,11 @@ class CopiesMarkedByHand(unittest.TestCase):
         self.assertEqual(left(), 410)
         change({"status": "queued"})
         self.assertEqual(left(), 410)
+        change({"done": -2})
+        change({"status": "printed"})
+        change({"done": -1})                               # the +1 copy goes back, then the two from the menu
+        change({"status": "queued"})
+        self.assertEqual(left(), 500)
 
 
 class PageDetails(unittest.TestCase):
@@ -300,6 +305,46 @@ class SortedFolder(unittest.TestCase):
     def test_files_one_level_down_stay_inside_their_folder(self):
         for path in ("Toys/Car", "Toys/pack.zip"):
             self.assertEqual(self.rest(path), {"folders": [], "archives": [], "pictures": [], "files": []}, path)
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class LibraryPageTest(unittest.TestCase):
+    """Small functions of the library pages, run as they are written."""
+
+    def run_js(self, file, name, args, before=""):
+        with open(os.path.join(os.path.dirname(server.__file__), "static", "js", file), encoding="utf-8") as f:
+            fn = re.search(r"^export (function %s\(.*?^})" % name, f.read(), re.M | re.S).group(1)
+        js = before + fn + "\nconsole.log(JSON.stringify(%s(...JSON.parse(process.argv[1]))))" % name
+        out = subprocess.run(["node", "-e", js, json.dumps(args)], capture_output=True, text=True, check=True)
+        return json.loads(out.stdout)
+
+    def test_details_of_a_found_file_name_its_format_and_size(self):
+        stub = "const fmtSize = (n) => n + ' B';\n"
+        facts = lambda *a: self.run_js("details.js", "factsOf", list(a), stub)
+        self.assertEqual(facts("Toys/Car/car.stl", "Toys/Car", "84"), ["STL", "84 B"])
+        self.assertEqual(facts("Toys/Car/car.stl", "STL \u00b7 12 KB", None), ["STL", "12 KB"])
+        self.assertEqual(facts("Toys/Car/car.3mf", "Toys/Car", None), ["3MF", ""])
+
+    def test_the_search_answers_with_each_files_size(self):
+        os.makedirs(os.path.join(os.environ["PRINTS_ROOT"], "Sized", "Cog"), exist_ok=True)
+        with open(os.path.join(os.environ["PRINTS_ROOT"], "Sized", "Cog", "sizedcog.stl"), "wb") as f:
+            f.write(b"xyz")
+        library.build_index()
+        self.assertEqual([r.get("size") for r in library.search("sizedcog") if r["kind"] == "model"], [3])
+
+    def test_the_selection_bar_counts_what_is_no_longer_listed(self):
+        self.assertEqual(self.run_js("tags.js", "selText", [["a", "b"], ["b", "c"]]), "2 selected, 1 not shown")
+        self.assertEqual(self.run_js("tags.js", "selText", [["a"], ["a"]]), "1 selected")
+
+    def test_folders_without_models_take_their_place_by_name(self):
+        rows = self.run_js("browse.js", "folderRows", [[{"name": "bins"}, {"name": "Stand"}], [{"name": "Old"}]])
+        self.assertEqual([r["name"] for r in rows], ["bins", "Old", "Stand"])
+
+    def test_a_folder_that_is_not_there_offers_no_folder_buttons(self):
+        with open(os.path.join(os.path.dirname(server.__file__), "static", "js", "browse.js"), encoding="utf-8") as f:
+            js = f.read()
+        self.assertEqual(js.count("crumbs(path, e.notFound);"), 2)
+        self.assertIn("const target = gone ? '' : currentFolderTarget(path);", js)
 
 
 class SheetNamesTest(unittest.TestCase):
