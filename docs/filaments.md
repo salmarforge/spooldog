@@ -4,7 +4,7 @@
 print that stopped part-way or had several colours.
 
 The Filaments page is your shelf: every spool with its colour, material and what is left. The list is a small
-text file in your library, `Filaments.md`.
+text file in your library, `Filaments.md`. Your first spool creates it.
 
 ![The Filaments page: what is on each head, then the spools by material](screenshots/filaments-desktop.webp)
 

@@ -853,7 +853,10 @@ export function renderStrip() {
   $('pstripTitle').textContent = t.title;
   $('pstripSub').textContent = t.sub;
   $('pstripBar').style.width = ((d.progress || 0) * 100) + '%';
-  $('pstripCam').src = '/api/printer/cam?t=' + Math.floor(Date.now() / 20000);
+  const shot = $('pstripCam');      // shown only once a picture arrives: a printer with no camera gets no broken one
+  shot.onload = () => { shot.hidden = false; };
+  shot.onerror = () => { shot.hidden = true; };
+  shot.src = '/api/printer/cam?t=' + Math.floor(Date.now() / 20000);
   s.classList.toggle('paused', d.state === 'paused');
 }
 

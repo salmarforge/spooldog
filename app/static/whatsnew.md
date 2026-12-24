@@ -1,5 +1,12 @@
 # What's new
 
+## 2026-12-24
+### Fixed
+- **A new library takes its first spool.** "Add spool" answered "Could not read Filaments.md" when there was no spool list yet, or after your only spool was removed. The first spool now starts the list.
+- **One odd number can't break the queue.** An estimate with something other than a number in it, sent by a helper or a script, stopped the Queue and the history from loading. Such a figure is now left out.
+- **No broken picture while printing.** With a printer whose camera gives no picture, the line on Home shows the print without one.
+- **Long spool names wrap.** On a phone they ran under the Weigh button.
+
 ## 2026-12-23
 ### Fixed
 - **A tree stands the way it prints.** Send used to turn a cone-shaped tree onto its tip, standing it upside down and balanced on a point. It now keeps it standing on its trunk and puts tree supports under the branch undersides. Anything that does need turning still turns, onto a side that really touches the bed.
