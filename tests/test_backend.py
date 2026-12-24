@@ -2377,6 +2377,13 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual(self.req("GET", "/api/spool-label?code=000000")[0], 404)
         self.assertEqual(self.req("GET", f"/api/spool-label?code={code}&size=9x9")[0], 400)
 
+    def test_wish_colours_are_whole_and_only_spools_you_have(self):
+        import wishes
+        long = "Deep sea blue with silver sparkle and a soft satin sheen, winter edition"
+        rows = [{"colour": long, "hex": "#112233"}, {"colour": "Copper", "hex": "#B36B3C", "status": "want"}]
+        with mock.patch.object(wishes, "spool_rows", return_value=(rows, None)):
+            self.assertEqual([c["name"] for c in wishes.colours()], [long])      # whole, and only what is here
+
     def test_weighing_a_spool_fills_in_what_is_left_and_when(self):
         """An old Filaments.md is untouched until something new is saved; weighing writes the amount, the empty
         weight and the day, and borrows the empty weight of another spool of the same maker."""
