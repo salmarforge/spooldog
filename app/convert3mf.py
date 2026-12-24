@@ -532,7 +532,7 @@ def read_project(path: str, plates_wanted=None, require_orca: bool = False) -> d
             try:
                 cfg = json.loads(_read_zip_bounded(zf, "Metadata/project_settings.config", MAX_META_BYTES))
             except Exception as e:
-                raise ConvertError(f"Could not read project_settings.config: {e}") from e
+                raise ConvertError(DAMAGED) from e
             if not isinstance(cfg, dict):
                 raise ConvertError("project_settings.config is not a valid Orca project config.")
         if require_orca and (not has_project_cfg or not cfg):
@@ -594,7 +594,7 @@ def read_project(path: str, plates_wanted=None, require_orca: bool = False) -> d
             try:
                 ms = ET.fromstring(_read_zip_bounded(zf, "Metadata/model_settings.config", MAX_META_BYTES))
             except ET.ParseError as e:
-                raise ConvertError(f"Could not read model_settings.config: {e}") from e
+                raise ConvertError(DAMAGED) from e
             for ob in ms.findall("object"):
                 oid = ob.get("id")
                 if not oid:
