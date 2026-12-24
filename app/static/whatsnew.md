@@ -2,6 +2,10 @@
 
 ## 2026-12-24
 ### Fixed
+- **Back closes a question with its page.** A restore or delete question stayed open over the page you went back to.
+- **Setup keeps what you typed.** A preset without a name, or a library without a folder, vanished under a “saved” message, and a half-typed electricity price took the old one away.
+- **The shortcuts box closes when the page changes.** It stayed up over the next page and took your clicks.
+- **One folder reads right in the welcome.** It said “1 folder is now categories”.
 - **A found file shows its format and size.** Its details, opened from a search, gave the folder as the format and no file size.
 - **Ticked files that left the page are counted.** After a new search the selection bar said how many were ticked, but not that some were no longer listed.
 - **A missing folder has no folder buttons.** The page for a moved or renamed folder still offered Rename, Move and Delete.

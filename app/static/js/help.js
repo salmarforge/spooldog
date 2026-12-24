@@ -334,6 +334,7 @@ export function initHelp(back) {
   // Remember which screen Help was opened from, to list its keys first.
   // (The router runs before this listener, so on the way into Help this still holds the screen before it.)
   window.addEventListener('hashchange', () => {
+    closeLibraryKeys();
     if (!/^#help/.test(location.hash)) from = /^#(m|q)\//.test(location.hash) ? 'viewer' : 'library';
   });
   document.addEventListener('keydown', (e) => {
