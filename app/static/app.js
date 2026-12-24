@@ -183,9 +183,10 @@ async function route() {
   closePhoto();
   if (state.searchMode && r.dir === state.current) return;
   if (state.searchMode && ($('q').value.trim() || state.tagSel.length || creditActive())) {
-    searchStash = { q: $('q').value, tags: [...state.tagSel], credit: { ...state.creditSel }, from: state.current, to: r.dir || '' };
+    searchStash = { q: $('q').value, tags: [...state.tagSel], credit: { ...state.creditSel }, from: state.current, to: r.dir || '',
+      y: window.scrollY, n: document.querySelectorAll('#list .grid.paged > *').length };
   } else if (searchStash && r.dir === searchStash.from && (lastDir || '').startsWith(searchStash.to)) {
-    const { q, tags, credit } = searchStash;
+    const { q, tags, credit, y, n } = searchStash;
     searchStash = null;
     lastDir = r.dir;
     state.current = r.dir;
@@ -197,7 +198,7 @@ async function route() {
     state.tagSel = tags;
     state.creditSel = credit || {};
     keepSearch = false;
-    await runSearch();
+    await runSearch({ y, n });
     return;
   } else if (searchStash && !(r.dir || '').startsWith(searchStash.to)) {
     searchStash = null;

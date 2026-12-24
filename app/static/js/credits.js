@@ -465,7 +465,9 @@ export async function openCreditEditor(subjects, opt = {}) {
     d.close();
     if (opt.onChange) opt.onChange(r);
     const n = count || subjects.length;
-    toastAction(n === 1 ? `Saved for ${subjects[0].name || 'this one'}.` : `Saved for ${n}.`, 'Undo', async () => {
+    if (bodyJson.keep && !r.changed) { toast('Nothing changed: the files had nothing new to say.', 5000); return; }
+    const kept = bodyJson.keep && r.changed < n ? `${r.changed} of ${n}` : '';
+    toastAction(n === 1 ? `Saved for ${subjects[0].name || 'this one'}.` : `Saved for ${kept || n}.`, 'Undo', async () => {
       try { await call('/api/credits', { restore: r.before }); } catch (e) { toast(e.message, 5000); return; }
       summaryCache = null;
       if (opt.onChange) opt.onChange(null);

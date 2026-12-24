@@ -199,7 +199,7 @@ def send_plan(item):
         preset = next(p for rx, p in SPOOL_PRESET if re.search(rx, text) or rx == "pla")
         is_loaded = True
         row = _spool_row(h1.get("hex") or "")
-        want = {"hex": h1.get("hex") or "", "colour": row.get("colour") or "head 1", "brand": row.get("brand", "")}
+        want = {"hex": h1.get("hex") or "", "colour": row.get("colour") or "", "brand": row.get("brand", "")}
 
     if _fine_nozzle(head):
         # this head has the 0.2 mm nozzle: figures get the 0.08 mm profile and the 0.2 filament presets
@@ -222,12 +222,12 @@ def send_plan(item):
         if title.lower() == lib["label"].lower():
             title = "Print"
         pdir = f"{settings.projects_category(lib)}/{title}"
-    cname = re.sub(r'[\\/:*?"<>|]', " ", (want or {}).get("colour") or "colour").strip() or "colour"
+    cname = re.sub(r'[\\/:*?"<>|]', " ", (want or {}).get("colour") or "").strip()
     slug = lambda s: re.sub(r"[^A-Za-z0-9]+", "_", s).strip("_")  # noqa: E731
     scale = float(item.get("scale") or 100)
     sz = "" if abs(scale - 100) < 0.05 else f" {scale:g}%"
     gcode = (slug(f"{title}{sz} {cname}") or "print")[:110] + "_SMOOTH.gcode"
-    pname = f"{title}{sz} {cname.lower()} (U1 slot {head}, SMOOTH plate).3mf"
+    pname = f"{' '.join(filter(None, [title + sz, cname.lower()]))} (U1 slot {head}, SMOOTH plate).3mf"
     return {
         "profile": profile,
         "figure": figure,
@@ -385,18 +385,19 @@ def _send_watch(qid, jid):
         if it is None:
             return
         sd = sd or {}
+        said = f", {sd['colour']}" if sd.get("colour") else ""
         if r and r.get("ok") and r.get("dry"):
             h, m = divmod(int(r.get("minutes") or 0), 60)
             q_change(qid, {
                 "info": f"Trial send: sliced only, nothing went to the printer (this site has PRINTS_SEND=dry) · "
-                        f"head {r.get('head')}, {sd.get('colour', '')}, {sd.get('preset', '').replace(' @U1', '')} · "
+                        f"head {r.get('head')}{said}, {sd.get('preset', '').replace(' @U1', '')} · "
                         f"{sd.get('how', '')} · {r['grams']} g, {h} h {m:02d} m",
             })
         elif r and r.get("ok"):
             h, m = divmod(int(r.get("minutes") or 0), 60)
             need = "" if sd.get("loaded", True) else f" (NOT loaded: put it in head {r['head']} first)"
             info = (
-                f"On the printer as {r['gcode']} (not started) · head {r['head']}, {sd.get('colour', '')}{need}, "
+                f"On the printer as {r['gcode']} (not started) · head {r['head']}{said}{need}, "
                 f"{sd.get('preset', '').replace(' @U1', '')} · "
                 f"{PROFILE_LABEL.get(r.get('profile'), '0.20 mm standard')}, smooth plate · "
                 f"{sd.get('how', '')} · {r['grams']} g, {h} h {m:02d} m · project saved as {r['project']}"

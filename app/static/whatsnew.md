@@ -2,6 +2,11 @@
 
 ## 2026-12-24
 ### Fixed
+- **Back from a folder to your search results lands where you were**, not at the top.
+- **An added folder whose drive is gone says the drive or share is not there**, not that it was moved or renamed.
+- **A G-code file that says nothing about its print says so**, beside its size.
+- **“Keep what the files say” no longer claims to have saved** when nothing changed.
+- **A job with no color and no listed spool reads “head 1” once**, and its file is no longer named after the head.
 - **A time-lapse that breaks off is closed where it stopped.** After a power cut it could gain a picture hours later, or run on into the next print of the same file.
 - **A tag you typed is kept when you press Done.** It was dropped unless you pressed Add first.
 - **The same wish sent twice is one wish.**

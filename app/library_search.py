@@ -242,6 +242,7 @@ def grid(path="", flat=False, sort="name", printed="any", formats=None, source="
     in_archive = path == "Archive" or path.startswith("Archive/")
 
     # The path must be a folder or pack of the library
+    sources.assert_there(path)
     if path and not any(e[1] == path and e[0] in ("folder", "archive") for e in snap.entries):
         if not any(e[1].startswith(pre) for e in snap.entries):
             disk = sources.disk_of(path)

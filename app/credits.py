@@ -753,11 +753,12 @@ def change(body, exists, catalog_exists=None):
             todo = [("paths", p, merged) for p in dict.fromkeys(paths)] + [("catalogs", c, merged) for c in dict.fromkeys(cats)]
 
     def fn(d):
-        items, before = [], []
+        items, before, changed = [], [], 0
         for kind, key, make in todo:
             m = d.setdefault(kind, {})
             old = m.get(key, {})
             new = make(old)
+            changed += new != old
             if new:
                 m[key] = new
             else:
@@ -765,7 +766,7 @@ def change(body, exists, catalog_exists=None):
             label = "path" if kind == "paths" else "catalog"
             items.append({label: key, "own": new})
             before.append({label: key, "own": old})
-        return {"items": items, "before": before}
+        return {"items": items, "before": before, "changed": changed}
 
     return STORE.mutate(fn)
 
