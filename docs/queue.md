@@ -41,6 +41,9 @@ Each list has **CSV** and **PDF** at the top. The PDF is a sheet to print: the m
 copies done and left, time and grams still to go, and the due date. **Printed → History by day** offers the same
 for the last 30 days.
 
+Names in Latin, Greek and Cyrillic letters print as written (a few Latin accents are left off). Other alphabets,
+such as Chinese, show as [...] with a note at the foot of the page.
+
 ## Print it again
 
 The **Printed** page keeps each finished model with its settings, photos and notes. **Print again** shows how it
