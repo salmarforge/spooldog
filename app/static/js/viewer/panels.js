@@ -98,7 +98,7 @@ export function wire() {
   $('tSimilar').onclick = () => openPanel('similar');
   $('tRefs').onclick = () => openPanel('refs');
   $('tAR').onclick = () => {
-    if (!V.localFile) { import('./ar.js').then((m) => m.startAR()); return; }
+    if (!V.localFile || !V.models[V.active]?.draft) { import('./ar.js').then((m) => m.startAR()); return; }
     if ($('tKeep').hidden) { toast('AR works for STL, 3MF and OBJ files.', 4000); return; }
     sure({
       title: 'Add to the library first?',

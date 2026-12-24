@@ -3,7 +3,7 @@
 ## 2026-12-24
 ### Fixed
 - **A file that cannot be drawn shows no tools.** The panel kept the last model's size and spools.
-- **Comparing two models, the spool line follows the one you pick.** It stayed on the first.
+- **Comparing two models, the spool line follows the one you pick.** It stayed on the first. Back on a file opened from your device, its own name and download show again.
 - **The ⋯ menu in the 3D view closes when you press elsewhere.** It stayed open over panels and the next model.
 - **A print you marked keeps what you said.** One changed to failed stays failed when the printer's job is read, and one noted with “How did it end?” is counted once.
 - **A spool cannot hold more than its size.** The spool form says so and saves nothing until the grams left or the size is corrected.

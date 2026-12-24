@@ -29,7 +29,7 @@ const OPEN_VIEWS = {
 };
 
 function setDraftChrome(isDraft) {
-  for (const id of ['tStar', 'tRefs', 'tAR', 'tQueue', 'tSimilar', 'tTags', 'tCredit', 'tMade', 'vtags']) {
+  for (const id of ['tStar', 'tRefs', 'tAR', 'tQueue', 'tSimilar', 'tTags', 'tCredit', 'tMade', 'tPic', 'vtags']) {
     const el = $(id);
     if (el) el.hidden = isDraft;
   }
@@ -54,6 +54,7 @@ function setCadChrome(cad) {
 // ------------------------------------------------------------------ Open / close viewer
 let localOpens = 0;
 let localUrl = '';
+let draftFile = null;      // the draft's title and download, for coming back to it from compare
 export async function openViewer(path, opts = {}) {
   initGL();
   $('viewer').hidden = false;
@@ -85,11 +86,11 @@ export async function openViewer(path, opts = {}) {
   localChrome(local);
   const displayName = isDraft ? (path || 'Nameplate.3mf') : baseName(path);
   const dlName = isDraft && !local ? (/\.3mf$/i.test(displayName) ? displayName : displayName + '.3mf') : displayName;
-  $('vtitle').textContent = displayName;
-  $('vdl').href = local ? localUrl : isDraft
+  const href = local ? localUrl : isDraft
     ? ('/api/nameplate/draft?key=' + enc(draftKey) + '&name=' + enc(dlName))
     : ('/raw?path=' + enc(path));
-  $('vdl').setAttribute('download', dlName);
+  draftFile = isDraft ? { title: displayName, href, name: dlName } : null;
+  showFile(displayName, href, dlName);
   $('vdlAll').hidden = true;
   $('tAddVer').hidden = true;
   $('tDelete').hidden = $('tDeleteNext').hidden = true;
@@ -182,11 +183,26 @@ export async function openViewer(path, opts = {}) {
   }
 }
 
+function showFile(title, href, name) {
+  $('vtitle').textContent = title;
+  $('vdl').href = href;
+  $('vdl').setAttribute('download', name);
+}
+
 // In compare, what is said about a model follows the one that is picked.
 later.followActive = () => {
   const md = V.models[V.active];
-  if (!md || md.draft) return;
-  setDraftChrome(false);
+  if (!md) return;
+  setDraftChrome(!!md.draft);
+  if (md.draft) {
+    setCadChrome(!!V.localFile && isCad(md.path));
+    localChrome(V.localFile);
+    showFile(draftFile.title, draftFile.href, draftFile.name);
+    viewerCanLine('');
+    viewerVersions('');
+    return;
+  }
+  localChrome(null);
   setCadChrome(isCad(md.path));
   $('tMove').hidden = !canMove(md.path);
   viewerCanLine(md.path);
