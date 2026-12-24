@@ -2,6 +2,10 @@
 
 ## 2026-12-24
 ### Fixed
+- **Greek and Cyrillic names print on spool labels.** They came out as empty boxes; a letter no font has now shows as “?”, and the dialog says so.
+- **Setup keeps the other cards.** Saving one threw away what you had typed and not yet saved in another.
+- **Setup names a category it cannot save.** One typed twice or with a “/” no longer goes unsaved under “Categories saved”.
+- **An empty Printed page without a printer** no longer promises camera photos.
 - **Letters stay on an oval plate with a lanyard slot.** On that nameplate they could run off both ends.
 - **A long list name fits its PDF.** The title ran off the right edge of the page.
 - **Duplicates buttons work after a move.** After files went to the trash, the other Keep and Move buttons stayed greyed out until you reloaded.

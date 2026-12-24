@@ -28,7 +28,25 @@ import backup  # noqa: E402  (needs the temp folders above)
 import library  # noqa: E402
 import queue_items  # noqa: E402
 import server  # noqa: E402
+import spoollabel  # noqa: E402
 import store  # noqa: E402
+
+
+class SpoolLabelLetters(unittest.TestCase):
+    URL = "http://site.example/#l/abc123"
+
+    def png(self, colour):
+        return spoollabel.render({"colour": colour, "material": "PLA"}, self.URL, "50x30", "png")[0]
+
+    def test_greek_and_cyrillic_are_drawn(self):
+        # empty boxes look the same whatever the letter
+        self.assertNotEqual(self.png("ЖЖЖ"), self.png("ЩЩЩ"))
+        self.assertNotEqual(self.png("ξξξ"), self.png("ψψψ"))
+        self.assertEqual(spoollabel.lost({"colour": "Жёлтый", "brand": "Ωμέγα é"}), "")
+
+    def test_letters_no_font_has_are_named(self):
+        self.assertEqual(spoollabel.lost({"colour": "红 red", "brand": "红"}), "红")
+        self.assertEqual(self.png("红"), self.png("?"))
 
 
 def tearDownModule():
