@@ -241,7 +241,8 @@ dialog.dlg .cfrow input { width: 20px; height: 20px; padding: 0; flex: none; acc
 @media (max-width: 560px) {
   #selbar { flex-wrap: wrap; row-gap: 6px; }
   #selCount { flex-basis: 100%; }
-  #selbar .mini { flex: 1; padding: 0 8px; }
+  #selbar .mini { flex: 1 1 28%; padding: 0 8px; }
+  body.selecting main#list, body.selecting #coll { padding-bottom: calc(206px + var(--safe-b)); }
   .cb-acts { margin-left: 0; width: 100%; }
   .cb-acts .mini { flex: 1; }
 }

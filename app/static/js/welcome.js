@@ -59,7 +59,10 @@ function build(f, card) {
   const loose = f.loose || 0;
   const empty = !f.models && !loose;
   const kids = [el('h2', { textContent: 'Welcome to Spooldog' })];
-  const close = () => card.remove();
+  const close = () => {
+    card.parentElement?.querySelectorAll(':scope > .empty-state').forEach((e) => { e.hidden = false; });
+    card.remove();
+  };
   const look = !empty && !f.indexing && f.showcase;
 
   if (f.indexing) {
@@ -156,5 +159,5 @@ export async function showWelcome(main, listed = 0) {
   card.setAttribute('aria-label', 'Welcome');
   const empty = build(f, card);
   main.prepend(card);
-  if (empty) main.querySelectorAll('.empty-state').forEach((e) => e.remove());
+  if (empty) main.querySelectorAll(':scope > .empty-state').forEach((e) => { e.hidden = true; });
 }

@@ -190,6 +190,28 @@ class PageDetails(unittest.TestCase):
     def test_a_long_spool_name_wraps_instead_of_running_under_the_buttons(self):
         self.assertRegex(self.read("css/06-filaments.css"), r"\.frow b \{[^}]*overflow-wrap: anywhere")
 
+    def test_sorting_and_flat_view_keep_packs_pictures_and_other_files(self):
+        js = self.read("js/browse.js")
+        grid = js[js.index("async function showGrid("):js.index("async function searchGrid(")]
+        for part in ("!tbNarrowed(false) && (!tb.flat || !data.total)", "packSection(plain.archives",
+                     "pictureSection(plain.pictures)", "fileRows(plain.files)"):
+            self.assertIn(part, grid)
+
+    def test_the_selection_bar_keeps_its_labels_and_count_readable(self):
+        self.assertIn("#selbar .mini { flex: 1 1 28%;", self.read("css/13-toolbar.css"))
+        css = self.read("css/12-cards-tags-planner.css")
+        self.assertIn("#selCount { flex: 1 0 auto;", css)
+        self.assertIn("width: max-content;", css)
+
+    def test_closing_the_welcome_card_brings_back_the_empty_library_text(self):
+        js = self.read("js/welcome.js")
+        self.assertIn("e.hidden = true;", js)
+        self.assertIn("e.hidden = false;", js)
+        self.assertNotIn("e.remove()", js)
+
+    def test_try_with_no_file_name_says_so(self):
+        self.assertIn("Type a file name first.", self.read("js/setup.js"))
+
 
 class SheetNamesTest(unittest.TestCase):
     """A list's name on its PDF sheet, and as the name of the files it downloads as."""

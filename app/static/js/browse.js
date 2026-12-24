@@ -224,6 +224,31 @@ export async function showDir(path, opts = {}) {
   saveSpot();
 }
 
+const packSection = (archives) => section('Packs', archives.map((z) => card({
+  href: dirHash(z.path),
+  thumb: thumbUrl(z.path, z.v),
+  name: z._title || z.name.replace(ARCH_RE, ''),
+  path: z.path,
+  kind: 'dir',
+  sub: z._title ? [z._tags, fmtSize(z.size)].filter(Boolean).join(' · ') : fmtSize(z.size),
+  badge: z.kind || 'ZIP',
+  icon: 'pack',
+  tagged: z.tagged,
+  hidden: z.hidden,
+})));
+
+const pictureSection = (pictures) => section('Pictures', pictures.map((p) => card({
+  thumb: thumbUrl(p.path, p.v),
+  name: p.name,
+  icon: 'image',
+  onclick: () => openPhoto(p.path, pictures.map((x) => ({ p: x.path, note: x.name })),
+    canDeletePicture(p.path) ? deletePicture : null),
+  path: p.path,
+  kind: 'picture',
+  tagged: p.tagged,
+  hidden: p.hidden,
+})));
+
 export function renderList(data) {
   const main = $('list');
   main.innerHTML = '';
@@ -330,29 +355,8 @@ export function renderList(data) {
       tagged: g.tagged,
       hidden: g.hidden,
     }))),
-    section('Packs', data.archives.filter(cat.keep).map((z) => card({
-      href: dirHash(z.path),
-      thumb: thumbUrl(z.path, z.v),
-      name: z._title || z.name.replace(ARCH_RE, ''),
-      path: z.path,
-      kind: 'dir',
-      sub: z._title ? [z._tags, fmtSize(z.size)].filter(Boolean).join(' · ') : fmtSize(z.size),
-      badge: z.kind || 'ZIP',
-      icon: 'pack',
-      tagged: z.tagged,
-      hidden: z.hidden,
-    }))),
-    section('Pictures', data.pictures.map((p) => card({
-      thumb: thumbUrl(p.path, p.v),
-      name: p.name,
-      icon: 'image',
-      onclick: () => openPhoto(p.path, data.pictures.map((x) => ({ p: x.path, note: x.name })),
-        canDeletePicture(p.path) ? deletePicture : null),
-      path: p.path,
-      kind: 'picture',
-      tagged: p.tagged,
-      hidden: p.hidden,
-    }))),
+    packSection(data.archives.filter(cat.keep)),
+    pictureSection(data.pictures),
   ].filter(Boolean);
 
   for (const p of parts) main.append(p);
@@ -1075,6 +1079,10 @@ async function showGrid(path, opts = {}) {
     crumbs(path);
     return;
   }
+  // Sorting and flat view list models only: what else the folder holds stays with them.
+  const plain = !tbNarrowed(false) && (!tb.flat || !data.total)
+    ? await fetch('/api/list?path=' + enc(path) + hidQ()).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    : null;
   clearTimeout(skelT);
   if (t !== listToken) return;
   state.current = path;
@@ -1096,11 +1104,17 @@ async function showGrid(path, opts = {}) {
   if (fs) main.append(fs);
   canNote(main, data, () => showDir(path, { silent: true }));
   pagedModels(main, data, urlAt, tb.flat ? 'Every model in this folder' : 'Models', path);
+  const rest = plain ? [
+    packSection(plain.archives.filter((z) => !data.folders.some((f) => f.path === z.path))),
+    pictureSection(plain.pictures),
+    plain.files.length ? section('Other files', fileRows(plain.files), 'files') : null,
+  ].filter(Boolean) : [];
+  main.append(...rest);
   if (up !== undefined) {
     state.lastList.up = up;
     crumbs(path);      // the header's rename and delete act on the project, not on `source`
   }
-  if (!data.total && !data.folders.length) {
+  if (!data.total && !data.folders.length && !rest.length) {
     if (tbNarrowed(false)) { if (!data.checking) noMatch(main, () => showDir(path)); }
     else main.append(emptyState({ icon: 'folder', title: 'No models here', text: 'There are no model files under this folder.' }));
   }

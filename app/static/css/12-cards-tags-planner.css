@@ -87,6 +87,7 @@ body.selecting main#list, body.selecting #coll { padding-bottom: calc(160px + va
   bottom: calc(66px + var(--safe-b));
   z-index: 40;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 8px 8px 8px 14px;
@@ -98,11 +99,11 @@ body.selecting main#list, body.selecting #coll { padding-bottom: calc(160px + va
   box-shadow: var(--shadow-lg);
 }
 #selbar[hidden] { display: none; }
-#selCount { flex: 1; min-width: 0; font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#selCount { flex: 1 0 auto; max-width: 100%; font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #selbar .mini { min-height: 40px; padding: 0 13px; font-size: 13.5px; }
 #selTags:not(:disabled) { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); font-weight: 700; }
 @media (min-width: 900px) {
-  #selbar { left: calc(var(--rail) + 50% - var(--rail) / 2); right: auto; transform: translateX(-50%); bottom: 20px; width: min(560px, calc(100vw - var(--rail) - 32px)); }
+  #selbar { left: calc(var(--rail) + 50% - var(--rail) / 2); right: auto; transform: translateX(-50%); bottom: 20px; width: max-content; min-width: min(560px, calc(100vw - var(--rail) - 32px)); max-width: calc(100vw - var(--rail) - 32px); }
 }
 
 dialog.tagdlg form { gap: 14px; }

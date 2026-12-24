@@ -246,7 +246,11 @@ function tryBox() {
   let t = 0;
   input.oninput = () => { clearTimeout(t); t = setTimeout(run, 350); };
   input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(t); run(); } };
-  go.onclick = () => { clearTimeout(t); run(); };
+  go.onclick = () => {
+    clearTimeout(t);
+    if (input.value.trim()) run();
+    else { out.replaceChildren(el('p', { class: 'sdim', textContent: 'Type a file name first.' })); input.focus(); }
+  };
   return el('div', { class: 'stry' }, el('h4', { textContent: 'Try a file name' }),
     el('div', { class: 'stryrow' }, input, go), out);
 }
