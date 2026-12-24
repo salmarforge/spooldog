@@ -50,6 +50,13 @@ async function save(body, done) {
   }
 }
 
+// The server leaves a row without its name out, so say so instead of saving: true when one is unfinished.
+export function unfinished(list, key, say) {
+  const bad = list.some((x) => !x[key]);
+  if (bad) toast(say, 6000);
+  return bad;
+}
+
 // True when the library has at least one folder holding models (the catalog starter needs folders to work from).
 export async function libraryHasFolders() {
   try {
@@ -163,7 +170,11 @@ function categoriesCard() {
     ? 'Removing a category here does not delete its folder or anything in it.'
     : 'Not set yet, so every folder in the library counts as a category. Save to fix the list.');
   const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save categories' });
-  b.onclick = async () => { if (await save({ categories: r.read() }, 'Categories saved')) render(); };
+  b.onclick = async () => {
+    const list = r.read();
+    if (unfinished(list, 'name', 'Give each category a folder name, or remove its row.')) return;
+    if (await save({ categories: list }, 'Categories saved')) render();
+  };
   s.append(r.list, el('div', { class: 'sacts' }, r.addBtn, b), note);
   return s;
 }
@@ -186,7 +197,11 @@ function librariesCard() {
     return () => ({ path: path.value.trim(), label: label.value.trim(), short: short.value.trim(), inbox: inbox.value.trim(), projects: proj.value, catalog: cat.checked });
   }, 'Add a library', () => ({ path: '', label: '', short: '', inbox: '', projects: '', catalog: false }));
   const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save libraries' });
-  b.onclick = async () => { if (await save({ protected: r.read() }, 'Libraries saved')) render(); };
+  b.onclick = async () => {
+    const list = r.read();
+    if (unfinished(list, 'path', 'Give each library its folder, or remove its row.')) return;
+    if (await save({ protected: list }, 'Libraries saved')) render();
+  };
   // Videos inside packs can be large, so they play on the site only when asked for.
   const vids = el('input', { type: 'checkbox', checked: !!cfg.pack_videos });
   vids.onchange = async () => {
@@ -287,7 +302,12 @@ function wordRules() {
     return () => ({ to: to.value, match: match.value.trim(), collection: coll.picked() });
   }, 'Add a rule', () => ({ to: targets[0] || '', match: '' }));
   const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save rules' });
-  b.onclick = async () => { advOpen = true; if (await save({ filing: r.read() }, 'Rules saved')) render(); };
+  b.onclick = async () => {
+    const list = r.read();
+    if (unfinished(list, 'match', 'Give each rule its words, or remove it.')) return;
+    advOpen = true;
+    if (await save({ filing: list }, 'Rules saved')) render();
+  };
   const n = (cfg.filing || []).length;
   const d = el('details', { class: 'sadv', open: advOpen }, el('summary', {}, 'Advanced: match by pattern',
     n ? el('small', { class: 'sdim', textContent: ` · ${n} rule${n === 1 ? '' : 's'}` }) : null),
@@ -531,6 +551,8 @@ function costsCard() {
   const power = el('input', { type: 'number', value: cfg.powerPerHour || '', placeholder: 'not counted', min: '0', step: 'any', inputMode: 'decimal' });
   const b = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save' });
   b.onclick = async () => {
+    // a number box reads as empty when what is in it is no number, which would take the price away
+    if (power.validity.badInput) { toast('Electricity per hour is a number, like 0.05, or empty.', 6000); power.focus(); return; }
     if (await save({ currency: cur.value.trim(), powerPerHour: power.value }, 'Print costs saved')) {
       state.filaments = null;
       render();
@@ -594,7 +616,11 @@ function presetsCard() {
     });
   }, '+ Add preset', () => ({ name: '', base: 'everyday', nozzle: 0.4, layer_height: 0.2, infill: 15, walls: 2, supports: 'off', notes: '' }));
   const saveB = el('button', { type: 'button', class: 'mini sendb', textContent: 'Save presets' });
-  saveB.onclick = async () => { if (await save({ presets: r.read().filter((x) => x.name) }, 'Presets saved')) render(); };
+  saveB.onclick = async () => {
+    const list = r.read();
+    if (unfinished(list, 'name', 'Give each preset a name, or remove it.')) return;
+    if (await save({ presets: list }, 'Presets saved')) render();
+  };
   s.append(r.list, el('div', { class: 'sacts' }, r.addBtn, saveB));
   return s;
 }

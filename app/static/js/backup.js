@@ -4,6 +4,7 @@ import { cfg, enc, fmtSize, loadSettings } from './utils.js';
 import { state, qpost } from './api.js';
 import { sure, toast, toastAction, svgIcon } from './ui.js';
 import { whenText, stampText } from './when.js';
+import { leaveCloses } from './backcloses.js';
 
 // ---------- File list (CSV): everything, or one folder with all that is below it
 export const fileListUrl = (path = '') => '/api/files.csv?path=' + enc(path) + (state.showHidden ? '&hidden=1' : '');
@@ -64,6 +65,7 @@ function previewDialog(el, pv) {
     no.onclick = () => d.close();
     f.onsubmit = (e) => { e.preventDefault(); out = true; d.close(); };
     d.onclose = () => { d.remove(); done(out); };
+    leaveCloses(d);
     d.showModal();
     no.focus();
   });
