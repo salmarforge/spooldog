@@ -2,6 +2,10 @@
 
 ## 2026-12-24
 ### Fixed
+- **History counts every copy.** When one copy was marked with "How did it end?" and the rest with +1, the queue said 3 of 3 and History counted 1.
+- **The estimate for several copies reads right.** "Each" stood after the finish time, which is for all of them.
+- **The queue fits a phone with several lists.** The List menu ran off the card, and a long note showed half of a fifth line.
+- **History by day reads in order on a wide screen.** A month's heading sat beside the days of another column; it now runs across the page.
 - **A red model is queued with your red spool.** A file painted in pure red was listed as "file colour" when you added it to the print queue, although an ordinary red spool was there.
 - **Code words read right.** What's new and Help showed the marks around some of them.
 - **Sorting a folder keeps everything in it.** With any sort but Name A-Z, zips without models, pictures and other files vanished, and a folder with only a zip said it had no models. Flat view in such a folder shows them too.
