@@ -2,6 +2,11 @@
 
 ## 2026-12-24
 ### Fixed
+- **A file that will not load offers nothing to queue.** Its “Add to print queue” button did nothing, and so did Colour.
+- **Naming a preset can be cancelled without losing your settings.** Escape in the name box also closed all the OrcaSlicer settings.
+- **Back closes the OrcaSlicer settings.** They stayed open over the page.
+- **A folder just added shows its files.** Setup said “0 files” and “Up to date” before it had read it.
+- **A broken AMF file says it may be damaged**, not where the reader stumbled.
 - **A folder or a search no longer waits for the pictures of the page before.** While pictures were being drawn for the first time, the next page could show grey boxes for many seconds.
 - **The history's rows add up to their day.** Several copies of a print showed the time and grams of one beside the cost of all; the Printed page now says “each”, and the PDF shows the same cents as the site.
 - **“Done about” in the queue counts the copies still to print**, not the ones already done.

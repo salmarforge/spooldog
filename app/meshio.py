@@ -63,7 +63,7 @@ def _read_any(data: bytes, ext: str):
         except amf.AmfTooLarge as e:
             raise MeshTooLarge(str(e))
         except amf.AmfError as e:
-            raise MeshError(str(e))
+            raise MeshError(DAMAGED) from e
     raise MeshError("unsupported type " + ext)
 
 
