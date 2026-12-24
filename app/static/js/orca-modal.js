@@ -4,7 +4,7 @@
 
 import { ORCA_TABS, ORCA_FIELDS, ORCA_BY_KEY } from './orca-schema.js';
 import {
-  cfg, enc, loadSettings, slicerDocUrl, profileCatalog, layerBounds, defaultLayerFor, profileMath,
+  cfg, enc, loadSettings, slicerDocUrl, profileCatalog, layerBounds, defaultLayerFor, usedLayer, profileMath,
 } from './utils.js';
 import { state, qpost } from './api.js';
 import { ask, toast } from './ui.js';
@@ -136,6 +136,7 @@ export function openOrcaModal({ profile, values, onApply, onSaved }) {
   const draft = cloneDraft(Object.assign({}, base, values || {}, {
     extra: Object.assign({}, base.extra || {}, (values && values.extra) || {}),
   }));
+  if (Number(draft.layer_height) > 0) draft.layer_height = usedLayer(Number(draft.layer_height), draft.nozzle || 0.4);
   let activeTab = 'quality';
   let query = '';
   let customExtraText = formatExtraText(draft.extra);
@@ -409,7 +410,14 @@ export function openOrcaModal({ profile, values, onApply, onSaved }) {
           setFieldVal(draft, f, '');
         } else if (f.type === 'number') {
           const num = Number(raw);
-          if (Number.isFinite(num)) setFieldVal(draft, f, f.pkey ? num : String(num));
+          if (f.key === 'layer_height' && num > 0) {
+            const used = usedLayer(num, draft.nozzle || 0.4);
+            if (used !== num) {
+              const [lo, hi] = layerBounds(draft.nozzle || 0.4);
+              toast(`A ${draft.nozzle || 0.4} mm nozzle prints layers of ${lo} to ${hi} mm, so ${used} mm is used.`, 6000);
+            }
+            setFieldVal(draft, f, used);
+          } else if (Number.isFinite(num)) setFieldVal(draft, f, f.pkey ? num : String(num));
         } else {
           setFieldVal(draft, f, raw);
         }

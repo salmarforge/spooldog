@@ -2,6 +2,12 @@
 
 ## 2026-12-24
 ### Fixed
+- **One oddly filled spool in Spoolman no longer drops the page to your filament list.**
+- **A send that the slicer helper loses says within about half a minute that it did not go out**, and can be sent again.
+- **Adding a tag to a file that has 40 already says why it was not added.**
+- **A layer height the nozzle can't print changes to the one that is used** in the OrcaSlicer settings.
+- **A cut-off STL says part of the model is missing.**
+- **A file with no model in it says just that**, when opened and in the duplicate search.
 - **Back from a folder to your search results lands where you were**, not at the top.
 - **An added folder whose drive is gone says the drive or share is not there**, not that it was moved or renamed.
 - **A G-code file that says nothing about its print says so**, beside its size.

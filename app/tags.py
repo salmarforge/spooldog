@@ -193,7 +193,8 @@ def overlay(snap):
 
 # ------------------------------------------------------------------ Changing
 def change_tags(body, exists):
-    """{"paths": [...], "add": [...], "remove": [...]} -> {"items": [{"path", "own"}]}. exists(path) checks a path."""
+    """{"paths": [...], "add": [...], "remove": [...]} -> {"items": [{"path", "own"}]}. exists(path) checks a path.
+    "message" says so when a path already had MAX_TAGS and a tag was not added to it."""
     paths = [clean_path(p) for p in _list(body, "paths")]
     add = [t for t in (clean_tag(x) for x in _list(body, "add", MAX_TAGS)) if t]
     remove = {t.lower() for t in (clean_tag(x) for x in _list(body, "remove", MAX_TAGS)) if t}
@@ -205,6 +206,8 @@ def change_tags(body, exists):
         if not exists(p):
             raise ValidationError(f"Not in the library: {p}")
 
+    full = set()
+
     def fn(d):
         m = d.setdefault("paths", {})
         out = []
@@ -212,9 +215,13 @@ def change_tags(body, exists):
             cur = [t for t in m.get(p, []) if t.lower() not in remove]
             have = {t.lower() for t in cur}
             for t in add:
-                if t.lower() not in have and len(cur) < MAX_TAGS:
-                    cur.append(t)
-                    have.add(t.lower())
+                if t.lower() in have:
+                    continue
+                if len(cur) >= MAX_TAGS:
+                    full.add(p)
+                    continue
+                cur.append(t)
+                have.add(t.lower())
             if cur:
                 m[p] = cur
             else:
@@ -222,7 +229,12 @@ def change_tags(body, exists):
             out.append({"path": p, "own": cur})
         return out
 
-    return {"items": TAG_STORE.mutate(fn)}
+    res = {"items": TAG_STORE.mutate(fn)}
+    if full:
+        who = "This has" if len(paths) == 1 else "One of them has" if len(full) == 1 else f"{len(full)} of them have"
+        res["message"] = (f"{who} {MAX_TAGS} tags already, the most there can be, so nothing more was added there. "
+                          "Remove a tag to add another.")
+    return res
 
 
 def change_hidden(body, exists, coll_ids):

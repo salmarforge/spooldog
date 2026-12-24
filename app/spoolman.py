@@ -76,11 +76,20 @@ def test(base):
     return {"ok": True, "spools": n, "message": f"Spoolman answered: {n} spool{'' if n == 1 else 's'}"}
 
 
+def _obj(v):
+    return v if isinstance(v, dict) else {}
+
+
+def _text(v):
+    """A text field as Spoolman sent it: a number becomes text, anything else that is not text is left out."""
+    return str(v) if isinstance(v, (str, int, float)) and not isinstance(v, bool) else ""
+
+
 def _empty_of(s):
     """What Spoolman says an empty version of this spool weighs: the spool's own weight, then its filament type's,
     then its maker's. (grams, "spool" | "maker"), or (None, "") when none of them says."""
-    f = s.get("filament") or {}
-    own = (s.get("spool_weight"), f.get("spool_weight"), (f.get("vendor") or {}).get("empty_spool_weight"))
+    f = _obj(s.get("filament"))
+    own = (s.get("spool_weight"), f.get("spool_weight"), _obj(f.get("vendor")).get("empty_spool_weight"))
     for i, v in enumerate(own):
         g = left_grams(v)
         if g is not None:
@@ -90,12 +99,13 @@ def _empty_of(s):
 
 def _row(s):
     """One Spoolman spool as a filament-list row (the same fields the page and the queue use)."""
-    f = s.get("filament") or {}
-    vendor = (f.get("vendor") or {}).get("name") or ""
+    f = _obj(s.get("filament"))
+    vendor = _text(_obj(f.get("vendor")).get("name"))
+    material = _text(f.get("material"))
     archived = bool(s.get("archived"))
-    hx, hx2 = split_hex(f.get("color_hex") or "")
+    hx, hx2 = split_hex(_text(f.get("color_hex")))
     if hx is None:
-        multi = str(f.get("multi_color_hexes") or "").split(",")
+        multi = _text(f.get("multi_color_hexes")).split(",")
         hx, hx2 = split_hex("/".join(multi[:2]))
     left = left_grams(s.get("remaining_weight"))
     empty, src = _empty_of(s)
@@ -105,14 +115,14 @@ def _row(s):
         "price": price,
         "price_g": price_g,
         "per_g": per_gram(price, price_g),
-        "colour": f.get("name") or (f.get("material") or "Spool"),
+        "colour": _text(f.get("name")) or material or "Spool",
         "hex": hx or "#808080",
-        "material": f.get("material") or "",
+        "material": material,
         "finish": "",
         "brand": vendor,
         "spool": f"#{s.get('id')}",
         "status": "out" if archived else "have",
-        "notes": str(s.get("comment") or "")[:120],
+        "notes": _text(s.get("comment"))[:120],
         "left (g)": "" if left is None else str(left),
         "left_g": left,
         "empty (g)": "" if empty is None else str(empty),

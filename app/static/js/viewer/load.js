@@ -120,6 +120,7 @@ export async function loadModel(path, token, draftKey = '', local = null) {
     groups: m.groups,
     cad,
     partial: !!m.partial,
+    cut: !!m.cut,
     size,
     n: m.n,
     total: m.total,

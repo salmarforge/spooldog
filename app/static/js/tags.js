@@ -455,6 +455,7 @@ export async function openTagEditor(items) {
     try {
       const r = await changeTags(paths, add, remove);
       for (const x of r.items || []) own.set(x.path, x.own || []);
+      if (r.message) toast(r.message, 6000);
       for (const t of add) {
         if (!used.some((u) => u.tag.toLowerCase() === t.toLowerCase())) used.push({ tag: t, count: 1 });
       }

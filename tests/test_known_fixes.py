@@ -820,6 +820,72 @@ class RestoreIntoRunningSite(unittest.TestCase):
         self.assertEqual(str(e.exception), meshio.DAMAGED)
 
 
+class SixSmallFaults(unittest.TestCase):
+    def test_an_oddly_typed_spool_field_keeps_every_spool(self):
+        import spoolman
+        odd = [{"id": 1, "filament": {"name": 7, "material": ["PLA"], "color_hex": 123456, "vendor": "Acme"},
+                "comment": {"a": 1}}, {"id": 2, "filament": "PLA"}, {"id": 3, "filament": {"name": "Red"}}]
+        with mock.patch.object(spoolman, "url", return_value="http://spools.example"), \
+                mock.patch.object(spoolman, "_get_spools", return_value=odd):
+            rows, msg = spoolman.spools(fresh=True)
+        spoolman.forget()
+        self.assertEqual(([r["spool"] for r in rows], msg), (["#1", "#2", "#3"], ""))
+        self.assertEqual((rows[0]["colour"], rows[0]["material"], rows[0]["brand"], rows[2]["colour"]),
+                         ("7", "", "", "Red"))
+
+    def test_a_send_the_helper_lost_says_so_and_is_not_sent_again(self):
+        import queue_send
+        self.addCleanup(queue_send.QUEUE_STORE.save, queue_send.QUEUE_STORE.load())
+        queue_send.QUEUE_STORE.save({"version": 1, "items": [{"id": "0000abcd", "sending": {"job": "send-1"}}]})
+        with mock.patch.object(queue_send.estimate, "result", return_value=None), \
+                mock.patch.object(queue_send.estimate, "configured", return_value=True), \
+                mock.patch.object(queue_send.estimate, "submit_send") as again, \
+                mock.patch.object(queue_send, "SEND_POLL_S", 0), mock.patch.object(queue_send, "SEND_LOST_S", 0), \
+                mock.patch.object(queue_send, "q_change") as change:
+            queue_send._send_watch("0000abcd", "send-1")
+        self.assertNotIn("sending", queue_send.QUEUE_STORE.load()["items"][0])
+        self.assertIn("did not go out", change.call_args[0][1]["info"])
+        again.assert_not_called()
+
+    def test_a_tag_past_the_limit_is_said(self):
+        import tags
+        self.addCleanup(tags.TAG_STORE.save, tags.TAG_STORE.load())
+        full = [f"t{i}" for i in range(tags.MAX_TAGS)]
+        tags.TAG_STORE.save({"version": 1, "paths": {"a.stl": full}, "orphaned": []})
+        out = tags.change_tags({"paths": ["a.stl"], "add": ["one more"]}, lambda p: True)
+        self.assertEqual(out["items"][0]["own"], full)
+        self.assertIn("40 tags", out["message"])
+        self.assertNotIn("message", tags.change_tags({"paths": ["a.stl"], "add": ["T1"]}, lambda p: True))
+
+    def test_a_cut_off_stl_is_known_as_one(self):
+        import meshio
+        import struct
+        facet = struct.pack("<12fH", *([0.0] * 3 + [0, 0, 0, 1, 0, 0, 0, 1, 0]), 0)
+        whole = b"\0" * 80 + struct.pack("<I", 4) + facet * 4
+        self.assertFalse(meshio.cut_off(whole, ".stl"))
+        self.assertTrue(meshio.cut_off(whole[:-70], ".stl"))
+        text = (b"solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n"
+                b"endloop\nendfacet\n")
+        self.assertTrue(meshio.cut_off(text, ".stl"))
+        self.assertFalse(meshio.cut_off(text + b"endsolid x\n", ".stl"))
+        mesh = meshio.encode(*meshio.read_mesh(whole[:-70], ".stl"), 2, cut=True)
+        self.assertIn(b'"cut": true', mesh)
+
+    def test_a_file_with_no_model_says_one_plain_line(self):
+        import dupes
+        import io
+        import meshio
+        import zipfile
+        empty3mf = io.BytesIO()
+        with zipfile.ZipFile(empty3mf, "w") as z:
+            z.writestr("3D/3dmodel.model", "<model><resources/><build/></model>")
+        for data, ext in ((b"", ".3mf"), (b"", ".stl"), (b"v 0 0 0\n", ".obj"), (b"solid x\nendsolid x\n", ".stl"),
+                          (empty3mf.getvalue(), ".3mf")):
+            with self.assertRaises(meshio.MeshError) as e:
+                meshio.read_mesh(data, ext)
+            self.assertEqual((str(e.exception), dupes._reason(e.exception)), (meshio.NO_MODEL,) * 2, (ext, data[:20]))
+
+
 class DoorSendAndFiling(unittest.TestCase):
     AGENT = {"id": "a1", "name": "helper", "perms": ["queue", "lists"], "mode": "trusted"}
 
