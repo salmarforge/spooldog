@@ -6,6 +6,11 @@
 - **One odd number can't break the queue.** An estimate with something other than a number in it, sent by a helper or a script, stopped the Queue and the history from loading. Such a figure is now left out.
 - **No broken picture while printing.** With a printer whose camera gives no picture, the line on Home shows the print without one.
 - **Long spool names wrap.** On a phone they ran under the Weigh button.
+- **Convert says when a pause or colour change is left out.** Pauses, colour changes and custom G-code set at a height don't come along in a converted copy. The list now names each one with its height, so you can add it again in the slicer and don't miss the magnet or nut that goes in there.
+- **Your spool choice stays when you choose plates.** In Convert for my printer, ticking a plate or picking another printer put back the suggested spools. What you picked now stays.
+- **More files open straight from your device.** 3MF files from some CAD programs were called too big, a slicer's modifiers and support shapes showed up as part of the model, and an STL with a wrong number in its header didn't open.
+- **The layer view starts with the whole print in view.** On a phone the first print you opened was cut off at the sides until you pressed Reset view.
+- **A damaged file says it is damaged.** The 3D view and the converter showed a programmer's message instead, and a model with a few broken faces now opens without them.
 
 ## 2026-12-23
 ### Fixed

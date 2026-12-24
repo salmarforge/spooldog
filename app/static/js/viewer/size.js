@@ -36,7 +36,7 @@ export function layout(reframe, view) {
   for (const md of V.models) all.expandByObject(md.root);
   if (V.refObj) all.expandByObject(V.refObj);
   const ext = Math.max(all.max.x - all.min.x, all.max.y - all.min.y) * 1.3 + 20;
-  const step = ext > 2000 ? 100 : 10;
+  const step = ext > 2000 ? Math.max(100, 10 ** Math.ceil(Math.log10(ext / 500))) : 10;      // never thousands of lines
   const cells = Math.max(2, Math.ceil(ext / step));
   if (V.plate) { V.scene.remove(V.plate); disposeTree(V.plate); }
   V.plate = new THREE.GridHelper(cells * step, cells, 0x5c6472, 0x303642);

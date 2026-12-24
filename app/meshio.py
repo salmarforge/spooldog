@@ -5,7 +5,9 @@ import io
 import json
 import os
 import re
+import struct
 import zipfile
+import zlib
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -23,11 +25,31 @@ class MeshTooLarge(MeshError):
     pass
 
 
+FAR = 1e9       # no real model reaches this far, in mm; scrambled numbers do
+DAMAGED = "This file could not be read. It may be damaged."
+# What a cut-off or scrambled file makes the readers below raise
+_BROKEN = (ValueError, LookupError, EOFError, RuntimeError, struct.error, zlib.error, zipfile.BadZipFile)
+
+
 # ---------------------------------------------------------------- readers
 def read_mesh(data: bytes, ext: str):
     """Return (tris float32 (n,3,3), slots uint8 (n,) filament number per face or None, palette ['#RRGGBB', ...]
-    for filaments 1..N)."""
-    ext = ext.lower()
+    for filaments 1..N). A damaged file raises MeshError in words a person can read."""
+    try:
+        tris, slots, palette = _read_any(data, ext.lower())
+    except _BROKEN as e:
+        raise MeshError(DAMAGED) from e
+    if len(tris) and not (tris.min() > -FAR and tris.max() < FAR):       # NaN fails both
+        good = ((tris > -FAR) & (tris < FAR)).all(axis=(1, 2))
+        if 2 * np.count_nonzero(good) <= len(good):
+            raise MeshError(DAMAGED)
+        tris, slots = tris[good], slots[good] if slots is not None else None
+    if not len(tris):
+        raise MeshError(DAMAGED)
+    return tris, slots, palette
+
+
+def _read_any(data: bytes, ext: str):
     if ext == ".stl":
         return _read_stl(data), None, []
     if ext == ".obj":
@@ -66,7 +88,7 @@ def _read_stl(data: bytes):
     # binary with a wrong count in the header: trust the size
     n = (len(data) - 84) // 50
     if n <= 0:
-        raise MeshError("not an STL")
+        raise MeshError(DAMAGED)
     _check_faces(n)
     rec = np.frombuffer(data, dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]),
                         count=n, offset=84)

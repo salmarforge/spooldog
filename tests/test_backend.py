@@ -6622,6 +6622,64 @@ class Convert3mfTest(unittest.TestCase):
             z.writestr("Thumbnails/thumbnail.png", b"\x89PNG\r\n\x1a\nfake2")
         return path
 
+    def test_pauses_and_colour_changes_left_out_are_named(self):
+        import convert3mf
+        target = {"printer": "My Printer (0.4 nozzle)", "nozzle": 0.4}
+        layers = ('<?xml version="1.0"?><custom_gcodes_per_layer>'
+                  '<plate><plate_info id="1"/><layer top_z="2.4" type="1" extruder="1" gcode="M601"/>'
+                  '<layer top_z="3" type="0" extruder="2"/><layer top_z="10.20" type="0" extruder="1"/></plate>'
+                  '<plate><plate_info id="2"/><layer top_z="1.5" type="4" extra="M300"/></plate></custom_gcodes_per_layer>')
+        again = "again in the slicer"
+        first = [f"Pause at 2.4 mm on plate 1: add it {again}", f"Colour changes at 3 and 10.2 mm on plate 1: add them {again}"]
+        second = [f"Custom G-code at 1.5 mm on plate 2: add it {again}"]
+        with tempfile.TemporaryDirectory() as td:
+            src = self._make_sample_project(td)
+            with zipfile.ZipFile(src, "a") as z:
+                z.writestr("Metadata/custom_gcode_per_layer.xml", layers)
+            for plates, expected in ((None, first + second), ([2], second)):
+                rep = convert3mf.convert(src, target, plates=plates)
+                check = next(g for g in convert3mf.describe_left_out(rep["skipped"]) if g["title"].startswith("Check these"))
+                self.assertEqual([i["name"] for i in check["items"] if again in i["name"]], expected)
+
+    def test_a_damaged_project_says_so(self):
+        import convert3mf
+        with tempfile.TemporaryDirectory() as td:
+            src = self._make_sample_project(td)
+            scrambled = os.path.join(td, "scrambled.3mf")
+            with open(src, "rb") as f:
+                raw = bytearray(f.read())
+            at = raw.find(b"3D/3dmodel.model") + 60
+            raw[at:at + 40] = bytes(40)
+            with open(scrambled, "wb") as f:
+                f.write(raw)
+            place = os.path.join(td, "place.3mf")
+            with zipfile.ZipFile(src) as a, zipfile.ZipFile(place, "w") as b:
+                for n in a.namelist():
+                    b.writestr(n, a.read(n).replace(b"0 0 0 1 50 50 0", b"0 0 0 1 fifty 50 0"))
+            queue = mock.Mock(spool_rows=mock.Mock(return_value=([], None)))
+            target = {"id": "m1", "printer": "My Printer", "nozzle": 0.4, "default": True, "base_config": None}
+            for path, call, body in ((scrambled, convert3mf.api_inspect, {}), (scrambled, convert3mf.api_convert, {}),
+                                     (place, convert3mf.api_convert, {"plates": [1]})):
+                with mock.patch.dict(sys.modules, {"queue_service": queue}), \
+                     mock.patch.object(convert3mf, "_discover_targets", return_value=([target], {"m1": target})), \
+                     mock.patch.object(convert3mf, "_resolve_3mf", return_value=("x.3mf", path, None)), \
+                     mock.patch.object(convert3mf, "_check_writable", return_value=(True, "")):
+                    self.assertEqual(call({"path": "x.3mf", **body}), (400, {"error": convert3mf.DAMAGED}))
+                import meshio
+                with open(path, "rb") as f, self.assertRaises(meshio.MeshError) as bad:
+                    meshio.read_mesh(f.read(), ".3mf")
+                self.assertEqual(str(bad.exception), meshio.DAMAGED)
+
+    def test_faces_with_broken_numbers_are_left_out(self):
+        import meshio
+        def stl(*faces):
+            return bytes(80) + struct.pack("<I", len(faces)) + b"".join(struct.pack("<12fH", 0, 0, 0, *f, 0) for f in faces)
+        good, bad = (0, 0, 0, 9, 0, 0, 0, 9, 0), (float("nan"), 0, 0, 9, 0, 0, 0, 9, 0)
+        far = (3e30, 0, 0, 9, 0, 0, 0, 9, 0)
+        self.assertEqual(len(meshio.read_mesh(stl(good, good, good, bad, far), ".stl")[0]), 3)
+        with self.assertRaises(meshio.MeshError):
+            meshio.read_mesh(stl(good, bad), ".stl")
+
     def _styled_project(self, path, app, plates, filaments, changed, machine=""):
         """A small project as a given slicer saves it: one object per plate, object n in colour n."""
         tri = ('<mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="9" y="0" z="0"/><vertex x="0" y="9" z="0"/>'

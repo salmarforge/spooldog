@@ -3,6 +3,7 @@
 // converted copy beside the original.
 
 import { baseName, swatchBg, colourWithFinish, viewHash } from './utils.js';
+import { keepPicks, pickSpool } from './convertpick.js';
 import { convertInspect, convertProject, go } from './api.js';
 
 const el = (tag, cls, text) => {
@@ -86,6 +87,7 @@ export function openConvertSheet(path) {
   let currentTarget = '';
   let chosenPlates = null;
   let rows = [];
+  const picks = new Map();      // colour number -> the spool id the user chose ('' keeps the original)
 
   const renderFoot = (primaryBtn) => {
     foot.innerHTML = '';
@@ -285,6 +287,7 @@ export function openConvertSheet(path) {
       if (row.spool && !opts.some((s) => String(s.id) === String(row.spool.id))) {
         opts.unshift(row.spool);
       }
+      keepPicks(picks, row, opts);
       for (const sp of opts) {
         const opt = document.createElement('option');
         opt.value = String(sp.id);
@@ -300,23 +303,17 @@ export function openConvertSheet(path) {
       pick.value = row.spool ? String(row.spool.id) : '';
       pick.onchange = () => {
         errBox.hidden = true;
-        if (!pick.value) {
-          row.spool = null;
-          row.hex = row.origHex;
-          row.reason = 'keeping original colour';
-        } else {
-          const sp = opts.find((s) => String(s.id) === pick.value);
-          if (sp) {
-            row.spool = sp;
-            row.hex = sp.hex || row.origHex;
-            row.reason = 'chosen by you';
-          }
-        }
+        picks.set(row.slot, pick.value);
+        pickSpool(row, pick.value, opts);
+        showChosen();
+      };
+      const showChosen = () => {
         chosenSw.style.background = swatchBg(row.hex);
         chosenName.textContent = rowSpoolLabel(row);
         chosenReason.textContent = row.reason;
         chosenReason.hidden = !row.reason;
       };
+      showChosen();
       rowSelects.push(pick);
       item.append(pick);
       list.append(item);
