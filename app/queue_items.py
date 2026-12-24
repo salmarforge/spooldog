@@ -23,8 +23,44 @@ from queue_estimate import _fine_nozzle, estimate_get, estimate_start, file_esti
 from queue_again import _last_time
 
 
+def _file_changed(it):
+    """The file's version now, when a job still to print was queued with another one; else None."""
+    if it.get("status") == "printed" or not it.get("v"):
+        return None
+    try:
+        v = version_of(it["path"])
+    except Exception:
+        return None
+    return v if v != it["v"] else None
+
+
+def _refresh_replaced(q):
+    """A queued file replaced in place: its estimate (and with it grams and cost) is the old file's, so it is
+    worked out again. Answers the queue as it is after that."""
+    changed = {it["id"]: (v, file_estimate(it["path"])) for it in q["items"] if (v := _file_changed(it))}
+    if not changed:
+        return q
+    again = []
+    with QUEUE_STORE.lock:
+        q = QUEUE_STORE.load()
+        for it in q["items"]:
+            v, est = changed.get(it["id"], (None, None))
+            if v is None or it.get("v") == v:
+                continue
+            old = (it.pop("estimate", None) or {}).get("profile")
+            it["v"] = v
+            if est:
+                it["estimate"] = est
+            else:
+                again.append((it["id"], it["path"], it.get("scale", 100.0), None if old in ("file", "project") else old))
+        QUEUE_STORE.save(q)
+    for args in again:
+        threading.Thread(target=_auto_estimate, args=args, daemon=True).start()
+    return q
+
+
 def q_list():
-    q = QUEUE_STORE.load()
+    q = _refresh_replaced(QUEUE_STORE.load())
     items = []
     for it in q["items"]:
         # the file's version as it is now: a project replaced in place must not show its old mesh or thumbnail
@@ -193,13 +229,15 @@ def q_photo(qid, raw, note=""):
         raise
 
 
-def _auto_estimate(qid, path, scale):
+def _auto_estimate(qid, path, scale, profile=None):
     if ext_of(path) not in MODEL_EXT:
         return
-    profile = "standard"
-    if settings.is_minis(path):
-        profile = "minis02" if _fine_nozzle() else "minis"
+    if not profile:
+        profile = "standard"
+        if settings.is_minis(path):
+            profile = "minis02" if _fine_nozzle() else "minis"
     try:
+        version = version_of(path)
         r = estimate_start(path, scale, profile)
         t0 = time.time()
         while r.get("state") == "pending" and time.time() - t0 < 3600:
@@ -207,7 +245,8 @@ def _auto_estimate(qid, path, scale):
             r = estimate_get(r["id"])
         if r.get("state") == "ready":
             it = next((x for x in QUEUE_STORE.load()["items"] if x["id"] == qid), None)
-            if it is not None and not it.get("estimate") and float(it.get("scale", 100)) == float(scale):
+            if it is not None and not it.get("estimate") and float(it.get("scale", 100)) == float(scale) \
+                    and version_of(path) == version:
                 q_change(qid, {"estimate": {"grams": r.get("grams"), "minutes": r.get("minutes"),
                                             "profile": "project" if r.get("profile") == "project" else profile}})
     except NotFound:

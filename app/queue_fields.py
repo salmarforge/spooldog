@@ -227,9 +227,31 @@ def _tick(item, n):
         _set_status(item, "uploaded" if item.get("gcode") else "queued")
 
 
+def marked_for(item, end):
+    """The oldest copy marked by hand that a printer job ending at `end` is: marked once that job was over (a minute
+    early at most), and the job ended after the item was added. None when the job is another print."""
+    try:
+        if end < time.mktime(time.strptime(item.get("added", ""), "%Y-%m-%d %H:%M")):
+            return None
+        return next((m for m in item.get("marked", []) if m["at"] >= end - 60), None)
+    except (TypeError, ValueError):
+        return None
+
+
+def settle(item, mark):
+    """The job of a marked copy was read: no further copy. One marked by the status menu is now counted."""
+    if mark in item.get("marked", []):
+        item["marked"].remove(mark)
+        if mark["hand"] == "menu":
+            item["copies_done"] = min(int(item.get("copies_done", 0)) + 1, int(item.get("copies", 1)))
+        if int(item.get("copies_done", 0)) >= int(item.get("copies", 1)):
+            _set_status(item, "printed")
+
+
 def _book_by_hand(item, body, was_done, was_status):
     """Copies marked with +1 or the status menu take their grams off a spool as "How did it end?" does; taking the
-    mark back gives them back. A log entry is kept only for a copy that took something, under "hand"."""
+    mark back gives them back. A log entry is kept only for a copy that took something, under "hand"; every marked
+    copy is noted under "marked" until the printer's job for it is read."""
     log_ = item.setdefault("log", [])
     done, printed = int(item.get("copies_done", 0)), item.get("status") == "printed"
 
@@ -239,12 +261,18 @@ def _book_by_hand(item, body, was_done, was_status):
             log_.remove(entry)
 
     def book(n, hand):
+        at = time.time()
         for _ in range(n):
-            entry = {"t": time.strftime("%Y-%m-%d %H:%M"), "note": _BY_HAND["printed"], "outcome": "printed", "hand": hand}
+            item["marked"] = (item.get("marked", []) + [{"at": at, "hand": hand}])[-100:]
+            entry = {"t": time.strftime("%Y-%m-%d %H:%M"), "note": _BY_HAND["printed"], "outcome": "printed",
+                     "hand": hand, "at": at}
             _use_spool(item, entry)
-            if not _spools_of(entry):
-                return
-            log_.append(entry)
+            if _spools_of(entry):
+                log_.append(entry)
+
+    def unmark(n, hands):
+        for m in [m for h in hands for m in reversed(item.get("marked", [])) if m["hand"] == h][:n]:
+            item["marked"].remove(m)
 
     def mine(hand):
         return [e for e in reversed(log_) if e.get("hand") == hand and e.get("outcome") == "printed"]
@@ -254,6 +282,7 @@ def _book_by_hand(item, body, was_done, was_status):
             book(done - was_done, "+1")
         for entry in (mine("+1") + mine("menu"))[:max(0, was_done - done)]:
             take_back(entry)
+        unmark(max(0, was_done - done), ("+1", "menu"))
     if "status" in body and printed != (was_status == "printed"):
         if printed:
             counted = sum(e.get("outcome") == "printed" for e in log_)
@@ -261,6 +290,7 @@ def _book_by_hand(item, body, was_done, was_status):
         else:
             for entry in mine("menu"):
                 take_back(entry)
+            unmark(len(item.get("marked", [])), ("menu",))
 
 
 def _clean_used(u):
@@ -320,11 +350,21 @@ def _outcome(item, body):
         entry["job"] = job
         item["jobs"] = (item.get("jobs") or [])[-49:] + [job]
     used = _clean_used(body.get("used")) if job else None
-    if used is not None or o == "printed":      # one marked failed by hand used an unknown amount: nothing is taken
+    mark = marked_for(item, body.get("end")) if job and o == "printed" else None
+    hand = mark and next((e for e in log_ if e.get("hand") == mark["hand"] and e.get("at") == mark["at"]), None)
+    if hand:        # the job's own figures replace what the mark took; unknown ones leave it as it is
+        if used is None or used["known"]:
+            _give_back(hand)
+        entry.update({k: hand[k] for k in ("spool", "spools", "loose_g") if k in hand})
+        log_.remove(hand)
+    # one marked failed by hand used an unknown amount: nothing is taken
+    if (used is not None or o == "printed") and not _spools_of(entry):
         words = _use_spool(item, entry, used)
         if words:
             entry["note"] = f"{entry['note'].rstrip('.')}. {words}"[:1000]
     log_.append(entry)
     item["outcome"] = o
-    if o == "printed":
+    if mark:
+        settle(item, mark)
+    elif o == "printed":
         _tick(item, 1)

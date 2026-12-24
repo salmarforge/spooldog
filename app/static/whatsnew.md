@@ -2,6 +2,9 @@
 
 ## 2026-12-24
 ### Fixed
+- **A copy marked with +1 is not counted again when the printer's job is read.** It added a second copy and took the grams off the spool twice.
+- **A replaced file gets a new estimate.** A queued job kept the old file's time, grams and cost.
+- **Search results have no folder buttons.** Rename, Move and Delete of the folder behind them stayed in the header.
 - **Letters stay on an oval plate with a lanyard slot.** On that nameplate they could run off both ends.
 - **A long list name fits its PDF.** The title ran off the right edge of the page.
 - **Duplicates buttons work after a move.** After files went to the trash, the other Keep and Move buttons stayed greyed out until you reloaded.
