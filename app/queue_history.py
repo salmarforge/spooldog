@@ -129,13 +129,15 @@ def _priced(item, rec, grams, minutes, rows, rate):
 
 
 def _cost_rows(item, rows, rate):
-    """The item's history rows, each with "cost" (filament and electricity, None when not known) and its parts."""
+    """The item's history rows, each with "cost" (of one copy: filament and electricity, None when not known),
+    its parts, and "cost_all" of its copies together."""
     out = []
     for r in _history_rows([item]):
         grams = r["grams"] if r["outcome"] == "printed" else r.get("used_g")    # a stopped one: only what it used
         filament, power = _priced(item, r, grams, r["minutes"], rows, rate)
-        out.append(dict(r, filament_cost=filament, power_cost=power,
-                        cost=None if filament is None else round(filament + power, 2)))
+        each = None if filament is None else filament + power
+        out.append(dict(r, filament_cost=filament, power_cost=power, cost=None if each is None else round(each, 2),
+                        cost_all=None if each is None else round(each * r["copies"], 2)))
     return out
 
 

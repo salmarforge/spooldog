@@ -10300,6 +10300,15 @@ class CostsTest(unittest.TestCase):
         self.assertEqual((months["2026-12"]["printed"], months["2026-12"]["failed"]), (1.0, 0))
         self.assertIn(b"cost each", self.qs.history_csv())
 
+    def test_the_rows_of_a_month_add_up_to_its_line(self):
+        h = self.qs.q_history()
+        rows = [r for d in h["days"] for r in d["rows"] if d["date"].startswith("2026-11") and r["outcome"] == "printed"]
+        self.assertTrue([r for r in rows if r["copies"] > 1])
+        self.assertAlmostEqual(sum(r["cost_all"] for r in rows), h["months"]["2026-11"]["printed"], delta=0.02)
+        items = {i["title"]: i for i in self.qs.q_list()["items"]}
+        for r in rows:
+            self.assertEqual(r["cost_all"], items[r["title"]]["cost"]["printed"], r["title"])
+
     def test_no_price_says_nothing_and_an_unsure_one_is_left_out(self):
         with open(self.sheet, encoding="utf-8") as f:
             orig = f.read()

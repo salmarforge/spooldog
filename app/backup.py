@@ -342,12 +342,13 @@ def _free_name(ts):
     return name
 
 
-def create(reason="manual", pictures=None, protect=()):
+def create(reason="manual", pictures=None, timelapses=None, protect=()):
     """Write one backup into the backups folder and drop the oldest beyond "keep" (never one named in protect).
     -> its entry (see list_backups)."""
     with _lock:
         sch = schedule()
         pictures = sch["pictures"] if pictures is None else bool(pictures)
+        timelapses = sch["timelapses"] if timelapses is None else bool(timelapses)
         os.makedirs(BACKUP_DIR, exist_ok=True)
         ts = time.time()
         name = _free_name(ts)
@@ -356,7 +357,7 @@ def create(reason="manual", pictures=None, protect=()):
         listed, objs, pics, total = [], {}, 0, 0
         try:
             with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
-                for rel, kind, size in data_files(pictures, sch["timelapses"]):
+                for rel, kind, size in data_files(pictures, timelapses):
                     full = os.path.join(DATA, rel)
                     if total + size > MAX_TOTAL or len(listed) >= MAX_ENTRIES - 1:
                         log(f"backup: too much to back up, stopped before {rel}")
@@ -739,6 +740,8 @@ def preview(body):
         notes.append("This backup was made without pictures. The print photos here now stay as they are.")
     else:
         notes.append("Pictures in the backup are put back. Pictures here now that are not in it stay.")
+    if "timelapses" in now:
+        notes.append("Time-lapses here now stay, also those that are not in the backup.")
     notes.append("Agents and their tokens are never in a backup: the agents this site has now stay exactly as they are.")
     if missing:
         notes.append("When this backup was made there " + ("was an agent" if len(missing) == 1 else "were agents")
@@ -1137,8 +1140,8 @@ def handle_post(handler, path, heavy):
         handler.send_json(set_schedule(handler.body_json()))
     elif path == "/api/backup/now":
         heavy()
-        handler.body_json()
-        made = create("manual")
+        body = handler.body_json()          # what is ticked on the page, saved or not
+        made = create("manual", body.get("pictures"), body.get("timelapses"))
         handler.send_json(dict(status(), made=made))
     elif path == "/api/backup/preview":
         heavy()

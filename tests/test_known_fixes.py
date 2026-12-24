@@ -126,6 +126,23 @@ class BackupPaths(unittest.TestCase):
         for n, doc in docs.items():
             self.assertEqual(read(n), doc, n)
 
+    def test_a_backup_by_hand_holds_what_is_ticked_and_says_that_time_lapses_stay(self):
+        d = os.path.join(os.environ["PRINTS_DATA"], "timelapses", "ab12cd34")
+        os.makedirs(d)
+        self.addCleanup(shutil.rmtree, d)
+        with open(os.path.join(d, "1.jpg"), "wb") as f:
+            f.write(b"\xff\xd8\xff\xe0 a picture")
+        with open(os.path.join(d, "timelapse.json"), "w", encoding="utf-8") as f:
+            f.write("{}")
+        names = {}
+        for ticked in (True, False):
+            names[ticked] = backup.create("manual", timelapses=ticked)["name"]
+            with zipfile.ZipFile(os.path.join(backup.BACKUP_DIR, names[ticked])) as z:
+                self.assertEqual("data/timelapses/ab12cd34/1.jpg" in z.namelist(), ticked)
+        self.assertTrue([n for n in backup.preview({"name": names[False]})["notes"] if n.startswith("Time-lapses here now stay")])
+        backup.restore({"name": names[False]})
+        self.assertTrue(os.path.isfile(os.path.join(d, "1.jpg")))
+
     def test_a_backups_time_is_sent_free_of_the_servers_zone(self):
         made = backup.create("manual")
         ts = made["made_ts"]
@@ -513,6 +530,7 @@ class SheetNamesTest(unittest.TestCase):
         import names
         import pdflib
         self.assertEqual(pdflib.drawable("Święta mała łódź Đorđe ışık é ø"), "Swieta mala lódz Dorde isik é ø")
+        self.assertEqual(pdflib.drawable("5½″ × 3′"), "5½\" × 3'")
         self.assertEqual(names.sheet_name("Święta: mała łódź é"), "Święta mała łódź é")
         self.assertEqual(names.sheet_name("Подарки"), "Подарки")
         self.assertEqual(names.sheet_name('../a\\b"c\r\n'), "abc")

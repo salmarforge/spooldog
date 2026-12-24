@@ -12,6 +12,7 @@ import {
   applyBadges,
 } from './ui.js';
 import { leaveCloses } from './backcloses.js';
+import { loadPicture } from './pictures.js';
 import { hidQ } from './filters.js';
 import { showDir, runSearch } from './browse.js';
 import { openTagEditor, startSelect } from './tags.js';
@@ -121,12 +122,11 @@ function fillCover(box, s) {
   const first = box.firstChild;
   for (const src of srcs) {
     const im = document.createElement('img');
-    im.loading = 'lazy';
     im.decoding = 'async';
     im.alt = '';
     im.onload = () => im.classList.add('ok');
     im.onerror = () => im.remove();
-    im.src = src;
+    loadPicture(im, src);
     box.insertBefore(im, first);
   }
 }
@@ -350,9 +350,8 @@ function fileRow(x, checked, onChange) {
   cb.onchange = onChange;
   const im = document.createElement('img');
   im.alt = '';
-  im.loading = 'lazy';
   if (x.kind === 'pdf' || x.kind === 'video') im.hidden = true;
-  else { im.onerror = () => { im.hidden = true; }; im.src = thumbUrl(x.path, x.v || ''); }
+  else { im.onerror = () => { im.hidden = true; }; loadPicture(im, thumbUrl(x.path, x.v || '')); }
   const t = el('span');
   t.append(el('b', '', x.name), el('small', '', x.taken ? `Already in the catalog “${x.taken}”`
     : [x.kind === 'part' ? '' : (x.kind === 'pdf' ? 'PDF' : x.kind === 'video' ? 'Video' : 'Picture'), x.where, x.size != null ? fmtSize(x.size) : ''].filter(Boolean).join(' · ')));
@@ -956,8 +955,7 @@ function coverDialog(c) {
     b.setAttribute('aria-label', `Use ${x.name} as the cover`);
     const im = document.createElement('img');
     im.alt = '';
-    im.loading = 'lazy';
-    im.src = thumbUrl(x.path, x.v);
+    loadPicture(im, thumbUrl(x.path, x.v));
     b.append(im);
     b.onclick = () => set({ type: 'file', path: x.path }, `Cover: ${x.name}`);
     grid.append(b);
