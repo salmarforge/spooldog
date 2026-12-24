@@ -149,10 +149,12 @@ def _store(raw):
         raise PayloadTooLarge("That picture is too big (over 25 MB).")
     try:
         im = Image.open(io.BytesIO(raw))
+        im.draft("RGB", (MAX_EDGE, MAX_EDGE))       # a large JPEG is read at a fraction of its size
         if im.width * im.height > MAX_PIXELS:
-            raise ValueError("too many pixels")
-        im.draft("RGB", (MAX_EDGE, MAX_EDGE))
+            raise Image.DecompressionBombError
         im = ImageOps.exif_transpose(im).convert("RGBA")
+    except Image.DecompressionBombError:
+        raise ValidationError("That picture has too many pixels (over 64 megapixels). Save a smaller copy and try again.")
     except Exception:
         raise ValidationError("That file is not a picture the site can read (use JPG, PNG or WebP).")
     im.thumbnail((MAX_EDGE, MAX_EDGE), Image.LANCZOS)

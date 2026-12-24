@@ -7,6 +7,11 @@
 - **A size past the limits shows what was used.** The box kept the typed number while the model was held at 1 % or 2000 %.
 - **An OBJ file written with tabs or indents opens** and can be compared, not “no faces”.
 - **Empty files are no longer listed as copies of each other.** The duplicate search names them as empty.
+- **AR works for very large models.** A model with millions of triangles opened in the viewer but could not be made into an AR file.
+- **The print log no longer looks empty while the printer is silent.** It keeps what it had, or says it could not be read, and fills in when the printer answers again.
+- **A stopped print no longer shows the whole file’s grams** in the history when the printer did not say how much it used.
+- **Large phone pictures can be a model’s own picture**, and one that is still too large now says so.
+- **A see-through picture added as a reference photo** gets a white background instead of a black one.
 - **A file that cannot be drawn shows no tools.** The panel kept the last model's size and spools.
 - **Comparing two models, the spool line follows the one you pick.** It stayed on the first. Back on a file opened from your device, its own name and download show again.
 - **The ⋯ menu in the 3D view closes when you press elsewhere.** It stayed open over panels and the next model.
