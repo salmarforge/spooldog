@@ -3,6 +3,7 @@ import os
 import shutil
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 import numpy as np
@@ -559,9 +560,48 @@ class NameplateQRTest(unittest.TestCase):
         self.assertFalse(thin["ok"], thin)
         self.assertEqual(thin["error"], nameplate._QR_THIN_ERROR)
 
-        small = nameplate.build(dict(self._base(), lines=[{"text": "I", "size_mm": 6}], margin_mm=1.0, qr="x" * 90))
-        self.assertFalse(small["ok"], small)
-        self.assertEqual(small["error"], nameplate._QR_ROOM_ERROR)
+    def test_a_short_name_still_gets_its_code_and_pockets(self):
+        """The form promises a bigger plate, so a link beside a short name is never refused, however it hangs."""
+        import nameplate
+
+        for name in ("I", "Sam"):
+            for shape in ("rounded", "oval"):
+                for fixing in ("none", "keyring", "screws", "slot"):
+                    for text, pockets in (("x" * 100, []), ("https://example.org/a", ["magnet_10x3", "nfc_25"])):
+                        tag = (name, shape, fixing, len(text))
+                        res = nameplate.build(dict(self._base(), lines=[{"text": name, "size_mm": 10}], shape=shape,
+                                                   fixing=fixing, qr=text, pockets=pockets))
+                        self.assertTrue(res["ok"], (tag, res.get("error")))
+                        self._assert_watertight(*res["bodies"]["plate"], str(tag))
+                        q = res["qr"]
+                        self.assertGreaterEqual(q["module_mm"], nameplate._QR_MIN_MODULE_MM, tag)
+                        for axis in (0, 1):
+                            self.assertLessEqual(abs(q["center_mm"][axis]) + 0.5 * q["side_mm"],
+                                                 0.5 * res["size_mm"][axis] - 1.0, tag)
+                        self.assertEqual(sum("QR code" in w for w in res["warnings"]), 1, res["warnings"])
+                        if not pockets:
+                            self._assert_matrix_is_the_code(res, text, False, str(tag))
+
+    def test_every_plate_of_a_batch_gets_the_filament_swap(self):
+        import re
+
+        import nameplate
+
+        norm, err = nameplate._normalize_batch_spec(
+            {"names": [["Name %d" % i] for i in range(60)], "lines": [{"size_mm": 14}], "colour_change": True})
+        self.assertIsNone(err)
+        td = tempfile.mkdtemp(prefix="spooldog-nameplate-swap-")
+        try:
+            path = os.path.join(td, "many.3mf")
+            res = nameplate.write_batch_3mf(norm, path)
+            self.assertTrue(res["ok"], res)
+            self.assertGreater(res["plates"], 1)
+            with zipfile.ZipFile(path) as z:
+                xml = z.read("Metadata/custom_gcode_per_layer.xml").decode()
+            self.assertEqual(re.findall(r'<plate_info id="(\d+)"/>', xml), [str(n + 1) for n in range(res["plates"])])
+            self.assertEqual(xml.count('gcode="color_change"'), res["plates"])
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
 
     def test_the_code_keeps_clear_of_hanging_holes_and_edges(self):
         import nameplate

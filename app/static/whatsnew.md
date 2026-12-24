@@ -2,6 +2,11 @@
 
 ## 2026-12-24
 ### Fixed
+- **Many names swap filament on every plate.** A list of nameplates that took more than one plate had the filament change on the first plate only, so the others came out in one colour. If you saved such a list before, open Nameplate and save it again.
+- **A QR code fits behind a short name.** "Sam" with a link or with a magnet pocket beside the code was often refused for lack of room. The plate now gets as big as the code needs, and a keyring or screw hole stays at the end of the plate.
+- **Back from a nameplate preview.** The Back button of the browser or the phone returns to the form you were filling in, not to Home.
+- **Links in Help go to the right part.** A link to one part of a page, such as the wish page in Install and configure, opens there and not at the top.
+- **List names keep their letters.** A list's PDF no longer shows ł, đ or ı as a question mark, and its PDF and CSV files are saved under the list's own name in any alphabet.
 - **Convert says when a pause or colour change is left out.** Pauses, colour changes and custom G-code set at a height don't come along in a converted copy. The list now names each one with its height, so you can add it again in the slicer and don't miss the magnet or nut that goes in there.
 - **Your spool choice stays when you choose plates.** In Convert for my printer, ticking a plate or picking another printer put back the suggested spools. What you picked now stays.
 - **More files open straight from your device.** 3MF files from some CAD programs were called too big, a slicer's modifiers and support shapes showed up as part of the model, and an STL with a wrong number in its header didn't open.

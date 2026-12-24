@@ -79,15 +79,25 @@ function inline(text, page) {
   return frag;
 }
 
+// Where a link to the guide goes in Help, with the heading it names; '' for any other link.
+export function partHref(to, page) {
+  const m = /^(?:([\w-]+)\.md)?(?:#(.*))?$/.exec(to);
+  return m && to ? '#help/' + (m[1] || page) + (m[2] ? '/' + m[2] : '') : '';
+}
+
 function link(label, to, page) {
   const a = el('a', '', label);
-  const local = /^([\w-]+)\.md(#.*)?$/.exec(to);
-  if (local) a.href = '#help/' + local[1];
-  else if (to.startsWith('#')) a.href = '#help/' + page;
+  const inGuide = partHref(to, page);
+  if (inGuide) a.href = inGuide;
   else if (/^https?:|^mailto:/.test(to)) { a.href = to; a.target = '_blank'; a.rel = 'noopener'; }
   else a.href = ONLINE + to.replace(/^\.\//, '');
+  // the same link again, after scrolling away: the address does not change, so nothing else would answer it
+  if (inGuide) a.addEventListener('click', () => { if (a.hash === location.hash) openHelp(a.hash.slice(6)); });
   return a;
 }
+
+// A heading's name in a link, the way the documentation website makes it: "Setup page" is #setup-page.
+export const slug = (text) => text.normalize('NFKD').replace(/[^\w\s-]/g, '').trim().toLowerCase().replace(/[-\s]+/g, '-');
 
 const cells = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
 
@@ -125,6 +135,7 @@ export function renderMarkdown(text, page = 'index') {
       flush();
       const e = el('h' + Math.min(6, h[1].length + 1));
       e.append(inline(h[2], page));
+      e.dataset.part = slug(e.textContent);
       out.append(e);
       continue;
     }
@@ -264,7 +275,23 @@ function onlineNote(body, name) {
   body.append(p);
 }
 
-export async function openHelp(page) {
+// page is a page of the guide, or a page and one of its headings: queue/can-i-print-this-now
+// To the heading a link names. The pictures above it have no height until they are here, so they are fetched at once
+// and the heading is brought back into place after them, unless the reader has moved on by then.
+async function scrollToPart(head, art, to) {
+  const box = $('help');
+  const above = [...art.querySelectorAll('img')].filter((im) => head.compareDocumentPosition(im) & Node.DOCUMENT_POSITION_PRECEDING);
+  let moved = false;
+  const stop = () => { moved = true; };
+  for (const ev of ['wheel', 'touchstart', 'pointerdown', 'keydown']) box.addEventListener(ev, stop, { once: true, passive: true });
+  for (const im of above) im.loading = 'eager';
+  head.scrollIntoView();
+  await Promise.all(above.map((im) => im.decode().catch(() => {})));
+  if (!moved && head.isConnected && location.hash === '#help/' + to) head.scrollIntoView();
+}
+
+export async function openHelp(to) {
+  const [page, part] = String(to || '').split('/');
   $('help').hidden = false;
   const body = $('helpBody');
   const title = $('helpTitle');
@@ -290,14 +317,16 @@ export async function openHelp(page) {
   title.textContent = hit[1];
   let text;
   try { text = await loadPage(page); } catch (e) {
-    if (location.hash === '#help/' + page) onlineNote(body, page);
+    if (location.hash === '#help/' + to) onlineNote(body, page);
     return;
   }
-  if (location.hash !== '#help/' + page) return;
+  if (location.hash !== '#help/' + to) return;
   const art = el('article', 'help-doc');
   art.append(renderMarkdown(text, page));
   body.append(art);
   $('help').scrollTop = 0;
+  const head = part && [...art.querySelectorAll('[data-part]')].find((e) => e.dataset.part === part);
+  if (head) await scrollToPart(head, art, to);
 }
 
 export function initHelp(back) {

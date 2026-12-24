@@ -9140,10 +9140,13 @@ class NameplateTest(unittest.TestCase):
                 self.assertIn("Metadata/project_settings.config", znames)
                 self.assertIn("Metadata/custom_gcode_per_layer.xml", znames)
 
-                # Colour change entry is present ONCE
+                # One colour change for each plate: the slicer reads them per plate
                 cc_root = ET.fromstring(zf.read("Metadata/custom_gcode_per_layer.xml"))
                 cc_layers = [el for el in cc_root.iter("layer") if el.get("gcode") == "color_change"]
-                self.assertEqual(len(cc_layers), 1)
+                plate_ids = [el.get("id") for el in cc_root.iter("plate_info")]
+                self.assertEqual(plate_ids, [str(n + 1) for n in range(len(plate_ids))])
+                self.assertGreater(len(plate_ids), 1)
+                self.assertEqual(len(cc_layers), len(plate_ids))
                 self.assertGreater(float(cc_layers[0].get("top_z")), 2.0)
                 self.assertEqual(cc_layers[0].get("color"), "#F5D042")
 
