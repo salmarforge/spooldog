@@ -2,6 +2,13 @@
 
 ## 2026-12-24
 ### Fixed
+- **A folder or a search no longer waits for the pictures of the page before.** While pictures were being drawn for the first time, the next page could show grey boxes for many seconds.
+- **The history's rows add up to their day.** Several copies of a print showed the time and grams of one beside the cost of all; the Printed page now says “each”, and the PDF shows the same cents as the site.
+- **“Done about” in the queue counts the copies still to print**, not the ones already done.
+- **Setup keeps what you typed when you leave and come back**, also in the other agents when you save one. If its lists changed on another page meanwhile, it shows those.
+- **“Back up now” does what is ticked.** Ticking “With time-lapses” without saving first was undone by the button. The restore window also says that time-lapses here now stay.
+- **A long folder whose next part does not load asks again when you scroll**, not without end.
+- **Inch and foot marks print on list and history PDFs.**
 - **A print you marked keeps what you said.** One changed to failed stays failed when the printer's job is read, and one noted with “How did it end?” is counted once.
 - **A spool cannot hold more than its size.** The spool form says so and saves nothing until the grams left or the size is corrected.
 - **The Source link box looks like the others**, and a folder's catalog suggestion reads more clearly.

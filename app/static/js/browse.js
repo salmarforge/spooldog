@@ -32,6 +32,7 @@ import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './cata
 import { saveSmart, collSelect } from './sheets.js';
 import { readmeBox, fileRows } from './packfiles.js';
 import { similarSection } from './similar.js';
+import { loadPicture } from './pictures.js';
 import { filedToast, refreshApprovals } from './approvals.js';
 
 let listToken = 0;
@@ -475,12 +476,11 @@ function renderHomeQueue() {
     const img = document.createElement('div');
     img.className = 'hq-img';
     const im = document.createElement('img');
-    im.loading = 'lazy';
     im.decoding = 'async';
     im.alt = '';
     im.onload = () => im.classList.add('ok');
     im.onerror = () => im.remove();
-    im.src = thumbUrl(it.path, '');
+    loadPicture(im, thumbUrl(it.path, ''));
     const ph = document.createElement('div');
     ph.className = 'ph';
     ph.append(svgIcon('model', 22));
@@ -1021,14 +1021,14 @@ function pagedModels(main, data, urlAt, title, listPath) {
       models.push(...d.items.filter((m) => m.format !== 'gcode'));
       next = d.next;
       sen.textContent = 'Loading more…';
+      if (next == null) { io.disconnect(); sen.remove(); return; }
+      io.unobserve(sen);          // observing again checks at once whether the end is still near
+      io.observe(sen);
     } catch {
       sen.textContent = 'Could not load more. Scroll up and down to try again.';
     } finally {
       busy = false;
     }
-    if (next == null) { io.disconnect(); sen.remove(); return; }
-    io.unobserve(sen);          // observing again checks at once whether the end is still near
-    io.observe(sen);
   }, { rootMargin: '1500px 0px' });
   io.observe(sen);
 }

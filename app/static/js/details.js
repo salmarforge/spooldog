@@ -138,7 +138,7 @@ function showDetails(card) {
   const im = el('img');
   im.alt = '';
   const shown = card.querySelector('.img img');
-  im.src = shown ? shown.src : thumbUrl(path, '');
+  im.src = (shown && shown.src) || thumbUrl(path, '');
   im.onerror = () => { im.remove(); pic.append(svgIcon('model', 48)); };
   pic.append(im);
 

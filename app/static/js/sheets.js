@@ -145,7 +145,7 @@ export async function openHistory(keep) {
       photos.length > 1 ? `${photos.length} photos` : '',
       qDescribe(it),
       (it.colours || []).map((x) => x.colour).filter(Boolean).join(', '),
-      it.estimate && it.estimate.grams ? fmtEst(it.estimate) : '',
+      it.estimate && it.estimate.grams ? fmtEst(it.estimate) + (it.copies > 1 ? ' each' : '') : '',
     ].filter(Boolean).join(' · ');
 
     c.append(stripNav(pics), t, sub);
