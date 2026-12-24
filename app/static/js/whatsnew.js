@@ -1,7 +1,7 @@
 // The "What's new" view: shows /whatsnew.md (`## <date>` headings, then `- ` lines, newest first).
-// `### New`, `### Improved` and `### Fixed` group a day's lines; **bold** is the only mark read. The person's last seen date is kept in localStorage.
+// `### New`, `### Improved` and `### Fixed` group a day's lines; **bold** and `code` are the marks read. The person's last seen date is kept in localStorage.
 
-import { $ } from './utils.js';
+import { $, marked } from './utils.js';
 
 const KEY = 'whatsnewSeen';
 let entries = null;   // [{ date, items: [] }], newest first; null until loaded
@@ -76,11 +76,7 @@ function render() {
         sec.append(ul);
       }
       const li = document.createElement('li');
-      it.text.split('**').forEach((s, i) => {
-        const b = document.createElement(i % 2 ? 'b' : 'span');
-        b.textContent = s;
-        if (s) li.append(b);
-      });
+      li.append(marked(it.text));
       ul.append(li);
     }
     body.append(sec);

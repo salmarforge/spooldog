@@ -796,6 +796,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"prints": spool_prints(q("line"), q("hex"))})
             if u.path == "/api/filaments":
                 return self.send_json(self._filaments(*FILAMENT_STORE.parse()))
+            if u.path == "/api/filaments/match":    # the spool for each file colour, in the order asked
+                rows = spool_rows()[0]
+                return self.send_json({"matches": [spoolmatch.spool_for_colour(h, rows)
+                                                   for h in q("hex").split(",")[:64]]})
             if u.path == "/api/wishes":
                 return self.send_json({"on": wishes.is_on(), "wishes": wishes.listing()})
             if u.path == "/api/queue":

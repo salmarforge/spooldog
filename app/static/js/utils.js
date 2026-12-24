@@ -208,6 +208,20 @@ export function supportTag(p) {
   return '';
 }
 
+// **bold** and `code`, read the same in What's new and Help.
+export function marked(text) {
+  const frag = document.createDocumentFragment();
+  text.split(/(`[^`]+`|\*\*.+?\*\*)/).forEach((s, i) => {
+    if (!s) return;
+    if (!(i % 2)) { frag.append(s); return; }
+    const code = s[0] === '`';
+    const e = document.createElement(code ? 'code' : 'b');
+    e.append(code ? s.slice(1, -1) : marked(s.slice(2, -2)));
+    frag.append(e);
+  });
+  return frag;
+}
+
 export function hexDist(a, b) {
   const parse = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   if (!/^#[0-9a-f]{6}$/i.test(a || '') || !/^#[0-9a-f]{6}$/i.test(b || '')) return 1e9;

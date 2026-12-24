@@ -25,6 +25,35 @@ def hexdist(a, b):
         return 1e9
 
 
+_HUES = ((15, "red"), (40, "orange"), (68, "yellow"), (165, "green"), (195, "teal"), (255, "blue"), (290, "purple"),
+         (340, "pink"), (361, "red"))
+
+
+def colour_word(hx):
+    r, g, b = (int(hx[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    hi, lo = max(r, g, b), min(r, g, b)
+    if hi < 0.2:
+        return "black"
+    if hi - lo < 0.12:
+        return "white" if lo > 0.82 else "grey"
+    d = hi - lo
+    hue = 60 * (((g - b) / d) % 6 if hi == r else (b - r) / d + 2 if hi == g else (r - g) / d + 4)
+    return next(name for top, name in _HUES if hue < top)
+
+
+def same_colour(want, have):
+    """Whether a spool of colour `have` can print the file colour `want`."""
+    far = hexdist(want, have)
+    # a file's pure red is a little over CAP from a real red spool: the same colour word gets the wider limit
+    return far <= CAP or (far <= CAP_FINISH and colour_word(want) == colour_word(have))
+
+
+def spool_for_colour(hx, rows):
+    """The nearest usable spool that can print the file colour `hx`, or None."""
+    fit = [r for r in rows if usable(r) and same_colour(hx, r["hex"])]
+    return min(fit, key=lambda r: hexdist(hx, r["hex"]), default=None)
+
+
 def _finish_of(text):
     """'matte', 'silk', 'high speed', 'plain' from free text; '' when it is empty."""
     t = str(text or "").strip().lower()

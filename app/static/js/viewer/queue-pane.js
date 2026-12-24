@@ -4,7 +4,7 @@ import { state, loadQueue, qpost } from '../api.js';
 import { logView, stockLine, askName, printPhotos, sendBox, PREP_HELP, askBox, askHelp } from '../queue.js';
 import { toastAction, toast } from '../ui.js';
 import { $, enc, qDescribe, stem, mm, swatchBg, colourWithFinish, isPack } from '../utils.js';
-import { queueColours, applyColours } from './colours.js';
+import { queueColours, applyColours, nameColours } from './colours.js';
 import { showEstimate, estFor } from './estimate.js';
 import { applyQueueItem } from './load.js';
 import { showCheck } from './marks.js';
@@ -43,6 +43,7 @@ async function buildHistory(md) {
 export function buildQueuePane() {
   const md = V.models[V.active];
   if (!md) return;
+  nameColours(md).then((news) => { if (news && V.models[V.active] === md && !$('pQueue').hidden) buildQueuePane(); });
   const s = scaledSize(md);
   const sum = $('qsummary');
   sum.innerHTML = '';
@@ -156,6 +157,7 @@ export function wire() {
     if (queued || already) { later.openPanel('queue'); return; }
     if (tQueueBusy) return;
     tQueueBusy = true;
+    await nameColours(md);
     const s = scaledSize(md);
     const body = { path: md.path, scale: md.scale, size: [s.x, s.y, s.z], colours: queueColours(md), copies: 1, note: '' };
     const est = estFor(md);
@@ -172,6 +174,7 @@ export function wire() {
     const md = V.models[V.active];
     if (!md || $('qadd').disabled) return;
     $('qadd').disabled = true;
+    await nameColours(md);
     const s = scaledSize(md);
     const body = {
       path: md.path,

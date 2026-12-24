@@ -2,7 +2,7 @@
 // keyboard shortcuts (desktop only): the list in Help, and "?" on the library for the keys of that screen.
 // Markdown is turned into elements with textContent only, never innerHTML, so a page can not add markup.
 
-import { $, isTyping } from './utils.js';
+import { $, isTyping, marked } from './utils.js';
 
 // The guide's pages, in the order of the documentation website's menu.
 export const GUIDE = [
@@ -55,7 +55,7 @@ function el(tag, cls, text) {
 
 // ------------------------------------------------------------------ Markdown, the parts the guide uses
 // **bold**, `code`, [link](to) and ![picture](src); a link to another page of the guide stays in Help.
-function inline(text, page) {
+export function inline(text, page) {
   const frag = document.createDocumentFragment();
   const re = /(!?)\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|`([^`]+)`|\*\*([^*]+)\*\*/g;
   let at = 0;
@@ -63,8 +63,7 @@ function inline(text, page) {
   while ((m = re.exec(text))) {
     if (m.index > at) frag.append(text.slice(at, m.index));
     at = re.lastIndex;
-    if (m[4] != null) { frag.append(el('code', '', m[4])); continue; }
-    if (m[5] != null) { frag.append(el('b', '', m[5])); continue; }
+    if (m[4] != null || m[5] != null) { frag.append(marked(m[0])); continue; }
     if (m[1]) {
       const im = el('img');
       im.alt = m[2];
@@ -86,7 +85,8 @@ export function partHref(to, page) {
 }
 
 function link(label, to, page) {
-  const a = el('a', '', label);
+  const a = el('a');
+  a.append(marked(label));
   const inGuide = partHref(to, page);
   if (inGuide) a.href = inGuide;
   else if (/^https?:|^mailto:/.test(to)) { a.href = to; a.target = '_blank'; a.rel = 'noopener'; }
