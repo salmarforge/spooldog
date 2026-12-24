@@ -8,6 +8,8 @@ const src = (p) => readFileSync(new URL('../app/static/' + p, import.meta.url), 
 const fil = src('js/filaments.js');
 assert.match(fil, /function listHead\(\) \{\n\s+if \(leaveView\) \{ leaveView\(\); leaveView = null; \}/);
 assert.equal(fil.match(/^ {2}holdBack\(\);$/gm).length, 2);
+// and a step left behind for another page is not spent on the same list twice
+assert.match(fil, /if \(!leaveView && history\.state && history\.state\.backCloses\) history\.back\(\);/);
 
 // dialogs about the page under them go with it
 assert.match(src('js/tags.js'), /leaveCloses\(d\);\n\s+inp\.disabled/);
