@@ -11,6 +11,7 @@ import {
   card, svgIcon, toast, toastAction, ask, sure, section, emptyState, errorState, skeletonGrid, openPhoto,
   applyBadges,
 } from './ui.js';
+import { leaveCloses } from './backcloses.js';
 import { hidQ } from './filters.js';
 import { showDir, runSearch } from './browse.js';
 import { openTagEditor, startSelect } from './tags.js';
@@ -333,6 +334,7 @@ function mkDialog(title, cls) {
   f.append(el('h3', '', title));
   d.append(f);
   document.body.append(d);
+  leaveCloses(d);
   let downOn = null;
   d.onpointerdown = (e) => { downOn = e.target; };
   d.onclick = (e) => { if (e.target === d && downOn === d) d.close(); };

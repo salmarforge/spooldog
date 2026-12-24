@@ -1269,7 +1269,7 @@ export async function runSearch() {
       actionLabel: CTEXT.clear,
       onAction: () => { clearCredit(); redo(); },
     }));
-  } else if (sel.length) {
+  } else if (sel.length && !q) {
     main.append(emptyState({
       icon: 'tag',
       title: TEXT.noTagMatch,
@@ -1281,8 +1281,8 @@ export async function runSearch() {
     main.append(emptyState({
       icon: 'search',
       title: catScope() ? 'No matching catalogs' : 'No matching prints',
-      text: catScope() ? `No catalog matched “${q}”. Turn off Catalogs only to search single files too.`
-        : `Nothing matched “${q}”. Try shorter words${cfg.catalog ? ` or check the ${cfg.catalog.label} catalogs` : ''}.`,
+      text: catScope() ? `No catalog${sel.length ? ' with these tags' : ''} matched “${q}”. Turn off Catalogs only to search single files too.`
+        : `Nothing${sel.length ? ' with these tags' : ''} matched “${q}”. Try shorter words${cfg.catalog ? ` or check the ${cfg.catalog.label} catalogs` : ''}.`,
       actionLabel: 'Clear search',
       onAction: () => { $('q').value = ''; $('qClear').hidden = true; runSearch(); $('q').focus(); },
     }));
