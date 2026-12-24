@@ -9,6 +9,7 @@ import { state, DEMO_MESSAGE } from './api.js';
 import { gcodeLine, openGcode } from './gcodesheet.js';
 import { TEXT } from './filters.js';
 import { stampText } from './when.js';
+import { leaveCloses } from './backcloses.js';
 import { toPrint } from './toprint.js';
 
 // ------------------------------------------------------------------ SVG icon set
@@ -108,6 +109,7 @@ export function dialog(o) {
     f.append(row);
     d.append(f);
     document.body.append(d);
+    leaveCloses(d);
 
     let out = null;
     const sync = () => {

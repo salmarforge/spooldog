@@ -10,6 +10,8 @@ import { saysEmptyWrongly } from './uploadmsg.js';
 const SEEN = 'spooldog.welcome.later';
 const TIP_SEEN = 'spooldog.viewer.tip';
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+export const useFoldersLabel = (n) => (n === 1 ? 'Use this folder as a category' : 'Use these folders as categories');
+export const nowCategories = (n) => (n === 1 ? '1 folder is now a category.' : `${n} folders are now categories.`);
 
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
@@ -112,7 +114,7 @@ function build(f, card) {
   const row = el('div', { className: 'wl-actions' });
   const msg = el('p', { className: 'wl-err', role: 'alert', hidden: true });
   if (!empty && !f.indexing && f.folders.length && !f.configured) {
-    const use = btn('Use these folders as categories', async () => {
+    const use = btn(useFoldersLabel(f.folders.length), async () => {
       use.disabled = true;
       msg.hidden = true;
       try {
@@ -121,12 +123,12 @@ function build(f, card) {
         state.uploadsData = null;
         card.innerHTML = '';
         card.append(el('h2', { textContent: 'Done' }),
-          el('p', { className: 'wl-line', textContent: `${plural(f.folders.length, 'folder is', 'folders are')} now categories.` }),
+          el('p', { className: 'wl-line', textContent: nowCategories(f.folders.length) }),
           el('p', { className: 'wl-sub' }, 'Next, in ', setupLink(), ' you can start a catalog of your projects. Everything here can be changed there.'),
           el('div', { className: 'wl-actions' }, look && lookButton(f, card), btn('Open Setup', () => go('#s')), btn('Close', close)));
       } catch (e) {
         use.disabled = false;
-        msg.textContent = `Could not use these folders: ${e.message}`;
+        msg.textContent = `That did not work: ${e.message}`;
         msg.hidden = false;
       }
     }, 'mini on');
