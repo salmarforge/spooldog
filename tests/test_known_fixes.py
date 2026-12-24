@@ -23,6 +23,7 @@ os.makedirs(os.environ["PRINTS_DATA"])
 import backup  # noqa: E402  (needs the temp folders above)
 import queue_items  # noqa: E402
 import server  # noqa: E402
+import store  # noqa: E402
 
 
 def tearDownModule():
@@ -111,6 +112,80 @@ class BackupPaths(unittest.TestCase):
         write("other.json", now)
         backup.restore({"name": name})
         self.assertEqual(read("other.json"), {"paths": {"Gadgets/Secret": {"token": "new", "note": "n"}}, "password": "new"})
+
+class FirstSpool(unittest.TestCase):
+    ROW = {"colour": "Red", "hex": "#CC0000", "left_g": 500, "price": "20", "price_g": 1000}
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(dir=_TMP)
+        self.fil = store.FilamentStore(self.root, "Filaments.md")
+
+    def add(self):
+        rows, _v, _info = self.fil.edit({"op": "add", "row": self.ROW})
+        return [(r["colour"], r["left_g"], r["price"]) for r in rows]
+
+    def test_a_new_library_takes_its_first_spool(self):
+        self.assertEqual(self.add(), [("Red", 500, 20.0)])
+        self.assertEqual(len(self.add()), 2)
+
+    def test_adding_again_after_the_only_spool_was_removed(self):
+        self.add()
+        row = self.fil.parse()[0][0]
+        self.fil.edit({"op": "delete", "line": row["line"], "was": {"colour": "Red", "hex": "#CC0000"}})
+        self.assertEqual(self.add(), [("Red", 500, 20.0)])
+
+    def test_a_note_with_no_table_is_kept(self):
+        with open(self.fil.path, "w", encoding="utf-8") as f:
+            f.write("My shelf\n")
+        self.assertEqual(len(self.add()), 1)
+        with open(self.fil.path, encoding="utf-8") as f:
+            self.assertTrue(f.read().startswith("My shelf\n"))
+
+    def assert_refused_and_unchanged(self, text):
+        with open(self.fil.path, "wb") as f:
+            f.write(text)
+        with self.assertRaisesRegex(store.ValidationError, "no table to add to"):
+            self.add()
+        with open(self.fil.path, "rb") as f:
+            self.assertEqual(f.read(), text)
+
+    def test_another_table_is_not_written_into(self):
+        self.assert_refused_and_unchanged(b"| Shop | Phone |\r\n|---|---|\r\n| Corner | 1 |\r\n")
+
+    def test_a_key_above_the_spool_table_is_not_written_into(self):
+        self.assert_refused_and_unchanged(b"| Mark | Means |\n|---|---|\n| * | dry it |\n\n"
+                                          b"| Colour | Hex |\n|---|---|\n| Red | #CC0000 |\n")
+
+
+class EstimateFigures(unittest.TestCase):
+    def test_a_figure_that_is_no_number_does_not_break_the_queue(self):
+        os.makedirs(os.path.join(os.environ["PRINTS_ROOT"], "Things"), exist_ok=True)
+        with open(os.path.join(os.environ["PRINTS_ROOT"], "Things", "a.stl"), "w", encoding="utf-8") as f:
+            f.write("solid a\nendsolid a\n")
+        item = queue_items.q_add({"path": "Things/a.stl", "estimate": {"grams": 5, "minutes": 9}})
+        self.addCleanup(queue_items.q_delete, item["id"])
+        for bad in ("lots", float("inf"), float("nan"), 1e300, -1, None, [1]):
+            got = queue_items.q_change(item["id"], {"estimate": {"grams": bad, "minutes": bad}})
+            self.assertEqual(got["estimate"], {}, bad)
+            queue_items.q_list()
+        self.assertEqual(queue_items.q_change(item["id"], {"estimate": {"grams": "12.5", "minutes": 30}})["estimate"],
+                         {"grams": 12.5, "minutes": 30})
+        got = queue_items.q_change(item["id"], {"outcome": "printed", "grams": "1e999", "minutes": "1e999"})
+        self.assertNotIn("grams", got["log"][-1])
+        json.dumps(queue_items.q_list(), allow_nan=False)
+
+
+class PageDetails(unittest.TestCase):
+    def read(self, name):
+        with open(os.path.join(os.path.dirname(server.__file__), "static", name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_a_camera_that_answers_nothing_shows_no_broken_picture(self):
+        self.assertIn('<img id="pstripCam" alt="" hidden>', self.read("index.html"))
+        self.assertIn("shot.onerror = () => { shot.hidden = true; };", self.read("js/sheets.js"))
+
+    def test_a_long_spool_name_wraps_instead_of_running_under_the_buttons(self):
+        self.assertRegex(self.read("css/06-filaments.css"), r"\.frow b \{[^}]*overflow-wrap: anywhere")
 
 
 class SheetNamesTest(unittest.TestCase):
