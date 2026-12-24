@@ -39,4 +39,8 @@ assert.equal(shut, 1);
 
 // the label sheet goes with its page
 assert.match(readFileSync(new URL('../app/static/js/spoollabel.js', import.meta.url), 'utf8'), /showModal\(\);\n  leaveCloses\(d\);/);
+for (const f of ['headspool', 'ownpic', 'packfiles']) {
+  const s = readFileSync(new URL(`../app/static/js/${f}.js`, import.meta.url), 'utf8');
+  assert.equal(s.match(/leaveCloses\(d\);/g)?.length, s.match(/d\.showModal\(\);/g).length, f);
+}
 console.log('back closes: ok');

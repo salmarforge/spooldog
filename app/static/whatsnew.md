@@ -2,6 +2,10 @@
 
 ## 2026-12-24
 ### Fixed
+- **A file that is gone offers nothing to queue.** Its 3D view kept the buttons and the star.
+- **The details panel keeps its picture.** With much to show, it was squashed to nothing.
+- **A second upload of the same name is named as saved.** The message gave the old file's name.
+- **Head spool, picture, text and video boxes close with their page.** After Back they stayed open over the page before.
 - **Greek and Cyrillic names print on spool labels.** They came out as empty boxes; a letter no font has now shows as “?”, and the dialog says so.
 - **Setup keeps the other cards.** Saving one threw away what you had typed and not yet saved in another.
 - **Setup names a category it cannot save.** One typed twice or with a “/” no longer goes unsaved under “Categories saved”.

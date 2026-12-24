@@ -437,6 +437,7 @@
   border-color: var(--acc-hover);
 }
 #vtools button:disabled { opacity: 0.38; }
+#viewer.gone #vtools, #viewer.gone #tStar { display: none; }
 #swatch {
   flex: none;
   width: 13px;
