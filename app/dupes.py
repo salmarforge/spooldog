@@ -114,7 +114,7 @@ def _reason(err):
     if isinstance(err, meshio.MeshTooLarge):
         return "This model is too big to open here."
     if isinstance(err, meshio.MeshError):
-        return "This model can't be read: " + str(err)
+        return meshio.DAMAGED if str(err) == meshio.DAMAGED else "This model can't be read: " + str(err)
     if isinstance(err, zipfile.BadZipFile):
         return "This pack can't be opened."
     if isinstance(err, zipfile.LargeZipFile):

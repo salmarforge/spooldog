@@ -13,11 +13,13 @@ function check(triangles) {
 // ------------------------------------------------------------------ STL
 function readStl(buf) {
   const dv = new DataView(buf);
-  const n = buf.byteLength >= 84 ? dv.getUint32(80, true) : 0;
+  let n = buf.byteLength >= 84 ? dv.getUint32(80, true) : 0;
   const binary = buf.byteLength >= 84 && (buf.byteLength === 84 + n * 50 || !/^\s*solid[\s\S]*?facet/.test(new TextDecoder().decode(buf.slice(0, 1024))));
   if (binary) {
+    // a wrong count in the header: trust the size, as the server does
+    if (!n || buf.byteLength < 84 + n * 50) n = Math.floor((buf.byteLength - 84) / 50);
+    if (!n) throw damaged();
     check(n);
-    if (buf.byteLength < 84 + n * 50) throw damaged();
     const pos = new Float32Array(n * 9);
     for (let t = 0; t < n; t++) {
       for (let i = 0; i < 9; i++) pos[t * 9 + i] = dv.getFloat32(84 + t * 50 + 12 + i * 4, true);
@@ -65,8 +67,22 @@ async function unzip(buf) {
     if (dv.getUint32(at, true) !== 0x02014b50) throw damaged();
     const nameLength = dv.getUint16(at + 28, true);
     const name = new TextDecoder().decode(new Uint8Array(buf, at + 46, nameLength));
-    entries.set(name, { method: dv.getUint16(at + 10, true), packed: dv.getUint32(at + 20, true), size: dv.getUint32(at + 24, true), local: dv.getUint32(at + 42, true) });
-    at += 46 + nameLength + dv.getUint16(at + 30, true) + dv.getUint16(at + 32, true);
+    const extra = at + 46 + nameLength;
+    const extraEnd = extra + dv.getUint16(at + 30, true);
+    const e = { method: dv.getUint16(at + 10, true), size: dv.getUint32(at + 24, true), packed: dv.getUint32(at + 20, true), local: dv.getUint32(at + 42, true) };
+    // Some CAD programs write every entry as zip64: the real numbers follow in a field of their own, in this order.
+    for (let x = extra; x + 4 <= extraEnd; x += 4 + dv.getUint16(x + 2, true)) {
+      if (dv.getUint16(x, true) !== 1) continue;
+      let v = x + 4;
+      for (const k of ['size', 'packed', 'local']) {
+        if (e[k] !== 0xffffffff) continue;
+        e[k] = Number(dv.getBigUint64(v, true));
+        v += 8;
+      }
+      break;
+    }
+    entries.set(name, e);
+    at = extraEnd + dv.getUint16(at + 32, true);
   }
   return async (name) => {
     const e = entries.get(name.replace(/^\//, ''));
@@ -114,6 +130,18 @@ function parseModel(xml) {
   return { objects, items, unit: UNITS[unit && unit[1]] || 1 };
 }
 
+// Modifiers, negative volumes and support shapes of a slicer's project: "object id/part id". They are not the model.
+function helperParts(xml) {
+  const out = new Set();
+  for (const [, head, body] of (xml || '').matchAll(/<object\b([^>]*)>([\s\S]*?)<\/object>/g)) {
+    for (const [, part] of body.matchAll(/<part\b([^>]*)>/g)) {
+      const a = attrs(part);
+      if ((a.subtype || 'normal_part') !== 'normal_part') out.add(`${attrs(head).id}/${a.id}`);
+    }
+  }
+  return out;
+}
+
 async function read3mf(buf) {
   const file = await unzip(buf);
   const rels = await file('_rels/.rels');
@@ -130,10 +158,12 @@ async function read3mf(buf) {
     return models.get(key);
   };
   const top = await load(root);
+  const helpers = helperParts(await file('Metadata/model_settings.config'));
   const out = [];
   let count = 0;
-  const place = async (path, id, m, depth) => {
+  const place = async (path, id, m, depth, whole) => {
     if (depth > 8) throw damaged();
+    if (helpers.has(`${whole}/${id}`)) return;
     const o = (await load(path)).objects.get(id);
     if (!o) return;
     count += o.tris.length / 3;
@@ -142,18 +172,24 @@ async function read3mf(buf) {
       const x = o.verts[i * 3], y = o.verts[i * 3 + 1], z = o.verts[i * 3 + 2];
       for (let c = 0; c < 3; c++) out.push((x * m[c] + y * m[3 + c] + z * m[6 + c] + m[9 + c]) * top.unit);
     }
-    for (const part of o.parts) await place(part.path || path, part.objectid, combine(matrix(part.transform), m), depth + 1);
+    for (const part of o.parts) await place(part.path || path, part.objectid, combine(matrix(part.transform), m), depth + 1, whole);
   };
-  for (const item of top.items) await place(item.path || root, item.objectid, matrix(item.transform), 0);
+  for (const item of top.items) await place(item.path || root, item.objectid, matrix(item.transform), 0, item.objectid);
   return Float32Array.from(out);
 }
 
 export async function readModel(buf, name) {
   const ext = name.toLowerCase().split('.').pop();
-  const pos = ext === 'stl' ? readStl(buf) : ext === 'obj' ? readObj(buf) : await read3mf(buf);
+  let pos = ext === 'stl' ? readStl(buf) : ext === 'obj' ? readObj(buf) : await read3mf(buf);
+  if (!pos.length) throw new Refused('There is no model in this file.');
+  // Faces with scrambled numbers are left out, as the server does; when that is half of them the file is damaged.
+  const fine = (v) => Math.abs(v) < 1e9;
+  if (!pos.every(fine)) {
+    const all = pos.length;
+    pos = pos.filter((_, i) => { const f = i - (i % 9); return pos.subarray(f, f + 9).every(fine); });
+    if (2 * pos.length <= all) throw damaged();
+  }
   const n = pos.length / 9;
-  if (!n) throw new Refused('There is no model in this file.');
-  if (!pos.every(Number.isFinite)) throw damaged();
   return { pos, groups: [{ start: 0, count: n, slot: 0, hex: null, name: '' }], n, total: n };
 }
 

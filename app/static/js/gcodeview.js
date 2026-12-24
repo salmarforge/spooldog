@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from '/vendor/OrbitControls.js';
 import { KIND } from './gcodeparse.js';
+import { stylesheet } from './stylesheet.js';
 
 // What a phone can draw and keep: about 25 bytes and 8 triangles a line.
 const PHONE = { limit: 600000, maxBytes: 500e6 };
@@ -72,17 +73,10 @@ const btn = (cls, text, label) => {
 };
 const rgb = (hex) => new THREE.Vector3(...[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255));
 
-function styles() {
-  if (document.querySelector('link[data-gview]')) return;
-  const l = el('link');
-  l.rel = 'stylesheet';
-  l.href = import.meta.resolve ? import.meta.resolve('/gcodeview.css') : '/gcodeview.css';
-  l.dataset.gview = '';
-  document.head.append(l);
-}
+const styles = () => stylesheet(import.meta.resolve ? import.meta.resolve('/gcodeview.css') : '/gcodeview.css');
 
 export function openLayers(item) {
-  styles();
+  const styled = styles();
   const limits = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900 ? PHONE : DESKTOP;
 
   const d = el('dialog', 'gview');
@@ -125,10 +119,11 @@ export function openLayers(item) {
 
   const fail = (text) => { status.textContent = text; status.hidden = false; };
   worker.onerror = () => fail('This file could not be shown on this device.');
-  worker.onmessage = ({ data }) => {
+  worker.onmessage = async ({ data }) => {
     if (data.progress != null) { status.textContent = `Reading… ${Math.round(data.progress * 100)}%`; return; }
     worker.terminate();
     worker = null;
+    await styled;      // the first view is framed to the canvas, which has its size only then
     if (closed) return;
     if (data.error) fail(data.error);
     else if (!data.result.count) fail('No printed lines were found in this file.');

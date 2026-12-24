@@ -14,11 +14,16 @@ import re
 import shutil
 import tempfile
 import zipfile
+import zlib
 import xml.etree.ElementTree as ET
 
 import profiles
 import prusa3mf
 import spoolmatch
+
+DAMAGED = "This project could not be read. It may be damaged."
+# What a cut-off or scrambled project makes the readers raise (ConvertError, a ValueError, is caught before these)
+_BROKEN = (ValueError, LookupError, EOFError, RuntimeError, zlib.error, zipfile.BadZipFile)
 
 MAX_META_BYTES = 16 * 1024 * 1024
 MAX_MODEL_BYTES = 400 * 1024 * 1024
@@ -1032,6 +1037,42 @@ def _should_drop_entry(name: str) -> bool:
     return False
 
 
+_HEIGHT_KINDS = {"0": ("Colour change", "Colour changes"), "1": ("Pause", "Pauses"), "2": ("Filament change", "Filament changes")}
+
+
+def _height_notes(raw: bytes, wanted: set, several: bool) -> list[str]:
+    """In words, the pauses and colour changes set at a height on the wanted plates: the copy leaves them out."""
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return ["Pauses or colour changes set at a height: add them again in the slicer"]
+    out = []
+    for i, plate in enumerate(root.findall("plate"), 1):
+        info = plate.find("plate_info")
+        number = _parse_slot_int(info.get("id")) if info is not None else None
+        number = number or i
+        if number not in wanted:
+            continue
+        heights = {}
+        for layer in plate.findall("layer"):
+            kind = _HEIGHT_KINDS.get(layer.get("type"), ("Custom G-code", "Custom G-code"))
+            try:
+                z = float(layer.get("top_z"))
+            except (TypeError, ValueError):
+                continue
+            heights.setdefault(kind, set()).add(f"{z:.2f}".rstrip("0").rstrip("."))
+        on = f" on plate {number}" if several else ""
+        for (one, many), at in heights.items():
+            at = sorted(at, key=float)
+            if len(at) == 1:
+                out.append(f"{one} at {at[0]} mm{on}: add it again in the slicer")
+            elif len(at) <= 6:
+                out.append(f"{many} at {', '.join(at[:-1])} and {at[-1]} mm{on}: add them again in the slicer")
+            else:
+                out.append(f"{many} at {len(at)} heights, {at[0]} to {at[-1]} mm{on}: add them again in the slicer")
+    return out
+
+
 def _rewrite_model_settings(raw: bytes, slot_map: dict[int, int],
                             same_machine: bool = True, diff_nozzle: bool = False) -> tuple[bytes, list[dict]]:
     """Remap `<metadata key="extruder" value="..."/>` and drop printer-tuned per-object/part settings
@@ -1322,6 +1363,9 @@ def convert(path: str, target: dict, mapping=None, out_path: str = None, base_co
             for info in zin.infolist():
                 name = info.filename
                 if _should_drop_entry(name):
+                    if name.lower() == "metadata/custom_gcode_per_layer.xml":
+                        for text in _height_notes(_read_zip_bounded(zin, name, MAX_META_BYTES), wanted, len(numbers) > 1):
+                            skipped.append({"key": "note", "group": "check", "name": text, "reason": "set at a height"})
                     if name.lower() != "metadata/project_settings.config":
                         dropped_files.append(name)
                     continue
@@ -1796,6 +1840,12 @@ def _requested_plates(body: dict):
     return set(numbers), None
 
 
+def _damaged(rel: str, err: Exception) -> tuple[int, dict]:
+    from config import log
+    log("convert: could not read", rel, repr(err)[:200])
+    return 400, {"error": DAMAGED}
+
+
 def api_inspect(body: dict) -> tuple[int, dict]:
     """Handle POST /api/convert/inspect."""
     import queue_service
@@ -1810,6 +1860,8 @@ def api_inspect(body: dict) -> tuple[int, dict]:
         proj = read_project(disk, wanted, require_orca=True)
     except ConvertError as e:
         return 400, {"error": str(e)}
+    except _BROKEN as e:
+        return _damaged(rel, e)
     numbers = [p["n"] for p in proj["plates"]]
     if wanted is not None and not wanted <= set(numbers):
         return 400, {"error": "That project has no such plate."}
@@ -1894,6 +1946,8 @@ def api_convert(body: dict) -> tuple[int, dict]:
         proj = read_project(disk, wanted, require_orca=True)
     except ConvertError as e:
         return 400, {"error": str(e)}
+    except _BROKEN as e:
+        return _damaged(rel, e)
     numbers = [p["n"] for p in proj["plates"]]
     if wanted is not None and not wanted <= set(numbers):
         return 400, {"error": "That project has no such plate."}
@@ -2048,6 +2102,8 @@ def api_convert(body: dict) -> tuple[int, dict]:
         return 400, {"error": f"Could not write converted 3MF: {e}"}
     except ConvertError as e:
         return 400, {"error": str(e)}
+    except _BROKEN as e:
+        return _damaged(rel, e)
 
     library.INDEX_WAKE.set()
     rel_out = os.path.relpath(rep["out_path"], config.ROOT).replace(os.sep, "/")
