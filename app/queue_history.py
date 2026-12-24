@@ -58,7 +58,7 @@ def _history_rows(items):
         if left > 0 and it.get("status") == "printed":
             t = next((h["t"] for h in reversed(it.get("history", [])) if h.get("status") == "printed"), None)
             if t:
-                mine.append({"t": t, "outcome": "printed", "minutes": None, "grams": None, "copies": left})
+                mine.append({"t": t, "outcome": "printed", "minutes": None, "grams": None, "copies": left, "by_hand": True})
         for r in mine:
             if r["outcome"] == "printed":       # the job's own numbers, else the saved estimate
                 r["minutes"] = r["minutes"] if r["minutes"] is not None else est.get("minutes")

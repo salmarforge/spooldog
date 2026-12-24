@@ -22,6 +22,9 @@ _GONE = ("The file for this one is gone: it was moved, renamed or deleted. "
 def _last_time(it):
     """How the job came out: outcome, day, minutes, grams, the last photo and the person's last note."""
     rows = sorted(_history_rows([it]), key=lambda r: r["t"])
+    logged = [r for r in rows if not r.get("by_hand")]      # the other copies' row has no numbers of its own
+    if any(r["outcome"] == "printed" for r in logged):
+        rows = logged
     log_ = it.get("log", [])
     photo = next((e for e in reversed(log_) if e.get("photo")), {})
     note = next((e["note"] for e in reversed(log_) if e.get("note") and not e.get("photo") and not e.get("outcome")
