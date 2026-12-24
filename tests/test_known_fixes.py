@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import threading
 import re
@@ -24,6 +25,7 @@ os.makedirs(os.environ["PRINTS_ROOT"])
 os.makedirs(os.environ["PRINTS_DATA"])
 
 import backup  # noqa: E402  (needs the temp folders above)
+import library  # noqa: E402
 import queue_items  # noqa: E402
 import server  # noqa: E402
 import store  # noqa: E402
@@ -189,6 +191,64 @@ class PageDetails(unittest.TestCase):
 
     def test_a_long_spool_name_wraps_instead_of_running_under_the_buttons(self):
         self.assertRegex(self.read("css/06-filaments.css"), r"\.frow b \{[^}]*overflow-wrap: anywhere")
+
+    def test_sorting_and_flat_view_keep_packs_pictures_and_other_files(self):
+        js = self.read("js/browse.js")
+        grid = js[js.index("async function showGrid("):js.index("async function searchGrid(")]
+        for part in ("!tbNarrowed(false) && (!tb.flat || !data.total)", "gridRest(path, plain, data, tb.flat)",
+                     "packSection(rest.archives", "pictureSection(rest.pictures)", "fileRows(rest.files)"):
+            self.assertIn(part, grid)
+
+    def test_the_selection_bar_keeps_its_labels_and_count_readable(self):
+        self.assertIn("#selbar .mini { flex: 1 1 28%;", self.read("css/13-toolbar.css"))
+        css = self.read("css/12-cards-tags-planner.css")
+        self.assertIn("#selCount { flex: 1 0 auto;", css)
+        self.assertIn("width: max-content;", css)
+
+    def test_closing_the_welcome_card_brings_back_the_empty_library_text(self):
+        js = self.read("js/welcome.js")
+        self.assertIn("e.hidden = true;", js)
+        self.assertIn("e.hidden = false;", js)
+        self.assertNotIn("e.remove()", js)
+
+    def test_try_with_no_file_name_says_so(self):
+        self.assertIn("Type a file name first.", self.read("js/setup.js"))
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class SortedFolder(unittest.TestCase):
+    """What the page adds to a sorted folder, worked out by its own function from the server's two answers."""
+
+    @classmethod
+    def setUpClass(cls):
+        root = os.environ["PRINTS_ROOT"]
+        for name in ("Toys/Boat/hull.stl", "Toys/Boat/photos/a.jpg", "Toys/Car/files/car.stl", "Toys/Car/files/pic.jpg",
+                     "Shelf/Robot/source/arm.stl", "Shelf/Robot/photos/b.jpg"):
+            os.makedirs(os.path.dirname(os.path.join(root, name)), exist_ok=True)
+            with open(os.path.join(root, name), "wb") as f:
+                f.write(b"x")
+        os.makedirs(os.path.join(root, "Toys", "New project"))
+        with zipfile.ZipFile(os.path.join(root, "Toys", "pack.zip"), "w") as z:
+            z.writestr("kit/part.stl", "x")
+            z.writestr("kit/p.jpg", "x")
+        library.build_index()
+
+    def rest(self, path):
+        plain, data = library.list_dir(path), library.grid(path, sort="size")
+        with open(os.path.join(os.path.dirname(server.__file__), "static", "js", "browse.js"), encoding="utf-8") as f:
+            fn = re.search(r"^export (function gridRest\(.*?^})", f.read(), re.M | re.S).group(1)
+        js = fn + "\nconsole.log(JSON.stringify(gridRest(...JSON.parse(process.argv[1]), false)))"
+        out = subprocess.run(["node", "-e", js, json.dumps([path, plain, data])], capture_output=True, text=True, check=True)
+        return {k: [x["name"] for x in v] for k, v in json.loads(out.stdout).items()}
+
+    def test_folders_without_models_stay(self):
+        self.assertEqual(self.rest("Toys")["folders"], ["New project"])
+        self.assertEqual(self.rest("Toys/Boat")["folders"], ["photos"])
+        self.assertEqual(self.rest("Shelf/Robot")["folders"], ["photos"])
+
+    def test_files_one_level_down_stay_inside_their_folder(self):
+        for path in ("Toys/Car", "Toys/pack.zip"):
+            self.assertEqual(self.rest(path), {"folders": [], "archives": [], "pictures": [], "files": []}, path)
 
 
 class SheetNamesTest(unittest.TestCase):
