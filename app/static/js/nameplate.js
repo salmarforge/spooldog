@@ -139,6 +139,7 @@ function decodeNames(buf) {
   else {
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { text = new TextDecoder('windows-1252').decode(b); }
   }
+  if (/[\x00-\x08\x0e-\x19\x1b-\x1f]/.test(text)) return null;     // a spreadsheet or picture, not text
   return /[,\t]/.test(text) ? text : text.replace(/;/g, ',');
 }
 
@@ -511,6 +512,7 @@ function namesBlock() {
     if (f.size > 512 * 1024) { say('bad', `${f.name} is too big for a list of names.`); return; }
     let text;
     try { text = decodeNames(await f.arrayBuffer()); } catch { say('bad', `${f.name} could not be read.`); return; }
+    if (text === null) { say('bad', `${f.name} is not a text file. Save the spreadsheet as CSV and choose that file.`); return; }
     form.names = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
     box.value = form.names;
     countLine(out);
