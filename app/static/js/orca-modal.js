@@ -8,6 +8,7 @@ import {
 } from './utils.js';
 import { state, qpost } from './api.js';
 import { ask, toast } from './ui.js';
+import { backCloses } from './backcloses.js';
 
 let modalEl = null;
 
@@ -149,12 +150,15 @@ export function openOrcaModal({ profile, values, onApply, onSaved }) {
   win.className = 'orca-win';
   backdrop.append(win);
 
+  const forgetBack = backCloses(() => close());
   const close = () => {
+    forgetBack();
     window.removeEventListener('keydown', onKey);
     backdrop.remove();
     modalEl = null;
   };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  // Escape in a box asked over these settings closes that box only
+  const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) close(); };
   window.addEventListener('keydown', onKey);
   backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
 

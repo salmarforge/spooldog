@@ -689,6 +689,26 @@ class RestoreIntoRunningSite(unittest.TestCase):
         backup.restore({"name": made})          # a key is never used for another address
         self.assertEqual((settings.ai()["url"], settings.ai()["api_key"]), ("http://ai.example/v1", ""))
 
+    def test_a_folder_just_added_is_waiting_until_it_is_read(self):
+        import sources
+        other = tempfile.mkdtemp(dir=_TMP)
+        with mock.patch.object(library, "sources_changed"):
+            st, out = sources.add({"name": "Just added", "path": other})
+            sid = out["source"]["id"]
+            self.addCleanup(sources.reload)
+            self.addCleanup(sources.remove, sid)
+            self.assertEqual((st, out["source"]["state"]), (201, "waiting"))
+            sources.read_done(sid, 3)
+            self.assertEqual(sources._entry(sources.get(sid))["state"], "ok")
+            sources.change(sid, {"on": False})
+            self.assertEqual(sources.change(sid, {"on": True})[1]["source"]["state"], "waiting")
+
+    def test_a_broken_amf_says_it_is_damaged(self):
+        import meshio
+        with self.assertRaises(meshio.MeshError) as e:
+            meshio.read_mesh(b'<amf><object id="1">', ".amf")
+        self.assertEqual(str(e.exception), meshio.DAMAGED)
+
 
 if __name__ == "__main__":
     unittest.main()

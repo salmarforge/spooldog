@@ -40,3 +40,10 @@ finger('pointerdown', true, 10); finger('pointerdown', false, 80);      // a zoo
 finger('pointerup', true, 10); finger('pointerup', false, 80);
 assert.equal(taps, 1);
 console.log('two fingers: ok');
+
+// a file that fails to load shows no tool that needs its model
+const openJs = readFileSync(new URL('../app/static/js/viewer/open.js', import.meta.url), 'utf8');
+assert.match(openJs, /openPanel\(null\); \$\('viewer'\)\.classList\.add\('broken'\)/);
+assert.match(openJs, /classList\.remove\('gone', 'broken'\)/);
+assert.match(css, /#viewer\.broken :is\(#tColour, #tSize, #tAR, #tQueue\) \{ display: none; \}/);
+console.log('broken file: ok');

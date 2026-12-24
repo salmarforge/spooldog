@@ -2,6 +2,11 @@
 
 ## 2026-12-24
 ### Fixed
+- **A file that will not load offers nothing to queue.** Its “Add to print queue” button did nothing, and so did Colour.
+- **Naming a preset can be cancelled without losing your settings.** Escape in the name box also closed all the OrcaSlicer settings.
+- **Back closes the OrcaSlicer settings.** They stayed open over the page.
+- **A folder just added shows its files.** Setup said “0 files” and “Up to date” before it had read it.
+- **A broken AMF file says it may be damaged**, not where the reader stumbled.
 - **A file that is gone offers nothing to queue.** Its 3D view kept the buttons and the star.
 - **The details panel keeps its picture.** With much to show, it was squashed to nothing.
 - **A second upload of the same name is named as saved.** The message gave the old file's name.
