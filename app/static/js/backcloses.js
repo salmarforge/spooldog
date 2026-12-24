@@ -6,7 +6,8 @@ let opened = 0;
 export function backCloses(close) {
   const id = ++opened;
   let on = true;
-  const pop = () => { if (stop()) close(); };
+  // a step back that ends here closed something opened on top (the picker for another model), not this
+  const pop = () => { if (!(history.state && history.state.backCloses === id) && stop()) close(); };
   const stop = () => {
     if (!on) return false;
     on = false;

@@ -21,4 +21,11 @@ assert.deepEqual([closes, steps.length], [1, 1]);
 open();
 done();                                // its own button: the extra step goes too, and nothing is closed twice
 assert.deepEqual([closes, steps.length], [1, 1]);
+
+open();
+history.pushState(null);               // a picker opened over the preview, closed with Back: the preview stays
+history.back();
+assert.deepEqual([closes, steps.length], [1, 2]);
+history.back();
+assert.deepEqual([closes, steps.length], [2, 1]);
 console.log('back closes: ok');
