@@ -14,6 +14,8 @@ os.environ.setdefault("PRINTS_PRINTER_URL", "")
 
 import care  # noqa: E402
 from config import NotFound, ValidationError  # noqa: E402
+from queue_service import q_history  # noqa: E402
+from queue_again import _last_time  # noqa: E402
 from store import QUEUE_STORE  # noqa: E402
 
 OLD = int(time.mktime((2026, 11, 3, 7, 55, 0, 0, 0, -1)))
@@ -51,6 +53,26 @@ class Care(unittest.TestCase):
         self.assertEqual(care.view()["minutes"], 960 + 40 * 60)     # what fell off the list in between is not guessed
         care.count(lambda n: many)
         self.assertLessEqual(len(care.STORE.load()["seen"]), care.MAX_SEEN)
+
+    def test_history_counts_every_copy(self):
+        q = QUEUE_STORE.load()
+        q["items"] = [{"id": "00000002", "path": "a.stl", "status": "printed", "copies": 3,
+                       "history": [{"t": "2026-11-05 09:00", "status": "printed"}],
+                       "log": [{"t": "2026-11-04 07:55", "outcome": "printed", "note": ""}]}]
+        QUEUE_STORE.save(q)
+        self.assertEqual(sum(r["copies"] for d in q_history()["days"] for r in d["rows"]), 3)
+
+    def test_print_again_keeps_the_logged_numbers(self):
+        it = {"id": "00000003", "path": "a.stl", "status": "printed", "copies": 3, "estimate": {"minutes": 60, "grams": 20},
+              "history": [{"t": "2026-11-05 09:00", "status": "printed"}],
+              "log": [{"t": "2026-11-04 07:55", "outcome": "printed", "minutes": 100, "grams": 33, "note": ""}]}
+        for t in ("2026-11-05 09:00", "2026-11-04 07:55", "2026-11-03 07:55"):      # +1 last, same minute, log last
+            it["history"][0]["t"] = t
+            last = _last_time(it)
+            self.assertEqual((last["minutes"], last["grams"]), (100, 33), t)
+        it["history"][0]["t"] = "2026-11-05 09:00"
+        it["log"][0]["outcome"] = "failed"
+        self.assertEqual(_last_time(it)["outcome"], "printed")
 
     def test_due_done_undo(self):
         care.count(lambda n: [job(OLD + 86400 * 9, 14)])

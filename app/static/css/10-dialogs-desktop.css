@@ -313,6 +313,7 @@ dialog.movedlg .dbtns { margin-top: 0; }
   }
   #histBody { display: grid; grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); gap: 14px; }
   #histBody .hcard { margin-bottom: 0; }
+  #histBody > :is(.hdtop, .hmonth) { grid-column: 1 / -1; }
 
   .printer-grid {
     display: grid;
