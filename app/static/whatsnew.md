@@ -2,6 +2,10 @@
 
 ## 2026-12-24
 ### Fixed
+- **An assistant can no longer empty a note by leaving it out**, and copies of 0 or 2.7 and other wrong values get a plain answer.
+- **A folder cannot be queued as a print job.** An assistant could add one that nothing could print.
+- **A job you mark printed while it is being sent stays printed.** It went back to “On the printer”.
+- **Filing the same upload twice at once no longer says something went wrong.**
 - **A folder or a search no longer waits for the pictures of the page before.** While pictures were being drawn for the first time, the next page could show grey boxes for many seconds.
 - **The history's rows add up to their day.** Several copies of a print showed the time and grams of one beside the cost of all; the Printed page now says “each”, and the PDF shows the same cents as the site.
 - **“Done about” in the queue counts the copies still to print**, not the ones already done.
