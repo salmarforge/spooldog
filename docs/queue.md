@@ -15,7 +15,8 @@ note and the print profile. On the Queue page you can drag items into order, giv
 lists, each with a due date; a list says when it will be ready.
 
 When a print is over, press **How did it end?** and choose Printed, Failed or Cancelled. Only Printed counts as
-a copy done. With a [printer connected](printers.md) this happens by itself.
+a copy done. **+1** and setting an item to Printed also take the print's grams off its spool; **−** or
+setting it back gives them back. With a [printer connected](printers.md) this happens by itself.
 
 ## Can I print this now?
 

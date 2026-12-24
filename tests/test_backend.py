@@ -2691,7 +2691,7 @@ class BackendTestSuite(unittest.TestCase):
         black = add("#202225", 95, 2)           # 190 g of black against 100 + 50 on two black spools
         blue = add("#3A7BD5", 20)
         self.addCleanup(lambda: [self.json_req("DELETE", f"/api/queue/{i['id']}") for i in (black, blue)])
-        self.assertEqual(stock(), {"ok": False, "lines": ["Short by about 40 g of black PLA", "No spool near this colour: #3A7BD5"]})
+        self.assertEqual(stock(), {"ok": False, "lines": ["Short by about 40 g of black PLA", "No spool near this colour: blue"]})
 
         # printed: the grams go to Spoolman (the black spool with less left), once per job
         for _ in range(2):

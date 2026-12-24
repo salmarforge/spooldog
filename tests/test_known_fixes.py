@@ -186,6 +186,42 @@ class EstimateFigures(unittest.TestCase):
         json.dumps(queue_items.q_list(), allow_nan=False)
 
 
+class CopiesMarkedByHand(unittest.TestCase):
+    def test_plus_one_and_the_status_menu_take_grams_and_give_them_back(self):
+        os.makedirs(os.path.join(os.environ["PRINTS_ROOT"], "Things"), exist_ok=True)
+        with open(os.path.join(os.environ["PRINTS_ROOT"], "Things", "b.stl"), "w", encoding="utf-8") as f:
+            f.write("solid b\nendsolid b\n")
+        fil = store.FILAMENT_STORE
+        fil.edit({"op": "add", "row": {"colour": "Red", "hex": "#CC0000", "left_g": 500}})
+        self.addCleanup(os.remove, fil.path)
+        item = queue_items.q_add({"path": "Things/b.stl", "copies": 3, "colours": [{"hex": "#CC0000"}],
+                                  "estimate": {"grams": 30, "minutes": 9}})
+        self.addCleanup(queue_items.q_delete, item["id"])
+        change = lambda body: queue_items.q_change(item["id"], body)  # noqa: E731
+        left = lambda: int(fil.parse()[0][0]["left_g"])  # noqa: E731
+
+        got = change({"done": 1})
+        self.assertEqual((left(), got["log"][-1]["note"]), (470, "Printed (marked by hand)."))
+        change({"done": -1})
+        self.assertEqual((left(), change({"done": 1})["copies_done"], left()), (500, 1, 470))
+        change({"status": "printed"})                      # the two copies not counted yet
+        self.assertEqual(left(), 410)
+        change({"status": "printed"})
+        self.assertEqual(left(), 410)
+        change({"status": "queued"})
+        self.assertEqual(left(), 470)
+        change({"done": 2})
+        change({"status": "printed"})                      # all counted with +1 already
+        self.assertEqual(left(), 410)
+        change({"status": "queued"})
+        self.assertEqual(left(), 410)
+        change({"done": -2})
+        change({"status": "printed"})
+        change({"done": -1})                               # the +1 copy goes back, then the two from the menu
+        change({"status": "queued"})
+        self.assertEqual(left(), 500)
+
+
 class PageDetails(unittest.TestCase):
     def read(self, name):
         with open(os.path.join(os.path.dirname(server.__file__), "static", name), encoding="utf-8") as f:
@@ -197,6 +233,11 @@ class PageDetails(unittest.TestCase):
 
     def test_a_long_spool_name_wraps_instead_of_running_under_the_buttons(self):
         self.assertRegex(self.read("css/06-filaments.css"), r"\.frow b \{[^}]*overflow-wrap: anywhere")
+
+    def test_the_colour_picker_shows_whole_spool_names(self):
+        css = self.read("css/09-viewer.css")
+        self.assertIn(".chip span { max-width: 100%;", css)
+        self.assertNotRegex(css, r"(\.chip span|#cname) \{[^}]*ellipsis")
 
     def test_sorting_and_flat_view_keep_packs_pictures_and_other_files(self):
         js = self.read("js/browse.js")

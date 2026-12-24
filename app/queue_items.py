@@ -16,7 +16,7 @@ from library import resolve, version_of
 from store import QUEUE_STORE
 from queue_ask import ask_agents
 from queue_spools import _known_spools, _spool_warnings, list_stock
-from queue_fields import PICTURE_REFUSED, _apply_fields, _file_filaments
+from queue_fields import PICTURE_REFUSED, _apply_fields, _book_by_hand, _file_filaments
 from queue_lists import _check_list, queue_totals
 from queue_history import _cost_of, _cost_parts, _price_rows
 from queue_estimate import _fine_nozzle, estimate_get, estimate_start, file_estimate
@@ -116,7 +116,9 @@ def q_change(qid, body, agent=None):
             item["list"] = _check_list(q, str(body["list"]))
             items.append(items.pop(idx))
             idx = len(items) - 1
+        done, status = int(item.get("copies_done", 0)), item.get("status")
         _apply_fields(item, body, agent, new_fils)
+        _book_by_hand(item, body, done, status)
         mv = body.get("move")
         if mv in ("up", "down"):        # past the next unprinted item of the same list
             live = [i for i, it in enumerate(items) if it.get("status") != "printed" and it["list"] == item["list"]]

@@ -268,7 +268,8 @@ def list_stock(items, rows):
                    and (not mat or str(r.get("material") or "").strip().upper() == mat))
         if g > have:
             short.append(f"Short by about {max(1, round(g - have))} g of {_what(sp)}")
-    lines = short + [f"No spool near this colour: {hx}" for hx in nospool]
+    words = dict.fromkeys(spoolmatch.colour_word(hx) for hx in nospool)
+    lines = short + [f"No spool near this colour: {w}" for w in words]
     return {"ok": not lines, "lines": lines or ["Enough"]}
 
 

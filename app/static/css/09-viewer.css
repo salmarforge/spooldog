@@ -524,7 +524,7 @@
 }
 .tab i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.4); display: block; }
 .tab.on { border-color: var(--acc-border); color: var(--acc); background: var(--acc-soft); }
-#cname { font-size: 12.5px; color: var(--text-secondary); padding: 0 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#cname { font-size: 12.5px; color: var(--text-secondary); padding: 0 14px; overflow-wrap: anywhere; }
 #crow { display: flex; gap: 6px; overflow-x: auto; padding: 0 12px; scrollbar-width: none; align-items: center; }
 .cgrp {
   flex: none;
@@ -544,8 +544,9 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+  align-self: stretch;
   gap: 5px;
-  width: 62px;
+  width: 70px;
   padding: 7px 3px;
   border-radius: var(--r-sm);
   border: 1px solid transparent;
@@ -556,7 +557,7 @@
 }
 .chip:hover { background: var(--surface-2); }
 .chip i { width: 30px; height: 30px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.3); display: block; }
-.chip span { max-width: 58px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip span { max-width: 100%; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
 .chip.on { border-color: var(--acc); background: var(--acc-soft); color: var(--acc); }
 
 /* Reference photos pane */
