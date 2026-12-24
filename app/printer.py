@@ -17,6 +17,7 @@ import notify
 import printers
 import timelapse
 from config import PRINTER_URL, log
+from queue_fields import marked_for, settle
 from queue_spools import _job_hex
 from store import QUEUE_STORE
 
@@ -227,13 +228,21 @@ def mark_finished(jobs, on_mark):
         key = job_key(j)
         if key in seen:
             continue
+        def marked(it):         # a copy of it was marked by hand for this job
+            return outcome == "printed" and marked_for(it, j["end_time"]) is not None
+
         def open_for(it):       # not printed yet, and last changed before this job ended
+            if marked(it):
+                return True
             if it.get("status") == "printed":
                 return False
             last = max([_qtime(it.get("added"))] + [_qtime(h.get("t")) for h in it.get("history", [])])
             return j["end_time"] >= last + 60
 
         it = _best([x for x in items if open_for(x)], j["filename"])
+        by_hand = _best([x for x in items if marked(x)], j["filename"])
+        if by_hand is not None and matches(by_hand, j["filename"]) >= matches(it, j["filename"]):
+            it = by_hand
         for it in ([it] if it is not None else []):
             dur = int(j.get("print_duration") or 0)
             grams = ((j.get("metadata") or {}).get("filament_weight_total")) or None
@@ -256,6 +265,7 @@ def mark_finished(jobs, on_mark):
                     used = g
                 elif not grams:
                     grams = g
+            mark = marked_for(it, j["end_time"]) if outcome == "printed" else None
             on_mark(it["id"], {
                 **({} if used is None else {"used_g": used}), "used": took,
                 "outcome": outcome, "job": key, "log": note, "end": int(j["end_time"]),
@@ -263,7 +273,9 @@ def mark_finished(jobs, on_mark):
             })
             seen.add(key)
             it.setdefault("jobs", []).append(key)      # the same batch sees what this job did
-            if outcome == "printed":
+            if mark:
+                settle(it, mark)
+            elif outcome == "printed":
                 it["copies_done"] = int(it.get("copies_done", 0)) + 1
                 if it["copies_done"] >= int(it.get("copies", 1)):
                     it["status"] = "printed"
