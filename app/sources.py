@@ -164,7 +164,7 @@ def _entry(s, main=False):
         msg = f"Can't reach {s['path']} right now. Check that the drive is mounted."
     elif current == sid:
         state = "reading"
-    elif sid in waiting:
+    elif sid in waiting or (not main and not run):      # just added or switched on: not read yet
         state = "waiting"
     else:
         state = "ok"
@@ -286,6 +286,8 @@ def change(sid, body):
             s["name"] = name
         if on is not None:
             s["on"] = on
+        if not s["on"]:
+            _run.pop(sid, None)
         _save()
         out = dict(s)
     if name is not None and name != old_name:
