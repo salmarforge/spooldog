@@ -1,0 +1,31 @@
+// node tests/backcloses.test.mjs: Back closes a preview and stays on the page under it.
+import assert from 'node:assert/strict';
+import { backCloses } from '../app/static/js/backcloses.js';
+
+const steps = [null];
+globalThis.window = new EventTarget();
+globalThis.history = {
+  get state() { return steps.at(-1); },
+  pushState(s) { steps.push(s); },
+  back() { steps.pop(); window.dispatchEvent(new Event('popstate')); },
+};
+let closes = 0;
+let done;
+const open = () => { done = backCloses(() => { closes++; done(); }); };
+
+open();
+assert.equal(steps.length, 2);
+history.back();                        // Back: closed once, and still on the page
+assert.deepEqual([closes, steps.length], [1, 1]);
+
+open();
+done();                                // its own button: the extra step goes too, and nothing is closed twice
+assert.deepEqual([closes, steps.length], [1, 1]);
+
+open();
+history.pushState(null);               // a picker opened over the preview, closed with Back: the preview stays
+history.back();
+assert.deepEqual([closes, steps.length], [1, 2]);
+history.back();
+assert.deepEqual([closes, steps.length], [2, 1]);
+console.log('back closes: ok');

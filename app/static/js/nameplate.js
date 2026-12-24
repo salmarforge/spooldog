@@ -7,6 +7,7 @@
 import { $, viewHash, usable, swatchBg } from './utils.js';
 import { loadFilaments, go, back, hooks } from './api.js';
 import { toast } from './ui.js';
+import { backCloses } from './backcloses.js';
 import { groupBy } from './filaments.js';
 
 const MIN_MM = 4;
@@ -336,10 +337,15 @@ async function preview() {
   // face-down plates show their letters on the bed face, so open the preview looking at that face;
   // with a QR code or pockets, look straight at the back instead (the top when face down, the bed face when face up)
   const backOn = !!form.qr.trim() || !!form.pockets.length;
+  // the browser's (or the phone's) Back closes the preview, not the whole form
+  const closed = backCloses(() => { if (!$('viewer').hidden) $('vclose').click(); });
   hooks.openViewer(plateName() + '.3mf', {
     draft: d.key,
     view: backOn ? (form.face_down ? 'codeTop' : 'codeUnder') : form.face_down ? 'under' : '',
-    onClose: () => { if (!$('np').hidden) $('npPreview').focus(); },
+    onClose: () => {
+      closed();
+      if (!$('np').hidden) $('npPreview').focus();
+    },
   });
 }
 

@@ -3,7 +3,6 @@ record, both as PDF with the models' own pictures. The site's CSV files hold the
 these are for paper, so they hold what you look at while printing and nothing else."""
 import datetime
 import os
-import re
 import time
 
 from PIL import Image
@@ -12,6 +11,7 @@ import media
 import pdflib
 import settings
 from config import PHOTO_DIR, stem_of
+from names import sheet_name
 from queue_service import _check_list, q_history
 from store import QUEUE_STORE
 
@@ -217,7 +217,7 @@ def list_pdf(lid):
     if not items:
         sheet.room(ROW)
         sheet.page.text(LEFT, sheet.y + 16, "Nothing on this list.", 10, color=FAINT)
-    return (re.sub(r"[^A-Za-z0-9 _-]+", "", lst["name"]).strip() or "list") + ".pdf", doc.bytes()
+    return sheet_name(lst["name"]) + ".pdf", doc.bytes()
 
 
 def _history_cols():

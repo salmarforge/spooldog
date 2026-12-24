@@ -101,6 +101,7 @@
 /* Help */
 #help .help-keys, #help .help-list { max-width: 760px; }
 #help .help-keys { padding: 14px; }
+#help [data-part] { scroll-margin-top: 72px; }
 #help .help-keys h3 { margin: 16px 0 8px; font-size: 14px; font-weight: 650; }
 #help .help-list > h2 { margin: 18px 14px 0; }
 #help .help-list .mlist a { grid-template-columns: 1fr; }

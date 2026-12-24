@@ -7,6 +7,7 @@ import costs
 import settings
 import spoolmatch
 from config import HEX_RE, stem_of, ValidationError
+from names import sheet_name
 from store import FILAMENT_STORE, QUEUE_STORE
 from queue_spools import _hexdist, _job_hex, _job_material, _recorded_row, _same_spool_row, _spools_of, spool_rows
 from queue_lists import _check_list, _due_ts
@@ -306,5 +307,5 @@ def list_csv(lid):
         rows.append([it.get("title") or stem_of(it.get("path", "")), done, copies,
                      names.get(it.get("priority") or "normal"), "won't print" if it.get("wont_print") else it.get("status"),
                      it.get("outcome"), est.get("minutes"), est.get("grams"), lst.get("due")])
-    fname = (re.sub(r"[^A-Za-z0-9 _-]+", "", lst["name"]).strip() or "list") + ".csv"
+    fname = sheet_name(lst["name"]) + ".csv"
     return fname, _csv(["name", "copies done", "copies", "priority", "status", "last outcome", "minutes", "grams", "due"], rows)

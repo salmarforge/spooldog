@@ -1,4 +1,5 @@
 """File and folder names that fit on a disk."""
+import unicodedata
 
 
 def clip_name(name, chars, max_bytes=200):
@@ -19,3 +20,9 @@ def path_fixer(old, new=None):
             at = at.rpartition("/")[0]
         return p
     return fix
+
+
+def sheet_name(name, fallback="list"):
+    """A list's name as a file to download: letters of any alphabet stay, marks a disk may refuse go."""
+    kept = "".join(c for c in unicodedata.normalize("NFC", str(name)) if c.isalnum() or c in " _-" or unicodedata.category(c)[0] == "M")
+    return clip_name(" ".join(kept.split()), 100).strip() or fallback

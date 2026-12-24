@@ -63,6 +63,7 @@ _QR_HOLE_CLEAR_MM = 1.0
 _QR_GROW_LIMIT_MM = 30.0
 _QR_TEXT_ERROR = "QR text must be a link or a short note of at most 100 characters."
 _QR_TOO_LONG_ERROR = "That QR text is too long for the back of a nameplate."
+_QR_ROOM_MAX = 2.5            # how much more than the code itself a plate may keep free for it
 _QR_ROOM_ERROR = "There is no room for a QR code on the back of this plate."
 _QR_THIN_ERROR = "The plate is too thin for a QR code on the back."
 _POCKET_PRESETS = {
@@ -3048,7 +3049,7 @@ def _plate_recess_body(outer, holes, recesses, z0: float, z1: float, back_at_top
     return body
 
 
-def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
+def build(spec: dict, font_path: str = DEFAULT_FONT, _room=None) -> dict:
     """Build a two-colour nameplate from spec.
 
     Returns:
@@ -3062,6 +3063,9 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     letters sit at z 0..text_mm inlaid into the plate, which fills the rest of the plate outline at
     that height and closes over them at z text_mm..text_mm+plate_mm, so both colours share the bottom
     face and the letter face comes out level with the plate.
+
+    _room is build()'s own: (side, width, height), the square to keep free around the name for a QR code the
+    plate cannot carry otherwise, and the size of the plate without it.
     """
     if not isinstance(spec, dict):
         return {"ok": False, "error": "Spec must be an object.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
@@ -3186,6 +3190,14 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
                 }
                 if icon_kind == "builtin":
                     icon_info["name"] = str(icon_spec.get("name") or "").strip().lower()
+
+    # A QR code bigger than the name gets its room here, so the holes and the slot are laid out around it too.
+    if _room is not None:
+        half = 0.5 * _room[0]
+        cx, cy = 0.5 * (txmin + txmax), 0.5 * (tymin + tymax)
+        txmin, txmax = min(txmin, cx - half), max(txmax, cx + half)
+        tymin, tymax = min(tymin, cy - half), max(tymax, cy + half)
+        text_w, text_h = max(text_w, txmax - txmin), max(text_h, tymax - tymin)
 
     # Compute plate size, text offset, and the chosen hanging (keyring hole, screw holes, lanyard slot)
     plate_holes = []
@@ -3419,9 +3431,20 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
                 mode="ends" if fixing in ("keyring", "screws") else "slot" if fixing == "slot" else "plain",
             )
             if grown is None:
-                return {"ok": False, "error": _QR_ROOM_ERROR, "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": warnings}
+                # Growing the finished outline is not enough: lay the plate out again around the code itself, a
+                # little roomier each time, because an oval or a hole takes some of it.
+                side = (len(qr_grid) + 2 * _QR_QUIET_MODULES) * _QR_MIN_MODULE_MM + 2.0 * _QR_EDGE_CLEAR_MM
+                room = side if _room is None else _room[0] * 1.08
+                if room > side * _QR_ROOM_MAX:
+                    return {"ok": False, "error": _QR_ROOM_ERROR, "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": warnings}
+                return build(spec, font_path, _room=(room, *(_room[1:] if _room else (plate_w, plate_h))))
             plate_w, plate_h, plate_outer, placed, grew_mm, grew_word = grown
-            warnings.append(f"The plate is {grew_mm:.0f} mm {grew_word} so the QR code fits on the back.")
+            if _room is None:
+                warnings.append(f"The plate is {grew_mm:.0f} mm {grew_word} so the QR code fits on the back.")
+        if _room is not None:
+            wider, taller = plate_w - _room[1], plate_h - _room[2]
+            grew_word = "bigger" if min(wider, taller) >= 0.5 else "wider" if wider > taller else "taller"
+            warnings.append(f"The plate is {max(wider, taller):.0f} mm {grew_word} so the QR code fits on the back.")
         qr_cx, qr_cy, qr_half, qr_module = placed
         code_square = _qr_rect_contour(qr_cx - qr_half, qr_cy - qr_half, qr_cx + qr_half, qr_cy + qr_half, True)
         light_groups = _qr_light_groups(qr_grid, qr_cx, qr_cy, qr_half, not face_down)
@@ -3455,6 +3478,11 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
 
         placed = _pocket_places(plate_outer, forbidden, pocket_blocks, text_cx, text_cy, text_hw, text_hh)
         if placed is None:
+            if qr_info is not None:       # beside the name and the code together, whichever sticks out further
+                x_lo, x_hi = min(x_lo, qr_cx - qr_half), max(x_hi, qr_cx + qr_half)
+                y_lo, y_hi = min(y_lo, qr_cy - qr_half), max(y_hi, qr_cy + qr_half)
+                text_cx, text_cy = 0.5 * (x_lo + x_hi), 0.5 * (y_lo + y_hi)
+                text_hw, text_hh = 0.5 * (x_hi - x_lo), 0.5 * (y_hi - y_lo)
             grown = _pocket_grown_to_fit(
                 plate_w, plate_h, shape, corner_mm, forbidden, pocket_blocks,
                 "ends" if fixing in ("keyring", "screws") else "slot" if fixing == "slot" else "plain",
@@ -3593,18 +3621,22 @@ def _mesh_xml(verts: np.ndarray, tris: np.ndarray) -> str:
     )
 
 
-def _custom_gcode_per_layer_xml(top_z_mm: float, colour_hex: str) -> str:
+def _custom_gcode_per_layer_xml(top_z_mm: float, colour_hex: str, plates: int = 1) -> str:
+    """The filament swap for each plate of the project: the slicer keeps these per plate, so a plate not listed gets none."""
     z_str = f"{float(top_z_mm):.4f}".rstrip("0")
     if z_str.endswith("."):
         z_str += "0"
     return (
         '<?xml version="1.0" encoding="utf-8"?>\n'
         "<custom_gcodes_per_layer>\n"
-        "  <plate>\n"
-        '    <plate_info id="1"/>\n'
-        f'    <layer top_z="{z_str}" type="0" extruder="2" color="{colour_hex}" extra="" gcode="color_change"/>\n'
-        '    <mode value="SingleExtruder"/>\n'
-        "  </plate>\n"
+        + "".join(
+            "  <plate>\n"
+            f'    <plate_info id="{n}"/>\n'
+            f'    <layer top_z="{z_str}" type="0" extruder="2" color="{colour_hex}" extra="" gcode="color_change"/>\n'
+            '    <mode value="SingleExtruder"/>\n'
+            "  </plate>\n"
+            for n in range(1, plates + 1)
+        ) +
         "</custom_gcodes_per_layer>\n"
     )
 
@@ -4348,8 +4380,9 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
         zf.writestr("Metadata/model_settings.config", model_settings_xml)
         zf.writestr("Metadata/project_settings.config", json.dumps(project_cfg, indent=2))
         if colour_change:
-            # Written once: per layer height, the same across all plates, above the thickest plate built.
-            zf.writestr("Metadata/custom_gcode_per_layer.xml", _custom_gcode_per_layer_xml(built_plate_mm + 0.01, text_col))
+            # The same height on every plate, above the thickest nameplate built.
+            zf.writestr("Metadata/custom_gcode_per_layer.xml",
+                        _custom_gcode_per_layer_xml(built_plate_mm + 0.01, text_col, plate_count))
 
     return {
         "ok": True,
@@ -4660,9 +4693,13 @@ def _normalize_batch_spec(spec) -> tuple[dict | None, str | None]:
     return out, None
 
 
+# Raise it when the same choices give another file, so a draft kept from before an update is not used again.
+_BUILD_VERSION = b"2"
+
+
 def _spec_key(norm_spec: dict) -> str:
     payload = json.dumps(norm_spec, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()[:20]
+    return hashlib.sha256(_BUILD_VERSION + payload).hexdigest()[:20]
 
 
 def _prune_drafts(draft_dir: str, keep: int = _MAX_DRAFTS) -> None:

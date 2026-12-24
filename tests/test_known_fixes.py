@@ -188,5 +188,19 @@ class PageDetails(unittest.TestCase):
         self.assertRegex(self.read("css/06-filaments.css"), r"\.frow b \{[^}]*overflow-wrap: anywhere")
 
 
+class SheetNamesTest(unittest.TestCase):
+    """A list's name on its PDF sheet, and as the name of the files it downloads as."""
+
+    def test_letters_keep_their_shape_in_names(self):
+        import names
+        import pdflib
+        self.assertEqual(pdflib.latin("Święta mała łódź Đorđe ışık é ø"), "Swieta mala lódz Dorde isik é ø")
+        self.assertEqual(names.sheet_name("Święta: mała łódź é"), "Święta mała łódź é")
+        self.assertEqual(names.sheet_name("Подарки"), "Подарки")
+        self.assertEqual(names.sheet_name('../a\\b"c\r\n'), "abc")
+        self.assertEqual(names.sheet_name("🎄 ?"), "list")
+        self.assertLessEqual(len(names.sheet_name("赠" * 300).encode()), 200)
+
+
 if __name__ == "__main__":
     unittest.main()
