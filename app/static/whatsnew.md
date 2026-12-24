@@ -2,6 +2,11 @@
 
 ## 2026-12-24
 ### Fixed
+- **A time-lapse that breaks off is closed where it stopped.** After a power cut it could gain a picture hours later, or run on into the next print of the same file.
+- **A tag you typed is kept when you press Done.** It was dropped unless you pressed Add first.
+- **The same wish sent twice is one wish.**
+- **The wish page says when there is no connection**, and loads the models once it is back.
+- **A catalog shows a file once**, even when it was listed twice.
 - **AR works for very large models.** A model with millions of triangles opened in the viewer but could not be made into an AR file.
 - **The print log no longer looks empty while the printer is silent.** It keeps what it had, or says it could not be read, and fills in when the printer answers again.
 - **A stopped print no longer shows the whole file’s grams** in the history when the printer did not say how much it used.

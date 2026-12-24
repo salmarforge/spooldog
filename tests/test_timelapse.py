@@ -136,6 +136,23 @@ ids = [r["id"] for r in w.rec.all()]
 check(len(ids) == 3 and ids[-1] == first, f"two newest and the kept one stay {ids}")
 check(w.rec.listing()["bytes"] > 0, "space used")
 
+# one that broke off: the printer comes back much later, idle or on the same file again
+w = World(os.path.join(tmp, "broke"))
+w.run(10)
+last = w.rec.all()[0]["frames"]
+w.next()
+w.end("standby")
+r = w.rec.all()[0]
+check(r["frames"] == last and r["end"] == last[-1], f"closed where it broke off {r}")
+w.next()
+w.run(10)
+w.next()
+w.run(10)
+check(len(w.rec.all()) == 3, f"the next print of the same file is its own {len(w.rec.all())}")
+w.now += 3600
+w.run(5)
+check(len(w.rec.all()) == 3, "the same print, out of reach for an hour, goes on")
+
 # saving as a file, as the helper process does it
 r = w.rec.all()[0]
 out = os.path.join(tmp, "out.webp")

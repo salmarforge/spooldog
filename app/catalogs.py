@@ -222,7 +222,7 @@ def live():
         if rec.get("kind") != "hand":
             continue
         cid = ID_PREFIX + rec["id"]
-        files = [p for p in rec.get("files", []) if p not in lv.member]
+        files = [p for p in dict.fromkeys(rec.get("files", [])) if p not in lv.member]
         parts = [p for p in files if ext_of(p) in MODEL_EXT and _base(p) in _names(b, _parent(p))]
         att = [p for p in files if ext_of(p) in ATTACH_EXT]
         for p in files:

@@ -834,5 +834,24 @@ class DoorSendAndFiling(unittest.TestCase):
             filer.file_one(self.root, os.environ["PRINTS_DATA"], "twice.stl", "Cat", targets={"Cat": ""})
 
 
+class AskedTwice(unittest.TestCase):
+    def test_the_same_wish_is_one_wish(self):
+        import wishes
+        path = "Toys/top.stl"
+        self.addCleanup(wishes.WISH_STORE.save, wishes.WISH_STORE.load())
+        with mock.patch.object(wishes, "shown", return_value={path: (0, "")}):
+            for who in ("Sam", " sam ", "Kim"):
+                wishes.add({"path": path, "who": who})
+        self.assertEqual([w["who"] for w in wishes.WISH_STORE.load()["wishes"]], ["Sam", "Kim"])
+
+    def test_a_file_listed_twice_in_a_catalog_is_one_part(self):
+        import catalogs
+        self.addCleanup(catalogs.STORE.save, catalogs.STORE.load())
+        catalogs.STORE.save({"version": 1, "catalogs": [{"id": "0000abcd", "kind": "hand", "name": "Set",
+                                                         "files": ["S/a.stl", "S/b.stl", "S/a.stl"]}]})
+        with mock.patch.object(catalogs, "_names", return_value=("a.stl", "b.stl")):
+            self.assertEqual(catalogs.live().cats["@catalog/0000abcd"]["parts"], ["S/a.stl", "S/b.stl"])
+
+
 if __name__ == "__main__":
     unittest.main()

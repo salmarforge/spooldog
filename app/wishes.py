@@ -91,6 +91,9 @@ def add(body):
     with WISH_STORE.lock:
         data = WISH_STORE.load()
         rows = data["wishes"]
+        if any(w["state"] == "asked" and w["path"] == path and w["who"].lower() == who.lower() and w["colour"] == colour
+               for w in rows):
+            return          # asked already: the same wish sent again is one wish
         if sum(w["state"] == "asked" for w in rows) >= MAX_WAITING:
             raise ValidationError("There are a lot of wishes waiting already. Ask again when some are answered.")
         rows.append({"id": secrets.token_hex(4), "path": path, "title": _title(path), "who": who, "colour": colour,
