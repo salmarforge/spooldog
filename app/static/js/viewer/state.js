@@ -23,7 +23,7 @@ export const V = {
   localFile: null,    // a file from this device that is on screen, not uploaded
   stopCad: null,      // ends the STEP reader while it works
 };
-export const later = {};     // openPanel, renderPills
+export const later = {};     // openPanel, renderPills, followActive
 
 export const canvas = $('c');
 

@@ -7,6 +7,17 @@
 - **A stopped print no longer shows the whole file’s grams** in the history when the printer did not say how much it used.
 - **Large phone pictures can be a model’s own picture**, and one that is still too large now says so.
 - **A see-through picture added as a reference photo** gets a white background instead of a black one.
+- **A file that cannot be drawn shows no tools.** The panel kept the last model's size and spools.
+- **Comparing two models, the spool line follows the one you pick.** It stayed on the first. Back on a file opened from your device, its own name and download show again.
+- **The ⋯ menu in the 3D view closes when you press elsewhere.** It stayed open over panels and the next model.
+- **An assistant can no longer empty a note by leaving it out**, and copies of 0 or 2.7 and other wrong values get a plain answer.
+- **A folder cannot be queued as a print job.** An assistant could add one that nothing could print.
+- **A job you mark printed while it is being sent stays printed.** It went back to “On the printer”.
+- **Filing the same upload twice at once no longer says something went wrong.**
+- **Naming a preset can be cancelled without losing your settings.** Escape in the name box also closed all the OrcaSlicer settings.
+- **Back closes the OrcaSlicer settings.** They stayed open over the page.
+- **A folder just added shows its files.** Setup said “0 files” and “Up to date” before it had read it.
+- **A broken AMF file says it may be damaged**, not where the reader stumbled.
 - **A folder or a search no longer waits for the pictures of the page before.** While pictures were being drawn for the first time, the next page could show grey boxes for many seconds.
 - **The history's rows add up to their day.** Several copies of a print showed the time and grams of one beside the cost of all; the Printed page now says “each”, and the PDF shows the same cents as the site.
 - **“Done about” in the queue counts the copies still to print**, not the ones already done.

@@ -43,4 +43,9 @@ for (const f of ['headspool', 'ownpic', 'packfiles']) {
   const s = readFileSync(new URL(`../app/static/js/${f}.js`, import.meta.url), 'utf8');
   assert.equal(s.match(/leaveCloses\(d\);/g)?.length, s.match(/d\.showModal\(\);/g).length, f);
 }
+// the slicer settings close with Back, and Escape in a box asked over them leaves them open
+const orca = readFileSync(new URL('../app/static/js/orca-modal.js', import.meta.url), 'utf8');
+assert.match(orca, /backCloses\(\(\) => close\(\)\)/);
+assert.match(orca, /forgetBack\(\);/);
+assert.match(orca, /e\.key === 'Escape' && !document\.querySelector\('dialog\[open\]'\)/);
 console.log('back closes: ok');
