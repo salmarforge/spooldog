@@ -2,6 +2,10 @@
 
 ## 2026-12-24
 ### Fixed
+- **A found file shows its format and size.** Its details, opened from a search, gave the folder as the format and no file size.
+- **Ticked files that left the page are counted.** After a new search the selection bar said how many were ticked, but not that some were no longer listed.
+- **A missing folder has no folder buttons.** The page for a moved or renamed folder still offered Rename, Move and Delete.
+- **Folders stay in name order.** In a folder's grid, one holding only a zip or pictures could drop to the end.
 - **History counts every copy.** When one copy was marked with "How did it end?" and the rest with +1, the queue said 3 of 3 and History counted 1.
 - **The estimate for several copies reads right.** "Each" stood after the finish time, which is for all of them.
 - **The queue fits a phone with several lists.** The List menu ran off the card, and a long note showed half of a fifth line.

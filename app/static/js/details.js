@@ -4,7 +4,7 @@
 // Reads only the routes the viewer and the card menu already use: /mesh (its header has the size), /api/tags,
 // /api/credits, /api/catalogs/of and /cards, /api/history.
 
-import { $, enc, baseName, parentOf, dirHash, viewHash, thumbUrl, mm, STATUS_TEXT, isTyping, isCad } from './utils.js';
+import { $, enc, baseName, parentOf, dirHash, viewHash, thumbUrl, mm, STATUS_TEXT, isTyping, isCad, fmtSize } from './utils.js';
 import { go } from './api.js';
 import { svgIcon } from './ui.js';
 import { showCanLine } from './canprint.js';
@@ -47,6 +47,13 @@ async function sizeOf(path) {
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 12, dv.getUint32(8, true))));
   const s = head.scale.map((v) => v * 65535);
   return { x: s[0], y: s[1], z: s[2], colours: (head.groups || []).filter((g) => g.slot).length, faces: head.total };
+}
+
+// A card's second line may be its folder, so the format comes from the name and only a size is read from the line.
+export function factsOf(path, sub, size) {
+  const fmt = path.slice(path.lastIndexOf('.') + 1).toUpperCase();
+  const read = /(?:^| · )([\d.,]+ (?:B|KB|MB|GB))$/.exec(sub);
+  return [fmt, size ? fmtSize(Number(size)) : read ? read[1] : ''];
 }
 
 function row(label, value) {
@@ -156,9 +163,9 @@ function showDetails(card) {
   const facts = el('section', 'dp-sec');
   facts.append(el('h3', '', 'Facts'));
   const sub = card.querySelector('.sub');
-  const [fmt, bytes] = (sub ? sub.textContent : '').split(' · ');
+  const [fmt, bytes] = factsOf(path, sub ? sub.textContent : '', card.dataset.size);
   const sizeV = el('span', cad ? 'dp-none' : 'dp-wait', cad ? 'Shown in the viewer' : 'Measuring…');
-  facts.append(row('Format', fmt || '—'), row('File size', bytes || '—'), row('Size', sizeV));
+  facts.append(row('Format', fmt), row('File size', bytes || '—'), row('Size', sizeV));
   const colRow = row('Colours', '');
   colRow.hidden = true;
   facts.append(colRow);
