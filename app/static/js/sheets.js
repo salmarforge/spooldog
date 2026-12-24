@@ -801,7 +801,11 @@ export async function pollPrinter() {
     polling = false;
     renderStrip();
     careLine();
-    if (!$('printer').hidden) { renderPrinter(); loadCare(); }
+    if (!$('printer').hidden) {
+      renderPrinter();
+      loadCare();
+      if (state.printerHist && state.printerHist.error && state.printerData && state.printerData.state !== 'offline') loadPrinterHist();
+    }
     if (state.printerData) noticeRelease(state.printerData.av);
     qBadge();
     if (!$('queue').hidden) {
@@ -864,7 +868,12 @@ export function renderStrip() {
 async function loadPrinterHist() {
   try {
     const r = await request('/api/printer/history');
-    if (r.ok) state.printerHist = await r.json();
+    if (r.ok) {
+      const j = await r.json();
+      // a list that could not be read keeps the one on screen
+      if (j.error && state.printerHist && state.printerHist.jobs.length) j.jobs = state.printerHist.jobs;
+      state.printerHist = j;
+    }
   }
   catch { /* keep last */ }
   if (!$('printer').hidden) renderPrinter();
@@ -944,9 +953,10 @@ function printLog() {
   box.append(h);
   const jobs = (state.printerHist && state.printerHist.jobs) || [];
   if (!jobs.length) {
-    box.append(state.printerHist
-      ? emptyState({ icon: 'queue', title: 'No recent jobs', text: 'Completed and cancelled prints from the printer appear here.' })
-      : skeletonRows(4));
+    const hist = state.printerHist;
+    box.append(!hist ? skeletonRows(4) : emptyState(hist.error
+      ? { icon: 'queue', title: 'Print log not read', text: 'The printer did not answer. Its list shows here when it does.' }
+      : { icon: 'queue', title: 'No recent jobs', text: 'Completed and cancelled prints from the printer appear here.' }));
     return box;
   }
   const WORD = {

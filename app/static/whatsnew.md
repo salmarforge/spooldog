@@ -7,6 +7,16 @@
 - **A G-code file that says nothing about its print says so**, beside its size.
 - **“Keep what the files say” no longer claims to have saved** when nothing changed.
 - **A job with no color and no listed spool reads “head 1” once**, and its file is no longer named after the head.
+- **A time-lapse that breaks off is closed where it stopped.** After a power cut it could gain a picture hours later, or run on into the next print of the same file.
+- **A tag you typed is kept when you press Done.** It was dropped unless you pressed Add first.
+- **The same wish sent twice is one wish.**
+- **The wish page says when there is no connection**, and loads the models once it is back.
+- **A catalog shows a file once**, even when it was listed twice.
+- **AR works for very large models.** A model with millions of triangles opened in the viewer but could not be made into an AR file.
+- **The print log no longer looks empty while the printer is silent.** It keeps what it had, or says it could not be read, and fills in when the printer answers again.
+- **A stopped print no longer shows the whole file’s grams** in the history when the printer did not say how much it used.
+- **Large phone pictures can be a model’s own picture**, and one that is still too large now says so.
+- **A see-through picture added as a reference photo** gets a white background instead of a black one.
 - **A file that cannot be drawn shows no tools.** The panel kept the last model's size and spools.
 - **Comparing two models, the spool line follows the one you pick.** It stayed on the first. Back on a file opened from your device, its own name and download show again.
 - **The ⋯ menu in the 3D view closes when you press elsewhere.** It stayed open over panels and the next model.

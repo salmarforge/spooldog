@@ -166,6 +166,43 @@ class BackupPaths(unittest.TestCase):
         backup.restore({"name": name})
         self.assertEqual(read("other.json"), {"paths": {"Gadgets/Secret": {"token": "new", "note": "n"}}, "password": "new"})
 
+class StoppedPrintGrams(unittest.TestCase):
+    def test_history_shows_only_what_a_stopped_print_used(self):
+        import queue_history
+        item = {"id": "a", "path": "a.stl", "estimate": {"grams": 30}, "log": [
+            {"t": "2026-01-02 10:00", "note": "", "outcome": "failed", "grams": 30},
+            {"t": "2026-01-02 11:00", "note": "", "outcome": "cancelled", "grams": 30, "used_g": 4}]}
+        self.assertEqual([r["grams"] for r in queue_history._history_rows([item])], [None, 4])
+
+
+class SeeThroughReferencePhoto(unittest.TestCase):
+    def test_it_turns_white(self):
+        import library_photos
+        from PIL import Image
+        os.makedirs(os.path.join(library.ROOT, "Shed", "Clear", "source"), exist_ok=True)
+        with open(os.path.join(library.ROOT, "Shed", "Clear", "source", "a.stl"), "w") as f:
+            f.write("solid a\nendsolid a\n")
+        raw = io.BytesIO()
+        Image.new("RGBA", (20, 20), (0, 0, 0, 0)).save(raw, "PNG")
+        got = library_photos.refs_add("Shed/Clear/source/a.stl", "clear.png", raw.getvalue())
+        with Image.open(os.path.join(library.ROOT, got["items"][0]["path"])) as im:
+            self.assertEqual(im.getpixel((5, 5)), (255, 255, 255))
+
+
+class HugeModelAR(unittest.TestCase):
+    def test_a_mesh_far_over_the_budget_is_thinned_first(self):
+        import arscene
+        import meshio
+        import numpy as np
+        x = np.linspace(0, 100, 101, dtype=np.float32)
+        p = np.stack([*np.meshgrid(x, x), np.zeros((101, 101), np.float32)], -1)
+        a, b, c, d = p[:-1, :-1], p[:-1, 1:], p[1:, :-1], p[1:, 1:]
+        tris = np.concatenate([np.stack([a, b, d], 2).reshape(-1, 3, 3), np.stack([a, d, c], 2).reshape(-1, 3, 3)])
+        with mock.patch.object(meshio, "simplify", wraps=meshio.simplify) as thin:
+            arscene.build_glb([{"tris": tris}], max_faces=2000)
+        self.assertEqual(thin.call_args_list[0].args[2], 4000)
+
+
 class FirstSpool(unittest.TestCase):
     ROW = {"colour": "Red", "hex": "#CC0000", "left_g": 500, "price": "20", "price_g": 1000}
 
@@ -451,7 +488,6 @@ class PageDetails(unittest.TestCase):
         self.assertLess(js.index("each · ${Math.round"), js.index("if it starts now, done about ${doneAt"))
 
 
-@unittest.skipUnless(shutil.which("node"), "needs node")
 class ListFolderAndGcodeFaults(unittest.TestCase):
     def _page(self, name):
         with open(os.path.join(os.path.dirname(__file__), "..", "app", "static", name), encoding="utf-8") as f:
@@ -503,6 +539,7 @@ class ListFolderAndGcodeFaults(unittest.TestCase):
                              ("", "bare_SMOOTH.gcode", "bare (U1 slot 1, SMOOTH plate).3mf"))
 
 
+@unittest.skipUnless(shutil.which("node"), "needs node")
 class SortedFolder(unittest.TestCase):
     """What the page adds to a sorted folder, worked out by its own function from the server's two answers."""
 
@@ -846,6 +883,25 @@ class DoorSendAndFiling(unittest.TestCase):
 
         with mock.patch.object(filer, "_lock", OtherWinsFirst()), self.assertRaisesRegex(ValueError, "not an upload"):
             filer.file_one(self.root, os.environ["PRINTS_DATA"], "twice.stl", "Cat", targets={"Cat": ""})
+
+
+class AskedTwice(unittest.TestCase):
+    def test_the_same_wish_is_one_wish(self):
+        import wishes
+        path = "Toys/top.stl"
+        self.addCleanup(wishes.WISH_STORE.save, wishes.WISH_STORE.load())
+        with mock.patch.object(wishes, "shown", return_value={path: (0, "")}):
+            for who in ("Sam", " sam ", "Kim"):
+                wishes.add({"path": path, "who": who})
+        self.assertEqual([w["who"] for w in wishes.WISH_STORE.load()["wishes"]], ["Sam", "Kim"])
+
+    def test_a_file_listed_twice_in_a_catalog_is_one_part(self):
+        import catalogs
+        self.addCleanup(catalogs.STORE.save, catalogs.STORE.load())
+        catalogs.STORE.save({"version": 1, "catalogs": [{"id": "0000abcd", "kind": "hand", "name": "Set",
+                                                         "files": ["S/a.stl", "S/b.stl", "S/a.stl"]}]})
+        with mock.patch.object(catalogs, "_names", return_value=("a.stl", "b.stl")):
+            self.assertEqual(catalogs.live().cats["@catalog/0000abcd"]["parts"], ["S/a.stl", "S/b.stl"])
 
 
 if __name__ == "__main__":

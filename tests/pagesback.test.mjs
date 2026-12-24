@@ -23,4 +23,9 @@ assert.match(src('js/browse.js'), /\} else if \(sel\.length && !q\) \{/);
 const touch = src('css/16-tablet.css');
 assert.match(touch, /\.cdel \{ min-height: 28px; \}/);
 assert.match(touch, /\.kchip \{ flex-wrap: wrap; align-content: center; \}/);
+// a print log that could not be read says so, keeps what it had and is asked for again
+const sheets = src('js/sheets.js');
+assert.match(sheets, /if \(j\.error && state\.printerHist && state\.printerHist\.jobs\.length\) j\.jobs = state\.printerHist\.jobs;/);
+assert.match(sheets, /title: 'Print log not read'/);
+assert.match(sheets, /state\.printerData\.state !== 'offline'\) loadPrinterHist\(\);/);
 console.log('pages back: ok');
