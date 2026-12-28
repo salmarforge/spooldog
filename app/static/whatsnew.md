@@ -2,6 +2,11 @@
 
 ## 2026-12-28
 ### Fixed
+- **A damaged queue or collections file is kept beside the new one** instead of being written over by your next change.
+- **A full disk no longer empties the filament list**, and the site says the disk is full.
+- **A filament list saved by a Windows editor shows its spools** instead of an empty or broken page.
+- **A data folder that can't be written still shows your saved queue**, not an empty one.
+- **An empty or mistyped number setting no longer stops the site from starting.**
 - **The arrow keys and buttons in the 3D view step on while a model is still loading**, and past one that would not load.
 - **Measure is off again when you go to another model.**
 - **The list of keyboard shortcuts keeps the arrow keys** from changing the model behind it.

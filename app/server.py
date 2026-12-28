@@ -13,6 +13,7 @@ All domain logic lives in focused sibling modules:
   backup.py         backup and restore of the data folder, scheduled backups, the file list (CSV)
   credits.py        creator and licence per file, folder or catalog, and what the files themselves say
 """
+import errno
 import gc
 import gzip
 import json
@@ -384,7 +385,9 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             self._close_if_body()
             try:
-                return self.send_json({"error": "Something went wrong on the server.", "code": "internal_error"}, 500)
+                why = {errno.ENOSPC: "The disk is full, so that was not saved.",
+                       errno.EROFS: "The site can't save: its folder is read-only."}.get(getattr(e, "errno", None))
+                return self.send_json({"error": why or "Something went wrong on the server.", "code": "internal_error"}, 500)
             except Exception:
                 return
 
