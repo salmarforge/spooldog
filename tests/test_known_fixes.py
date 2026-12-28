@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -95,6 +96,18 @@ class SavedThingsStay(unittest.TestCase):
             rows = fil.edit({"op": "add", "row": {"colour": "Green", "hex": "#00FF00"}})[0]
             self.assertEqual([(r["colour"], r["brand"]) for r in rows],
                              [("Red", "Caf\u00e9"), ("Blue", "b"), ("Green", "")], enc)
+
+    def test_one_bad_byte_leaves_the_other_letters_of_a_utf8_list(self):
+        fil = self.filaments(self.TABLE.encode() + "| Grey | #888888 | Gr\u00fc".encode()[:-1])
+        rows = fil.edit({"op": "add", "row": {"colour": "Green", "hex": "#00FF00"}})[0]
+        self.assertEqual(rows[0]["brand"], "Caf\u00e9")
+
+    def test_a_mistyped_setting_takes_the_default_at_start(self):
+        env = dict(os.environ, PRINTS_LOG_LEVEL="warn", PRINTS_MAX_READ_FACES="8m", PRINTS_MAX_XML_MB="x")
+        code = ("import logging, config, meshio; "
+                "assert logging.getLogger().level == logging.WARNING; "
+                "assert (meshio.MAX_MESH_FACES, meshio.MAX_3MF_XML_BYTES) == (8000000, 400 << 20)")
+        subprocess.run([sys.executable, "-s", "-c", code], env=env, check=True, capture_output=True)
 
     def test_a_read_only_data_folder_still_shows_what_is_in_it(self):
         with open(os.path.join(self.dir, "queue.json"), "w") as f:

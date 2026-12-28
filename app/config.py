@@ -17,7 +17,7 @@ os.environ.setdefault("LIBARCHIVE", os.path.join(_LIB, "native", "libarchive.so.
 # Structured logger (concise timestamped lines matching container log format)
 _LEVEL = os.environ.get("PRINTS_LOG_LEVEL", "").strip().upper()
 logging.basicConfig(
-    level=_LEVEL if _LEVEL in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL") else "INFO",
+    level=_LEVEL if _LEVEL in ("NOTSET", "DEBUG", "INFO", "WARN", "WARNING", "ERROR", "FATAL", "CRITICAL") else "INFO",
     format="%(asctime)s %(levelname)s %(message)s",
     datefmt="%H:%M:%S",
     stream=sys.stdout,

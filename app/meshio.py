@@ -3,7 +3,6 @@ software renderer for thumbnails. numpy only; Pillow for the image."""
 import array
 import io
 import json
-import os
 import re
 import struct
 import zipfile
@@ -12,9 +11,11 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
+from config import env_int
+
 GREY = (176, 182, 190)
-MAX_MESH_FACES = int(os.environ.get("PRINTS_MAX_READ_FACES") or "8000000")
-MAX_3MF_XML_BYTES = int(os.environ.get("PRINTS_MAX_XML_MB") or "400") * 1024 * 1024
+MAX_MESH_FACES = env_int("PRINTS_MAX_READ_FACES", 8000000)
+MAX_3MF_XML_BYTES = env_int("PRINTS_MAX_XML_MB", 400) * 1024 * 1024
 
 
 class MeshError(Exception):

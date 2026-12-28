@@ -149,7 +149,9 @@ def read_list_text(path):
         try:
             text = raw.decode("utf-8-sig")
         except UnicodeDecodeError:
-            text = raw.decode("cp1252", "replace")
+            # one bad byte in a UTF-8 list must not turn every other letter into Windows encoding
+            utf8 = not raw.decode("utf-8-sig", "ignore").isascii()
+            text = raw.decode("utf-8-sig" if utf8 else "cp1252", "replace")
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
