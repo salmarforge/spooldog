@@ -345,7 +345,9 @@ def _build_parts(items, ref=None, max_faces=400_000):
                               lambda V, rx=rx: V + np.array([rx, 0, 0]))
 
     if not parts:
-        raise ValueError("nothing to build")
+        import meshio
+        raise meshio.MeshError("This model has no surface to show in AR: all its triangles are flat. "
+                               "Export it again from the program it was made in.")
     xs = np.concatenate([[P[:, 0].min(), P[:, 0].max()] for _, P, _, _ in parts])
     shift = (xs.min() + xs.max()) / 2
     return parts, shift

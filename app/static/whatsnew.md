@@ -7,6 +7,10 @@
 - **A filament list saved by a Windows editor shows its spools** instead of an empty or broken page.
 - **A data folder that can't be written still shows your saved queue**, not an empty one.
 - **An empty or mistyped number setting no longer stops the site from starting.**
+- **A 3MF saved in inches or another unit gets a fresh print estimate**, not the far too small one worked out before.
+- **AR of a model whose triangles are all flat says what is wrong with the file.**
+- **A message address with a mistyped host name says it could not be reached.**
+- **A wrong address under `/api/` answers “not found”** instead of the page.
 
 ## 2026-12-24
 ### Fixed

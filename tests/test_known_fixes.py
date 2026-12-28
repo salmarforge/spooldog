@@ -1028,5 +1028,59 @@ class AskedTwice(unittest.TestCase):
             self.assertEqual(catalogs.live().cats["@catalog/0000abcd"]["parts"], ["S/a.stl", "S/b.stl"])
 
 
+class OldFaults(unittest.TestCase):
+    CORNERS = ((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1))
+
+    def threemf(self, name, unit, corners=CORNERS):
+        v = "".join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in corners)
+        t = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in ((0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)))
+        with zipfile.ZipFile(os.path.join(os.environ["PRINTS_ROOT"], name), "w") as z:
+            z.writestr("3D/3dmodel.model", f'<model unit="{unit}"><resources><object id="1"><mesh><vertices>{v}</vertices>'
+                       f'<triangles>{t}</triangles></mesh></object></resources><build><item objectid="1"/></build></model>')
+
+    def test_an_estimate_made_with_the_wrong_unit_is_worked_out_again(self):
+        import estimate
+        import queue_estimate
+        out = tempfile.mkdtemp(dir=_TMP)
+        for d in ("req", "done", "out"):
+            os.mkdir(os.path.join(out, d))
+        with mock.patch.object(estimate, "ESTIMATE_DIR", out), mock.patch.object(queue_estimate, "estimate", estimate), \
+                mock.patch.object(estimate, "configured", return_value=True), \
+                mock.patch.object(estimate, "available", return_value=True):
+            for unit, state in (("inch", "pending"), ("millimeter", "ready")):
+                name = f"old-{unit}.3mf"
+                self.threemf(name, unit)
+                old = estimate.job_id(f"{name}|{library.version_of(name)}", 100, "project")
+                with open(os.path.join(out, "done", old + ".json"), "w") as f:
+                    json.dump({"ok": True, "grams": 1}, f)
+                got = queue_estimate.estimate_start(name, 100, "standard")
+                self.assertEqual(got["state"], state, unit)
+                self.assertEqual(queue_estimate.estimate_start(name, 100, "standard")["id"], got["id"])
+
+    def test_ar_of_a_flat_model_says_what_is_wrong(self):
+        import arscene
+        import meshio
+        import numpy as np
+        with self.assertRaisesRegex(meshio.MeshError, "all its triangles are flat"):
+            arscene.build_both([{"tris": np.zeros((2, 3, 3), np.float32)}])
+
+    def test_unknown_addresses_answer_in_plain_words(self):
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        for path, status, words in (("/api/nothing", 404, "not_found"), ("/api", 404, "not_found"),
+                                    ("/a%00b", 400, "zero byte"), ("/api/list?path=a%00b", 400, "zero byte")):
+            with self.assertRaises(urllib.error.HTTPError) as err:
+                urllib.request.urlopen(f"http://127.0.0.1:{httpd.server_port}{path}", timeout=10)
+            self.assertEqual(err.exception.code, status, path)
+            self.assertIn(words, err.exception.read().decode(), path)
+
+    def test_a_host_name_that_cannot_be_encoded_was_not_reached(self):
+        import notify
+        with self.assertRaisesRegex(notify.SendError, "could not be reached"):
+            notify._post("http://a..b/hook", b"{}", "application/json")
+
+
 if __name__ == "__main__":
     unittest.main()

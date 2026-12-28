@@ -359,6 +359,8 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TypeError, zipfile.BadZipFile) as e:
             self._close_if_body()
             msg = str(e)[:300] or "Invalid request."
+            if "embedded null" in msg:      # a zero byte in a path, from the address or the request
+                msg = "A file or folder name can't hold a zero byte."
             status = 413 if "too big" in msg.lower() else 400
             return self.send_json({"error": msg, "code": "payload_too_large" if status == 413 else "validation_error"}, status)
         except tarfile.TarError:

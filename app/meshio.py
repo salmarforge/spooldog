@@ -238,6 +238,21 @@ _UNIT = re.compile(rb"""<(?:\w+:)?model\b[^>]*?\sunit\s*=\s*["'](\w+)["']""")
 _MM = {b"micron": 0.001, b"millimeter": 1.0, b"centimeter": 10.0, b"inch": 25.4, b"foot": 304.8, b"meter": 1000.0}
 
 
+def unit_mm(src) -> float:
+    """Millimetres in one of a 3MF's units, reading only the start of its model (src: a path or file object)."""
+    try:
+        with zipfile.ZipFile(src) as z:
+            with z.open(_root_model([n for n in z.namelist() if n.lower().endswith(".model")])) as f:
+                said = _UNIT.search(f.read(1 << 16))
+    except Exception:       # a file that cannot be read says so when it is opened
+        return 1.0
+    return _MM.get(said.group(1).lower(), 1.0) if said else 1.0
+
+
+def _root_model(models):
+    return next((n for n in models if n.lower() == "3d/3dmodel.model"), models[0])
+
+
 _OBJ_OPEN = re.compile(rb"<((?:\w+:)?object)\b([^>]*)>")
 
 
@@ -366,7 +381,7 @@ def _read_3mf(data: bytes):
     models = [n for n in names if n.lower().endswith(".model")]
     if not models:
         raise MeshError(NO_MODEL)
-    root_model = next((n for n in models if n.lower() == "3d/3dmodel.model"), models[0])
+    root_model = _root_model(models)
 
     # filament colours and per-object/part extruders (Orca, Bambu)
     fil_colors = []
