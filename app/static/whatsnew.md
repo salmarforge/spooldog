@@ -2,6 +2,11 @@
 
 ## 2026-12-28
 ### Fixed
+- **The arrow keys and buttons in the 3D view step on while a model is still loading**, and past one that would not load.
+- **Measure is off again when you go to another model.**
+- **The list of keyboard shortcuts keeps the arrow keys** from changing the model behind it.
+- **A right click while measuring places no point.**
+- **Clearing the compare search no longer brings the old matches back.**
 - **A 3MF saved in inches or another unit gets a fresh print estimate**, not the far too small one worked out before.
 - **AR of a model whose triangles are all flat says what is wrong with the file.**
 - **A message address with a mistyped host name says it could not be reached.**

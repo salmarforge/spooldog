@@ -66,6 +66,7 @@ $('pkq').addEventListener('input', () => {
     const body = $('pkBody');
     try {
       const data = await (await fetch('/api/search?q=' + enc(q))).json();
+      if ($('pkq').value.trim() !== q) return;      // an answer to what is no longer typed
       body.innerHTML = '';
       const s = section('Matches', (data.results || []).filter((x) => x.kind === 'model').map((x) => pickerCard(x.path, x.v, parentOf(x.path))));
       if (s) body.append(s);
