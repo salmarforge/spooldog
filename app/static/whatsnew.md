@@ -1,5 +1,13 @@
 # What's new
 
+## 2026-12-28
+### Fixed
+- **The arrow keys and buttons in the 3D view step on while a model is still loading**, and past one that would not load.
+- **Measure is off again when you go to another model.**
+- **The list of keyboard shortcuts keeps the arrow keys** from changing the model behind it.
+- **A right click while measuring places no point.**
+- **Clearing the compare search no longer brings the old matches back.**
+
 ## 2026-12-24
 ### Fixed
 - **One oddly filled spool in Spoolman no longer drops the page to your filament list.**

@@ -8,6 +8,7 @@ export const V = {
   renderer: null, scene: null, camera: null, controls: null, plate: null, bedBox: null, refObj: null, running: false,
   models: [],
   active: 0,
+  path: '',           // the library file asked for, from the moment it is, loaded or not
   loadToken: 0,
   unloadedPath: '',   // the file that would not load, for Delete this file
   refKey: 'none',

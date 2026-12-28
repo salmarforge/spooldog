@@ -53,3 +53,15 @@ assert.match(src('open.js'), /setDraftChrome\(!!md\.draft\);\s*if \(md\.draft\) 
 assert.match(src('delete.js'), /V\.models\[V\.active\]\.draft\) return;/);
 assert.match(src('menu.js'), /document\.addEventListener\('pointerdown'[\s\S]{0,120}#vmenu, #tMore[^\n]*setMenuOpen\(false\)/);   // the menu does not stay open
 console.log('menu closes: ok');
+
+finger('pointerdown', true, 10); finger('pointerup', true, 10);          // left over: nothing
+const before = taps;
+view.dispatchEvent(Object.assign(new Event('pointerdown'), { isPrimary: true, button: 2, clientX: 10, clientY: 0 }));
+view.dispatchEvent(Object.assign(new Event('pointerup'), { isPrimary: true, button: 2, clientX: 10, clientY: 0 }));
+assert.equal(taps, before);                                              // a right click places no point
+assert.match(src('open.js'), /if \(!V\.path\) return;[\s\S]{0,80}s\.indexOf\(V\.path\)/);   // stepping does not wait for the load
+assert.match(src('open.js'), /back\(dirHash\(parentOf\(V\.path\)\)\)/);          // nor does closing to the folder
+assert.match(src('open.js'), /setXray\(false\);\s*setMeasure\(false\);\s*setKeysOpen\(false\);\s*for/);   // measure is not carried on
+assert.match(src('menu.js'), /if \(!\$\('vkeys'\)\.hidden\) return true;/);
+assert.match(src('compare.js'), /if \(\$\('pkq'\)\.value\.trim\(\) !== q\) return;/);
+console.log('step, measure, keys and search: ok');

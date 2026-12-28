@@ -71,11 +71,13 @@ export async function openViewer(path, opts = {}) {
   if (V.stopCad) V.stopCad();
   V.draftClose = isDraft ? (typeof opts.onClose === 'function' ? opts.onClose : true) : null;
   V.openView = OPEN_VIEWS[opts.view] || null;
+  V.path = isDraft ? '' : path;
   V.pendingQueueItem = isDraft ? null : (opts.queueItem || null);
   const qLoad = !isDraft && !V.pendingQueueItem && !state.queueData ? loadQueue() : null;
   const token = ++V.loadToken;
   setCut(false);
   setXray(false);
+  setMeasure(false);
   setKeysOpen(false);
   for (const md of V.models) disposeModel(md);
   V.models = [];
@@ -224,6 +226,7 @@ export function closeViewer() {
   if (V.stopCad) V.stopCad();
   V.draftClose = null;
   V.localFile = null;
+  V.path = '';
   V.openView = null;
   setDraftChrome(false);
   localChrome(null);
@@ -243,9 +246,9 @@ export function closeViewer() {
 
 export function stepModel(d) {
   if (V.localFile) { stepLocal(d); return; }
-  if (!V.models[0] || V.models[0].draft) return;
+  if (!V.path) return;
   const s = siblings();
-  const i = s.indexOf(V.models[0].path);
+  const i = s.indexOf(V.path);
   if (i < 0 || !s[i + d]) return;
   history.replaceState(null, '', viewHash(s[i + d]));
   openViewer(s[i + d]);
@@ -259,7 +262,7 @@ export function wire() {
       if (cb) cb();
       return;
     }
-    back(dirHash(parentOf(V.models[0] ? V.models[0].path : '')));
+    back(dirHash(parentOf(V.path)));
   };
   $('vprev').onclick = () => stepModel(-1);
   $('vnext').onclick = () => stepModel(1);
