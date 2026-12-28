@@ -7,6 +7,10 @@
 - **The list of keyboard shortcuts keeps the arrow keys** from changing the model behind it.
 - **A right click while measuring places no point.**
 - **Clearing the compare search no longer brings the old matches back.**
+- **A 3MF saved in inches or another unit gets a fresh print estimate**, not the far too small one worked out before.
+- **AR of a model whose triangles are all flat says what is wrong with the file.**
+- **A message address with a mistyped host name says it could not be reached.**
+- **A wrong address under `/api/` answers “not found”** instead of the page.
 
 ## 2026-12-24
 ### Fixed

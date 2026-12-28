@@ -1,4 +1,5 @@
 """Estimates: time and grams for a model, from the slicer or from a sliced file."""
+import io
 import os
 
 import numpy as np
@@ -10,7 +11,7 @@ import settings
 from config import (
     CAD_EXT, CAD_REFUSED, EST_ID_RE, ROOT, SLICER_DOC_URL, estimate, ext_of, log, NotFound, ValidationError,
 )
-from library import gcode_facts, read_bytes, version_of
+from library import gcode_facts, read_bytes, resolve, version_of
 from printer import printer_loaded
 
 
@@ -63,6 +64,11 @@ def estimate_start(path, scale, profile, tune=None, retry=False):
     orca_prof = raw_profile if legacy_untuned else resolved["orca_profile"]
     prof_label = raw_profile if legacy_untuned else resolved["id"]
     key = f"{path}|{version_of(path)}"
+    if ext_of(path) == ".3mf":
+        disk, inner = resolve(path)
+        unit = meshio.unit_mm(disk if inner is None else io.BytesIO(read_bytes(path)))
+        if unit != 1.0:     # answers kept under the plain key were worked out with the numbers taken as millimetres
+            key += f"|unit {unit:g}"
     # A job for this file version, scale and profile that is already done, failed or queued answers without
     # reading the model again (the same ids submit/submit_project would work out after reading it).
     as_project = abs(sc - 100) < 0.01 and os.path.isfile(os.path.join(ROOT, path))
