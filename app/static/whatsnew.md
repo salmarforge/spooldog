@@ -1,5 +1,13 @@
 # What's new
 
+## 2026-12-28
+### Fixed
+- **A damaged queue or collections file is kept beside the new one** instead of being written over by your next change.
+- **A full disk no longer empties the filament list**, and the site says the disk is full.
+- **A filament list saved by a Windows editor shows its spools** instead of an empty or broken page.
+- **A data folder that can't be written still shows your saved queue**, not an empty one.
+- **An empty or mistyped number setting no longer stops the site from starting.**
+
 ## 2026-12-24
 ### Fixed
 - **One oddly filled spool in Spoolman no longer drops the page to your filament list.**

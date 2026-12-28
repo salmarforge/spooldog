@@ -27,6 +27,7 @@ os.makedirs(os.environ["PRINTS_ROOT"])
 os.makedirs(os.environ["PRINTS_DATA"])
 
 import backup  # noqa: E402  (needs the temp folders above)
+import config  # noqa: E402
 from config import NotFound, ValidationError  # noqa: E402
 import filer  # noqa: E402
 import library  # noqa: E402
@@ -54,6 +55,63 @@ class SpoolLabelLetters(unittest.TestCase):
     def test_letters_no_font_has_are_named(self):
         self.assertEqual(spoollabel.lost({"colour": "红 red", "brand": "红"}), "红")
         self.assertEqual(self.png("红"), self.png("?"))
+
+
+class SavedThingsStay(unittest.TestCase):
+    TABLE = "| Colour | Hex | Brand |\n|---|---|---|\n| Red | #FF0000 | Caf\u00e9 |\n| Blue | #0000FF | b |\n"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(dir=_TMP)
+
+    def filaments(self, data):
+        with open(os.path.join(self.dir, "Filaments.md"), "wb") as f:
+            f.write(data)
+        return store.FilamentStore(self.dir, "Filaments.md")
+
+    def test_a_damaged_queue_file_is_kept_before_it_is_replaced(self):
+        path = os.path.join(self.dir, "queue.json")
+        cut = '{"version": 2, "items": [{"id": "aaaaaaaa", "path": "a.stl"}'
+        with open(path, "w") as f:
+            f.write(cut)
+        q = store.QueueStore(path, lambda: {"version": 2, "items": []})
+        q.mutate(lambda d: d["items"].append({"id": "bbbbbbbb"}))
+        q.mutate(lambda d: d["items"].append({"id": "cccccccc"}))
+        kept = [n for n in os.listdir(self.dir) if ".damaged-" in n]
+        self.assertEqual(len(kept), 1)
+        with open(os.path.join(self.dir, kept[0])) as f:
+            self.assertEqual(f.read(), cut)
+
+    def test_a_full_disk_leaves_the_filament_list_as_it_was(self):
+        fil = self.filaments(self.TABLE.encode())
+        with mock.patch.object(store.os, "fsync", side_effect=[OSError(28, "No space left on device"), None]):
+            with self.assertRaisesRegex(ValidationError, "disk is full"):
+                fil.edit({"op": "add", "row": {"colour": "Green", "hex": "#00FF00"}})
+        with open(fil.path, "rb") as f:
+            self.assertEqual(f.read(), self.TABLE.encode())
+
+    def test_a_filament_list_saved_by_a_windows_editor_is_read(self):
+        for enc in ("utf-8-sig", "cp1252", "utf-16"):
+            fil = self.filaments(self.TABLE.replace("\n", "\r\n").encode(enc))
+            rows = fil.edit({"op": "add", "row": {"colour": "Green", "hex": "#00FF00"}})[0]
+            self.assertEqual([(r["colour"], r["brand"]) for r in rows],
+                             [("Red", "Caf\u00e9"), ("Blue", "b"), ("Green", "")], enc)
+
+    def test_a_read_only_data_folder_still_shows_what_is_in_it(self):
+        with open(os.path.join(self.dir, "queue.json"), "w") as f:
+            f.write("{}")
+        real = open
+
+        def read_only(path, mode="r", *a, **k):
+            if "w" in mode:
+                raise OSError(30, "Read-only file system")
+            return real(path, mode, *a, **k)
+        with mock.patch.dict(os.environ, PRINTS_DATA=self.dir), mock.patch("builtins.open", read_only):
+            self.assertEqual(config._resolve_data_dir(), self.dir)
+
+    def test_an_empty_or_mistyped_number_setting_takes_the_default(self):
+        for value in ("", "abc", "1.5M"):
+            with mock.patch.dict(os.environ, PRINTS_MAX_FACES=value):
+                self.assertEqual(config.env_int("PRINTS_MAX_FACES", 7), 7)
 
 
 def tearDownModule():

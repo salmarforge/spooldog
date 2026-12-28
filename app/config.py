@@ -15,8 +15,9 @@ if _LIB not in sys.path:
 os.environ.setdefault("LIBARCHIVE", os.path.join(_LIB, "native", "libarchive.so.13"))
 
 # Structured logger (concise timestamped lines matching container log format)
+_LEVEL = os.environ.get("PRINTS_LOG_LEVEL", "").strip().upper()
 logging.basicConfig(
-    level=os.environ.get("PRINTS_LOG_LEVEL", "INFO").upper(),
+    level=_LEVEL if _LEVEL in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL") else "INFO",
     format="%(asctime)s %(levelname)s %(message)s",
     datefmt="%H:%M:%S",
     stream=sys.stdout,
@@ -26,6 +27,16 @@ logger = logging.getLogger("prints")
 
 def log(*args):
     logger.info(" ".join(str(a) for a in args))
+
+
+def env_int(name, default):
+    """A whole-number setting; left empty or mistyped, the site starts with the default."""
+    t = os.environ.get(name, "").strip()
+    try:
+        return int(t) if t else default
+    except ValueError:
+        log(f"{name}={t!r} is not a whole number; using {default}")
+        return default
 
 
 def mem_mb():
@@ -67,21 +78,21 @@ DEMO = os.environ.get("SPOOLDOG_DEMO", "").strip().lower() in ("1", "true", "yes
 # Look-only demo (SPOOLDOG_DEMO_READONLY=1, only with the demo above): nothing a visitor does is saved. See demo_guard.py.
 DEMO_READONLY = DEMO and os.environ.get("SPOOLDOG_DEMO_READONLY", "").strip().lower() in ("1", "true", "yes")
 STATIC = os.path.realpath(os.path.join(HERE, "static"))
-PORT = int(os.environ.get("PRINTS_PORT", "8080"))
+PORT = env_int("PRINTS_PORT", 8080)
 # The wish page has a port of its own (0: none). PRINTS_WISH_URL: the address to show for it, when it is not this host and port.
-WISH_PORT = int(os.environ.get("PRINTS_WISH_PORT", "8081") or 0)
+WISH_PORT = 0 if os.environ.get("PRINTS_WISH_PORT") == "" else env_int("PRINTS_WISH_PORT", 8081)
 WISH_URL = os.environ.get("PRINTS_WISH_URL", "").strip()
-MAX_FACES = int(os.environ.get("PRINTS_MAX_FACES", "1500000"))
-AR_FACES = int(os.environ.get("PRINTS_AR_FACES", "250000"))
-AR_SCENE_FACES = int(os.environ.get("PRINTS_AR_SCENE_FACES", "400000"))
-MAX_MODEL_BYTES = int(os.environ.get("PRINTS_MAX_MODEL_MB", "400")) * 1024 * 1024
+MAX_FACES = env_int("PRINTS_MAX_FACES", 1500000)
+AR_FACES = env_int("PRINTS_AR_FACES", 250000)
+AR_SCENE_FACES = env_int("PRINTS_AR_SCENE_FACES", 400000)
+MAX_MODEL_BYTES = env_int("PRINTS_MAX_MODEL_MB", 400) * 1024 * 1024
 MAX_PHOTO_BYTES = 25 * 1024 * 1024
 MAX_JSON_BYTES = 65536
-MESH_CACHE_MB = int(os.environ.get("PRINTS_MESH_CACHE_MB", "4000"))
+MESH_CACHE_MB = env_int("PRINTS_MESH_CACHE_MB", 4000)
 # Memory: a preview (viewer mesh, thumbnail, AR) of a big model runs in a helper process held to this much address
 # space; estimates and Send read in the site's own process and share one pool of this size between them.
-MESH_MEM_MB = int(os.environ.get("PRINTS_MESH_MEM_MB", "1200"))
-HEAVY_MB = int(os.environ.get("PRINTS_HEAVY_MB", "1400"))
+MESH_MEM_MB = env_int("PRINTS_MESH_MEM_MB", 1200)
+HEAVY_MB = env_int("PRINTS_HEAVY_MB", 1400)
 # The demo keeps its list in a hidden folder so it does not show up as a loose file under Other files.
 FILAMENT_FILE = os.environ.get("PRINTS_FILAMENTS", ".spooldog/Filaments.md" if DEMO else "Filaments.md")
 PRINTER_URL = os.environ.get("PRINTS_PRINTER_URL", "").strip().rstrip("/")      # e.g. http://printer.lan:7125; empty = no printer
@@ -176,9 +187,16 @@ def _resolve_data_dir():
         os.remove(probe)
         return d
     except OSError:
-        d = os.path.join(CACHE, "data")
-        os.makedirs(d, exist_ok=True)
-        return d
+        fallback = os.path.join(CACHE, "data")
+
+        def saved(where):
+            return any(os.path.exists(os.path.join(where, n)) for n in ("queue.json", "collections.json"))
+        if saved(d) and not saved(fallback):    # an empty queue would look like everything saved is gone
+            log(f"the data folder {d} can't be written: what is saved there is shown, and changes will fail")
+            return d
+        log(f"the data folder {d} can't be written; saving in {fallback}")
+        os.makedirs(fallback, exist_ok=True)
+        return fallback
 
 
 if DEMO:

@@ -1,5 +1,6 @@
 """Thread-safe, mtime-cached persistence layer for queue.json, collections.json, and Filaments.md."""
 import copy
+import errno
 import json
 import os
 import re
@@ -100,9 +101,26 @@ class JsonStore:
         """Atomically persist data to disk and update the in-memory cache."""
         with self.lock:
             text = json.dumps(data, indent=1, ensure_ascii=False)
+            self._keep_damaged()
             atomic_write_text(self.path, text)
             self._cache = copy.deepcopy(data)
             self._sig = self._stat_sig()
+
+    def _keep_damaged(self):
+        """Before the file is replaced: one that could not be read (cut off, a typo from editing it by hand) still
+        holds what was saved, so a copy of it stays beside the new one."""
+        sig = self._stat_sig()
+        if sig is None or sig == self._sig or not sig[1]:
+            return
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                if isinstance(json.load(f), dict):
+                    return
+        except ValueError:
+            pass
+        kept = f"{self.path}.damaged-{time.strftime('%Y%m%d-%H%M%S')}"
+        shutil.copy2(self.path, kept)
+        log(f"store: {self.path} could not be read; kept as {kept}")
 
     def mutate(self, fn):
         """Run fn(data) atomically under the store lock; saves and returns fn's return value."""
@@ -118,6 +136,41 @@ class JsonStore:
         except OSError:
             return None
 
+
+
+def read_list_text(path):
+    """The filament list as text, however an editor saved it: UTF-8 with or without a mark, UTF-16, or Windows'
+    own encoding."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text = raw.decode("utf-16", "replace")
+    else:
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("cp1252", "replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def write_in_place(path, data):
+    """Write over a file without emptying it first (same inode for sync clients); when that fails, as on a full
+    disk, what it held is put back."""
+    with open(path, "r+b" if os.path.exists(path) else "w+b", buffering=0) as f:
+        old = f.read()
+
+        def put(b):
+            f.seek(0)
+            view = memoryview(b)
+            while view:
+                view = view[f.write(view):]
+            f.truncate()
+            os.fsync(f.fileno())
+        try:
+            put(data)
+        except OSError:
+            put(old)
+            raise
 
 
 def split_hex(cell):
@@ -256,8 +309,7 @@ class FilamentStore:
             if self._rows is not None and sig == self._sig:
                 return [dict(r) for r in self._rows], self._mtime
             try:
-                with open(self.path, encoding="utf-8") as f:
-                    text = f.read()
+                text = read_list_text(self.path)
             except OSError:
                 return [], None
             rows = self._parse_lines(text.splitlines())
@@ -449,16 +501,16 @@ class FilamentStore:
 
     def _read_lines(self):
         try:
-            with open(self.path, encoding="utf-8") as f:
-                return f.read().split("\n")
+            return read_list_text(self.path).split("\n")
         except OSError:
             raise ValidationError("Could not read Filaments.md.")
 
     def _write_lines(self, lines):
         try:
-            with open(self.path, "w", encoding="utf-8") as f:  # in place: same inode for sync clients
-                f.write("\n".join(lines))
-        except OSError:
+            write_in_place(self.path, "\n".join(lines).encode("utf-8"))
+        except OSError as e:
+            if e.errno in (errno.ENOSPC, errno.EDQUOT):
+                raise ValidationError("The disk is full, so the filament list was not changed.")
             raise ValidationError("The filament list can't be changed here: this site can only read the library.")
         self._sig = None
 
