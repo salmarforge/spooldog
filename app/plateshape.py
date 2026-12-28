@@ -151,10 +151,10 @@ def _signed_field(contours, xs, ys):
 
 
 class _Field:
-    def __init__(self, contours, pad: float = 1.0):
+    def __init__(self, contours, pad: float = 1.0, fine: float = math.inf):
         pts = np.concatenate([np.asarray(c, dtype=np.float64) for c in contours])
         lo, hi = pts.min(axis=0) - pad, pts.max(axis=0) + pad
-        self.step = float(max(hi - lo)) / _GRID
+        self.step = min(float(max(hi - lo)) / _GRID, fine)
         self.xs = np.arange(lo[0], hi[0] + self.step, self.step) + self.step * 0.013
         self.ys = np.arange(lo[1], hi[1] + self.step, self.step) + self.step * 0.017
         self.v = _signed_field(contours, self.xs, self.ys)
@@ -232,13 +232,18 @@ def _level_contours(v, xs, ys, level: float):
     return sorted(loops, key=lambda c: -abs(npl._signed_area(c)))
 
 
-def _soften(contour, r: float = _SOFT_R_MM):
-    """Round every outward corner to at least radius r, so nothing sharp sits against a neck."""
-    field = _Field([contour], pad=r + 1.0)
+def _soften(contour, r: float = _SOFT_R_MM, whole: bool = False):
+    """Round every outward corner to at least radius r, so nothing sharp sits against a neck.
+
+    Necks thinner than 2r break; with `whole`, that returns None instead of keeping the biggest piece."""
+    fine = 0.5 if whole else math.inf   # a long name needs more than _GRID cells to keep its necks
+    field = _Field([contour], pad=r + 1.0, fine=fine)
     core = _level_contours(field.v.copy(), field.xs, field.ys, -r)
     if not core:
-        return contour
-    grown = _Field(core[:1], pad=r + 1.0)
+        return None if whole else contour
+    if whole and sum(npl._signed_area(c) > 0 for c in core) > 1:
+        return None
+    grown = _Field(core[:1], pad=r + 1.0, fine=fine)
     out = _level_contours(grown.v, grown.xs, grown.ys, r)
     return out[0] if out else contour
 
@@ -660,9 +665,20 @@ class _Job:
 
 # ---------------------------------------------------------------- The outline that follows the letters
 
+def _lug(a, b, radius: float, n: int = 24):
+    """A round-ended bar from a to b: the ring tab with its stem to the letters."""
+    at = math.atan2(b[1] - a[1], b[0] - a[0])
+    return [(c[0] + radius * math.cos(at + turn + math.pi * k / n), c[1] + radius * math.sin(at + turn + math.pi * k / n))
+            for c, turn in ((b, -math.pi / 2), (a, math.pi / 2)) for k in range(n + 1)]
+
+
 def _letters_outline(groups, pad: float, tabs, tab_r: float):
     """One contour pad mm round the letters, with a round tab for each ring hole."""
-    contours = [o for o, _ in groups] + [_ellipse(cx, cy, tab_r, tab_r, 48) for cx, cy in tabs]
+    letters = _sample(groups)
+    least = max(pad - 0.4, 0.05)   # what rounding may shave off the padding
+    # each tab reaches to its nearest letter, so a tab over a space or a low letter still hangs on firmly
+    lugs = [_lug((cx, cy), letters[np.argmin(np.hypot(*(letters - (cx, cy)).T))], tab_r) for cx, cy in tabs]
+    contours = [o for o, _ in groups] + lugs
     pts = np.concatenate([np.asarray(c) for c in contours])
     for _ in range(12):
         lo, hi = pts.min(axis=0) - pad - 2.0, pts.max(axis=0) + pad + 2.0
@@ -673,8 +689,14 @@ def _letters_outline(groups, pad: float, tabs, tab_r: float):
         loops = _level_contours(np.minimum.reduce(parts), xs, ys, 0.0)
         outers = [c for c in loops if npl._signed_area(c) > 0]
         if len(outers) == 1:
-            return _soften(outers[0])
-        pad += 0.6       # words or lines apart: widen until it is one piece
+            soft = _soften(outers[0], whole=True)
+            if soft is not None:
+                field = _Field([soft])
+                if (np.all(field.at(letters[:, 0], letters[:, 1]) <= -least)
+                        and all(field.at(cx, cy) < 0 and npl._min_dist_to_contour(cx, cy, soft) >= tab_r - 0.4
+                                for cx, cy in tabs)):
+                    return soft
+        pad += 0.6       # words or lines apart, or joined by too thin a neck: widen
     return None
 
 
@@ -682,7 +704,7 @@ def _letters_job(job, groups, size):
     """(placed, pad) for the letters outline; holes sit in tabs beside, above or at the corners of the name."""
     ring = job.ring if job.ring and job.ring["pos"] != "none" else None
     r = ring["d_mm"] / 2 if ring else 0.0
-    tab_r = r + job.hole_wall if ring else 0.0
+    tab_r = r + job.hole_wall + 0.3 if ring else 0.0   # 0.3: rounding and the grid eat a little
 
     def make(k):
         scaled = [([(x * k, y * k) for x, y in o], []) for o, _ in groups]

@@ -854,6 +854,42 @@ class NameplateShapeTest(unittest.TestCase):
                 self.assertEqual(len(res["holes_mm"]), holes)
                 self.assertLessEqual(res["size_mm"][1], 30.01)
 
+    def _assert_on_plate(self, res, ring_reach, label):
+        """Every letter point, and a circle round every hole, lies within the plate seen from above."""
+        verts, faces = res["bodies"]["plate"]
+        tri = np.asarray(verts)[np.asarray(faces)][:, :, :2]
+        a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
+
+        def cross(p, q, x):
+            return (q[..., 0] - p[..., 0]) * (x[..., 1] - p[..., 1]) - (q[..., 1] - p[..., 1]) * (x[..., 0] - p[..., 0])
+
+        area = cross(a, b, c)
+        flat = np.abs(area) > 1e-6    # walls have no area from above
+        a, b, c, sign = a[flat], b[flat], c[flat], np.sign(area[flat])
+        turn = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
+        ring = ring_reach * np.stack([np.cos(turn), np.sin(turn)], axis=1)
+        points = [np.asarray(res["bodies"]["text"][0])[:, :2]]
+        points += [ring + hole[:2] for hole in res["holes_mm"]]
+        for x in np.concatenate(points):
+            hit = (cross(a, b, x) * sign >= -1e-6) & (cross(b, c, x) * sign >= -1e-6) & (cross(c, a, x) * sign >= -1e-6)
+            self.assertTrue(hit.any(), f"{label}: nothing under {x}")
+
+    def test_a_ring_tab_stays_on_the_letters_outline(self):
+        for size in (14, 16):
+            for name in ("Biscuit", "Biscuit 555-0142"):
+                res = nameplate.build({"lines": [{"text": name, "size_mm": size}], "shape": "letters",
+                                       "fixing": "keyring", "ring": {"pos": "top"}})
+                self._check(res, f"{name} {size}")
+                self._assert_on_plate(res, 2.5 + 2.8, f"{name} {size}")
+                self.assertFalse(any("ring hole" in w for w in res["warnings"]), res["warnings"])
+
+    def test_a_short_second_line_stays_on_the_letters_outline(self):
+        for size, margin in ((12, 1), (18, 2)):
+            res = nameplate.build({"lines": [{"text": "Bo", "size_mm": size}, {"text": "555-0142", "size_mm": size}],
+                                   "shape": "letters", "fixing": "none", "margin_mm": margin})
+            self._check(res, f"two lines {size}")
+            self._assert_on_plate(res, 0.0, f"two lines {size}")
+
     def test_small_letters_and_a_thin_wall_are_said(self):
         res = self._build("Biscuit of the long garden", size={"w_mm": 30, "h_mm": 12}, ring={"pos": "none"})
         self._check(res, "tiny")
