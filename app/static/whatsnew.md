@@ -1,6 +1,8 @@
 # What's new
 
 ## 2026-12-28
+### New
+- **Pet tags:** nameplates can be a bone, paw, heart, fish, cat's head, pill, circle or follow the letters, in a pet size or your own, with the ring hole where you want it, a raised border and a rounded or bevelled edge.
 ### Fixed
 - **A damaged queue or collections file is kept beside the new one** instead of being written over by your next change.
 - **A full disk no longer empties the filament list**, and the site says the disk is full.

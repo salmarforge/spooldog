@@ -22,6 +22,8 @@ import zipfile
 
 import numpy as np
 
+import plateshape
+
 from names import clip_name
 
 DEFAULT_FONT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "AtkinsonHyperlegible-Bold.ttf")
@@ -3049,6 +3051,68 @@ def _plate_recess_body(outer, holes, recesses, z0: float, z1: float, back_at_top
     return body
 
 
+def _layout_content(spec: dict, font_path: str, margin_mm: float):
+    """The name, boldened, with its icon: (text_groups, content_groups, icon_info, warnings, error)."""
+    bolden_mm = _bolden_mm_from_spec(spec.get("bolden_mm"))
+    text_groups, bbox, warnings = _layout_text(spec["lines"], _load_font(font_path))
+    if not text_groups or bbox is None:
+        return [], [], None, warnings, "None of these letters are in the lettering. Try plain letters or numbers."
+
+    if bolden_mm > 0.0:
+        boldened, applied_mm = _bolden_groups(text_groups, bolden_mm)
+        if applied_mm > 0.0:
+            recentered, new_bbox = _recenter_groups(boldened)
+            if new_bbox is not None:
+                text_groups, bbox = recentered, new_bbox
+
+    txmin, txmax, tymin, tymax = bbox
+    text_h = tymax - tymin
+
+    # A built-in icon or an SVG logo stands beside the text, scaled to the letters and built in the text colour.
+    content_groups = list(text_groups)
+    icon_spec = spec.get("icon")
+    icon_info = None
+    if icon_spec is not None:
+        if not isinstance(icon_spec, dict):
+            return [], [], None, [], "Icon must be an object or null."
+        icon_side = str(icon_spec.get("side") or "right").strip().lower()
+        if icon_side not in _ICON_SIDES:
+            return [], [], None, [], "Unknown icon side; use left, right or none."
+        icon_scale = _icon_scale_from_spec(icon_spec.get("scale"))
+        if icon_side != "none":
+            try:
+                icon_groups, icon_bbox = _place_icon(
+                    _icon_groups_from_spec(icon_spec),
+                    bbox,
+                    text_h,
+                    icon_side,
+                    icon_scale,
+                    max(1.0, _ICON_GAP_FACTOR * margin_mm),
+                )
+            except ValueError as exc:
+                return [], [], None, [], str(exc)
+            if icon_groups:
+                content_groups = text_groups + icon_groups
+                txmin = min(txmin, icon_bbox[0])
+                txmax = max(txmax, icon_bbox[1])
+                # The icon widens the block on one side only, so name and icon move together and the
+                # whole content is centred at x = 0, which is where every hanging choice lays it out.
+                content_cx = 0.5 * (txmin + txmax)
+                if content_cx != 0.0:
+                    content_groups = _shift_groups(content_groups, -content_cx, 0.0)
+                    text_groups = _shift_groups(text_groups, -content_cx, 0.0)
+                icon_kind = str(icon_spec.get("kind") or "").strip().lower()
+                icon_info = {
+                    "kind": icon_kind,
+                    "side": icon_side,
+                    "scale": icon_scale,
+                    "size_mm": [round(icon_bbox[1] - icon_bbox[0], 4), round(icon_bbox[3] - icon_bbox[2], 4)],
+                }
+                if icon_kind == "builtin":
+                    icon_info["name"] = str(icon_spec.get("name") or "").strip().lower()
+    return text_groups, content_groups, icon_info, warnings, None
+
+
 def build(spec: dict, font_path: str = DEFAULT_FONT, _room=None) -> dict:
     """Build a two-colour nameplate from spec.
 
@@ -3079,7 +3143,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT, _room=None) -> dict:
         return {"ok": False, "error": "Text cannot be empty.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
 
     shape = str(spec.get("shape") or "rounded").strip().lower()
-    if shape not in ("rounded", "oval"):
+    if shape not in plateshape.SHAPES:
         return {"ok": False, "error": f"Unknown plate shape '{shape}'.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
 
     plate_mm = float(spec.get("plate_mm") if spec.get("plate_mm") is not None else 2.0)
@@ -3120,76 +3184,16 @@ def build(spec: dict, font_path: str = DEFAULT_FONT, _room=None) -> dict:
     if fixing == "keyring" and hole_d <= 0:
         hole_d, hole_wall = _KEYRING_HOLE_D_MM, _KEYRING_HOLE_WALL_MM
 
-    font = _load_font(font_path)
-    text_groups, bbox, warnings = _layout_text(lines, font)
-    if not text_groups or bbox is None:
-        return {
-            "ok": False,
-            "error": "None of these letters are in the lettering. Try plain letters or numbers.",
-            "size_mm": [0.0, 0.0, 0.0],
-            "bodies": {},
-            "warnings": warnings,
-        }
+    if plateshape.wanted(spec):
+        return plateshape.build(spec, font_path, plate_mm, text_mm, margin_mm, corner_mm, nozzle_mm, qr_text, pocket_ids)
 
-    if bolden_mm > 0.0:
-        boldened, applied_mm = _bolden_groups(text_groups, bolden_mm)
-        if applied_mm > 0.0:
-            recentered, new_bbox = _recenter_groups(boldened)
-            if new_bbox is not None:
-                text_groups, bbox = recentered, new_bbox
-
-    txmin, txmax, tymin, tymax = bbox
-    text_w = txmax - txmin
-    text_h = tymax - tymin
-
-    # A built-in icon or an SVG logo stands beside the text, scaled to the letters and built in the text colour.
-    content_groups = list(text_groups)
-    icon_spec = spec.get("icon")
-    icon_info = None
-    if icon_spec is not None:
-        if not isinstance(icon_spec, dict):
-            return {"ok": False, "error": "Icon must be an object or null.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
-        icon_side = str(icon_spec.get("side") or "right").strip().lower()
-        if icon_side not in _ICON_SIDES:
-            return {"ok": False, "error": "Unknown icon side; use left, right or none.", "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
-        icon_scale = _icon_scale_from_spec(icon_spec.get("scale"))
-        if icon_side != "none":
-            try:
-                icon_groups, icon_bbox = _place_icon(
-                    _icon_groups_from_spec(icon_spec),
-                    bbox,
-                    text_h,
-                    icon_side,
-                    icon_scale,
-                    max(1.0, _ICON_GAP_FACTOR * margin_mm),
-                )
-            except ValueError as exc:
-                return {"ok": False, "error": str(exc), "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
-            if icon_groups:
-                content_groups = text_groups + icon_groups
-                txmin = min(txmin, icon_bbox[0])
-                txmax = max(txmax, icon_bbox[1])
-                tymin = min(tymin, icon_bbox[2])
-                tymax = max(tymax, icon_bbox[3])
-                text_w = txmax - txmin
-                text_h = max(text_h, tymax - tymin)
-                # The icon widens the block on one side only, so name and icon move together and the
-                # whole content is centred at x = 0, which is where every hanging choice lays it out.
-                content_cx = 0.5 * (txmin + txmax)
-                if content_cx != 0.0:
-                    content_groups = _shift_groups(content_groups, -content_cx, 0.0)
-                    text_groups = _shift_groups(text_groups, -content_cx, 0.0)
-                    txmin -= content_cx
-                    txmax -= content_cx
-                icon_kind = str(icon_spec.get("kind") or "").strip().lower()
-                icon_info = {
-                    "kind": icon_kind,
-                    "side": icon_side,
-                    "scale": icon_scale,
-                    "size_mm": [round(icon_bbox[1] - icon_bbox[0], 4), round(icon_bbox[3] - icon_bbox[2], 4)],
-                }
-                if icon_kind == "builtin":
-                    icon_info["name"] = str(icon_spec.get("name") or "").strip().lower()
+    text_groups, content_groups, icon_info, warnings, error = _layout_content(spec, font_path, margin_mm)
+    if error:
+        return {"ok": False, "error": error, "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": warnings}
+    xs = [x for o, _ in content_groups for x, _y in o]
+    ys = [y for o, _ in content_groups for _x, y in o]
+    txmin, txmax, tymin, tymax = min(xs), max(xs), min(ys), max(ys)
+    text_w, text_h = txmax - txmin, tymax - tymin
 
     # A QR code bigger than the name gets its room here, so the holes and the slot are laid out around it too.
     if _room is not None:
@@ -4178,6 +4182,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
             "icon": batch_spec.get("icon"),
             "qr": batch_spec.get("qr"),
             "pockets": batch_spec.get("pockets"),
+            **{k: batch_spec[k] for k in ("size", "ring", "border", "edge") if k in batch_spec},
         }
         res = build(single_spec, font_path=font_path)
         if res.get("plate_mm") is not None:
@@ -4483,8 +4488,11 @@ def _normalize_icon_spec(raw) -> tuple[dict | None, str | None]:
 def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
     """Validate and canonicalize template fields shared by single-plate and batch specs."""
     shape = str(spec.get("shape") or "rounded").strip().lower()
-    if shape not in ("rounded", "oval"):
+    if shape not in plateshape.SHAPES:
         return None, f"Unknown plate shape '{shape}'."
+    shaped, shaped_err = plateshape.normalize(spec)
+    if shaped_err is not None:
+        return None, shaped_err
 
     plate_mm, err = _parse_num(spec.get("plate_mm"), 2.0, "Plate thickness", 0.0, 50.0, strict_lo=True)
     if err:
@@ -4583,6 +4591,7 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
         "icon": norm_icon,
         "qr": norm_qr,
         "pockets": norm_pockets,
+        **shaped,
     }, None
 
 

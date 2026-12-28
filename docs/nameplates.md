@@ -11,7 +11,15 @@ Nameplates as a two-colour 3MF, which you queue like any model.
 
 ## Make it yours
 
-- **Shape** and **Hang it with**: rounded or oval, with a keyring hole, two screw holes or a lanyard slot.
+- **Shape**: rounded corners, oval, pill, circle, rectangle, bone, paw, heart, fish, cat's head, or an outline
+  that follows the letters.
+- **Size**: the plate fits itself to the name, or takes a pet tag height (cat and small dog, medium or large
+  dog) or your own width and height. The letters shrink to fit, and Preview says when they get too small.
+- **Hang it with**: a ring hole (left, top middle, two top corners or both sides, any width and distance from
+  the edge), two screw holes or a lanyard slot. The slot needs a plain rounded or oval plate.
+- **Thickness, padding, corner radius**, a **rounded or bevelled outer edge** and a **raised border** in the
+  letter or plate colour. A border needs the letters on top, and with one filament swap it prints in the
+  letter colour.
 - **Icon**: a built-in one, or your own simple SVG logo, left or right of the name.
 - **QR on the back**: a link or a short note, printed into the back of the plate.
 - **Pockets on the back**: room for magnets or a 25 mm NFC tag, up to two sizes. The plate grows when a pocket needs it.
