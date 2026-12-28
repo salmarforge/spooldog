@@ -1,5 +1,13 @@
 # What's new
 
+## 2026-12-28
+### Fixed
+- **A very long file name stays inside messages and boxes** instead of running off the side.
+- **With the server out of reach, Catalogs and Approvals say they could not be loaded**, not that they are still being indexed or that nothing is waiting.
+- **Messages and photo notes use the width of a phone**, not half of it.
+- **A lost connection says the server did not answer**, not "Failed to fetch".
+- **A photo that will not load says so**, with its note shown once.
+
 ## 2026-12-24
 ### Fixed
 - **One oddly filled spool in Spoolman no longer drops the page to your filament list.**

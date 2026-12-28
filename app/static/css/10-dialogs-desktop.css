@@ -4,7 +4,9 @@
   left: 50%;
   top: calc(58px + var(--safe-t));
   transform: translateX(-50%);
+  width: max-content;      /* from left: 50% it would otherwise wrap at half the screen */
   max-width: min(90vw, 480px);
+  overflow-wrap: anywhere;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -65,7 +67,9 @@ body:has(#viewer:not([hidden]) #vpills:not([hidden])) #toast {
   left: 50%;
   bottom: calc(var(--safe-b) + 14px);
   transform: translateX(-50%);
+  width: max-content;
   max-width: min(760px, calc(100% - 32px));
+  overflow-wrap: anywhere;
   padding: 8px 14px;
   border-radius: var(--r-md);
   background: rgba(15, 17, 21, 0.86);
@@ -119,6 +123,7 @@ dialog.dlg form {
   gap: 12px;
   padding: 20px 20px 16px;
 }
+dialog.dlg h3, dialog.dlg p { overflow-wrap: anywhere; }
 dialog.dlg h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
 dialog.dlg p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--text-secondary); }
 dialog.dlg blockquote {
