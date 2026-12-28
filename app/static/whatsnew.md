@@ -1,5 +1,12 @@
 # What's new
 
+## 2026-12-28
+### Fixed
+- **A 3MF saved in inches or another unit gets a fresh print estimate**, not the far too small one worked out before.
+- **AR of a model whose triangles are all flat says what is wrong with the file.**
+- **A message address with a mistyped host name says it could not be reached.**
+- **A wrong address under `/api/` answers “not found”** instead of the page.
+
 ## 2026-12-24
 ### Fixed
 - **One oddly filled spool in Spoolman no longer drops the page to your filament list.**

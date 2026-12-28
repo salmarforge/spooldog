@@ -77,6 +77,8 @@ def _post(url, body, ctype):
         raise SendError(f"The message was not accepted: {why}.", again=code == 429) from None
     except urllib.error.URLError:       # no such host, refused, no connection
         raise SendError("The address could not be reached.", again=True) from None
+    except UnicodeError:                # a host name that cannot be encoded: nothing was sent
+        raise SendError("The address could not be reached.") from None
     except Exception:                   # it was sent, but no proper answer came: it may have arrived
         raise SendError("The address gave no answer.") from None
 

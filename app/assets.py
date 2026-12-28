@@ -9,7 +9,7 @@ import posixpath
 import re
 import urllib.parse
 
-from config import SITE_NAME, STATIC
+from config import SITE_NAME, STATIC, NotFound
 
 KEEP = "public, max-age=31536000, immutable"
 _ENTRY = "/app.js"
@@ -90,6 +90,8 @@ def serve(h, path, query):
     """A file of the page for this request; an address the site does not know gets the page itself."""
     if path == "/release":      # asked by a page left open
         return h.send_bytes(release().encode(), "text/plain; charset=utf-8", "no-store")
+    if path == "/api" or path.startswith("/api/"):
+        raise NotFound(path)
     if path in ("", "/"):
         path = "/index.html"
     p = posixpath.normpath(urllib.parse.unquote(path)).lstrip("/")
