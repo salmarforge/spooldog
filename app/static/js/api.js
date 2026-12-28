@@ -309,7 +309,7 @@ export function loadCatalog(fresh) {
       })
       .catch(() => {
         state.catLoading = null;
-        return null;
+        return false;      // no answer, unlike null: still being indexed
       });
   }
   return state.catLoading;

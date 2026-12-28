@@ -147,6 +147,10 @@ export function dialog(o) {
 export const ask = (o) => dialog({ ...o, input: true });
 export const sure = (o) => dialog(o);
 
+// The browser's own words for a request that got no answer, said plainly.
+const plain = (text) => String(text).replace(/Failed to fetch|NetworkError when attempting to fetch resource\.?|Load failed/,
+  (m, at) => (at ? 'the server did not answer' : 'The server did not answer'));
+
 // ------------------------------------------------------------------ Toasts
 let toastTimer = 0;
 export function toast(text, ms = 2800) {
@@ -154,7 +158,7 @@ export function toast(text, ms = 2800) {
   const t = $('toast');
   t.innerHTML = '';
   const span = document.createElement('span');
-  span.textContent = text;
+  span.textContent = plain(text);
   t.append(span);
   t.hidden = false;
   clearTimeout(toastTimer);
@@ -186,7 +190,9 @@ export const logPhotos = (it) => (it.log || []).filter((l) => l.photo)
 function showPhoto() {
   const x = gal.list[gal.i];
   const n = gal.list.length;
-  $('photoImg').src = x.p.startsWith('/photo/') ? x.p : '/raw?path=' + enc(x.p);
+  const img = $('photoImg');
+  img.hidden = false;
+  img.src = x.p.startsWith('/photo/') ? x.p : '/raw?path=' + enc(x.p);
   $('photoImg').alt = x.note || 'Photo';
   $('pprev').hidden = $('pnext').hidden = n < 2;
   $('pprev').disabled = gal.i === 0;
@@ -195,6 +201,11 @@ function showPhoto() {
   const cap = [n > 1 ? `${gal.i + 1} of ${n}` : '', stampText(x.t), stampText(x.note)].filter(Boolean).join(' · ');
   $('pcap').textContent = cap;
   $('pcap').hidden = !cap;
+  img.onerror = () => {
+    img.hidden = true;      // not the browser's torn-page mark with the note written over it again
+    $('pcap').textContent = ['This picture could not be loaded', cap].filter(Boolean).join(' · ');
+    $('pcap').hidden = false;
+  };
 }
 
 export function stepPhoto(d) {
@@ -493,7 +504,7 @@ export function errorState(message, onRetry) {
   const box = document.createElement('div');
   box.className = 'err';
   const span = document.createElement('span');
-  span.textContent = message;
+  span.textContent = plain(message);
   box.append(span);
   if (onRetry) {
     const btn = document.createElement('button');

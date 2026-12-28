@@ -4,7 +4,7 @@
 
 import { $, cfg } from './utils.js';
 import { state, qpost } from './api.js';
-import { toast, toastAction } from './ui.js';
+import { toast, toastAction, errorState } from './ui.js';
 
 let mode = 'pending';       // 'pending' | 'history'
 let data = { proposals: [], pending: 0 };
@@ -167,8 +167,8 @@ function render() {
 
 export async function openApprovals() {
   $('approvals').hidden = false;
-  await load();
-  render();
+  if (await load() || data.proposals.length) { render(); return; }
+  $('apList').replaceChildren(errorState('Could not load approvals right now.', () => openApprovals()));
 }
 
 export function initApprovals(back) {
