@@ -327,6 +327,7 @@ select:focus {
 .stale { margin: 0 0 10px; font-size: 13px; color: var(--dim); }
 [data-write][aria-busy="true"] { opacity: 0.5; cursor: progress; }
 .err {
+  overflow-wrap: anywhere;
   color: var(--danger);
   background: var(--danger-soft);
   border: 1px solid var(--danger-border);

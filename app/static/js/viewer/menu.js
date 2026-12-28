@@ -55,7 +55,8 @@ export function handleViewerEscape() {
 export function handleViewerKey(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return false;
   if (e.key === '?') { e.preventDefault(); setKeysOpen($('vkeys').hidden); return true; }
-  if (!$('vkeys').hidden || !V.models.length) return false;
+  if (!$('vkeys').hidden) return true;      // the list is in front: no key reaches the model behind it
+  if (!V.models.length) return false;
   const k = e.key.toLowerCase();
   if (k === 'm') { e.preventDefault(); setMeasure(!measure.on); return true; }
   if (k === 'c') { e.preventDefault(); cycleCut(); return true; }

@@ -1130,7 +1130,13 @@ export async function openCatalog(params) {
     $('kBody').innerHTML = '';
     $('kBody').append(skeletonGrid(12));
   }
-  if (!(await loadCatalog(true))) {
+  const got = await loadCatalog(true);
+  if (got === false && !state.catRows) {
+    $('kBody').innerHTML = '';
+    $('kBody').append(errorState('Could not load the catalogs right now.', () => openCatalog(params)));
+    return;
+  }
+  if (!got && !state.catRows) {
     $('kBody').innerHTML = '';
     $('kBody').append(emptyState({
       icon: 'shield',

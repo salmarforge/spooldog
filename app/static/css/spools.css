@@ -45,5 +45,3 @@ dialog.dlg .weigh .wempty input { width: 100px; font-size: 16px; }
 
 /* A narrow row wraps its details instead of cutting off the grams left. */
 @media (max-width: 600px) { .frow small { white-space: normal; } }
-/* A message with a button beside it keeps its width instead of breaking word by word. */
-#toast:has(.tact) { width: max-content; }

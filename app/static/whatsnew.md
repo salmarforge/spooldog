@@ -7,10 +7,20 @@
 - **A filament list saved by a Windows editor shows its spools** instead of an empty or broken page.
 - **A data folder that can't be written still shows your saved queue**, not an empty one.
 - **An empty or mistyped number setting no longer stops the site from starting.**
+- **The arrow keys and buttons in the 3D view step on while a model is still loading**, and past one that would not load.
+- **Measure is off again when you go to another model.**
+- **The list of keyboard shortcuts keeps the arrow keys** from changing the model behind it.
+- **A right click while measuring places no point.**
+- **Clearing the compare search no longer brings the old matches back.**
 - **A 3MF saved in inches or another unit gets a fresh print estimate**, not the far too small one worked out before.
 - **AR of a model whose triangles are all flat says what is wrong with the file.**
 - **A message address with a mistyped host name says it could not be reached.**
 - **A wrong address under `/api/` answers “not found”** instead of the page.
+- **A very long file name stays inside messages and boxes** instead of running off the side.
+- **With the server out of reach, Catalogs and Approvals say they could not be loaded**, not that they are still being indexed or that nothing is waiting.
+- **Messages and photo notes use the width of a phone**, not half of it.
+- **A lost connection says the server did not answer**, not "Failed to fetch".
+- **A photo that will not load says so**, with its note shown once.
 
 ## 2026-12-24
 ### Fixed
