@@ -1,7 +1,6 @@
 # Nameplates and pet tags
 
-**New in version 1.6.0:** icons, screw holes and the lanyard slot, the QR code, pockets for magnets and NFC
-tags, letter boldness and flush letters.
+**New in version 1.8.0:** the live 3D maker, pet shapes and sizes, more fonts, text on the back, and downloads.
 
 ## Make a tag for your pet
 

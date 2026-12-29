@@ -72,7 +72,8 @@ switch it on, and Spooldog never starts, pauses or stops a print.
   Spoolman if you use it.
 - **[While it prints](docs/printing.md).** The camera, a message when it is done, a time-lapse, and reminders
   to look after the printer.
-- **[Nameplates and pet tags](docs/nameplates.md).** A name on a two-colour tag, with a phone number on the back: save and queue it, or download 3MF, STL, press-in parts or OpenSCAD.
+- **[Nameplates and pet tags](docs/nameplates.md).** A live 3D maker for two-colour tags, with a phone number on the
+  back: save and queue, or download 3MF, STL, press-in parts or OpenSCAD.
 - **[Converting a project for your printer](docs/converter.md).** Somebody else's 3MF, from PrusaSlicer too, set up
   for your printer and your spools.
 - **[As an app](docs/first-run.md).** Install it from the browser on a phone or a computer, and open model files
@@ -84,18 +85,25 @@ Every print keeps its settings, photos and notes, so "which version worked?" has
 
 ![The Printed page: each print with its photos, note and cost](docs/screenshots/printed-desktop.webp)
 
-## New in 1.6.0
+## New in 1.8.0
 
-The biggest update so far (December 2026):
+**Make a tag for your pet in a minute** (December 2026). Type a name and watch the tag change in 3D as you type.
 
-- **Can I print this now?** Every model says whether the spools you have will do, and what is missing.
-- **A check before you print** for models that are too big, too thin, in loose pieces or barely touch the bed.
-- **Find duplicates** and similar models, and move files and folders with Undo.
-- **Sliced files layer by layer**, and STEP files in the 3D view.
-- **Costs, labels and exact use** for every spool, also when a print stops part-way.
-- **Print messages, time-lapses and care reminders.**
-- **A wish page** where others at home ask for a print.
-- **Faster pages**, most of all with a big library or a slow connection.
+![The tag maker: name, shape, size, colours and font beside a paw-shaped tag in 3D](docs/screenshots/nameplate-form-desktop.webp)
+
+- **Tags that look like real ones:** paw, bone, heart, fish, cat's head and more, with a raised rim, two colours and
+  the ring hole in its own tab.
+- **Your lettering:** thirteen fonts or your own font file, and on the back a phone number, a pocket for
+  an NFC tag or, on bigger plates, a QR code.
+- **Print it or take it with you:** save it to the library and queue it, or download a two-colour 3MF, an STL,
+  press-in parts or OpenSCAD.
+- **More than pets:** keychains, door plates, badges and labels, and a whole list of names at once.
+
+[How to make one](docs/nameplates.md). 1.7.0 and 1.8.0 also fix well over a hundred small faults.
+
+**From 1.6.0:** "Can I print this now?" for every model, a check for likely trouble before you print, duplicates and
+similar models, sliced files layer by layer, STEP files, exact filament use and costs, print messages, time-lapses,
+care reminders, and a wish page for others at home.
 
 Everything else is in the [release notes](https://github.com/salmarforge/spooldog/releases) and under
 **What's new** in the site. To update, pull the image and replace the container; your data stays in `/data`
