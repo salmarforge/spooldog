@@ -13,6 +13,7 @@
 - **Text on the back** of a nameplate or tag, up to four lines, such as a phone number.
 - **More icons for pet tags:** bone, fish, cat, dog, crown, bow, moon and lightning, also above or below the name.
 ### Improved
+- **A pet tag in a few taps:** name, shape, size, colours, font and the back text are all in sight, shapes are shown as small pictures of the real designs, and everything else is under More. Letters too thin to print are thickened for you.
 - **The ring hole of a bone, paw, heart, fish, cat's head or round tag** sits in its own tab instead of cutting through the shape, and the paw has toes.
 - **A very wide pet tag now says so** and how to make it smaller.
 - **The manual starts with making a tag for your pet**, with new pictures.

@@ -118,30 +118,37 @@ export function letterCards(form, { el, segmented, say, onStyle, sample }) {
   });
   paintStyle();
 
-  const font = el('section', { class: 'np-card' }, el('h3', { textContent: 'Font' }),
-    picker, el('div', { class: 'np-filerow' }, pick, file));
+  const ownFont = el('div', { class: 'np-filerow' }, pick, file);
   const letters = el('section', { class: 'np-card' }, el('h3', { textContent: 'Lettering' }),
     el('div', { class: 'np-lab', textContent: 'Letters are' }), style, styleHint,
     slider('npSpacing', 'Space between letters', 'spacing', -1, 5, 0.25, (v) => `${v > 0 ? '+' : ''}${v} mm`),
     slider('npFirst', 'Size of the first letter', 'first', 100, 200, 10, (v) => `${v}%`),
     curve, outline);
 
+  const used = form.back.reduce((n, t, i) => (t.trim() ? i + 1 : n), 1);
   const inputs = form.back.map((text, i) => {
     const input = el('input', {
-      id: 'npBack' + i, type: 'text', value: text, maxLength: 40, autocomplete: 'off',
-      placeholder: ['555-0142', 'I’m chipped', '', ''][i], 'aria-label': `Back, line ${i + 1}`,
+      id: 'npBack' + i, type: 'text', value: text, maxLength: 40, autocomplete: 'off', enterKeyHint: 'done', hidden: i >= used,
+      placeholder: ['Back: phone number', 'I’m chipped', 'Another line', 'Another line'][i], 'aria-label': `Back, line ${i + 1}`,
     });
     input.oninput = () => { form.back[i] = input.value; };
-    return el('div', { class: 'np-line' }, input);
+    input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } };
+    return input;
   });
+  const add = el('button', { type: 'button', class: 'mini np-add', textContent: '+ Line', 'aria-label': 'Add a line on the back', hidden: used >= BACK_LINES });
+  add.onclick = () => {
+    const next = inputs.find((x) => x.hidden);
+    next.hidden = false;
+    add.hidden = !inputs.some((x) => x.hidden);
+    next.focus();
+  };
+  const backLines = el('div', { class: 'np-field' }, el('div', { class: 'np-stack' }, ...inputs), add);
   const size = el('input', { id: 'npBackSize', type: 'number', min: 3, max: 10, step: 0.5, value: form.backSize, inputMode: 'decimal' });
   size.oninput = () => { form.backSize = size.value; };
   const back = el('section', { class: 'np-card' }, el('h3', { textContent: 'Text on the back' }),
-    el('p', { class: 'np-hint', textContent: 'Up to four lines, such as a phone number. It reads right when the tag is turned over.' }),
-    ...inputs,
     el('div', { class: 'np-nums' }, el('label', { class: 'np-num', htmlFor: 'npBackSize' }, el('span', { textContent: 'Letter height, mm' }), size)),
     el('div', { class: 'np-lab', textContent: 'Back letters are' }),
     segmented('Back letters are', [['cut', 'Cut in'], ['flush', 'Flush, two heads']], () => form.backStyle, (v) => { form.backStyle = v; }));
 
-  return { font, letters, back, paintStyle, paintWords };
+  return { font: picker, ownFont, letters, backLines, back, paintStyle, paintWords };
 }

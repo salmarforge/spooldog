@@ -432,9 +432,17 @@ function layouts(spec, res) {
   });
 }
 
+// Strokes too thin for the nozzle are thickened here, so nobody is asked to do it.
+function printable(spec, res) {
+  const made = assemble(spec, res);
+  if (!made.thin_strokes || Number(spec.bolden_mm) > 0) return made;
+  const bolden_mm = Math.min(0.5, Math.ceil((made.nozzle_mm * 1.15 - made.stroke_mm) * 10) / 20);
+  try { return assemble({ ...spec, bolden_mm }, res); } catch { return made; }
+}
+
 export function build(spec, res) {
   try {
-    return assemble(spec, res);
+    return printable(spec, res);
   } catch (e) {
     return { ok: false, error: e instanceof Refused || /could not be built/.test(e.message) ? e.message : 'This tag could not be built. Change the text or the size a little.', detail: String(e.stack || e) };
   }
@@ -477,7 +485,6 @@ function assemble(spec, res) {
     if (p.made) { made = p.made; whole = box([...made.contours, ...made.icon]); }
     const b = backSide(p);
     if (!place || b.ok) { place = p; back = b; problem = b.problem; }
-    if (b.ok && more) warnings.push('The plate is bigger so that everything on the back fits.');
     if (b.ok || set.size || (!code && !pockets.length && more > 8)) break;
   }
 
@@ -544,9 +551,6 @@ function assemble(spec, res) {
 
   const { k, dx, dy, outer, spots } = place;
   if (place.made) { made = place.made; whole = box([...made.contours, ...made.icon]); }
-  if (place.grown) warnings.push(`The tag is ${Math.round(place.w)} × ${Math.round(place.h)} mm, bigger than picked, so the letters are ${MIN_LETTER} mm tall.`);
-  if (back.thick > plate) warnings.push(`The plate is ${back.thick.toFixed(1)} mm thick so the pockets keep a floor.`);
-  if (back.backSize && back.backSize < num(spec.back.size_mm, 4)) warnings.push(`The letters on the back are ${back.backSize} mm tall so they fit.`);
   const smallest = Math.min(...made.sizes) * k;
   if (smallest < MIN_LETTER - 0.05) warnings.push(`The letters are only ${smallest.toFixed(1)} mm tall, too small to print clearly. Use a bigger tag, a shorter name or less padding.`);
   if (hole && num(spec.ring && spec.ring.edge_mm, 3) < 2.85) warnings.push(`Only ${num(spec.ring.edge_mm, 3)} mm of material round the ring hole; a ring can tear it out. Use 3 mm or more.`);

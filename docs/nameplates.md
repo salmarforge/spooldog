@@ -5,13 +5,15 @@ tags, letter boldness and flush letters.
 
 ## Make a tag for your pet
 
-1. Press **Nameplate** at the top of the page (on a phone, under **⋯**). **Pet tag** is already chosen: a paw
-   with a raised rim, pads in a second colour and the name across the big one.
-2. Type the name. Under **Text on the back**, type a phone number.
-3. Pick the size of the tag: cat or small dog, medium or large dog. The name is as large as the tag allows. When
-   its capitals would be under 4 mm, the tag grows and the form says so.
-4. Pick the shape, the font and the colours: a ready pair such as blue and white, or two of your spools.
-5. Press **Save and queue**.
+1. Press **Nameplate** at the top of the page (on a phone, under **⋯**). A finished paw tag is there to start from.
+2. Type the name. **+ Line** adds a second or third line.
+3. Tap a shape, a size (**Cat**, **Medium** or **Large**), a colour pair and a font. Swipe the rows for more.
+4. Type a phone number into **Back** if you want one on the other side.
+5. Press **Save**, or **Download** to take the file with you.
+
+Changing the shape, size or font keeps what you typed and chose. The name is as large as the tag allows; when its
+capitals would be under 4 mm the tag grows, and letters too thin for the nozzle are thickened. Everything else is
+under **More**: **Save and queue**, many names, your own spools, ring hole, icons, QR code, pockets and the rest.
 
 The tag stands beside the form (above it on a phone) in 3D and follows every key and slider at once. Drag it to turn
 it, pinch or scroll to come closer, and press **Turn over** for the back. What you see is what is saved. Under it
@@ -27,8 +29,8 @@ under about 5 g.
 
 ## Print it, or take the file with you
 
-- **Save to library** puts a multi-colour 3MF in a folder called Nameplates, which you queue like any model.
-- **Save and queue** does both in one press. With one head, the file asks the slicer for a filament change where
+- **Save** puts a multi-colour 3MF in a folder called Nameplates, which you queue like any model.
+- **Save and queue**, under **More**, does both in one press. With one head, the file asks the slicer for a filament change where
   the letters start, and the queued item's note says at what height.
 - **Download** gives you the file without saving it:
   - **3MF, two colours**, for a slicer.
@@ -42,11 +44,11 @@ under about 5 g.
 
 ## Other things to make
 
-**What are you making?** also offers a keychain, desk or door plate, badge and label. Each starts with sensible
-sizes and shows the settings that matter for it; the rest are under **More settings**.
+The switch at the top right also offers a keychain, desk or door plate, badge and label. Each starts with sensible
+sizes; change anything else under **More**.
 
-**Save as my style** keeps everything but the words, on that device, for **Use my style** next time. **Reset to
-default** goes back to the starting values of what you are making.
+**Save as my style**, under **More**, keeps everything but the words, on that device, for **Use my style** next
+time. **Reset to default** goes back to the starting values of what you are making.
 
 ## Make it yours
 
@@ -79,13 +81,13 @@ default** goes back to the starting values of what you are making.
 - **Icon**: a built-in one (the waves say the tag has an NFC chip), or your own simple SVG logo, left, right, above or below the name.
 - **QR on the back**: a link or a short note, printed into the back of the plate.
 - **Pockets on the back**: room for magnets or a 25 mm NFC tag, up to two sizes. The plate grows when a pocket needs it.
-- **Letter boldness**: thicker letters, for small text or a fine nozzle. The form says when letters come out too
-  thin.
+- **Letter boldness**: thicker letters, for small text or a fine nozzle. Strokes too thin to print are thickened
+  without it.
 
 
 ## Names for a whole class
 
-Switch to **Many names** and type or paste one name per line, or choose a CSV file from a spreadsheet. A comma
+Tick **Many names at once** under **More** and type or paste one name per line, or choose a CSV file from a spreadsheet. A comma
 starts the next line on the same plate. Words after `|` go on that plate's back (`Biscuit | 555-0142`); a CSV file
 can also have columns headed **Name** and **Back**. The view shows the first name. Pick the printer, and **Show all plates**
 lays them all out on as few beds as it can and says how many it takes.

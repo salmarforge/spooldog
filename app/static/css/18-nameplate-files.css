@@ -1,11 +1,10 @@
-/* Download menu and the four buttons under the nameplate form */
+/* Download menu and the buttons under the nameplate form */
 .np-files { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; max-width: 700px; margin-bottom: 10px; }
 .np-files[hidden] { display: none; }
 .np-files .mini { min-height: 44px; }
 .np-files label { grid-column: 1 / -1; font-size: 13.5px; color: var(--text-secondary); }
 .np-files input { width: 6em; min-height: 36px; margin: 0 4px; }
-.np-acts { flex-wrap: wrap; }
-.np-bar .np-acts .mini { flex: 1 1 40%; }
+.np-bar .np-acts .mini { flex: 1; }
 @media (min-width: 700px) {
   .np-bar .np-acts .mini { flex: 0 0 auto; min-width: 150px; }
 }

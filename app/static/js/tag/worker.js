@@ -78,7 +78,31 @@ function show(id, spec, res, more) {
   return postMessage({ id, done: !more, parts, facts: facts(model), ms: performance.now() - began }, buffers);
 }
 
+// A tag seen from the front, as SVG paths: the plate, the fields and the name.
+function thumb({ outer, through, fields, letters }) {
+  const d = (list) => list.map((c) => {
+    let path = '';
+    for (let i = 0; i < c.length; i += 2) path += `${i ? 'L' : 'M'}${c[i].toFixed(1)} ${(-c[i + 1]).toFixed(1)}`;
+    return path + 'Z';
+  }).join('');
+  let x = Infinity, y = Infinity, right = -Infinity, low = -Infinity;
+  for (let i = 0; i < outer.length; i += 2) {
+    x = Math.min(x, outer[i]); right = Math.max(right, outer[i]); y = Math.min(y, -outer[i + 1]); low = Math.max(low, -outer[i + 1]);
+  }
+  return {
+    box: [x, y, right - x, low - y].map((v) => v.toFixed(1)).join(' '),
+    plate: d([outer, ...through]), field: d(fields || []), name: d(letters.flatMap((g) => [g.outer, ...g.holes])), inlay: !!fields,
+  };
+}
+
 async function answer({ id, job, spec, specs, header, tol, colours }) {
+  if (job === 'thumbs') {
+    for (const s of specs) {
+      const model = build(s, await needs(s, true));
+      if (model.ok) postMessage({ id, shape: s.shape, thumb: thumb(model.flat) });
+    }
+    return void postMessage({ id, done: true });
+  }
   if (job === 'show') {
     const res = await needs(spec, false);
     const later = !!spec.qr && !res.qr;
