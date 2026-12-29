@@ -616,8 +616,9 @@ class Handler(BaseHTTPRequestHandler):
                 status, out = convert3mf.api_convert(self.body_json())
                 return self.send_json(out, status)
             if u.path == "/api/nameplate/preview":
-                _preview_limiter.check(ip)
-                status, out = nameplate.api_preview(self.body_json())
+                body = self.body_json()
+                (_heavy_limiter if body.get("names") is not None else _preview_limiter).check(ip)   # a list builds up to 200
+                status, out = nameplate.api_preview(body)
                 return self.send_json(out, status)
             if u.path == "/api/nameplate/font":
                 _heavy_limiter.check(ip)
