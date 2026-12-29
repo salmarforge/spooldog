@@ -21,6 +21,8 @@
 - **A sliced file with a blank filament colour** now shows the other colours on the right slots.
 - **Adding a file to the queue just after it was moved** now says where it went.
 - **Comparing models:** one that fails to load after you have moved on no longer hides the next model's loading bar.
+- **Back over a spool's form** now closes only the label box, and what you typed in the form stays. A question such as removing a spool no longer stays on screen after Back.
+- **A tap beside the Tags box** saves a tag or description you had typed instead of throwing it away.
 - **A very large plate that follows the letters builds faster** and needs far less memory.
 - **A restore can be taken back whole:** the backup made just before it also holds the time-lapses and pictures it writes over.
 - **Backups keep what you set aside** ("Not a catalog", ignored scan issues) for folders whose name ends in Token or Secret.

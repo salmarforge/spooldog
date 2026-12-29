@@ -37,8 +37,21 @@ window.dispatchEvent(new Event('hashchange'));      // the page under the sheet 
 window.dispatchEvent(new Event('hashchange'));
 assert.equal(shut, 1);
 
-// the label sheet goes with its page
-assert.match(readFileSync(new URL('../app/static/js/spoollabel.js', import.meta.url), 'utf8'), /showModal\(\);\n  leaveCloses\(d\);/);
+// a question asked over a form that Back closes goes on that same Back: no change of address says so
+steps.length = 1;
+open();
+shut = 0;
+leaveCloses(sheet);
+history.back();
+assert.equal(shut, 1);
+
+// the label sheet goes with its page, and Back closes it alone, leaving a spool's form under it
+const label = readFileSync(new URL('../app/static/js/spoollabel.js', import.meta.url), 'utf8');
+assert.match(label, /showModal\(\);\n  leaveCloses\(d\);/);
+assert.match(label, /backCloses\(\(\) => d\.close\(\)\)/);
+assert.match(label, /forgetBack\(\);/);
+// a tap beside the tag box keeps a tag or description that was typed
+assert.ok(readFileSync(new URL('../app/static/js/tags.js', import.meta.url), 'utf8').includes('desc.editing()))) { inp.blur(); f.requestSubmit(); }'));
 for (const f of ['headspool', 'ownpic', 'packfiles']) {
   const s = readFileSync(new URL(`../app/static/js/${f}.js`, import.meta.url), 'utf8');
   assert.equal(s.match(/leaveCloses\(d\);/g)?.length, s.match(/d\.showModal\(\);/g).length, f);

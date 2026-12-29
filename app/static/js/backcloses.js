@@ -22,6 +22,8 @@ export function backCloses(close) {
 // A sheet about the page under it goes when that page goes (Back, a link), so it never hangs over another one.
 export function leaveCloses(dialog) {
   const close = () => dialog.close();
-  window.addEventListener('hashchange', close);
-  dialog.addEventListener('close', () => window.removeEventListener('hashchange', close), { once: true });
+  // over a form that Back closes there is no change of address to hear, so the step back itself is what counts
+  const events = history.state && history.state.backCloses ? ['hashchange', 'popstate'] : ['hashchange'];
+  for (const e of events) window.addEventListener(e, close);
+  dialog.addEventListener('close', () => { for (const e of events) window.removeEventListener(e, close); }, { once: true });
 }

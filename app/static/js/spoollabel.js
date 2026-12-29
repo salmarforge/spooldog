@@ -2,7 +2,7 @@
 
 import { $, cfg, swatchBg, hasPrinter } from './utils.js';
 import { qpost, loadFilaments, state } from './api.js';
-import { leaveCloses } from './backcloses.js';
+import { backCloses, leaveCloses } from './backcloses.js';
 import { toast, emptyState, errorState, skeletonRows } from './ui.js';
 import { sameSpool, weighSpool, leftText, dayText } from './filaments.js';
 import { tagForSpool } from './nameplate.js';
@@ -82,7 +82,11 @@ export async function labelDialog(f) {
   };
   const pdf = link('lbl-go', 'Open PDF to print', 'pdf');
   const png = link('lbl-alt', 'Picture (PNG)', 'png');
-  const tag = button('lbl-alt', 'As a two-colour tag', () => { d.close(); tagForSpool(f, `${cfg.siteUrl}/#l/${code}`); });
+  const tag = button('lbl-alt', 'As a two-colour tag', () => {
+    // the box's own step back comes first, or it would undo the way to the tag
+    window.addEventListener('popstate', () => tagForSpool(f, `${cfg.siteUrl}/#l/${code}`), { once: true });
+    d.close();
+  });
   const actions = el('div', 'lbl-actions');
   actions.append(pdf, png, tag);
   form.append(actions);
@@ -119,9 +123,11 @@ export async function labelDialog(f) {
   form.append(btns);
   d.append(form);
   document.body.append(d);
-  d.onclose = () => d.remove();
   d.showModal();
   leaveCloses(d);
+  // Back closes this box only: a spool's form under it keeps what was typed
+  const forgetBack = backCloses(() => d.close());
+  d.onclose = () => { d.remove(); forgetBack(); };
   await saveAddress();
 }
 
