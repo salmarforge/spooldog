@@ -48,6 +48,7 @@ _QR_TEXT_ERROR = "QR text must be a link or a short note of at most 100 characte
 _QR_TOO_LONG_ERROR = "That QR text is too long for the back of a nameplate."
 _ICON_FLAT_TOL = 0.004
 _ICON_LABELS = {
+    "waves": "NFC waves",
     "star": "Star",
     "heart": "Heart",
     "paw": "Paw print",
@@ -1943,7 +1944,7 @@ def api_printers() -> tuple[int, dict]:
 def api_nameplate_icons() -> tuple[int, dict]:
     """Handle GET /api/nameplate/icons (built-in icon choices for the picker)."""
     out = []
-    for name in ("paw", "bone", "fish", "cat", "dog", "heart", "star", "crown", "bow", "moon", "lightning",
+    for name in ("waves", "paw", "bone", "fish", "cat", "dog", "heart", "star", "crown", "bow", "moon", "lightning",
                  "home", "smile", "trophy", "wrench", "gear"):
         groups = plateicons.groups(name) if name in plateicons.SHAPES else ICONS.get(name)
         if not groups:

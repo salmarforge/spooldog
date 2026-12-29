@@ -92,7 +92,8 @@ export function createLive(read) {
     let priced = true;
     for (const [role, cm3] of Object.entries(shown ? shown.cm3 : {})) {
       if (!cm3) continue;
-      const spool = spools[role === 'plate' ? 0 : 1];     // an outline has no spool of its own and counts as the letters'
+      // on a designed tag the letters are the plate's colour and the inner field is the second
+      const spool = spools[role === 'plate' || (role === 'text' && shown.inlay) ? 0 : 1];     // else an outline counts as the letters'
       const g = cm3 * (DENSITY[String((spool && spool.material) || '').toUpperCase()] || DENSITY.PLA);
       total += g;
       if (spool && spool.per_g != null) cost += g * spool.per_g;

@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 ### New
+- **Pet tags that look like real tags:** a raised rim, a second-colour field or paw pads, a ring hole in its own tab, a name that fills the space, ready colour pairs and an NFC waves picture.
 - **Download a nameplate or pet tag** as a two-colour 3MF, one STL, press-in parts or an OpenSCAD file.
 - **Save and queue** a tag in one press, with the filament change height noted for a one-head printer.
 - **Pet tags and nameplates in live 3D:** the tag changes with every key and slider. Turn it with your finger, or press Turn over for the back. What you see is what is saved.

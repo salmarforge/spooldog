@@ -37,6 +37,10 @@ const PLAIN = [
   { hex: '#2B2B2E', colour: 'Dark grey' },
   { hex: '#F0F0EA', colour: 'Off-white' },
 ];
+// Ready pairs: the base with its rim and name, then the inner field.
+const PAIRS = [['Blue', '#1F55C4', 'White', '#F4F4F0'], ['Red', '#C9222E', 'White', '#F4F4F0'], ['Black', '#1C1C1E', 'Yellow', '#FFD21F'],
+  ['Green', '#17703F', 'White', '#F4F4F0'], ['Pink', '#D4327A', 'White', '#F4F4F0'], ['White', '#F4F4F0', 'Black', '#1C1C1E']]
+  .map(([a, x, b, y]) => ({ label: `${a} and ${b.toLowerCase()}`, plate: { colour: a, hex: x, ready: true }, text: { colour: b, hex: y, ready: true } }));
 // Pocket sizes cut open on the back of the plate, matching the server's presets.
 const POCKET_SIZES = [
   ['magnet_6x2', 'Two 6 × 2 mm magnets'],
@@ -179,8 +183,8 @@ function tagSpec(lines, back) {
   const icon = iconSpec();
   const qr = form.qr.trim();
   const printer = (printers || []).find((p) => (form.many && form.printer ? p.id === form.printer : p.default)) || {};
-  return {
-    lines,
+  const spec = {
+    lines: form.caps ? lines.map((l) => ({ ...l, text: l.text.toUpperCase() })) : lines,
     ...(Number(form.textMm) && Number(form.textMm) !== 1 ? { text_mm: Number(form.textMm) } : {}),
     ...shapeSpec(form),
     fixing: form.fixing,
@@ -195,6 +199,12 @@ function tagSpec(lines, back) {
     ...letterSpec(form),
     ...(back ? { back } : {}),
   };
+  // rim, name and base print in the first colour, the inner field in the second
+  if (spec.inlay && !spec.face_down && !spec.cut_in) {
+    spec.outline = { colour: spec.colours.text };
+    spec.colours = { plate: spec.colours.plate, text: spec.colours.plate };
+  }
+  return spec;
 }
 
 const typedLines = () => form.lines.filter((l) => l.text.trim()).map((l) => ({ text: l.text.trim(), size_mm: l.size }));
@@ -634,6 +644,17 @@ function colourRow(id, label, which, options) {
   return el('div', { class: 'np-colour' }, el('div', { class: 'np-lab', textContent: label }), name, row);
 }
 
+function pairRow() {
+  const row = el('div', { class: 'np-chips', role: 'group', 'aria-label': 'Ready colours' });
+  for (const p of PAIRS) {
+    const b = el('button', { type: 'button', class: 'chip np-pair', title: p.label, 'aria-label': p.label },
+      el('i', { style: `background:linear-gradient(135deg, ${p.plate.hex} 50%, ${p.text.hex} 50%)` }), el('span', { textContent: p.label }));
+    b.onclick = () => { Object.assign(form, { plate: p.plate, text: p.text }); redraw(); live.schedule(); };
+    row.append(b);
+  }
+  return el('div', { class: 'np-colour' }, el('div', { class: 'np-lab', textContent: 'Ready colours' }), row);
+}
+
 function iconCard() {
   const card = el('section', { class: 'np-card' });
   const fill = () => {
@@ -655,7 +676,7 @@ function iconCard() {
       b.onclick = () => {
         form.icon = { kind: 'builtin', name: c.name };
         form.icon_logo_name = '';
-        if (form.icon_side === 'none') form.icon_side = 'right';
+        if (form.icon_side === 'none') form.icon_side = form.inlay ? 'above' : 'right';
         fill();
       };
       builtinRow.append(b);
@@ -750,7 +771,8 @@ async function render() {
   const spools = ((data && data.filaments) || []).filter(usable).filter((f) => hexOk(f.hex));
   const options = spools.length ? spools : PLAIN;
   // keep a pick that still exists; otherwise dark plate and light letters, so the letters can be read
-  const has = (f) => f && options.some((o) => sameColour(o, f));
+  const has = (f) => f && (f.ready || options.some((o) => sameColour(o, f)));
+  if (form.inlay && !form.plate && !form.text) Object.assign(form, { plate: PAIRS[0].plate, text: PAIRS[0].text });
   const byLum = [...options].sort((a, b) => lum(a.hex) - lum(b.hex));
   if (!has(form.plate)) form.plate = byLum[0];
   if (!has(form.text)) {
@@ -836,13 +858,15 @@ async function render() {
 
   const lettering = letterCards(form, { el, segmented, say, onStyle: paintSwap, sample: sampleName });
   shape.addEventListener('click', lettering.paintStyle);   // the curve is for round tags only
+  shape.addEventListener('change', (e) => { if (e.target.id === 'npInlay') redraw('npInlay'); });   // the colours change their names
   text.addEventListener('input', () => lettering.paintWords());   // the fonts show the name typed
 
   const colours = card('Colours',
     spools.length ? null : el('p', { class: 'np-hint' }, 'No spools set up yet, so here are two plain colours. ',
       el('a', { href: '#f', textContent: 'Add your spools under Filaments' }), ' to pick from what you own.'),
-    colourRow('npPlateCol', 'Plate colour', 'plate', options),
-    colourRow('npTextCol', 'Letter colour', 'text', options),
+    pairRow(),
+    colourRow('npPlateCol', form.inlay ? 'Base, rim and name' : 'Plate colour', 'plate', options),
+    colourRow('npTextCol', form.inlay ? 'Inner field' : 'Letter colour', 'text', options),
     swapLabel,
     swapNote);
 
@@ -856,6 +880,7 @@ async function render() {
     ...Object.keys(sections).filter((k) => !main.includes(k)).map((k) => sections[k]));
   more.ontoggle = () => { moreOpen = more.open; };
 
+  formBox.classList.toggle('np-inlay', form.inlay);
   formBox.replaceChildren(kindCard(), ...main.map((k) => sections[k]), more, styleCard());
   built = true;
   live.paintFacts();

@@ -7,7 +7,7 @@ const BASE = { textMm: 1, bolden: 0, face_down: false, colour_change: true, icon
 
 export const KINDS = [
   { id: 'pet', label: 'Pet tag', sample: 'Biscuit', sizes: [9, 7, 6],
-    set: { shape: 'pill', fixing: 'keyring', size: 'cat', h: 22, textMm: 1.5, marginMm: 2, edge: 'round' },
+    set: { shape: 'paw', inlay: true, caps: true, fixing: 'keyring', size: 'medium', h: 35, textMm: 0.8, marginMm: 2, edge: 'round' },
     main: ['text', 'font', 'shape', 'hang', 'back', 'icon', 'colours'] },
   { id: 'keychain', label: 'Keychain', sample: 'Sam', sizes: [10, 7, 6],
     set: { shape: 'rounded', fixing: 'keyring', plateMm: 3, edge: 'round' },
@@ -50,6 +50,7 @@ export function saveStyle(form) {
 export function useStyle(form) {
   const style = savedStyle();
   if (!style) return false;
+  Object.assign(form, { inlay: false, caps: false });     // a style saved without them had neither
   for (const k of STYLE_KEYS) if (style[k] !== undefined) form[k] = style[k];
   form.lines.forEach((l, i) => { if (style.sizes && style.sizes[i]) l.size = style.sizes[i]; });
   return true;

@@ -5,6 +5,7 @@
 
 import { box, contoursOf, dense, group, hull, mapGroups, mirrored, moved, reversed } from './poly.js';
 import { bar, fieldOf, levelContours } from './field.js';
+import { placeInlay } from './inlay.js';
 import { centred, grown, joined, missingIn, setLines, solidLetters } from './letters.js';
 import { DRAWN, drawn, plainOutline, plainRoom, tabSpots, towards, unit, withTabs } from './shapes.js';
 import { Mesh, profile, softest } from './solid.js';
@@ -364,14 +365,15 @@ function placePockets(ids, field, plate, name, taken) {
 function read(spec) {
   const shape = spec.shape || 'rounded';
   const flush = !!spec.face_down, cut = !!spec.cut_in && !flush;
-  const rim = spec.border ? { w: num(spec.border.w_mm, 1.2), h: num(spec.border.h_mm, 1), text: spec.border.colour !== 'plate' } : null;
+  const inlay = !!spec.inlay && shape !== 'letters' && !flush && !cut;
+  const rim = spec.border && !inlay ? { w: num(spec.border.w_mm, 1.2), h: num(spec.border.h_mm, 1), text: spec.border.colour !== 'plate' } : null;
   if (rim && flush) refuse('A raised border needs the letters on top. Untick Flush letters or the border.');
   if (rim && cut) refuse('Cut-in letters and a raised border cannot be combined.');
   const plate = Math.min(50, Math.max(0.4, num(spec.plate_mm, 2))), raise = Math.min(20, Math.max(0.2, num(spec.text_mm, 1)));
   const edge = spec.edge && spec.edge !== 'square' ? Math.min(1, plate * 0.45) : 0;
   const size = spec.size && (num(spec.size.w_mm, 0) || num(spec.size.h_mm, 0))
     ? { w: num(spec.size.w_mm, 0), h: num(spec.size.h_mm, 0), whole: !!spec.size.whole } : null;
-  return { shape, flush, cut, rim, plate, raise, edge, size, corner: num(spec.corner_mm, 3), outline: !flush && !cut && spec.outline ? num(spec.outline.w_mm, 1.2) : 0 };
+  return { shape, inlay, flush, cut, rim, plate, raise, edge, size, corner: num(spec.corner_mm, 3), outline: !inlay && !flush && !cut && spec.outline ? num(spec.outline.w_mm, 1.2) : 0 };
 }
 
 function lettering(spec, res, set) {
@@ -399,6 +401,37 @@ function lettering(spec, res, set) {
   return { ...made, lines };
 }
 
+// As typed, or a single line of several words broken in two; the picture sits by the letters at their own scale.
+function layouts(spec, res) {
+  const sheet = res.font;
+  const typed = (spec.lines || []).map((l) => ({ text: String(l.text || '').trim(), size: num(l.size_mm, 12) })).filter((l) => l.text);
+  if (!typed.length) refuse('Type some text first.');
+  const missing = missingIn(sheet, typed.map((l) => l.text).join(''));
+  if (missing.length) refuse(`${sheet.name} has no letter ${missing.join(' ')}. Pick another font or change the text.`);
+  const ways = [typed.length === 1 ? [{ text: typed[0].text, size: 10 }] : typed];
+  const words = typed[0].text.split(/\s+/);
+  if (typed.length === 1) for (let i = 1; i < words.length; i++) ways.push([words.slice(0, i), words.slice(i)].map((w) => ({ text: w.join(' '), size: 10 })));
+  return ways.map((lines) => {
+    const made = setLines(lines, sheet, { spacing: num(spec.spacing_mm, 0), first: num(spec.first_scale, 1) });
+    if (!made.contours.length) refuse('None of these letters are in the lettering. Try plain letters or numbers.');
+    made.sizes = lines.map((l) => l.size);
+    made.icon = [];
+    const icon = spec.icon;
+    if (icon && icon.side !== 'none' && res.icon) {
+      const shapes = contoursOf(res.icon), b = box(shapes), t = made.box, size = lines[0].size;
+      const k = size * num(icon.scale, 0.8) / b.h, w = b.w * k, h = b.h * k, gap = 0.25 * size;
+      const x = icon.side === 'left' ? t.x0 - gap - w / 2 : icon.side === 'right' ? t.x1 + gap + w / 2 : 0;
+      const y = icon.side === 'above' ? t.y1 + gap + h / 2 : icon.side === 'below' ? t.y0 - gap - h / 2 : 0;
+      const from = made.contours.length;
+      made.contours.push(...shapes.map((c) => moved(c, k, x - k * (b.x0 + b.x1) / 2, y - k * (b.y0 + b.y1) / 2)));
+      centred(made);
+      made.icon = made.contours.splice(from);
+    }
+    const points = [...made.contours, ...made.icon].flatMap((c) => dense(c, 1.6));
+    return { made: { ...made, lines }, points, cap: Math.min(...made.sizes) };
+  });
+}
+
 export function build(spec, res) {
   try {
     return assemble(spec, res);
@@ -411,15 +444,19 @@ function assemble(spec, res) {
   const set = read(spec), warnings = [];
   const { plate, raise, rim, flush, cut } = set;
   const nozzle = num(spec.nozzle_mm, 0) || num(res.nozzle, 0) || 0.4;
-  const made = lettering(spec, res, set);
+  const ways = set.inlay ? layouts(spec, res) : null;
+  let made = ways ? ways[0].made : lettering(spec, res, set);
   const bolden = Math.min(0.5, Math.max(0, num(spec.bolden_mm, 0)));
-  const all = [...made.contours, ...made.icon], whole = box(all);
+  const all = [...made.contours, ...made.icon];
+  let whole = box(all);
   const convex = !DRAWN[set.shape];
   const points = convex ? hull(all.flat()) : all.flatMap((c) => dense(c, 1.2));
   if (made.anchor) points.push(...made.anchor);
   const hole = holesOf(spec, set.edge, rim && rim.w);
   const pad = Math.max(num(spec.margin_mm, 4), set.edge ? set.edge + 0.5 : 0, rim ? rim.w + 0.8 : 0) + set.outline + bolden;
   const job = { shape: set.shape, points, area: whole, hole, pad, corner: set.corner, size: set.size };
+
+  if (set.inlay) job.pad = Math.min(5, Math.max(0.5, num(spec.margin_mm, 2) * 0.48)) + bolden;
 
   const pockets = (spec.pockets || []).filter((id) => POCKETS[id]);
   const code = spec.qr && res.qr ? res.qr : null;
@@ -430,13 +467,14 @@ function assemble(spec, res) {
   let place = null, back = null, problem = '';
   // a plate that fits itself to the name grows until the code and the pockets fit too
   for (let more = 0; more < 26; more += more < 4 ? 1 : 2) {
-    job.pad = pad + more;
-    const p = set.shape === 'letters' ? placeLetters(job, letterGroups) : convex ? placePlain(job) : placeDrawn(job);
+    if (!set.inlay) job.pad = pad + more;
+    const p = set.inlay ? placeInlay(job, ways, 1 + more * 0.035) : set.shape === 'letters' ? placeLetters(job, letterGroups) : convex ? placePlain(job) : placeDrawn(job);
     if (!p) {
       if (place) break;
       refuse(set.size ? 'The name does not fit on a plate this size. Make it bigger, or use less padding.' : 'This shape cannot take that name. Try another shape.');
     }
     if (!p.outer) p.outer = plainOutline(set.shape, p.w, p.h, set.corner, set.edge);
+    if (p.made) { made = p.made; whole = box([...made.contours, ...made.icon]); }
     const b = backSide(p);
     if (!place || b.ok) { place = p; back = b; problem = b.problem; }
     if (b.ok && more) warnings.push('The plate is bigger so that everything on the back fits.');
@@ -465,7 +503,8 @@ function assemble(spec, res) {
       }
     }
     if (pockets.length) {
-      const n = whole, name = { x0: n.x0 * p.k + p.dx, x1: n.x1 * p.k + p.dx, y0: n.y0 * p.k + p.dy, y1: n.y1 * p.k + p.dy, w: n.w * p.k, h: n.h * p.k };
+      // under raised letters on a designed tag a pocket may go anywhere: the base keeps its floor
+      const n = set.inlay ? { x0: 0, x1: 0, y0: 0, y1: 0, w: 0, h: 0 } : whole, name = { x0: n.x0 * p.k + p.dx, x1: n.x1 * p.k + p.dx, y0: n.y0 * p.k + p.dy, y1: n.y1 * p.k + p.dy, w: n.w * p.k, h: n.h * p.k };
       const at = placePockets(pockets, field, plateBox, name, busy);
       if (!at) fail('There is no room for these pockets on the back of this plate. Pick a smaller pocket or only one size.');
       else {
@@ -504,6 +543,8 @@ function assemble(spec, res) {
   }
 
   const { k, dx, dy, outer, spots } = place;
+  if (place.made) { made = place.made; whole = box([...made.contours, ...made.icon]); }
+  if (place.grown) warnings.push(`The tag is ${Math.round(place.w)} × ${Math.round(place.h)} mm, bigger than picked, so the letters are ${MIN_LETTER} mm tall.`);
   if (back.thick > plate) warnings.push(`The plate is ${back.thick.toFixed(1)} mm thick so the pockets keep a floor.`);
   if (back.backSize && back.backSize < num(spec.back.size_mm, 4)) warnings.push(`The letters on the back are ${back.backSize} mm tall so they fit.`);
   const smallest = Math.min(...made.sizes) * k;
@@ -519,6 +560,7 @@ function assemble(spec, res) {
   // ---- bodies
   const thick = back.thick || plate;
   const edgeMm = set.edge ? softest(outer, set.edge) : 0;
+  const inner = set.inlay ? place.inner : null, field = set.inlay ? Math.min(0.6, Math.max(0.4, raise)) : 0;
   const bodies = { plate: new Mesh(), text: new Mesh(), outline: new Mesh() };
   const cuts = back.cuts.slice();
   let deck = thick, top;                       // deck: the plate's upper face
@@ -532,8 +574,8 @@ function assemble(spec, res) {
     cuts.push({ groups: letters, z0: deck - depth - FLOOR_MM, z1: deck });
     top = deck;
     set.depth = depth;
-  } else top = deck + raise;
-  const rings = profile(spec.edge || 'square', edgeMm, 0, deck, true, !rim);
+  } else top = deck + field + raise;
+  const rings = profile(spec.edge || 'square', edgeMm, 0, deck, true, !rim && !inner);
   bodies.plate.plate(outer, through, cuts, rings);
   for (const g of back.fills) bodies.plate.extrude(g, 0, BACK_MM);
   for (const c of cuts) if (c.flush) for (const g of c.groups) bodies.text.extrude(g, c.z0, c.z1);
@@ -543,7 +585,12 @@ function assemble(spec, res) {
   else if (cut) for (const g of letters) bodies.text.extrude(g, deck - set.depth - FLOOR_MM, deck - set.depth);
   else {
     let from = deck;
-    if (set.outline) {
+    if (inner) {
+      // the field prints in the second colour; the rim round it and the name go back to the first
+      for (const c of place.fields) bodies.outline.loft(c, [], profile('round', Math.min(softest(c, 0.3), field * 0.6), deck, deck + field, false, true));
+      from = outlineTop = deck + field;
+      bodies.text.loft(outer, [reversed(inner), ...through], profile(spec.edge || 'square', Math.min(edgeMm, 0.8), deck, top, false, true));
+    } else if (set.outline) {
       const rise = Math.max(0.4, Math.round(60 * raise) / 100);
       behindLetters = grown(letters, set.outline);
       for (const g of behindLetters) bodies.outline.extrude(g, deck, deck + rise);
@@ -568,8 +615,8 @@ function assemble(spec, res) {
   return {
     ok: true, problem, warnings, bodies,
     size_mm: [b.w, b.h, top], plate_mm: deck, outline_top_mm: outlineTop, face_down: flush, top_mm: top,
-    letter_mm: smallest, stroke_mm: stroke, nozzle_mm: nozzle, thin_strokes: stroke < nozzle * 1.1,
+    inlay: !!inner, letter_mm: smallest, stroke_mm: stroke, nozzle_mm: nozzle, thin_strokes: stroke < nozzle * 1.1,
     pockets: back.pockets || null,
-    flat: { outer, through, letters, cuts, fills: back.fills, ring, behind: behindLetters, thick, deck, raise, rim, depth: set.depth || 0, cut, flush, outlineTop },
+    flat: { inner, fields: inner ? place.fields : null, outer, through, letters, cuts, fills: back.fills, ring, behind: behindLetters, thick, deck, raise, rim, depth: set.depth || 0, cut, flush, outlineTop },
   };
 }

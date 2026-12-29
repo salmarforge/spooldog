@@ -128,6 +128,12 @@ export function openScad(model, colours, outlineColour) {
   if (f.fills.length) out.push(`  linear_extrude(${BACK_MM}) {\n${f.fills.map((g) => `    ${shape(g)}\n`).join('')}  }\n`);
   out.push('}\n');
   for (const c of backCuts) if (c.flush) out.push(`color("${colours.text}") linear_extrude(${BACK_MM}) {\n${c.groups.map((g) => `  ${shape(g)}\n`).join('')}}\n`);
+  if (f.inner) {
+    out.push(module('field', f.fields.map((outer) => ({ outer, holes: [] }))),
+      `color("${outlineColour}") translate([0,0,plate_mm]) linear_extrude(${g2(rise)}) field();\n`,
+      module('rim', [{ outer: f.outer, holes: [reversed(f.inner), ...f.through] }]),
+      `color("${colours.text}") translate([0,0,plate_mm]) linear_extrude(${g2(rise)}+text_mm) rim();\n`);
+  }
   if (f.behind) out.push(module('outline', f.behind), `color("${outlineColour}") translate([0,0,plate_mm]) linear_extrude(${g2(rise)}) outline();\n`);
   if (f.rim) {
     out.push(module('border', [{ outer: f.outer, holes: f.ring.map(reversed) }]),
