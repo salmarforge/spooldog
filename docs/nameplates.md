@@ -6,8 +6,8 @@
 
 1. Press **Nameplate** at the top of the page (on a phone, under **⋯**). A finished paw tag is there to start from.
 2. Type the name. **+ Line** adds a second or third line.
-3. Tap a shape, a size (**Cat**, **Medium** or **Large**), a colour pair and a font. Swipe the rows for more.
-4. Type a phone number into **Back** if you want one on the other side.
+3. Tap a shape, a size (**Cat**, **Medium** or **Large**), a colour pair and a font. On a phone, swipe the rows for more.
+4. Type a phone number into **Back** if you want one on the other side. Press **Turn over** and drag the text to move it.
 5. Press **Save**, or **Download** to take the file with you.
 
 Changing the shape, size or font keeps what you typed and chose. The name is as large as the tag allows; when its

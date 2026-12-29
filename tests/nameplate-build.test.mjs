@@ -150,6 +150,23 @@ assert status == 200, r
 print(json.dumps(npl._swaps_in(npl.draft_path(r["key"]))))`)), [paw.plate_mm, paw.outline_top_mm].map((v) => Math.round(v * 100) / 100));
 });
 
+test('text on the back goes where it is put, or to the nearest place with room', () => {
+  const at = (put, extra = {}) => {
+    const t = make({ shape: 'paw', inlay: true, back: { lines: ['555'], size_mm: 4, style: 'cut', ...(put ? { at: put } : {}) }, ...extra });
+    assert.ok(t.ok && !t.problem, t.problem || t.error);
+    sound(t, `back at ${put}`);
+    return t.back_text;
+  };
+  const free = at(null), low = at([0, -0.4]), [, y0, , h] = low.plate;
+  assert.ok(Math.abs(low.y - (y0 + h / 2 - 0.2 * h)) < 0.01, 'just where it was put');
+  assert.ok(at([0.2, -0.4]).x < low.x - 1, 'right as seen from behind is left from the front');
+  for (const put of [[1, 1], [-1, 1], [0, 1], [1, -1]]) {
+    const t = at(put);
+    assert.equal(t.w, free.w, 'it keeps its size');
+  }
+  assert.ok(at([0, 1]).y > free.y - 0.01, 'up against the ring hole, no further');
+});
+
 test('press-in parts and OpenSCAD', async () => {
   const tag = make({ shape: 'heart' });
   const bytes = Buffer.from(await pressIn(tag, 0.15).arrayBuffer());

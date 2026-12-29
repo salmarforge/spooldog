@@ -16,6 +16,9 @@
 .np-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; }
 .np-view canvas:active { cursor: grabbing; }
 .np-over.mini { position: absolute; right: 8px; top: 8px; min-height: 40px; background: var(--glass); }
+.np-view canvas.np-move, .np-view canvas.np-move:active { cursor: move; }
+.np-middle.mini { right: auto; left: 8px; }
+.np-middle[hidden] { display: none; }
 .np-view-note { position: absolute; left: 8px; right: 8px; bottom: 6px; margin: 0; padding: 4px 8px; border-radius: var(--r-md); background: var(--glass); font-size: 12.5px; text-align: center; color: var(--text); }
 .np-view-note[hidden], .np-which[hidden] { display: none; }
 .np-facts { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 24px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -46,6 +49,14 @@
 .np-font.mini { flex: 0 0 auto; min-width: 100px; max-width: 190px; min-height: 48px; padding: 2px 10px; display: flex; align-items: center; justify-content: center; }
 .np-fontword { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 21px; line-height: 1.35; }
 .np-font small { display: none; }
+/* with a mouse every shape and font is in sight: rows to swipe are for fingers */
+@media (hover: hover) and (pointer: fine) {
+  .np-shapes, .np-fonts { display: grid; overflow: visible; }
+  .np-shapes { grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); }
+  .np-fonts { grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); }
+  .np-font.mini { min-width: 0; max-width: none; min-height: 40px; padding: 2px 6px; }
+  .np-fontword { font-size: 18px; }
+}
 .np-kind { margin-left: auto; min-height: 40px; max-width: 55%; padding: 4px 8px; font: inherit; font-size: 14px; }
 .np-more > summary { min-height: 48px; display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 650; }
 .np-more > summary::before { content: '▸'; color: var(--dim); }

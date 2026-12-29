@@ -10,7 +10,7 @@ import { toast } from './ui.js';
 import { backCloses } from './backcloses.js';
 import { groupBy } from './filaments.js';
 import { SHAPE_DEFAULTS, SHAPES, shapeSpec, shapeFields } from './nameplate-shape.js';
-import { LETTER_DEFAULTS, loadFonts, letterSpec, letterCards } from './nameplate-letters.js';
+import { LETTER_DEFAULTS, loadFonts, letterSpec, letterCards, backSpec } from './nameplate-letters.js';
 import { KINDS, kindOf, applyKind, savedStyle, saveStyle, useStyle } from './nameplate-kinds.js';
 import { splitRows } from './nameplate-many.js';
 import { createLive } from './nameplate-live.js';
@@ -211,7 +211,7 @@ const typedLines = () => form.lines.filter((l) => l.text.trim()).map((l) => ({ t
 // A row of the list: its lines in the sizes set for each, and its own back when it has one.
 const rowSpec = (row) => tagSpec(
   row.lines.slice(0, 3).map((text, i) => ({ text: text.trim(), size_mm: form.lines[i].size })).filter((l) => l.text),
-  row.back.length ? { lines: row.back, style: form.backStyle, size_mm: Number(form.backSize) || 4 } : null);
+  row.back.length ? backSpec(form, row.back) : null);
 
 // What the live preview draws: the plate typed, the first of many names, or the kind's made-up example.
 function previewSpec() {
@@ -783,6 +783,8 @@ function skeleton() {
   const body = $('npBody');
   if (live) return body.querySelector('.np-form');
   live = createLive({
+    placeBack: (at) => { form.backAt = at; },
+    placed: () => !!form.backAt,
     spec: previewSpec,
     warnings: liveWarnings,
     facts: () => ({ spools: [form.plate, form.text], many: form.many }),

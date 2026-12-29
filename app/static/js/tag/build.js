@@ -285,21 +285,36 @@ const touch = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
 const around = (x, y, w, h) => ({ x0: x - w / 2, y0: y - h / 2, x1: x + w / 2, y1: y + h / 2 });
 
 // The place nearest the middle where a block of w × h stays on the plate and off everything taken.
-function spot(field, plate, taken, w, h, clear) {
+// `want` is where the user put it: that place, or the nearest one with room.
+function spot(field, plate, taken, w, h, clear, want = null) {
   const mx = (plate.x0 + plate.x1) / 2, my = (plate.y0 + plate.y1) / 2;
   const rim = [];
   for (let i = 0; i <= 12; i++) for (const s of [-1, 1]) { rim.push([(i / 6 - 1) * w / 2, s * h / 2], [s * w / 2, (i / 6 - 1) * h / 2]); }
+  const fits = (x, y) => {
+    const me = around(x, y, w, h);
+    return !taken.some((t) => touch(me, t)) && rim.every(([a, b]) => field.at(x + a, y + b) <= -clear);
+  };
+  if (want && fits(...want)) return want;
   const tries = [[0, 0]];
   const nx = Math.floor((plate.w - w) / 2 / 0.8), ny = Math.floor((plate.h - h) / 2 / 0.8);
   if (nx < 0 || ny < 0) return null;
   for (let i = -nx; i <= nx; i++) for (let j = -ny; j <= ny; j++) if (i || j) tries.push([i * 0.8, j * 0.8]);
-  tries.sort((a, b) => a[0] ** 2 + a[1] ** 2 - b[0] ** 2 - b[1] ** 2);
-  for (const [dx, dy] of tries) {
-    const x = mx + dx, y = my + dy, me = around(x, y, w, h);
-    if (taken.some((t) => touch(me, t))) continue;
-    if (rim.every(([a, b]) => field.at(x + a, y + b) <= -clear)) return [x, y];
+  const gx = want ? want[0] - mx : 0, gy = want ? want[1] - my : 0;
+  const far = ([x, y]) => (x - gx) ** 2 + (y - gy) ** 2;
+  tries.sort((a, b) => far(a) - far(b));
+  const found = tries.find(([dx, dy]) => fits(mx + dx, my + dy));
+  if (!found) return null;
+  let at = [mx + found[0], my + found[1]];
+  // from the grid on towards the wish, so that a dragged text slides along an edge instead of hopping
+  if (want) {
+    for (let part = 0.5; part > 0.05; part /= 2) {
+      for (const step of [[1, 1], [1, 0], [0, 1]]) {
+        const next = [at[0] + (want[0] - at[0]) * part * step[0], at[1] + (want[1] - at[1]) * part * step[1]];
+        if (fits(...next)) { at = next; break; }
+      }
+    }
   }
-  return null;
+  return at;
 }
 
 // The light squares of a code as boxes that fill its recess again, so that only the dark ones sink in.
@@ -532,16 +547,20 @@ function assemble(spec, res) {
       if (missing.length) { fail(`The lettering on the back has no ${missing.join(' ')}. Change that line.`); return out; }
       if (base < BACK_MM + 0.4 - 1e-6) { fail('The plate is too thin for text on the back.'); return out; }
       const want = num(spec.back.size_mm, 4);
+      // where the user dragged it: from the middle, in half widths and heights, as seen from behind
+      const put = Array.isArray(spec.back.at) && spec.back.at.every(Number.isFinite) ? spec.back.at : null;
+      const wish = put && [(plateBox.x0 + plateBox.x1) / 2 - put[0] * plateBox.w / 2, (plateBox.y0 + plateBox.y1) / 2 + put[1] * plateBox.h / 2];
       let size = want, at = null, set2 = null;
       while (true) {
         set2 = setLines(behind.map((text) => ({ text, size })), sheet);
-        at = set2.box && spot(field, plateBox, busy, set2.box.w, set2.box.h, 1.2);
+        at = set2.box && spot(field, plateBox, busy, set2.box.w, set2.box.h, 1.2, wish);
         if (at || size <= 3) break;
         size = Math.max(3, size - 0.5);
       }
       if (!at) fail('The text on the back does not fit. Use fewer or shorter lines, or a bigger tag.');
       else {
         out.backSize = size;
+        out.text = { x: at[0], y: at[1], w: set2.box.w, h: set2.box.h, plate: [plateBox.x0, plateBox.y0, plateBox.w, plateBox.h] };
         const letters = mapGroups(solidLetters(set2), mirrored).map((g) => ({ outer: moved(g.outer, 1, ...at), holes: g.holes.map((h) => moved(h, 1, ...at)) }));
         cuts.push({ groups: letters, z0: 0, z1: BACK_MM, letters: true, flush: spec.back.style === 'flush' });
       }
@@ -620,7 +639,7 @@ function assemble(spec, res) {
     ok: true, problem, warnings, bodies,
     size_mm: [b.w, b.h, top], plate_mm: deck, outline_top_mm: outlineTop, face_down: flush, top_mm: top,
     inlay: !!inner, letter_mm: smallest, stroke_mm: stroke, nozzle_mm: nozzle, thin_strokes: stroke < nozzle * 1.1,
-    pockets: back.pockets || null,
+    pockets: back.pockets || null, back_text: back.text || null,
     flat: { inner, fields: inner ? place.fields : null, outer, through, letters, cuts, fills: back.fills, ring, behind: behindLetters, thick, deck, raise, rim, depth: set.depth || 0, cut, flush, outlineTop },
   };
 }

@@ -47,8 +47,11 @@ export function createLive(read) {
   canvas.setAttribute('aria-label', 'The tag in 3D. Drag to turn it.');
   const over = node('button', 'mini np-over', 'Turn over');
   over.type = 'button';
+  const middle = node('button', 'mini np-over np-middle', 'Centre the text');
+  middle.type = 'button';
+  middle.hidden = true;
   const note = node('p', 'np-view-note', 'Building the preview…');
-  view.append(canvas, over, note);
+  view.append(canvas, over, middle, note);
 
   const size = node('button', 'np-fact np-unit');
   size.type = 'button';
@@ -136,6 +139,7 @@ export function createLive(read) {
     scene.add(tag);
     const paint = (dark) => new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0, envMapIntensity: 0, ...(dark ? { color: '#444' } : {}) });
     gl = { THREE, renderer, scene, camera, controls, tag, scale: 0, want: 0, spin: null, mats: { plate: paint(), text: paint(), outline: paint(), floor: paint(true) } };
+    dragText();
     controls.addEventListener('change', draw);
     controls.addEventListener('start', () => { gl.spin = null; });
     new ResizeObserver(resize).observe(view);
@@ -159,6 +163,7 @@ export function createLive(read) {
     }
     if (gl.spin) turn();
     gl.controls.update();
+    middle.hidden = !(gl.camera.position.z < 0 && shown && shown.back_text && read.placed());
     gl.renderer.render(gl.scene, gl.camera);
   }
 
@@ -199,6 +204,60 @@ export function createLive(read) {
     if (t === 1) gl.spin = null;
     draw();
   }
+
+  // ---- the text on the back goes where it is dragged; the builder keeps it on the tag and off the hole
+  function dragText() {
+    const { THREE, camera, controls } = gl;
+    const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 0, 1)), hit = new THREE.Vector3();
+    let held = null;
+    // the pointer on the tag's back, in the tag's mm; null when the front is showing
+    const point = (e) => {
+      if (camera.position.z >= 0 || !shown || !gl.scale) return null;
+      const r = canvas.getBoundingClientRect();
+      ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera);
+      plane.constant = shown.size_mm[2] / 2 * gl.scale;
+      return ray.ray.intersectPlane(plane, hit) && { x: hit.x / gl.scale, y: hit.y / gl.scale };
+    };
+    const onText = (e) => {
+      const p = point(e), t = p && shown.back_text;
+      if (!t) return null;
+      const slack = (e.pointerType === 'touch' ? 12 : 4) / (canvas.clientHeight / (2 * FAR * Math.tan(Math.PI / 18))) / gl.scale;
+      return Math.abs(p.x - t.x) <= t.w / 2 + slack && Math.abs(p.y - t.y) <= t.h / 2 + slack ? { x: p.x - t.x, y: p.y - t.y, id: e.pointerId } : null;
+    };
+    // before the turning takes the pointer
+    canvas.addEventListener('pointerdown', (e) => {
+      if (held || e.button || !e.isPrimary) return;
+      held = onText(e);
+      if (!held) return;
+      gl.spin = null;
+      controls.enabled = false;
+      canvas.setPointerCapture(e.pointerId);
+      e.stopImmediatePropagation();
+    }, true);
+    canvas.addEventListener('pointermove', (e) => {
+      if (!held) {
+        if (e.pointerType === 'mouse' && !e.buttons) canvas.classList.toggle('np-move', !!onText(e));
+        return;
+      }
+      if (e.pointerId !== held.id) return;
+      const p = point(e), t = shown && shown.back_text;
+      if (!p || !t) return;
+      const [x0, y0, w, h] = t.plate;
+      let x = p.x - held.x - (x0 + w / 2);
+      if (Math.abs(x) < 0.5) x = 0;             // the middle is easy to find again
+      const side = (v) => Math.round(Math.max(-1, Math.min(1, v)) * 1000) / 1000;
+      read.placeBack([side(-x * 2 / w) || 0, side((p.y - held.y - (y0 + h / 2)) * 2 / h) || 0]);
+      schedule();
+    });
+    const drop = (e) => {
+      if (!held || e.pointerId !== held.id) return;
+      held = null;
+      controls.enabled = true;
+    };
+    canvas.addEventListener('pointerup', drop);
+    canvas.addEventListener('pointercancel', drop);
+  }
+  middle.onclick = () => { read.placeBack(null); schedule(); };
 
   function paintColours() {
     if (!gl) return;

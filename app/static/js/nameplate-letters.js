@@ -14,7 +14,7 @@ const STYLE_HINT = {
 export const LETTER_DEFAULTS = {
   font: 'atkinson', ownName: '', spacing: 0, first: 100, curve: false,
   outline: false, outlineW: 1.2, outlineColour: '#E0A030',
-  cut_in: false, back: Array(BACK_LINES).fill(''), backStyle: 'cut', backSize: 4,
+  cut_in: false, back: Array(BACK_LINES).fill(''), backStyle: 'cut', backSize: 4, backAt: null,
 };
 
 let fonts = null;   // GET /api/nameplate/fonts, once
@@ -29,6 +29,9 @@ export async function loadFonts() {
 
 const styleOf = (form) => (form.face_down ? 'flush' : form.cut_in ? 'cut' : 'raised');
 
+// Lines on the back with the look and place chosen for them.
+export const backSpec = (form, lines) => ({ lines, style: form.backStyle, size_mm: Number(form.backSize) || 4, ...(form.backAt ? { at: form.backAt } : {}) });
+
 // What these fields add to the spec; anything left as it was is not sent.
 export function letterSpec(form) {
   const out = {};
@@ -39,7 +42,7 @@ export function letterSpec(form) {
   if (form.cut_in) out.cut_in = true;
   if (form.outline && styleOf(form) === 'raised') out.outline = { w_mm: Number(form.outlineW) || 1.2, colour: form.outlineColour };
   const lines = form.back.map((t) => t.trim()).filter(Boolean);
-  if (lines.length) out.back = { lines, style: form.backStyle, size_mm: Number(form.backSize) || 4 };
+  if (lines.length) out.back = backSpec(form, lines);
   return out;
 }
 
@@ -147,6 +150,7 @@ export function letterCards(form, { el, segmented, say, onStyle, sample }) {
   size.oninput = () => { form.backSize = size.value; };
   const back = el('section', { class: 'np-card' }, el('h3', { textContent: 'Text on the back' }),
     el('div', { class: 'np-nums' }, el('label', { class: 'np-num', htmlFor: 'npBackSize' }, el('span', { textContent: 'Letter height, mm' }), size)),
+    el('p', { class: 'np-hint', textContent: 'Turn the tag over and drag the text to where you want it.' }),
     el('div', { class: 'np-lab', textContent: 'Back letters are' }),
     segmented('Back letters are', [['cut', 'Cut in'], ['flush', 'Flush, two heads']], () => form.backStyle, (v) => { form.backStyle = v; }));
 

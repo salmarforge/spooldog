@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 ### New
+- **Move the text on the back of a tag:** turn it over and drag the text where you want it. It stays on the tag and off the ring hole.
 - **Pet tags that look like real tags:** a raised rim, a second-colour field or paw pads, a ring hole in its own tab, a name that fills the space, ready colour pairs and an NFC waves picture.
 - **Download a nameplate or pet tag** as a two-colour 3MF, one STL, press-in parts or an OpenSCAD file.
 - **Save and queue** a tag in one press, with the filament change height noted for a one-head printer.
@@ -13,6 +14,7 @@
 - **Text on the back** of a nameplate or tag, up to four lines, such as a phone number.
 - **More icons for pet tags:** bone, fish, cat, dog, crown, bow, moon and lightning, also above or below the name.
 ### Improved
+- **With a mouse all shapes and fonts of the tag maker are in sight at once**, with nothing to scroll sideways.
 - **A pet tag in a few taps:** name, shape, size, colours, font and the back text are all in sight, shapes are shown as small pictures of the real designs, and everything else is under More. Letters too thin to print are thickened for you.
 - **The ring hole of a bone, paw, heart, fish, cat's head or round tag** sits in its own tab instead of cutting through the shape, and the paw has toes.
 - **The manual starts with making a tag for your pet**, with new pictures.
