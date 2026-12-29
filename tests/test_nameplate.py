@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import shutil
@@ -1081,6 +1082,36 @@ class NameplateLettersTest(unittest.TestCase):
         res = self._build(font=out["id"], lines=[{"text": "Zed", "size_mm": 12}])
         self.assertFalse(res["ok"])
         self.assertIn("cannot be read", res["error"])
+
+
+class NameplateFilesTest(unittest.TestCase):
+    def _spec(self, **extra):
+        spec, err = nameplate._normalize_spec(dict({"lines": [{"text": "Bo", "size_mm": 10}], "shape": "pill",
+                                                    "back": {"lines": ["555-0142"], "size_mm": 4}}, **extra))
+        self.assertIsNone(err)
+        return spec
+
+    def test_press_in_parts_and_openscad_keep_the_letters(self):
+        import platefiles
+        for shape in ("pill", "bone", "rounded"):
+            with zipfile.ZipFile(io.BytesIO(platefiles.parts(self._spec(shape=shape), 0.15))) as zf:
+                sizes = [struct.unpack("<I", zf.read(n)[80:84])[0] for n in ("plate.stl", "letters.stl")]
+            self.assertTrue(all(sizes), shape)
+            text = platefiles.scad(self._spec(shape=shape)).decode()
+            self.assertIn("linear_extrude(text_mm) letters();", text)
+            self.assertIn("difference()", text)
+        with self.assertRaises(ValueError):
+            platefiles.parts(self._spec(plate_mm=1.2), 0.15)
+
+    def test_stl_and_swap_height_come_from_the_draft(self):
+        import platefiles
+        status, out = nameplate.api_preview(self._spec())
+        self.assertEqual(status, 200, out)
+        status, (body, name, _) = platefiles.api_file(out["key"], "stl")
+        self.assertEqual((status, name), (200, "Bo.stl"))
+        self.assertEqual(len(body), 84 + 50 * struct.unpack("<I", body[80:84])[0])
+        self.assertEqual(platefiles.swaps_in(nameplate.draft_path(out["key"])), [2.0])
+        self.assertEqual(platefiles.api_file(out["key"], "parts", "2")[0], 400)
 
 
 if __name__ == "__main__":

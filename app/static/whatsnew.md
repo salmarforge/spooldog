@@ -2,12 +2,17 @@
 
 ## 2026-12-29
 ### New
+- **Download a nameplate or pet tag** as a two-colour 3MF, one STL, press-in parts or an OpenSCAD file.
+- **Save and queue** a tag in one press, with the filament change height noted for a one-head printer.
 - **A live preview for nameplates and pet tags:** front and back follow every change, with the size in mm or inches, grams and filament price.
 - **Start from what you are making** (pet tag, keychain, door plate, badge or label), pick fonts and shapes by their looks, and save your own style.
 - **Each pet's own back text** in Many names, after a | or in a CSV column headed Back.
 - **Nameplate and tag lettering:** twelve more fonts or your own TTF or OTF file, letters raised, flush or cut in, with spacing, a bigger first letter, a curve on round tags and an outline in a third colour.
 - **Text on the back** of a nameplate or tag, up to four lines, such as a phone number.
 - **More icons for pet tags:** bone, fish, cat, dog, crown, bow, moon and lightning, also above or below the name.
+### Improved
+- **A very wide pet tag now says so** and how to make it smaller.
+- **The manual starts with making a tag for your pet**, with new pictures.
 ### Fixed
 - **A very large plate that follows the letters builds faster** and needs far less memory.
 

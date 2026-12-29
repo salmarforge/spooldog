@@ -1,24 +1,50 @@
-# Nameplates
+# Nameplates and pet tags
 
 **New in version 1.6.0:** icons, screw holes and the lanyard slot, the QR code, pockets for magnets and NFC
 tags, letter boldness and flush letters.
 
-Press **Nameplate** at the top of the page (on a phone, under **⋯**). Choose **What are you making?**: a pet tag,
-keychain, desk or door plate, badge or label. Each starts with sensible sizes and shows the settings that matter for
-it; the rest are under **More settings**. Type up to three lines and pick the colours from your spools.
+## Make a tag for your pet
+
+1. Press **Nameplate** at the top of the page (on a phone, under **⋯**). **Pet tag** is already chosen.
+2. Type the name. Under **Text on the back**, type a phone number.
+3. Pick the size: cat or small dog, medium or large dog. A long name makes a wide tag; put it on two lines, or
+   choose your own width and height and the letters shrink to fit.
+4. Pick the shape, the font and two colours from your spools.
+5. Press **Save and queue**.
 
 The preview beside the form (above it on a phone) shows the front and the back and follows every change. Under it
 are the outer size (press it to switch between mm and inches), the weight and, when your spools have a price, what
-the filament costs. **3D view** turns the plate every way. **Save to library** puts it in a folder called Nameplates
-as a multi-colour 3MF, which you queue like any model.
+the filament costs.
+
+![The nameplate form with a pet tag, front and back](screenshots/nameplate-form-desktop.webp)
+
+Print the tag in PETG or TPU (PLA goes soft in a hot car), use a breakaway collar for a cat, and keep a cat's tag
+under about 5 g.
+
+![The finished tag in the 3D view](screenshots/nameplate-desktop.webp)
+
+## Print it, or take the file with you
+
+- **Save to library** puts a multi-colour 3MF in a folder called Nameplates, which you queue like any model.
+- **Save and queue** does both in one press. With one head, the file asks the slicer for a filament change where
+  the letters start, and the queued item's note says at what height.
+- **Download** gives you the file without saving it:
+  - **3MF, two colours**, for a slicer.
+  - **STL, one piece**, for anything else.
+  - **Press-in parts (ZIP)**: a plate with a recess and loose letters to print in another colour and press in. The
+    recess is wider than the letters by the tolerance, 0.15 mm to start. These have square edges, and leave out the
+    outline behind the letters; turn a raised border off first.
+  - **OpenSCAD**: the outlines, with the thicknesses as variables. The outer edge is square.
+
+  The parts and OpenSCAD files are made for one nameplate at a time.
+
+## Other things to make
+
+**What are you making?** also offers a keychain, desk or door plate, badge and label. Each starts with sensible
+sizes and shows the settings that matter for it; the rest are under **More settings**.
 
 **Save as my style** keeps everything but the words, on that device, for **Use my style** next time. **Reset to
 default** goes back to the starting values of what you are making.
-
-For a pet: print the tag in PETG or TPU (PLA goes soft in a hot car), use a breakaway collar for a cat, and keep a
-cat's tag under about 5 g.
-
-![The nameplate form: text, shape, how it hangs, icon and colours](screenshots/nameplate-form-desktop.webp)
 
 ## Make it yours
 
@@ -46,7 +72,6 @@ cat's tag under about 5 g.
 - **Letter boldness**: thicker letters, for small text or a fine nozzle. Preview says when letters come out too
   thin.
 
-![The finished plate in the 3D view](screenshots/nameplate-desktop.webp)
 
 ## Names for a whole class
 
