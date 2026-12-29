@@ -86,6 +86,36 @@ def api_fonts():
                            for k, (n, kind, _f) in FONTS.items()]}
 
 
+_LATIN = 0x250      # letters past this come in a second part, asked for when a text needs one
+
+
+def api_glyphs(font_id: str, more: bool, default_path: str):
+    """A font's letters as outlines in font units, for the page to build with:
+    {name, cap, space, script, glyphs: {letter: [advance, [x, y, ...], ...]}, kern: {two letters: units}}."""
+    if not known(font_id):
+        raise LetterError("Unknown font.")
+    font = load(path_of(font_id, default_path))
+    glyphs, seen = {}, {}
+    for code in sorted(font._cmap):
+        if code < 33 or 0xD800 <= code < 0xE000 or (code >= _LATIN and not 0x2010 <= code <= 0x20BF) != more:
+            continue
+        gid = font.glyph_id(chr(code))
+        if gid not in seen:
+            try:
+                seen[gid] = [font.advance(gid)] + [[round(v) for p in c for v in p] for c in font.glyph_polygons(gid, 1.0, 1.0)]
+            except (LetterError, ValueError):       # damaged in the user's own font: the page says it has no such letter
+                seen[gid] = None
+        if seen[gid]:
+            glyphs[chr(code)] = seen[gid]
+    letters = {}
+    for ch in glyphs:
+        letters.setdefault(font.glyph_id(ch), []).append(ch)
+    kern = {a + b: v for (l, r), v in font._kern.items() if v for a in letters.get(l, ()) for b in letters.get(r, ())}
+    space = font.glyph_id(" ")
+    return 200, {"name": name_of(font_id), "cap": font.cap_height, "script": font_id in SCRIPTS,
+                 "space": font.advance(space) if space else round(font.units_per_em * 0.28), "glyphs": glyphs, "kern": kern}
+
+
 def font_bytes(font_id: str, default_path: str) -> bytes:
     """The font file itself, for the form to show each font in its own letters."""
     if not known(font_id):

@@ -70,7 +70,7 @@ export function letterCards(form, { el, segmented, say, onStyle, sample }) {
       if (!r.ok || !j.id) { say('bad', j.message || j.error || `${f.name} could not be used.`); return; }
       Object.assign(form, { font: j.id, ownName: f.name });
       paintFonts();
-      say('', `${f.name} is ready. Preview to see it.`);
+      say('', `${f.name} is ready.`);
     } catch {
       say('bad', 'Could not reach the server. Check the connection and try again.');
     }

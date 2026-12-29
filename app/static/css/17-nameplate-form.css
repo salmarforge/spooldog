@@ -12,12 +12,10 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 .np-form { display: grid; gap: 14px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
-.np-view { position: relative; height: clamp(120px, 24dvh, 220px); border-radius: var(--r-md); background: var(--surface-2); overflow: hidden; }
-.np-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.np-view.old canvas { opacity: 0.4; }
-.np-side-lab { position: absolute; top: 4px; left: 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--dim); pointer-events: none; }
-.np-backlab { left: calc(50% + 8px); }
-.np-view.stacked .np-backlab { left: 8px; top: calc(50% + 4px); }
+.np-view { position: relative; height: clamp(150px, 30dvh, 280px); border-radius: var(--r-md); background: var(--surface-2); overflow: hidden; }
+.np-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; }
+.np-view canvas:active { cursor: grabbing; }
+.np-over.mini { position: absolute; right: 8px; top: 8px; min-height: 40px; background: var(--glass); }
 .np-view-note { position: absolute; left: 8px; right: 8px; bottom: 6px; margin: 0; padding: 4px 8px; border-radius: var(--r-md); background: var(--glass); font-size: 12.5px; text-align: center; color: var(--text); }
 .np-view-note[hidden], .np-which[hidden] { display: none; }
 .np-facts { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 32px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }

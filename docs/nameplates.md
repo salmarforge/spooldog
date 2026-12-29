@@ -12,11 +12,12 @@ tags, letter boldness and flush letters.
 4. Pick the shape, the font and two colours from your spools.
 5. Press **Save and queue**.
 
-The preview beside the form (above it on a phone) shows the front and the back and follows every change. Under it
+The tag stands beside the form (above it on a phone) in 3D and follows every key and slider at once. Drag it to turn
+it, pinch or scroll to come closer, and press **Turn over** for the back. What you see is what is saved. Under it
 are the outer size (press it to switch between mm and inches), the weight and, when your spools have a price, what
 the filament costs.
 
-![The nameplate form with a pet tag, front and back](screenshots/nameplate-form-desktop.webp)
+![The nameplate form with a pet tag in 3D](screenshots/nameplate-form-desktop.webp)
 
 Print the tag in PETG or TPU (PLA goes soft in a hot car), use a breakaway collar for a cat, and keep a cat's tag
 under about 5 g.
@@ -56,20 +57,22 @@ default** goes back to the starting values of what you are making.
 - **Outline behind the letters**: a layer in a third colour under raised letters. With one head that is two
   filament swaps.
 - **Text on the back**: up to four lines, cut in or flush, reading right when the tag is turned over. It goes
-  beside a QR code or pocket when there is room; when there is not, Preview says so.
+  beside a QR code or pocket when there is room; when there is not, the form says so.
 - **Shape**: rounded corners, oval, pill, circle, rectangle, bone, paw, heart, fish, cat's head, or an outline
   that follows the letters.
 - **Size**: the plate fits itself to the name, or takes a pet tag height (cat and small dog, medium or large
-  dog) or your own width and height. The letters shrink to fit, and Preview says when they get too small.
-- **Hang it with**: a ring hole (left, top middle, two top corners or both sides, any width and distance from
-  the edge), two screw holes or a lanyard slot. The slot needs a plain rounded or oval plate.
+  dog) or your own width and height. The letters shrink to fit, and the form says when they get too small.
+  On a bone, paw, heart, fish, cat's head or circle, a pet tag height is the shape without its ring tab.
+- **Hang it with**: a ring hole, two screw holes or a lanyard slot. **Where it fits best** puts the ring hole at the end
+  of a plain plate, and in a round tab of its own on top of a bone, paw, heart, fish, cat's head or circle. Or pick the
+  place, width and distance from the edge yourself.
 - **Thickness, padding, corner radius**, a **rounded or bevelled outer edge** and a **raised border** in the
   letter or plate colour. A border needs the letters on top, and with one filament swap it prints in the
   letter colour.
 - **Icon**: a built-in one, or your own simple SVG logo, left, right, above or below the name.
 - **QR on the back**: a link or a short note, printed into the back of the plate.
 - **Pockets on the back**: room for magnets or a 25 mm NFC tag, up to two sizes. The plate grows when a pocket needs it.
-- **Letter boldness**: thicker letters, for small text or a fine nozzle. Preview says when letters come out too
+- **Letter boldness**: thicker letters, for small text or a fine nozzle. The form says when letters come out too
   thin.
 
 
@@ -77,7 +80,7 @@ default** goes back to the starting values of what you are making.
 
 Switch to **Many names** and type or paste one name per line, or choose a CSV file from a spreadsheet. A comma
 starts the next line on the same plate. Words after `|` go on that plate's back (`Biscuit | 555-0142`); a CSV file
-can also have columns headed **Name** and **Back**. The preview shows the first name. Pick the printer, and **3D view**
+can also have columns headed **Name** and **Back**. The view shows the first name. Pick the printer, and **Show all plates**
 lays them all out on as few beds as it can and says how many it takes.
 
 ## Two colours with one head

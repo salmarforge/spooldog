@@ -1,0 +1,142 @@
+// The tag the page builds, for every shape, font and choice: node --test tests/nameplate-build.test.mjs
+// The letters and the code come from the server's own functions, and what is built goes back through its check.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from '../app/static/js/tag/build.js';
+import { pack, pressIn, openScad } from '../app/static/js/tag/files.js';
+
+const app = fileURLToPath(new URL('../app', import.meta.url));
+const dir = mkdtempSync(join(tmpdir(), 'spooldog-tag-'));
+const python = (code) => execFileSync('python3', ['-s', '-c', code], {
+  env: { ...process.env, PYTHONPATH: `${app}/lib:${app}`, PRINTS_CACHE: dir, PRINTS_DATA: dir }, maxBuffer: 1e8, stdio: ['ignore', 'pipe', 'ignore'],
+}).toString().trim().split('\n').pop();      // the last line: the log comes before it
+const { sheets, grid, icon } = JSON.parse(python(`
+import json, platefonts as pf, nameplate as npl
+print(json.dumps({"sheets": {k: pf.api_glyphs(k, False, npl.DEFAULT_FONT)[1] for k in pf.FONTS},
+                  "grid": npl.api_qr("https://example.com/tag")[1]["grid"], "icon": npl._flat_groups(npl.ICONS["heart"])}))`));
+
+const SHAPES = ['rounded', 'oval', 'pill', 'circle', 'rect', 'bone', 'paw', 'heart', 'fish', 'cat', 'letters'];
+const base = { plate_mm: 2, text_mm: 1.5, margin_mm: 2, fixing: 'keyring', ring: { pos: 'auto', d_mm: 5, edge_mm: 3 }, edge: 'round', lines: [{ text: 'Biscuit', size_mm: 9 }] };
+const make = (spec, font = 'archivo') => build({ ...base, ...spec }, { font: sheets[font], backFont: sheets.atkinson, nozzle: 0.4, qr: spec.qr ? grid : null, icon: spec.icon ? icon : null });
+
+function closed(m) {
+  const n = m.pos.length / 3, edges = new Set();
+  for (let i = 0; i < m.tri.length; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      const a = m.tri[i + k], b = m.tri[i + (k + 1) % 3], key = a * n + b;
+      if (a === b || edges.has(key)) return false;
+      edges.add(key);
+    }
+  }
+  for (const k of edges) if (!edges.has((k % n) * n + Math.floor(k / n))) return false;
+  return m.volume() > 0;
+}
+function sound(t, label) {
+  assert.ok(t.ok, `${label}: ${t.error} ${t.detail || ''}`);
+  for (const [part, m] of Object.entries(t.bodies)) assert.ok(m.empty || closed(m), `${label}: ${part} is not closed`);
+  assert.ok(!t.bodies.plate.empty && !t.bodies.text.empty, label);
+  return t;
+}
+const gap = (a, b) => {
+  let d = Infinity;
+  for (let i = 0; i < a.length; i += 2) {
+    for (let j = 0; j < b.length; j += 2) {
+      const k = (j + 2) % b.length, dx = b[k] - b[j], dy = b[k + 1] - b[j + 1];
+      const t = Math.min(1, Math.max(0, ((a[i] - b[j]) * dx + (a[i + 1] - b[j + 1]) * dy) / (dx * dx + dy * dy)));
+      d = Math.min(d, Math.hypot(a[i] - b[j] - t * dx, a[i + 1] - b[j + 1] - t * dy));
+    }
+  }
+  return d;
+};
+
+test('every shape is closed in every font, sized by the name or by the user', () => {
+  for (const font of Object.keys(sheets)) {
+    for (const shape of SHAPES) {
+      for (const text of ['Bo', 'Sir Barksalot']) {
+        for (const size of [undefined, { h_mm: 22 }]) sound(make({ shape, size, lines: [{ text, size_mm: 9 }] }, font), `${font} ${shape} ${text}`);
+      }
+    }
+  }
+});
+
+test('a hole keeps its wall and stays off the letters, wherever it is', () => {
+  for (const shape of SHAPES) {
+    for (const pos of ['auto', 'left', 'top', 'corners', 'sides']) {
+      const t = sound(make({ shape, ring: { pos, d_mm: 5, edge_mm: 3 }, border: { w_mm: 1.2, h_mm: 1 } }), `${shape} ${pos}`);
+      const { outer, through, letters } = t.flat;
+      assert.equal(through.length, ['corners', 'sides'].includes(pos) ? 2 : 1);
+      for (const h of through) {
+        assert.ok(gap(h, outer) > 2.7, `${shape} ${pos}: wall ${gap(h, outer)}`);
+        for (const g of letters) assert.ok(gap(h, g.outer) > 0.9, `${shape} ${pos}: letters ${gap(h, g.outer)}`);
+      }
+    }
+    for (const fixing of ['none', 'screws', 'slot']) sound(make({ shape, fixing }), `${shape} ${fixing}`);
+  }
+});
+
+test('letter styles, the back, pictures and pockets build closed on every shape', () => {
+  const back = { lines: ['555-0142', 'I’m chipped'], size_mm: 4, style: 'cut' };
+  for (const shape of SHAPES) {
+    const lines = [{ text: 'Biscuit', size_mm: 9 }, { text: 'Smith', size_mm: 7 }];
+    for (const [label, spec] of Object.entries({
+      flush: { face_down: true }, cut: { cut_in: true, plate_mm: 3 }, outline: { outline: { w_mm: 1.2 } }, bold: { bolden_mm: 0.4 },
+      spaced: { spacing_mm: -0.8, first_scale: 1.5 }, icon: { icon: { side: 'left', scale: 0.8 } }, back: { back },
+      flushBack: { face_down: true, back: { ...back, style: 'flush' } }, code: { qr: 'x' }, pockets: { pockets: ['magnet_6x2'] },
+    })) sound(make({ shape, lines, ...spec }), `${shape} ${label}`);
+  }
+  assert.match(make({ qr: 'x', shape: 'bone', size: { h_mm: 22 } }).problem, /no room for a QR code/);
+  assert.match(make({ lines: [{ text: 'Bi一', size_mm: 9 }] }).error, /has no letter 一/);
+});
+
+test('a size of the user’s own is the size of the whole tag', () => {
+  for (const shape of ['bone', 'paw', 'heart', 'pill', 'rounded']) {
+    const [w, h] = make({ shape, size: { w_mm: 60, h_mm: 40, whole: true } }).size_mm;
+    assert.ok(w < 60.5 && h < 40.5 && (w > 59 || h > 39), `${shape} ${w} × ${h}`);
+  }
+});
+
+test('the server takes what is built, and the file has the size of the view', () => {
+  const sizes = [];
+  const files = SHAPES.flatMap((shape) => [false, true].map((down) => {
+    const t = make({ shape, face_down: down, back: { lines: ['555-0142'], size_mm: 4, style: 'cut' } }, 'pacifico');
+    sizes.push(t.size_mm);
+    const file = join(dir, `${shape}-${down}.bin`);
+    writeFileSync(file, new Uint8Array(pack([{ name: 'Biscuit', model: t }], { many: false, colours: {} })));
+    return file;
+  }));
+  const got = JSON.parse(python(`
+import json, meshio, nameplate as npl
+out = []
+for f in ${JSON.stringify(files)}:
+    status, r = npl.api_draft(open(f, "rb").read())
+    assert status == 200, (f, r)
+    t = meshio.read_mesh(open(npl.draft_path(r["key"]), "rb").read(), ".3mf")[0].reshape(-1, 3)
+    out.append([float(v) for v in t.max(axis=0) - t.min(axis=0)] + [float(t[:, 2].min())])
+print(json.dumps(out))`));
+  got.forEach((g, i) => sizes[i].forEach((v, k) => assert.ok(Math.abs(v - g[k]) < 0.02 && Math.abs(g[3]) < 0.01, `${files[i]} ${v} ${g[k]}`)));
+});
+
+test('press-in parts and OpenSCAD', async () => {
+  const tag = make({ shape: 'heart' });
+  const bytes = Buffer.from(await pressIn(tag, 0.15).arrayBuffer());
+  const file = join(dir, 'parts.zip');
+  writeFileSync(file, bytes);
+  assert.deepEqual(JSON.parse(python(`import json, zipfile; z = zipfile.ZipFile(${JSON.stringify(file)}); assert z.testzip() is None; print(json.dumps(z.namelist()))`)),
+    ['plate.stl', 'letters.stl', 'README.txt']);
+  assert.throws(() => pressIn(make({ border: { w_mm: 1.2, h_mm: 1 } }), 0.15), /raised border/);
+  assert.throws(() => pressIn(make({ plate_mm: 1.2 }), 0.15), /too thin/);
+  const scad = await openScad(tag, { plate: '#112233', text: '#FFEEDD' }, null).text();
+  for (const c of '{}[]()') assert.ok(scad.includes(c));
+  assert.equal(scad.split('{').length, scad.split('}').length);
+  assert.match(scad, /module letters\(\)/);
+});
+
+test('the page keeps no second builder', () => {
+  const live = readFileSync(new URL('../app/static/js/nameplate-live.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(live, /fetch\(/);
+});

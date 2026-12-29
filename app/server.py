@@ -73,7 +73,6 @@ import meshio
 import mover
 import notify
 import nameplate
-import platefiles
 import platefonts
 import profiles
 import proposals
@@ -157,7 +156,6 @@ class RateLimiter:
 _write_limiter = RateLimiter(rate_per_min=180, burst=60)
 _heavy_limiter = RateLimiter(rate_per_min=45, burst=15)
 _wish_limiter = RateLimiter(rate_per_min=10, burst=8)
-_preview_limiter = RateLimiter()      # the nameplate form previews after every change
 
 
 def firstrun():
@@ -616,10 +614,13 @@ class Handler(BaseHTTPRequestHandler):
                 _heavy_limiter.check(ip)
                 status, out = convert3mf.api_convert(self.body_json())
                 return self.send_json(out, status)
-            if u.path == "/api/nameplate/preview":
-                body = self.body_json()
-                (_heavy_limiter if body.get("names") is not None else _preview_limiter).check(ip)   # a list builds up to 200
-                status, out = nameplate.api_preview(body)
+            if u.path == "/api/nameplate/draft":
+                _heavy_limiter.check(ip)
+                status, out = nameplate.api_draft(self._read_exact(self._content_length(nameplate.MAX_BODIES)))
+                return self.send_json(out, status)
+            if u.path == "/api/nameplate/icon":
+                _heavy_limiter.check(ip)
+                status, out = nameplate.api_icon(self.body_json())
                 return self.send_json(out, status)
             if u.path == "/api/nameplate/font":
                 _heavy_limiter.check(ip)
@@ -961,13 +962,20 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/nameplate/icons":
                 status, out = nameplate.api_nameplate_icons()
                 return self.send_json(out, status)
-            if u.path == "/api/nameplate/file":
-                _preview_limiter.check(self._client_ip())
-                status, out = platefiles.api_file(q("key"), q("kind"), q("tol"), q("name"))
-                if status != 200:
-                    return self.send_json(out, status)
-                body, fname, ctype = out
-                return self.send_bytes(body, ctype, extra={
+            if u.path == "/api/nameplate/glyphs":     # a font's letters as outlines, which the page builds tags from
+                try:
+                    status, out = platefonts.api_glyphs(q("id"), q("more") == "1", nameplate.DEFAULT_FONT)
+                except platefonts.LetterError as e:
+                    return self.send_json({"error": str(e)}, 404)
+                return self.send_bytes(json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode(),
+                                       "application/json", "private, max-age=86400")
+            if u.path == "/api/nameplate/qr":
+                status, out = nameplate.api_qr(q("text"))
+                return self.send_json(out, status)
+            if u.path == "/api/nameplate/stl":
+                _heavy_limiter.check(self._client_ip())
+                body, fname = nameplate.draft_stl(q("key"), q("name"))
+                return self.send_bytes(body, "model/stl", extra={
                     "Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(fname)}"})
             if u.path == "/api/nameplate/draft":
                 p, dl_name = nameplate.draft_download(q("key"), q("name"))
