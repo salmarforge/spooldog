@@ -221,7 +221,7 @@ def anchor(spec: dict, groups):
 # ---------------------------------------------------------------- After the plate is built
 
 def cut_depth(plate_mm: float, text_mm: float) -> float:
-    depth = min(text_mm, plate_mm - _FLOOR_MM - _BASE_MM)
+    depth = min(text_mm, 0.6, plate_mm - _FLOOR_MM - _BASE_MM)
     if depth < 0.39:
         raise ValueError("The plate is too thin for cut-in letters. Make it at least 2 mm.")
     return depth

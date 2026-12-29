@@ -954,6 +954,12 @@ def _build(spec: dict, font_path: str, plate_mm, text_mm, margin_mm, corner_mm, 
             npl._normalize_colour(colours.get("plate"), npl._DEFAULT_COLOURS["plate"]))
         overlay = {"colour": paint, "rects": rects, "up": face_down}
 
+    if back_groups and back["style"] == "cut":
+        colours = spec.get("colours") if isinstance(spec.get("colours"), dict) else {}
+        overlay = plateback.preview(overlay, back_groups,
+                                    npl._normalize_colour(colours.get("plate"), npl._DEFAULT_COLOURS["plate"]),
+                                    total + 0.02 if face_down else -0.02, face_down)
+
     xs, ys = zip(*itertools.chain(outer))
     return {
         "ok": True,

@@ -969,7 +969,8 @@ class NameplateLettersTest(unittest.TestCase):
     def test_text_on_the_back(self):
         back = {"lines": ["555-0142", "I'm chipped"]}
         for what, extra in (("cut", {"back": back}), ("flush", {"back": dict(back, style="flush")}),
-                            ("face down", {"back": back, "face_down": True}), ("bone", {"back": back, "shape": "bone"})):
+                            ("face down", {"back": back, "face_down": True}), ("bone", {"back": back, "shape": "bone"}),
+                            ("cut-in front", {"back": back, "cut_in": True})):
             self._closed(self._build(**extra), what)
         res = self._build(back={"lines": ["555-0142"]}, qr="555-0142")
         self.assertFalse(res["ok"])

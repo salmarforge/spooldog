@@ -10,6 +10,7 @@ import { toast } from './ui.js';
 import { backCloses } from './backcloses.js';
 import { groupBy } from './filaments.js';
 import { SHAPE_DEFAULTS, shapeSpec, shapeFields } from './nameplate-shape.js';
+import { LETTER_DEFAULTS, loadFonts, letterSpec, letterCards } from './nameplate-letters.js';
 
 const MIN_MM = 4;
 const MAX_MM = 40;
@@ -50,6 +51,8 @@ const form = {
   lines: [{ text: '', size: 14 }, { text: '', size: 9 }, { text: '', size: 7 }],
   shape: 'rounded',
   ...SHAPE_DEFAULTS,
+  ...LETTER_DEFAULTS,
+  back: [...LETTER_DEFAULTS.back],
   fixing: 'none',   // how the plate hangs: none | keyring | screws | slot
   colour_change: true,
   face_down: false,   // letters on the bed, plate printed on top of them
@@ -180,13 +183,14 @@ function spec() {
       ...shapeSpec(form),
       fixing: form.fixing,
       face_down: form.face_down,
-      colour_change: form.face_down ? false : form.colour_change,
+      colour_change: form.face_down || form.cut_in ? false : form.colour_change,
       colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
       ...(form.printer ? { printer: form.printer } : {}),
       ...iconPart,
       ...qrPart,
       ...pocketPart,
       ...bolden,
+      ...letterSpec(form),
     };
   }
   return {
@@ -194,12 +198,13 @@ function spec() {
     ...shapeSpec(form),
     fixing: form.fixing,
     face_down: form.face_down,
-    colour_change: form.face_down ? false : form.colour_change,
+    colour_change: form.face_down || form.cut_in ? false : form.colour_change,
     colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
     ...iconPart,
     ...qrPart,
     ...pocketPart,
     ...bolden,
+    ...letterSpec(form),
   };
 }
 
@@ -336,12 +341,12 @@ async function preview() {
   // the viewer's draft mode: its back button closes it and comes back here with the fields kept
   // face-down plates show their letters on the bed face, so open the preview looking at that face;
   // with a QR code or pockets, look straight at the back instead (the top when face down, the bed face when face up)
-  const backOn = !!form.qr.trim() || !!form.pockets.length;
+  const backOn = !!form.qr.trim() || !!form.pockets.length || form.back.some((t) => t.trim());
   // the browser's (or the phone's) Back closes the preview, not the whole form
   const closed = backCloses(() => { if (!$('viewer').hidden) $('vclose').click(); });
   hooks.openViewer(plateName() + '.3mf', {
     draft: d.key,
-    view: backOn ? (form.face_down ? 'codeTop' : 'codeUnder') : form.face_down ? 'under' : '',
+    view: backOn ? (form.face_down ? 'codeTop' : form.back.some((t) => t.trim()) ? 'backUnder' : 'codeUnder') : form.face_down ? 'under' : '',
     onClose: () => {
       closed();
       if (!$('np').hidden) $('npPreview').focus();
@@ -621,8 +626,8 @@ function iconCard() {
   const card = el('section', { class: 'np-card' });
   const fill = () => {
     card.innerHTML = '';
-    const hint = el('p', { class: 'np-hint', textContent: 'Add a small icon beside the name, or upload a simple SVG logo with filled shapes.' });
-    const sideSeg = segmented('Icon side', [['none', 'No icon'], ['left', 'Left'], ['right', 'Right']], () => form.icon_side, (v) => {
+    const hint = el('p', { class: 'np-hint', textContent: 'Add a small icon beside, above or below the name, or upload a simple SVG logo with filled shapes.' });
+    const sideSeg = segmented('Icon side', [['none', 'No icon'], ['left', 'Left'], ['right', 'Right'], ['above', 'Above'], ['below', 'Below']], () => form.icon_side, (v) => {
       form.icon_side = v;
       if (v !== 'none' && !form.icon && iconChoices && iconChoices.length) form.icon = { kind: 'builtin', name: iconChoices[0].name };
       fill();
@@ -714,7 +719,7 @@ function iconCard() {
 
 async function render() {
   const body = $('npBody');
-  const [data] = await Promise.all([loadFilaments(), loadIconChoices()]);
+  const [data] = await Promise.all([loadFilaments(), loadIconChoices(), loadFonts()]);
   if ($('np').hidden) return;
   const spools = ((data && data.filaments) || []).filter(usable).filter((f) => hexOk(f.hex));
   const options = spools.length ? spools : PLAIN;
@@ -796,33 +801,28 @@ async function render() {
   swapCb.onchange = () => { form.colour_change = swapCb.checked; };
   const swapLabel = el('label', { class: 'np-check', htmlFor: 'npColourChange' }, swapCb,
     el('span', {}, el('b', { textContent: 'Swap filament where the letters start (one-head printers)' })));
-  const swapNote = el('p', { class: 'np-hint', textContent: 'Face down prints both colours in the first layers, so there is no filament swap to make.' });
-  swapLabel.hidden = form.face_down;
-  swapNote.hidden = !form.face_down;
+  const swapNote = el('p', { class: 'np-hint' });
+  const paintSwap = () => {
+    swapLabel.hidden = form.face_down || form.cut_in;
+    swapNote.hidden = !swapLabel.hidden;
+    swapNote.textContent = form.cut_in ? 'Cut-in letters have no filament swap to make.'
+      : 'Face down prints both colours in the first layers, so there is no filament swap to make.';
+  };
+  paintSwap();
 
-  const flush = (() => {
-    const cb = el('input', { type: 'checkbox', id: 'npFaceDown', checked: form.face_down });
-    cb.onchange = () => {
-      form.face_down = cb.checked;
-      swapLabel.hidden = cb.checked;
-      swapNote.hidden = !cb.checked;
-    };
-    return el('label', { class: 'np-check', htmlFor: 'npFaceDown' }, cb,
-      el('span', {}, el('b', { textContent: 'Flush letters (print face down)' }),
-        el('small', { textContent: 'The letters sit on the bed under the plate, so they come out flat and level' })));
-  })();
+  const lettering = letterCards(form, { el, segmented, say, onStyle: paintSwap });
+  plate.addEventListener('change', lettering.paintStyle);   // the curve is for round tags only
 
   const colours = el('section', { class: 'np-card' }, el('h3', { textContent: 'Colours' }),
     spools.length ? null : el('p', { class: 'np-hint' }, 'No spools set up yet, so here are two plain colours. ',
       el('a', { href: '#f', textContent: 'Add your spools under Filaments' }), ' to pick from what you own.'),
     colourRow('npPlateCol', 'Plate colour', 'plate', options),
     colourRow('npTextCol', 'Letter colour', 'text', options),
-    flush,
     swapLabel,
     swapNote);
 
   body.innerHTML = '';
-  body.append(el('div', { class: 'np-grid' }, text, el('div', { class: 'np-side' }, plate, iconCard(), colours)));
+  body.append(el('div', { class: 'np-grid' }, text, el('div', { class: 'np-side' }, lettering.letters, plate, lettering.back, iconCard(), colours)));
   built = true;
 }
 
@@ -830,7 +830,7 @@ async function render() {
 export function tagForSpool(spool, url) {
   const texts = [spool.colour, [spool.material, spool.finish === 'plain' ? '' : spool.finish].filter(Boolean).join(' '), spool.brand];
   form.lines = [10, 7, 6].map((size, i) => ({ text: String(texts[i] || '').slice(0, 40), size }));
-  Object.assign(form, { ...SHAPE_DEFAULTS, shape: 'rounded', many: false, fixing: 'keyring', icon_side: 'none', qr: url, pockets: [], plate: hexOk(spool.hex) ? spool : null, text: null });
+  Object.assign(form, { ...SHAPE_DEFAULTS, ...LETTER_DEFAULTS, back: [...LETTER_DEFAULTS.back], face_down: false, shape: 'rounded', many: false, fixing: 'keyring', icon_side: 'none', qr: url, pockets: [], plate: hexOk(spool.hex) ? spool : null, text: null });
   draft = null;
   go('#np');
 }

@@ -3649,6 +3649,11 @@ def _build_plate(spec: dict, font_path: str = DEFAULT_FONT, _room=None) -> dict:
             _normalize_colour(colours.get("plate"), _DEFAULT_COLOURS["plate"]),
         )
         overlay = {"colour": paint, "rects": rects, "up": face_down}
+    if back_groups and back["style"] == "cut":
+        colours = spec.get("colours") if isinstance(spec.get("colours"), dict) else {}
+        overlay = plateback.preview(overlay, back_groups,
+                                    _normalize_colour(colours.get("plate"), _DEFAULT_COLOURS["plate"]),
+                                    total_t + 0.02 if face_down else -0.02, face_down)
 
     return {
         "ok": True,

@@ -66,7 +66,7 @@ def _spot(field, outline, taken, w, h):
 
 def place(back: dict, font_path: str, outline, taken_contours, plate_mm: float, face_down: bool, warnings):
     """The letters, placed in the coordinates the plate is built in. Raises ValueError with a plain message."""
-    if plate_mm < DEPTH_MM + 0.6:
+    if plate_mm < DEPTH_MM + 0.4 - 1e-6:
         raise ValueError("The plate is too thin for text on the back.")
     font = platefonts.load(font_path)
     missing = [c for t in back["lines"] for c in t if c != " " and not font.glyph_id(c)]
@@ -95,6 +95,23 @@ def place(back: dict, font_path: str, outline, taken_contours, plate_mm: float, 
 
 def cuts(groups):
     return [(list(reversed(outer)), DEPTH_MM) for outer, _ in groups]
+
+
+def preview(overlay, groups, plate_colour: str, z: float, up: bool):
+    """Cut-in letters painted for the 3D preview, where a shallow cut seen straight on does not show."""
+    rects = []
+    for outer, holes in groups:
+        edges = [(a, b) for c in [outer, *holes] for a, b in zip(c, c[1:] + c[:1])]
+        y = min(p[1] for p in outer) + 0.075
+        while y < max(p[1] for p in outer):
+            xs = sorted(ax + (y - ay) * (bx - ax) / (by - ay) for (ax, ay), (bx, by) in edges if (ay > y) != (by > y))
+            rects += [[round(x0, 3), round(y - 0.075, 3), round(x1, 3), round(y + 0.075, 3), round(z, 4)]
+                      for x0, x1 in zip(xs[::2], xs[1::2])]
+            y += 0.15
+    if overlay:
+        return {**overlay, "rects": overlay["rects"] + rects}
+    light = sum(int(plate_colour[i:i + 2], 16) * w for i, w in ((1, 0.21), (3, 0.72), (5, 0.07))) >= 160
+    return {"colour": "#101010" if light else "#F4F4F4", "rects": rects, "up": up}
 
 
 def meshes(plate_mesh, text_mesh, groups, style: str, z0: float, z1: float):

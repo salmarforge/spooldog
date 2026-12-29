@@ -25,6 +25,7 @@ const OPEN_VIEWS = {
   under: { dir: [-0.55, -1, -0.55], note: 'Looking at the underside — the face that prints against the bed' },
   // straight at a QR code on the back of a nameplate, without grid lines across it
   codeUnder: { dir: [0, -0.001, -1], note: 'Looking straight at the back', noGrid: true },
+  backUnder: { dir: [0, 0.001, -1], note: 'The back, turned over left to right', noGrid: true },
   codeTop: { dir: [0, -0.001, 1], note: 'Looking straight at the back', noGrid: true },
 };
 

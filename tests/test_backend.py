@@ -8910,7 +8910,8 @@ class NameplateTest(unittest.TestCase):
 
         st, out = get("/api/nameplate/icons")
         self.assertEqual(st, 200, out)
-        self.assertEqual({item["name"] for item in out["icons"]}, set(nameplate.ICONS))
+        import plateicons
+        self.assertEqual({item["name"] for item in out["icons"]}, set(nameplate.ICONS) | set(plateicons.SHAPES))
         for item in out["icons"]:
             self.assertTrue(item["label"])
             self.assertTrue(item["svg"].startswith("<svg"))
