@@ -135,7 +135,7 @@ def _signed_field(contours, xs, ys):
     px, py = gx.ravel(), gy.ravel()
     best = np.full(px.size, np.inf)
     inside = np.zeros(px.size, dtype=bool)
-    step = 128
+    step = max(1, min(128, 2_000_000 // px.size))     # bounds the memory a large grid takes
     for i in range(0, len(a), step):
         ax, ay = a[i:i + step, 0], a[i:i + step, 1]
         bx, by = b[i:i + step, 0], b[i:i + step, 1]
@@ -154,7 +154,8 @@ class _Field:
     def __init__(self, contours, pad: float = 1.0, fine: float = math.inf):
         pts = np.concatenate([np.asarray(c, dtype=np.float64) for c in contours])
         lo, hi = pts.min(axis=0) - pad, pts.max(axis=0) + pad
-        self.step = min(float(max(hi - lo)) / _GRID, fine)
+        longest = float(max(hi - lo))
+        self.step = min(longest / _GRID, max(fine, longest / 600))
         self.xs = np.arange(lo[0], hi[0] + self.step, self.step) + self.step * 0.013
         self.ys = np.arange(lo[1], hi[1] + self.step, self.step) + self.step * 0.017
         self.v = _signed_field(contours, self.xs, self.ys)
