@@ -11,6 +11,9 @@ import { backCloses } from './backcloses.js';
 import { groupBy } from './filaments.js';
 import { SHAPE_DEFAULTS, shapeSpec, shapeFields } from './nameplate-shape.js';
 import { LETTER_DEFAULTS, loadFonts, letterSpec, letterCards } from './nameplate-letters.js';
+import { KINDS, kindOf, applyKind, savedStyle, saveStyle, useStyle } from './nameplate-kinds.js';
+import { splitRows } from './nameplate-many.js';
+import { createLive } from './nameplate-live.js';
 
 const MIN_MM = 4;
 const MAX_MM = 40;
@@ -68,7 +71,12 @@ const form = {
   icon_logo_name: '',  // shown name for an uploaded SVG, not sent
   qr: '',       // text or link for a QR code on the back of the plate
   pockets: [],  // pocket preset ids cut open on the back, at most POCKET_MAX
+  kind: 'pet',  // what is being made (KINDS)
+  textMm: 1,    // how far the letters stand above the plate
 };
+applyKind(form, 'pet');
+let live = null;
+let moreOpen = false;
 let draft = null;      // { key, spec: JSON string it was built from, size_mm, warnings, count, plates, stroke_mm, nozzle_mm }
 let busy = false;
 let built = false;
@@ -147,10 +155,11 @@ function decodeNames(buf) {
   return /[,\t]/.test(text) ? text : text.replace(/;/g, ',');
 }
 
-const nameRows = () => {
-  const rows = parseNames(form.names);
-  return rows.length && HEADING.test(rows[0][0] || '') ? rows.slice(1) : rows;
-};
+const manyRows = () => splitRows(parseNames(form.names));
+const nameRows = () => manyRows().rows.map((r) => r.lines);
+// Each name's own back, in the size and style picked for the back; null where the row has none.
+const nameBacks = () => manyRows().rows.map((r) => (r.back.length
+  ? { lines: r.back, style: form.backStyle, size_mm: Number(form.backSize) || 4 } : null));
 
 // What is wrong with the list, in plain words, or '' when it can be sent.
 function namesProblem(rows) {
@@ -173,13 +182,16 @@ function spec() {
   const bolden = form.bolden > 0 ? { bolden_mm: form.bolden } : {};
   const icon = iconSpec();
   const iconPart = icon ? { icon } : {};
+  const textPart = Number(form.textMm) && Number(form.textMm) !== 1 ? { text_mm: Number(form.textMm) } : {};
   const qr = form.qr.trim();
   const qrPart = qr ? { qr } : {};
   const pocketPart = form.pockets.length ? { pockets: form.pockets.slice() } : {};
   if (form.many) {
     return {
       names: nameRows(),
+      ...(nameBacks().some(Boolean) ? { backs: nameBacks() } : {}),
       lines: form.lines.map((l) => ({ size_mm: l.size })),
+      ...textPart,
       ...shapeSpec(form),
       fixing: form.fixing,
       face_down: form.face_down,
@@ -195,6 +207,7 @@ function spec() {
   }
   return {
     lines: form.lines.filter((l) => l.text.trim()).map((l) => ({ text: l.text.trim(), size_mm: l.size })),
+    ...textPart,
     ...shapeSpec(form),
     fixing: form.fixing,
     face_down: form.face_down,
@@ -207,6 +220,32 @@ function spec() {
     ...letterSpec(form),
   };
 }
+
+// What the live preview draws: the plate typed, the first of many names, or the kind's made-up example.
+function previewSpec() {
+  const many = form.many;
+  const first = many ? manyRows().rows[0] : null;
+  form.many = false;
+  const out = spec();
+  form.many = many;
+  let caption = '';
+  if (first) {
+    out.lines = first.lines.slice(0, 3).map((text, i) => ({ text: text.trim(), size_mm: form.lines[i].size })).filter((l) => l.text);
+    if (first.back.length) out.back = { lines: first.back, style: form.backStyle, size_mm: Number(form.backSize) || 4 };
+    const n = manyRows().rows.length;
+    caption = `Showing the first of ${n} ${n === 1 ? 'name' : 'names'}.`;
+  }
+  if (!out.lines.length) {
+    out.lines = [{ text: kindOf(form).sample, size_mm: form.lines[0].size }];
+    caption = 'An example until you type your own words.';
+  }
+  return { spec: out, caption };
+}
+
+const sampleName = () => (form.many ? (nameRows()[0] || [])[0] : form.lines[0].text.trim()) || kindOf(form).sample;
+
+const liveWarnings = (j) => [j.too_big, ...plainWarnings(j.warnings),
+  j.thin_strokes ? thinLine({ ...j, thin_strokes: true }) : '', pocketLine(j)].filter(Boolean);
 
 const plateName = () => (form.many ? `Batch of ${draft && draft.count ? draft.count : 'nameplates'}`
   : form.lines.map((l) => l.text.trim()).find(Boolean) || 'Nameplate');
@@ -237,6 +276,7 @@ function thinLine(d) {
 }
 
 function say(kind, lines) {
+  if (live) live.schedule();
   const box = $('npMsg');
   box.innerHTML = '';
   box.className = 'np-msg' + (kind ? ' ' + kind : '');
@@ -247,7 +287,7 @@ function setBusy(on, label) {
   busy = on;
   $('npPreview').disabled = on;
   $('npSave').disabled = on;
-  $('npPreview').textContent = on && label === 'preview' ? 'Building…' : 'Preview';
+  $('npPreview').textContent = on && label === 'preview' ? 'Building…' : '3D view';
   $('npSave').textContent = on && label === 'save' ? 'Saving…' : 'Save to library';
 }
 
@@ -400,7 +440,7 @@ function lineRow(i) {
   const label = LINE_LABELS[i];
   const input = el('input', {
     id: 'npL' + i, type: 'text', value: l.text, maxLength: 60, autocomplete: 'off',
-    placeholder: i === 0 ? 'Your name' : 'Optional', enterKeyHint: 'done',
+    placeholder: i === 0 ? kindOf(form).sample : 'Optional', enterKeyHint: 'done',
   });
   input.oninput = () => { l.text = input.value; };
   input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); preview(); } };
@@ -431,7 +471,7 @@ function countLine(out) {
   const rows = nameRows();
   const problem = rows.length ? namesProblem(rows) : '';
   out.classList.toggle('bad', !!problem);
-  const head = HEADING.test((parseNames(form.names)[0] || [])[0] || '') ? ' (the heading row is left out)' : '';
+  const head = manyRows().headed ? ' (the heading row is left out)' : '';
   out.textContent = problem || (rows.length ? `${rows.length} ${rows.length === 1 ? 'name' : 'names'}${head}` : 'No names yet');
 }
 
@@ -520,7 +560,7 @@ function namesBlock() {
 
   return el('div', { class: 'np-many' },
     el('label', { class: 'np-lab', htmlFor: 'npNames', textContent: 'Names' }),
-    el('p', { class: 'np-hint', textContent: 'One nameplate per line. A comma or a tab starts the next line on the same plate, up to three lines. A spreadsheet saved as CSV works too.' }),
+    el('p', { class: 'np-hint', textContent: 'One nameplate per line. A comma or a tab starts the next line on the same plate, up to three lines. Put | before words for the back, such as Biscuit | 555-0142. A CSV file works too, with columns headed Name and Back.' }),
     box, out,
     el('div', { class: 'np-filerow' }, pick, file),
     printerRow(),
@@ -543,8 +583,7 @@ function textCard() {
         if (first) first.focus();
       }),
       ...(form.many ? [namesBlock()]
-        : [el('p', { class: 'np-hint np-hint-top', textContent: 'Up to three lines. Empty lines are left out.' }), lineRow(0), lineRow(1), lineRow(2)]),
-      boldenRow());
+        : [el('p', { class: 'np-hint np-hint-top', textContent: 'Up to three lines. Empty lines are left out.' }), lineRow(0), lineRow(1), lineRow(2)]));
   };
   fill();
   return card;
@@ -709,8 +748,22 @@ function iconCard() {
   return card;
 }
 
-async function render() {
+// The preview stays put while the form beside it is drawn again.
+function skeleton() {
   const body = $('npBody');
+  if (live) return body.querySelector('.np-form');
+  live = createLive({
+    spec: previewSpec,
+    warnings: liveWarnings,
+    facts: () => ({ spools: [form.plate, form.text], many: form.many, pet: form.kind === 'pet', cat: form.size === 'cat' }),
+  });
+  const formBox = el('div', { class: 'np-form' });
+  body.replaceChildren(el('div', { class: 'np-wrap' }, formBox, el('div', { class: 'np-preview' }, live.el, live.notes)));
+  for (const type of ['input', 'change', 'click', 'keyup']) formBox.addEventListener(type, () => live.schedule());
+  return formBox;
+}
+
+async function render() {
   const [data] = await Promise.all([loadFilaments(), loadIconChoices(), loadFonts()]);
   if ($('np').hidden) return;
   const spools = ((data && data.filaments) || []).filter(usable).filter((f) => hexOk(f.hex));
@@ -724,6 +777,7 @@ async function render() {
     form.text = Math.abs(lum(light.hex) - lum(form.plate.hex)) >= Math.abs(lum(dark.hex) - lum(form.plate.hex)) ? light : dark;
   }
 
+  const formBox = skeleton();
   const text = textCard();
 
   const qrInput = el('input', {
@@ -768,26 +822,23 @@ async function render() {
 
   const fields = shapeFields(form, { el, segmented });
   fields.ring.hidden = form.fixing !== 'keyring';
-  const plate = el('section', { class: 'np-card' }, el('h3', { textContent: 'Plate' }),
-    fields.shape,
-    el('div', { class: 'np-lab', textContent: 'Hang it with' }),
-    (() => {
-      const hint = el('p', { class: 'np-hint', textContent: HANG_HINT[form.fixing] });
-      const seg = segmented('Hang it with', HANG, () => form.fixing, (v) => {
-        form.fixing = v;
-        hint.textContent = HANG_HINT[v];
-        fields.ring.hidden = v !== 'keyring';
-      });
-      seg.classList.add('np-hang');
-      return el('div', {}, seg, hint);
-    })(),
-    fields.ring,
-    fields.body,
-    qrRow,
-    qrHint,
-    el('div', { class: 'np-lab', textContent: 'Pockets on the back (optional)' }),
-    pocketRows,
-    pocketHint);
+  const card = (title, ...kids) => el('section', { class: 'np-card' }, el('h3', { textContent: title }), ...kids);
+  const shape = card('Shape and size', fields.shape);
+  const hint = el('p', { class: 'np-hint', textContent: HANG_HINT[form.fixing] });
+  const seg = segmented('Hang it with', HANG, () => form.fixing, (v) => {
+    form.fixing = v;
+    hint.textContent = HANG_HINT[v];
+    fields.ring.hidden = v !== 'keyring';
+  });
+  seg.classList.add('np-hang');
+  const hang = card('Hang it with', seg, hint, fields.ring);
+  const textMm = el('input', { id: 'npTextMm', type: 'number', min: 0.4, max: 5, step: 0.1, value: form.textMm, inputMode: 'decimal' });
+  textMm.oninput = () => { form.textMm = textMm.value; };
+  const body3 = card('Plate', fields.body,
+    el('div', { class: 'np-nums' }, el('label', { class: 'np-num', htmlFor: 'npTextMm' }, el('span', { textContent: 'Letters stand out, mm' }), textMm)),
+    boldenRow());
+  const qr = card('QR code', qrRow, qrHint);
+  const pockets = card('Pockets on the back', pocketRows, pocketHint);
 
   const swapCb = el('input', { type: 'checkbox', id: 'npColourChange', checked: form.colour_change });
   swapCb.onchange = () => { form.colour_change = swapCb.checked; };
@@ -802,10 +853,11 @@ async function render() {
   };
   paintSwap();
 
-  const lettering = letterCards(form, { el, segmented, say, onStyle: paintSwap });
-  plate.addEventListener('change', lettering.paintStyle);   // the curve is for round tags only
+  const lettering = letterCards(form, { el, segmented, say, onStyle: paintSwap, sample: sampleName });
+  shape.addEventListener('click', lettering.paintStyle);   // the curve is for round tags only
+  text.addEventListener('input', () => lettering.paintWords());   // the fonts show the name typed
 
-  const colours = el('section', { class: 'np-card' }, el('h3', { textContent: 'Colours' }),
+  const colours = card('Colours',
     spools.length ? null : el('p', { class: 'np-hint' }, 'No spools set up yet, so here are two plain colours. ',
       el('a', { href: '#f', textContent: 'Add your spools under Filaments' }), ' to pick from what you own.'),
     colourRow('npPlateCol', 'Plate colour', 'plate', options),
@@ -813,16 +865,63 @@ async function render() {
     swapLabel,
     swapNote);
 
-  body.innerHTML = '';
-  body.append(el('div', { class: 'np-grid' }, text, el('div', { class: 'np-side' }, lettering.letters, plate, lettering.back, iconCard(), colours)));
+  const sections = {
+    text, font: lettering.font, shape, hang, back: lettering.back, icon: iconCard(), colours,
+    letters: lettering.letters, plate: body3, qr, pockets,
+  };
+  const main = kindOf(form).main;
+  const more = el('details', { class: 'np-more', open: moreOpen },
+    el('summary', { textContent: 'More settings' }),
+    ...Object.keys(sections).filter((k) => !main.includes(k)).map((k) => sections[k]));
+  more.ontoggle = () => { moreOpen = more.open; };
+
+  formBox.replaceChildren(kindCard(), ...main.map((k) => sections[k]), more, styleCard());
   built = true;
+  live.paintFacts();
+  live.schedule(0);
+}
+
+// Draw the form again after many values changed at once, and keep the keyboard where it was.
+async function redraw(focusId) {
+  await render();
+  const b = $(focusId);
+  if (b) b.focus({ preventScroll: true });
+}
+
+function kindCard() {
+  const kinds = el('div', { class: 'np-kinds', role: 'radiogroup', 'aria-label': 'What are you making?' });
+  for (const k of KINDS) {
+    const on = k.id === form.kind;
+    const b = el('button', { type: 'button', id: 'npKind-' + k.id, class: 'mini' + (on ? ' on' : ''), role: 'radio', textContent: k.label });
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+    b.onclick = () => {
+      if (k.id === form.kind) return;
+      applyKind(form, k.id);
+      redraw(b.id);
+    };
+    kinds.append(b);
+  }
+  return el('section', { class: 'np-card' }, el('h3', { textContent: 'What are you making?' }), kinds);
+}
+
+function styleCard() {
+  const button = (id, label, onclick) => el('button', { type: 'button', id, class: 'mini', textContent: label, onclick });
+  return el('div', { class: 'np-styles' },
+    button('npStyleSave', 'Save as my style', () => {
+      if (!saveStyle(form)) { say('bad', 'This browser would not keep the style.'); return; }
+      toast('Saved as your style');
+      redraw('npStyleUse');
+    }),
+    savedStyle() ? button('npStyleUse', 'Use my style', () => { useStyle(form); redraw('npStyleUse'); }) : null,
+    button('npStyleReset', 'Reset to default', () => { applyKind(form, form.kind); redraw('npStyleReset'); }));
 }
 
 // A spool's two-colour tag: its name on a plate of its own colour, the label's code on the back.
 export function tagForSpool(spool, url) {
   const texts = [spool.colour, [spool.material, spool.finish === 'plain' ? '' : spool.finish].filter(Boolean).join(' '), spool.brand];
+  applyKind(form, 'keychain');
   form.lines = [10, 7, 6].map((size, i) => ({ text: String(texts[i] || '').slice(0, 40), size }));
-  Object.assign(form, { ...SHAPE_DEFAULTS, ...LETTER_DEFAULTS, back: [...LETTER_DEFAULTS.back], face_down: false, shape: 'rounded', many: false, fixing: 'keyring', icon_side: 'none', qr: url, pockets: [], plate: hexOk(spool.hex) ? spool : null, text: null });
+  Object.assign(form, { ...SHAPE_DEFAULTS, ...LETTER_DEFAULTS, back: [...LETTER_DEFAULTS.back], plateMm: 2, edge: 'square', shape: 'rounded', many: false, fixing: 'keyring', icon_side: 'none', qr: url, pockets: [], plate: hexOk(spool.hex) ? spool : null, text: null });
   draft = null;
   go('#np');
 }

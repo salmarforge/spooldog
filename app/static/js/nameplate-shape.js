@@ -1,5 +1,7 @@
 // The nameplate form's plate fields: shape, size, ring hole, thickness, padding, raised border and outer edge.
 
+import { shapePicker } from './nameplate-pickers.js';
+
 const SHAPES = [
   ['rounded', 'Rounded corners'], ['oval', 'Oval'], ['pill', 'Pill'], ['circle', 'Circle'], ['rect', 'Rectangle'],
   ['bone', 'Bone'], ['paw', 'Paw'], ['heart', 'Heart'], ['fish', 'Fish'], ['cat', 'Cat’s head'],
@@ -63,6 +65,8 @@ export function shapeFields(form, { el, segmented }) {
     own.hidden = form.size !== 'own';
     height.hidden = form.size === 'fit';
   };
+  const shapes = el('div', {}, el('div', { class: 'np-lab', textContent: 'Shape' }),
+    shapePicker(SHAPES, () => form.shape, (v) => { form.shape = v; }));
   const size = select('npSizeSel', 'Size', 'size', SIZES, () => {
     const preset = SIZES.find(([v]) => v === form.size)[2];
     if (preset) {
@@ -91,7 +95,7 @@ export function shapeFields(form, { el, segmented }) {
     nums(num('npRingD', 'Hole across, mm', 'ringD', 2, 15, 0.5), num('npRingEdge', 'From the edge, mm', 'ringEdge', 1, 20, 0.5)));
 
   return {
-    shape: el('div', {}, select('npShape', 'Shape', 'shape', SHAPES), size, own, height),
+    shape: el('div', {}, shapes, size, own, height),
     ring,
     body: el('div', {},
       nums(num('npPlateMm', 'Thickness, mm', 'plateMm', 1, 20, 0.2), num('npMargin', 'Padding, mm', 'marginMm', 0, 30, 0.5),

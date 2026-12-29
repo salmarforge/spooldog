@@ -86,6 +86,14 @@ def api_fonts():
                            for k, (n, kind, _f) in FONTS.items()]}
 
 
+def font_bytes(font_id: str, default_path: str) -> bytes:
+    """The font file itself, for the form to show each font in its own letters."""
+    if not known(font_id):
+        raise LetterError("Unknown font.")
+    with open(path_of(font_id, default_path), "rb") as f:
+        return f.read()
+
+
 def api_upload(data: bytes):
     """Check a TTF or OTF the user chose and keep it; the reply's id goes in the spec."""
     if not data or len(data) > MAX_UPLOAD:

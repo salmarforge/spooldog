@@ -156,6 +156,7 @@ class RateLimiter:
 _write_limiter = RateLimiter(rate_per_min=180, burst=60)
 _heavy_limiter = RateLimiter(rate_per_min=45, burst=15)
 _wish_limiter = RateLimiter(rate_per_min=10, burst=8)
+_preview_limiter = RateLimiter()      # the nameplate form previews after every change
 
 
 def firstrun():
@@ -615,7 +616,7 @@ class Handler(BaseHTTPRequestHandler):
                 status, out = convert3mf.api_convert(self.body_json())
                 return self.send_json(out, status)
             if u.path == "/api/nameplate/preview":
-                _heavy_limiter.check(ip)
+                _preview_limiter.check(ip)
                 status, out = nameplate.api_preview(self.body_json())
                 return self.send_json(out, status)
             if u.path == "/api/nameplate/font":
@@ -949,6 +950,12 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/nameplate/fonts":
                 status, out = platefonts.api_fonts()
                 return self.send_json(out, status)
+            if u.path == "/api/nameplate/fontfile":
+                try:
+                    body = platefonts.font_bytes(q("id"), nameplate.DEFAULT_FONT)
+                except platefonts.LetterError as e:
+                    return self.send_json({"error": str(e)}, 404)
+                return self.send_bytes(body, "font/ttf", "private, max-age=86400")
             if u.path == "/api/nameplate/icons":
                 status, out = nameplate.api_nameplate_icons()
                 return self.send_json(out, status)

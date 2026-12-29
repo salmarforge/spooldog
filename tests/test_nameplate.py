@@ -921,6 +921,26 @@ class NameplateShapeTest(unittest.TestCase):
         self.assertLessEqual(out["size_mm"][1], 22.01)
 
 
+    def test_each_name_can_have_its_own_back_on_any_shape_and_font(self):
+        base = {"names": [["Biscuit"], ["Bo"]], "shape": "bone", "font": "lobster"}
+        own = [{"lines": ["555-0142"]}, None]
+        norm, err = nameplate._normalize_batch_spec(dict(base, backs=own))
+        self.assertIsNone(err)
+        self.assertEqual([b and b["lines"] for b in norm["backs"]], [["555-0142"], None])
+        status, out = nameplate.api_preview(dict(base, backs=own))
+        self.assertEqual(status, 200, out)
+        status, plain = nameplate.api_preview(base)
+        self.assertNotEqual(out["key"], plain["key"])
+        status, out = nameplate.api_preview(dict(base, backs=[None]))
+        self.assertEqual(status, 400, out)
+
+    def test_the_form_gets_the_font_files(self):
+        for font_id in platefonts.FONTS:
+            self.assertGreater(len(platefonts.font_bytes(font_id, nameplate.DEFAULT_FONT)), 1000)
+        with self.assertRaises(platefonts.LetterError):
+            platefonts.font_bytes("../server", nameplate.DEFAULT_FONT)
+
+
 class NameplateLettersTest(unittest.TestCase):
     def _build(self, **extra):
         spec = dict({"lines": [{"text": "Biscuit", "size_mm": 12}]}, **extra)

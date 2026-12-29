@@ -1,6 +1,8 @@
 // The nameplate form's letter fields: font (or your own file), raised, flush or cut in, spacing, first letter,
 // curve, the outline behind, and the text on the back.
 
+import { fontPicker } from './nameplate-pickers.js';
+
 const BACK_LINES = 4;
 const STYLES = [['raised', 'Raised'], ['flush', 'Flush'], ['cut', 'Cut in']];
 const STYLE_HINT = {
@@ -42,23 +44,18 @@ export function letterSpec(form) {
 }
 
 // el and segmented come from the form, so these fields look and work like the rest of it.
-export function letterCards(form, { el, segmented, say, onStyle }) {
+export function letterCards(form, { el, segmented, say, onStyle, sample }) {
   const lab = (text, id) => el('label', { class: 'np-lab', htmlFor: id, textContent: text });
 
-  const select = el('select', { id: 'npFont', class: 'np-select' });
+  const picker = el('div', {});
   const paintFonts = () => {
-    select.innerHTML = '';
-    const groups = new Map();
-    for (const f of fonts || [{ id: 'atkinson', name: 'Atkinson Hyperlegible', kind: 'Plain' }]) {
-      if (!groups.has(f.kind)) groups.set(f.kind, el('optgroup', { label: f.kind }));
-      groups.get(f.kind).append(el('option', { value: f.id, textContent: f.name }));
-    }
-    select.append(...groups.values());
-    if (form.font.startsWith('own:')) select.append(el('option', { value: form.font, textContent: form.ownName || 'Your font' }));
-    select.value = form.font;
+    const list = [...(fonts || [{ id: 'atkinson', name: 'Atkinson Hyperlegible' }])];
+    if (form.font.startsWith('own:')) list.push({ id: form.font, name: form.ownName || 'Your font' });
+    picker.replaceChildren(fontPicker(list, sample(), () => form.font, (v) => { form.font = v; }));
   };
-  select.onchange = () => { form.font = select.value; };
   paintFonts();
+  // in place: rebuilding the list would swallow the tap that took the focus from a text field
+  const paintWords = () => { for (const w of picker.querySelectorAll('.np-fontword')) w.textContent = sample(); };
 
   const file = el('input', { type: 'file', id: 'npFontFile', accept: '.ttf,.otf,font/ttf,font/otf', hidden: true });
   file.onchange = async () => {
@@ -121,8 +118,9 @@ export function letterCards(form, { el, segmented, say, onStyle }) {
   });
   paintStyle();
 
+  const font = el('section', { class: 'np-card' }, el('h3', { textContent: 'Font' }),
+    picker, el('div', { class: 'np-filerow' }, pick, file));
   const letters = el('section', { class: 'np-card' }, el('h3', { textContent: 'Lettering' }),
-    lab('Font', 'npFont'), select, el('div', { class: 'np-filerow' }, pick, file),
     el('div', { class: 'np-lab', textContent: 'Letters are' }), style, styleHint,
     slider('npSpacing', 'Space between letters', 'spacing', -1, 5, 0.25, (v) => `${v > 0 ? '+' : ''}${v} mm`),
     slider('npFirst', 'Size of the first letter', 'first', 100, 200, 10, (v) => `${v}%`),
@@ -145,5 +143,5 @@ export function letterCards(form, { el, segmented, say, onStyle }) {
     el('div', { class: 'np-lab', textContent: 'Back letters are' }),
     segmented('Back letters are', [['cut', 'Cut in'], ['flush', 'Flush, two heads']], () => form.backStyle, (v) => { form.backStyle = v; }));
 
-  return { letters, back, paintStyle };
+  return { font, letters, back, paintStyle, paintWords };
 }

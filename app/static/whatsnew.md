@@ -2,6 +2,9 @@
 
 ## 2026-12-29
 ### New
+- **A live preview for nameplates and pet tags:** front and back follow every change, with the size in mm or inches, grams and filament price.
+- **Start from what you are making** (pet tag, keychain, door plate, badge or label), pick fonts and shapes by their looks, and save your own style.
+- **Each pet's own back text** in Many names, after a | or in a CSV column headed Back.
 - **Nameplate and tag lettering:** twelve more fonts or your own TTF or OTF file, letters raised, flush or cut in, with spacing, a bigger first letter, a curve on round tags and an outline in a third colour.
 - **Text on the back** of a nameplate or tag, up to four lines, such as a phone number.
 - **More icons for pet tags:** bone, fish, cat, dog, crown, bow, moon and lightning, also above or below the name.

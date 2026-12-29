@@ -7,7 +7,7 @@ import { clearMarks } from './marks.js';
 import { V } from './state.js';
 
 // ------------------------------------------------------------------ Mesh binary decode & fetch
-function decode(buf) {
+export function decode(buf) {
   const dv = new DataView(buf);
   if (dv.getUint32(0, true) !== 0x48534d50 || dv.getUint32(4, true) !== 2) throw new Error('bad mesh data');
   const hl = dv.getUint32(8, true);

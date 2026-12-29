@@ -1,0 +1,52 @@
+/* ---------- Nameplate form: the live preview beside it (above it on a phone), pickers in pictures */
+.np-wrap { display: flex; flex-direction: column; gap: 12px; max-width: 1240px; margin: 0 auto; }
+.np-preview { display: contents; }
+.np-live {
+  order: -1;
+  position: sticky;
+  top: calc(var(--header-h) + var(--safe-t));
+  z-index: 3;
+  margin: -12px -14px 0;
+  padding: 8px 14px 4px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.np-form { display: grid; gap: 14px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.np-view { position: relative; height: clamp(120px, 24dvh, 220px); border-radius: var(--r-md); background: var(--surface-2); overflow: hidden; }
+.np-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.np-view.old canvas { opacity: 0.4; }
+.np-side-lab { position: absolute; top: 4px; left: 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--dim); pointer-events: none; }
+.np-backlab { left: calc(50% + 8px); }
+.np-view.stacked .np-backlab { left: 8px; top: calc(50% + 4px); }
+.np-view-note { position: absolute; left: 8px; right: 8px; bottom: 6px; margin: 0; padding: 4px 8px; border-radius: var(--r-md); background: var(--glass); font-size: 12.5px; text-align: center; color: var(--text); }
+.np-view-note[hidden], .np-which[hidden] { display: none; }
+.np-facts { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 32px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.np-unit { min-height: 32px; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline dotted; cursor: pointer; }
+.np-notes { order: 1; }
+.np-notes .np-hint { margin-bottom: 6px; }
+.np-warns, .np-advice { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
+.np-warns { color: #e8b04b; }
+.np-advice { color: var(--dim); }
+.np-advice .np-heavy { color: #e8b04b; }
+.np-kinds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.np-kinds .mini { flex: 1 1 30%; min-height: 44px; }
+.np-shapes { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 6px; }
+.np-shape.mini { min-height: 46px; padding: 4px; display: flex; align-items: center; justify-content: center; }
+.np-shape svg { width: 40px; height: 32px; fill: currentColor; }
+.np-fonts { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; max-height: 232px; margin-top: 8px; padding: 2px; overflow-y: auto; }
+.np-font.mini { min-width: 0; min-height: 56px; padding: 4px 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.np-fontword { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 21px; line-height: 1.35; }
+.np-font small { font-size: 10.5px; color: var(--dim); }
+.np-more > summary { min-height: 48px; display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 650; }
+.np-more > summary::before { content: '▸'; color: var(--dim); }
+.np-more[open] > summary::before { content: '▾'; }
+.np-more > .np-card { margin-top: 12px; }
+.np-styles { display: flex; flex-wrap: wrap; gap: 8px; }
+.np-styles .mini { flex: 1 1 30%; min-height: 44px; }
+@media (min-width: 900px) {
+  .np-wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 18px; }
+  .np-preview { display: block; grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--header-h) + var(--safe-t) + 12px); }
+  .np-form { grid-column: 1; grid-row: 1; }
+  .np-live { position: static; margin: 0 0 10px; padding: 0; border: 0; }
+  .np-view { height: clamp(260px, 52dvh, 480px); }
+}
