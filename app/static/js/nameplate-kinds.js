@@ -7,7 +7,7 @@ const BASE = { textMm: 1, bolden: 0, face_down: false, colour_change: true, icon
 
 export const KINDS = [
   { id: 'pet', label: 'Pet tag', sample: 'Biscuit', sizes: [9, 7, 6],
-    set: { shape: 'pill', fixing: 'keyring', size: 'cat', h: 22, textMm: 1.5, edge: 'round' },
+    set: { shape: 'pill', fixing: 'keyring', size: 'cat', h: 22, textMm: 1.5, marginMm: 2, edge: 'round' },
     main: ['text', 'font', 'shape', 'hang', 'back', 'icon', 'colours'] },
   { id: 'keychain', label: 'Keychain', sample: 'Sam', sizes: [10, 7, 6],
     set: { shape: 'rounded', fixing: 'keyring', plateMm: 3, edge: 'round' },

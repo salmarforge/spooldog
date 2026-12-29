@@ -15,11 +15,11 @@ const SIZES = [
   ['large', 'Large dog tag (35 to 45 mm tall)', 40],
   ['own', 'My own width and height'],
 ];
-const RING = [['left', 'Left'], ['top', 'Top middle'], ['corners', 'Two top corners'], ['sides', 'Both sides'], ['none', 'No hole']];
+const RING = [['auto', 'Where it fits best'], ['left', 'Left'], ['top', 'Top middle'], ['corners', 'Two top corners'], ['sides', 'Both sides'], ['none', 'No hole']];
 const PLAIN = { plateMm: 2, marginMm: 4, cornerMm: 3 };
 
 export const SHAPE_DEFAULTS = {
-  size: 'fit', w: '', h: '', ringPos: 'left', ringD: 5, ringEdge: 3, ...PLAIN,
+  size: 'fit', w: '', h: '', ringPos: 'auto', ringD: 5, ringEdge: 3, ...PLAIN,
   border: false, borderW: 1.2, borderH: 1, borderColour: 'text', edge: 'square',
 };
 
@@ -33,7 +33,8 @@ export function shapeSpec(form) {
     const size = {};
     if (form.size === 'own' && form.w !== '') size.w_mm = Number(form.w);
     if (form.h !== '') size.h_mm = Number(form.h);
-    if (Object.keys(size).length) out.size = size;
+    if (form.size === 'own') size.whole = true;      // the ring tab counts too
+    if (size.w_mm || size.h_mm) out.size = size;
   }
   if (form.fixing === 'keyring') {
     out.ring = { pos: form.ringPos, d_mm: Number(form.ringD) || 5, edge_mm: Number(form.ringEdge) || 3 };

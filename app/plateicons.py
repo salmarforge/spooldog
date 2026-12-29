@@ -2,9 +2,114 @@
 import math
 from functools import lru_cache
 
-import nameplate as npl
-import plateletters
+import numpy as np
 
+import nameplate as npl
+
+
+# ---------------------------------------------------------------- Parts that overlap, joined
+
+def _simplify(pts, tol: float):
+    """Douglas-Peucker on a closed contour."""
+    if len(pts) < 8:
+        return pts
+    p = np.asarray(pts + [pts[0]], dtype=np.float64)
+    keep = np.zeros(len(p), dtype=bool)
+    mid = int(np.argmax(np.sum((p - p[0]) ** 2, axis=1)))
+    keep[[0, mid, len(p) - 1]] = True
+    stack = [(0, mid), (mid, len(p) - 1)]
+    while stack:
+        i, j = stack.pop()
+        if j - i < 2:
+            continue
+        d = p[j] - p[i]
+        seg = p[i + 1:j] - p[i]
+        length = math.hypot(*d) or 1.0
+        dist = np.abs(seg[:, 0] * d[1] - seg[:, 1] * d[0]) / length
+        k = int(np.argmax(dist))
+        if dist[k] > tol:
+            keep[i + 1 + k] = True
+            stack += [(i, i + 1 + k), (i + 1 + k, j)]
+    return [(float(x), float(y)) for x, y in p[:-1][keep[:-1]]]
+
+
+def _tidy(contour, least: float = 0.15):
+    """Without points closer together than `least`: an inset would fold such a short edge over."""
+    out = [contour[0]]
+    for pt in contour[1:]:
+        if math.dist(pt, out[-1]) >= least:
+            out.append(pt)
+    if math.dist(out[0], out[-1]) < least:
+        out.pop()
+    return out
+
+
+def _level_contours(v, xs, ys, level: float, least_area: float = 1.0):
+    """Marching squares: the closed contours of v == level, counter-clockwise round the part below it."""
+    f = v - level
+    f[f == 0.0] = 1e-9
+    f[0, :] = f[-1, :] = f[:, 0] = f[:, -1] = 1.0
+    inside = f < 0
+    nxt, where = {}, {}
+    code = inside[:-1, :-1] * 1 + inside[:-1, 1:] * 2 + inside[1:, 1:] * 4 + inside[1:, :-1] * 8
+    for j, i in zip(*np.nonzero((code > 0) & (code < 15))):
+        corners = ((j, i), (j, i + 1), (j + 1, i + 1), (j + 1, i))
+        exits, entries = [], []
+        for k in range(4):   # walking the cell counter-clockwise
+            p, q = corners[k], corners[(k + 1) % 4]
+            if inside[p] == inside[q]:
+                continue
+            key = (min(p, q), max(p, q))
+            if key not in where:
+                t = f[p] / (f[p] - f[q])
+                where[key] = (float(xs[p[1]] + t * (xs[q[1]] - xs[p[1]])), float(ys[p[0]] + t * (ys[q[0]] - ys[p[0]])))
+            (exits if inside[p] else entries).append((k, key))
+        for k, key in exits:
+            # the contour runs from where the walk leaves the inside to where it next comes back
+            nxt[key] = min(entries, key=lambda e: (e[0] - k) % 4)[1]
+    loops = []
+    while nxt:
+        start, key = nxt.popitem()
+        loop = [where[start]]
+        while key != start:
+            loop.append(where[key])
+            key = nxt.pop(key)
+        loop = _tidy(_simplify(npl._clean_polygon(loop), 0.03))
+        if len(loop) >= 3 and abs(npl._signed_area(loop)) > least_area:
+            loops.append(loop)
+    return sorted(loops, key=lambda c: -abs(npl._signed_area(c)))
+
+
+def _merge(contours, grow: float = 0.0):
+    """The contours (nonzero filled) as clean groups without overlaps, swelled by `grow`."""
+    a = np.concatenate([np.asarray(c, dtype=np.float64) for c in contours])
+    b = np.concatenate([np.roll(np.asarray(c, dtype=np.float64), -1, axis=0) for c in contours])
+    lo, hi = a.min(axis=0) - grow - 1.0, a.max(axis=0) + grow + 1.0
+    step = max(0.07, float(math.sqrt(np.prod(hi - lo) / 3_000_000)))
+    xs = np.arange(lo[0], hi[0] + step, step) + step * 0.013
+    ys = np.arange(lo[1], hi[1] + step, step) + step * 0.017
+    band = grow + 3 * step
+    dist = np.full((len(ys), len(xs)), band)
+    wind = np.zeros((len(ys), len(xs) + 1), dtype=np.int32)
+    for (ax, ay), (bx, by) in zip(a.tolist(), b.tolist()):
+        i0, i1 = np.searchsorted(xs, (min(ax, bx) - band, max(ax, bx) + band))
+        j0, j1 = np.searchsorted(ys, (min(ay, by) - band, max(ay, by) + band))
+        dx, dy = bx - ax, by - ay
+        rx, ry = xs[i0:i1] - ax, ys[j0:j1, None] - ay
+        t = np.clip((rx * dx + ry * dy) / max(dx * dx + dy * dy, 1e-18), 0.0, 1.0)
+        part = dist[j0:j1, i0:i1]
+        np.minimum(part, np.hypot(rx - t * dx, ry - t * dy), out=part)
+        if dy:
+            r0, r1 = np.searchsorted(ys, (min(ay, by), max(ay, by)))
+            cross = ax + (ys[r0:r1] - ay) * dx / dy
+            np.add.at(wind, (np.arange(r0, r1), np.searchsorted(xs, cross)), 1 if dy > 0 else -1)
+    inside = np.cumsum(wind[:, :-1], axis=1) != 0
+    field = np.where(inside, -dist, dist)
+    loops = _level_contours(field, xs, ys, grow, least_area=0.1)
+    return npl._classify_contours_by_depth(loops)
+
+
+# ---------------------------------------------------------------- The pictures
 
 def _oval(cx, cy, rx, ry, n=32):
     return [(cx + rx * math.cos(2 * math.pi * k / n), cy + ry * math.sin(2 * math.pi * k / n)) for k in range(n)]
@@ -71,4 +176,4 @@ def groups(name: str):
     solids, holes = SHAPES[name]()
     wound = [c if (npl._signed_area(c) > 0) == solid else c[::-1]
              for contours, solid in ((solids, True), (holes, False)) for c in contours]
-    return npl._fit_groups_unit(plateletters.merge([[(3 * x, 3 * y) for x, y in c] for c in wound]))
+    return npl._fit_groups_unit(_merge([[(3 * x, 3 * y) for x, y in c] for c in wound]))

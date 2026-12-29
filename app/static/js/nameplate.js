@@ -1,5 +1,5 @@
-// The Nameplate sheet (#np): up to three lines of text on a two-colour plate. Preview builds a draft on the
-// server and shows it in the viewer; Save to library writes it into the library and opens it like any model.
+// The Nameplate sheet (#np): up to three lines of text on a two-colour plate. The tag is built in the
+// browser (js/tag/) and stands beside the form in 3D; Save to library writes that same tag into the library.
 // The fields live in this module, so they are still there after the viewer, or after leaving and coming back.
 // "Many names" swaps the line fields for a list (pasted, or read from a CSV file in the browser): one nameplate per
 // row, the same shape, sizes and colours for all, laid out on as many plates of the chosen printer as they need.
@@ -20,7 +20,6 @@ const MIN_MM = 4;
 const MAX_MM = 40;
 const MAX_NAMES = 200;   // the server's limit per batch
 const MAX_BOLDEN = 0.5;  // the server's cap on extra letter thickness
-const THIN_PREFIX = 'Thin letters:';   // the server's warning we phrase ourselves
 const HANG = [
   ['none', 'None'],
   ['keyring', 'Ring hole'],
@@ -158,10 +157,6 @@ function decodeNames(buf) {
 
 const manyRows = () => splitRows(parseNames(form.names));
 const nameRows = () => manyRows().rows.map((r) => r.lines);
-// Each name's own back, in the size and style picked for the back; null where the row has none.
-const nameBacks = () => manyRows().rows.map((r) => (r.back.length
-  ? { lines: r.back, style: form.backStyle, size_mm: Number(form.backSize) || 4 } : null));
-
 // What is wrong with the list, in plain words, or '' when it can be sent.
 function namesProblem(rows) {
   if (!rows.length) return 'Add some names first: one nameplate per line.';
@@ -179,74 +174,56 @@ function iconSpec() {
   return null;
 }
 
-function spec() {
-  const bolden = form.bolden > 0 ? { bolden_mm: form.bolden } : {};
+// One tag's settings, with these lines on the front and this back.
+function tagSpec(lines, back) {
   const icon = iconSpec();
-  const iconPart = icon ? { icon } : {};
-  const textPart = Number(form.textMm) && Number(form.textMm) !== 1 ? { text_mm: Number(form.textMm) } : {};
   const qr = form.qr.trim();
-  const qrPart = qr ? { qr } : {};
-  const pocketPart = form.pockets.length ? { pockets: form.pockets.slice() } : {};
-  if (form.many) {
-    return {
-      names: nameRows(),
-      ...(nameBacks().some(Boolean) ? { backs: nameBacks() } : {}),
-      lines: form.lines.map((l) => ({ size_mm: l.size })),
-      ...textPart,
-      ...shapeSpec(form),
-      fixing: form.fixing,
-      face_down: form.face_down,
-      colour_change: form.face_down || form.cut_in ? false : form.colour_change,
-      colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
-      ...(form.printer ? { printer: form.printer } : {}),
-      ...iconPart,
-      ...qrPart,
-      ...pocketPart,
-      ...bolden,
-      ...letterSpec(form),
-    };
-  }
+  const printer = (printers || []).find((p) => (form.many && form.printer ? p.id === form.printer : p.default)) || {};
   return {
-    lines: form.lines.filter((l) => l.text.trim()).map((l) => ({ text: l.text.trim(), size_mm: l.size })),
-    ...textPart,
+    lines,
+    ...(Number(form.textMm) && Number(form.textMm) !== 1 ? { text_mm: Number(form.textMm) } : {}),
     ...shapeSpec(form),
     fixing: form.fixing,
     face_down: form.face_down,
     colour_change: form.face_down || form.cut_in ? false : form.colour_change,
     colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
-    ...iconPart,
-    ...qrPart,
-    ...pocketPart,
-    ...bolden,
+    ...(printer.nozzle_mm ? { nozzle_mm: printer.nozzle_mm } : {}),
+    ...(icon ? { icon } : {}),
+    ...(qr ? { qr } : {}),
+    ...(form.pockets.length ? { pockets: form.pockets.slice() } : {}),
+    ...(form.bolden > 0 ? { bolden_mm: form.bolden } : {}),
     ...letterSpec(form),
+    ...(back ? { back } : {}),
   };
 }
 
+const typedLines = () => form.lines.filter((l) => l.text.trim()).map((l) => ({ text: l.text.trim(), size_mm: l.size }));
+// A row of the list: its lines in the sizes set for each, and its own back when it has one.
+const rowSpec = (row) => tagSpec(
+  row.lines.slice(0, 3).map((text, i) => ({ text: text.trim(), size_mm: form.lines[i].size })).filter((l) => l.text),
+  row.back.length ? { lines: row.back, style: form.backStyle, size_mm: Number(form.backSize) || 4 } : null);
+
 // What the live preview draws: the plate typed, the first of many names, or the kind's made-up example.
 function previewSpec() {
-  const many = form.many;
-  const first = many ? manyRows().rows[0] : null;
-  form.many = false;
-  const out = spec();
-  form.many = many;
-  let caption = '';
-  if (first) {
-    out.lines = first.lines.slice(0, 3).map((text, i) => ({ text: text.trim(), size_mm: form.lines[i].size })).filter((l) => l.text);
-    if (first.back.length) out.back = { lines: first.back, style: form.backStyle, size_mm: Number(form.backSize) || 4 };
-    const n = manyRows().rows.length;
-    caption = `Showing the first of ${n} ${n === 1 ? 'name' : 'names'}.`;
-  }
-  if (!out.lines.length) {
-    out.lines = [{ text: kindOf(form).sample, size_mm: form.lines[0].size }];
-    caption = 'An example until you type your own words.';
-  }
-  return { spec: out, caption };
+  const rows = form.many ? manyRows().rows : [];
+  if (rows.length) return { spec: rowSpec(rows[0]), caption: `Showing the first of ${rows.length} ${rows.length === 1 ? 'name' : 'names'}.` };
+  const lines = form.many ? [] : typedLines();
+  if (lines.length) return { spec: tagSpec(lines), caption: '' };
+  return { spec: tagSpec([{ text: kindOf(form).sample, size_mm: form.lines[0].size }]), caption: 'An example until you type your own words.' };
 }
 
 const sampleName = () => (form.many ? (nameRows()[0] || [])[0] : form.lines[0].text.trim()) || kindOf(form).sample;
 
-const liveWarnings = (j) => [j.too_big, ...plainWarnings(j.warnings),
-  j.thin_strokes ? thinLine({ ...j, thin_strokes: true }) : '', pocketLine(j)].filter(Boolean);
+const liveWarnings = (j) => [tooBig(j.size_mm), ...j.warnings, thinLine(j), pocketLine(j)].filter(Boolean);
+
+// A tag the printer's bed cannot take either way round.
+function tooBig(size) {
+  const p = (printers || []).find((x) => x.default);
+  if (!p || !p.bed_known) return '';
+  const [w, h] = size, [bw, bh] = p.bed_mm.map((v) => v - 10);
+  if ((w <= bw && h <= bh) || (h <= bw && w <= bh)) return '';
+  return `Too big to print: the plate can be at most ${Math.round(bw)} × ${Math.round(bh)} mm on this printer. Use smaller letters or more lines.`;
+}
 
 const plateName = () => (form.many ? `Batch of ${draft && draft.count ? draft.count : 'nameplates'}`
   : form.lines.map((l) => l.text.trim()).find(Boolean) || 'Nameplate');
@@ -254,21 +231,20 @@ const plateName = () => (form.many ? `Batch of ${draft && draft.count ? draft.co
 function plainWarnings(list) {
   const out = [];
   for (const w of list || []) {
-    if (w.startsWith(THIN_PREFIX)) continue;   // phrased below from the measured numbers
     const bed = /^No printer bed size found in profiles; using (.+)\.$/.exec(w);
     out.push(bed ? `The printer's bed size is not known, so the plates are laid out for ${bed[1]}.` : w);
   }
   return out;
 }
 
-// Thin lettering measured against the nozzle: a sentence of our own, from the numbers the server sends.
+// Thin lettering, measured against the nozzle.
 function thinLine(d) {
   if (!d || !d.thin_strokes) return '';
   const mm = (v) => (Number.isFinite(Number(v)) ? `${Number(v).toFixed(2)} mm` : '');
   const stroke = mm(d.stroke_mm);
   const nozzle = mm(d.nozzle_mm);
   const tooThin = nozzle ? `thinner than a ${nozzle} nozzle prints cleanly` : 'thinner than your nozzle prints cleanly';
-  if (form.many && d.thin_count) {
+  if (form.many && d.count > 1) {
     const total = d.count || d.thin_count;
     const thinnest = stroke ? `; the thinnest is ${stroke}` : '';
     return `${d.thin_count} of ${total} nameplates have letter strokes ${tooThin}${thinnest}. Make the text bigger, or raise Letter boldness.`;
@@ -288,7 +264,7 @@ function setBusy(on, label) {
   busy = on;
   $('npPreview').disabled = on;
   $('npSave').disabled = $('npPrint').disabled = $('npDownload').disabled = on;
-  $('npPreview').textContent = on && label === 'preview' ? 'Building…' : '3D view';
+  $('npPreview').textContent = on && label === 'preview' ? 'Building…' : 'Show all plates';
   $('npSave').textContent = on && label === 'save' ? 'Saving…' : 'Save to library';
 }
 
@@ -298,44 +274,49 @@ async function postJson(url, body) {
   return { r, j };
 }
 
-// Build (or reuse) the draft for what is in the fields now. Returns the draft or null after saying why.
+// Why there is nothing to make yet, said and pointed at; '' when there is.
+function notReady() {
+  const problem = form.many ? namesProblem(nameRows()) : typedLines().length ? '' : 'Type some text first.';
+  if (!problem) return false;
+  say('bad', problem);
+  const box = $(form.many ? 'npNames' : 'npL0');
+  if (box) box.focus();
+  return true;
+}
+
+// The tags as the view shows them, built here and kept on the server under a key. Null after saying why not.
 async function build() {
-  const s = spec();
-  if (form.many) {
-    const problem = namesProblem(s.names);
-    if (problem) {
-      say('bad', problem);
-      if ($('npNames')) $('npNames').focus();
-      return null;
-    }
-  } else if (!s.lines.length) {
-    say('bad', 'Type some text first.');
-    $('npL0').focus();
-    return null;
-  }
-  // always ask the server: it reuses a draft it still has, and rebuilds one it has pruned
-  const key = JSON.stringify(s);
-  let res;
+  if (notReady()) return null;
+  const rows = form.many ? manyRows().rows : null;
+  const specs = rows ? rows.map((r) => ({ name: r.lines.find((t) => t.trim()).trim(), spec: rowSpec(r) })) : [{ name: plateName(), spec: tagSpec(typedLines()) }];
+  const first = specs[0].spec;
+  const header = {
+    many: !!rows, colours: { ...first.colours, outline: first.outline ? first.outline.colour : '' },
+    colour_change: first.colour_change, ...(rows && form.printer ? { printer: form.printer } : {}),
+  };
+  const made = await live.make({ job: 'pack', specs, header });
+  if (made.error) { say('bad', made.error); return null; }
+  let r;
+  let j;
   try {
-    res = await postJson('/api/nameplate/preview', s);
+    r = await fetch('/api/nameplate/draft', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: made.body });
+    j = await r.json().catch(() => ({}));
   } catch {
     say('bad', 'Could not reach the server. Check the connection and try again.');
     return null;
   }
-  const { r, j } = res;
   if (!r.ok || !j.key) {
     say('bad', j.message || j.error || `The plate could not be made (${r.status}).`);
     return null;
   }
+  const thin = made.notes.filter((n) => n.thin_strokes);
+  const worst = thin.sort((a, b) => a.stroke_mm - b.stroke_mm)[0];
   draft = {
-    key: j.key, spec: key, size_mm: j.size_mm, warnings: plainWarnings(j.warnings),
-    count: j.count, plates: j.plates,
-    stroke_mm: j.stroke_mm, nozzle_mm: j.nozzle_mm, thin_strokes: !!j.thin_strokes, thin_count: j.thin_count || 0,
-    bolden_mm: j.bolden_mm || 0, too_big: j.too_big || '', pockets: j.pockets || null,
+    key: j.key, size_mm: made.notes[0].size_mm, count: j.count, plates: j.plates, pockets: made.notes[0].pockets,
+    too_big: rows ? '' : tooBig(made.notes[0].size_mm),
   };
-  if (draft.too_big) draft.warnings.unshift(draft.too_big);
-  const thin = thinLine(draft);
-  if (thin) draft.warnings.push(thin);
+  draft.warnings = [...new Set([draft.too_big, ...plainWarnings(j.warnings), ...made.notes.flatMap((n) => n.warnings),
+    worst ? thinLine({ ...worst, thin_count: thin.length, count: made.notes.length }) : ''])].filter(Boolean);
   return draft;
 }
 
@@ -349,7 +330,7 @@ function sizeLine(d) {
   return s && s.length >= 2 ? `The plate is ${Math.round(s[0])} × ${Math.round(s[1])} mm.` : '';
 }
 
-// What sits in the back of the plate, from the pockets the server reports.
+// What sits in the back of the plate, from the pockets that were placed.
 function pocketLine(d) {
   const ps = d && d.pockets;
   if (!ps || !ps.length) return '';
@@ -362,24 +343,21 @@ function pocketLine(d) {
   return `On the back: ${ps.map(said).join(' and ')}.`;
 }
 
+// Every name laid out on the printer's plates, in the viewer. One tag needs none of this: it is in the view already.
 async function preview() {
-  if (busy) return;
+  if (busy || !form.many) return;
   setBusy(true, 'preview');
-  say('', form.many ? 'Laying out the nameplates… a long list can take a little while.' : 'Building the plate…');
+  say('', 'Laying out the nameplates… a long list can take a little while.');
   const d = await build();
   setBusy(false);
   if (!d) return;
   say(d.warnings.length ? 'warn' : 'ok', [...d.warnings, pocketLine(d), sizeLine(d)]);
   if (d.warnings.length) toast(d.warnings[0], 6000);
-  // the viewer's draft mode: its back button closes it and comes back here with the fields kept
-  // face-down plates show their letters on the bed face, so open the preview looking at that face;
-  // with a QR code or pockets, look straight at the back instead (the top when face down, the bed face when face up)
-  const backOn = !!form.qr.trim() || !!form.pockets.length || form.back.some((t) => t.trim());
-  // the browser's (or the phone's) Back closes the preview, not the whole form
+  // the browser's (or the phone's) Back closes the viewer, not the whole form
   const closed = backCloses(() => { if (!$('viewer').hidden) $('vclose').click(); });
   hooks.openViewer(plateName() + '.3mf', {
     draft: d.key,
-    view: backOn ? (form.face_down ? 'codeTop' : form.back.some((t) => t.trim()) ? 'backUnder' : 'codeUnder') : form.face_down ? 'under' : '',
+    view: form.face_down ? 'under' : '',
     onClose: () => {
       closed();
       if (!$('np').hidden) $('npPreview').focus();
@@ -445,7 +423,7 @@ function lineRow(i) {
     placeholder: i === 0 ? kindOf(form).sample : 'Optional', enterKeyHint: 'done',
   });
   input.oninput = () => { l.text = input.value; };
-  input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); preview(); } };
+  input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } };
   return el('div', { class: 'np-line' },
     el('label', { class: 'np-lab', htmlFor: 'npL' + i, textContent: label }),
     input,
@@ -541,7 +519,7 @@ function namesBlock() {
   box.onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); preview(); } };
   countLine(out);
 
-  // read in the browser; nothing is sent until Preview
+  // read in the browser
   const file = el('input', { type: 'file', id: 'npFile', accept: '.csv,.txt,.tsv,text/csv,text/plain', hidden: true });
   file.onchange = async () => {
     const f = file.files && file.files[0];
@@ -555,7 +533,7 @@ function namesBlock() {
     box.value = form.names;
     countLine(out);
     const n = nameRows().length;
-    say('', `Read ${n} ${n === 1 ? 'name' : 'names'} from ${f.name}. Check the list, then Preview.`);
+    say('', `Read ${n} ${n === 1 ? 'name' : 'names'} from ${f.name}. Check the list.`);
   };
   const pick = el('button', { type: 'button', class: 'mini np-file', textContent: 'Choose CSV file' });
   pick.onclick = () => file.click();
@@ -573,6 +551,7 @@ function namesBlock() {
 function textCard() {
   const card = el('section', { class: 'np-card' });
   const fill = () => {
+    $('npPreview').hidden = !form.many;
     card.innerHTML = '';
     card.append(el('h3', { textContent: 'Text' }),
       segmented('How many', [[false, 'One plate'], [true, 'Many names']], () => form.many, (v) => {
@@ -714,7 +693,7 @@ function iconCard() {
       form.icon = { kind: 'svg', svg: clean };
       form.icon_logo_name = f.name;
       if (form.icon_side === 'none') form.icon_side = 'right';
-      say('', `${f.name} is ready. Preview to check it stands up.`);
+      say('', `${f.name} is ready.`);
       fill();
     };
     const pick = el('button', { type: 'button', class: 'mini np-file', textContent: 'Choose SVG logo' });
@@ -766,7 +745,7 @@ function skeleton() {
 }
 
 async function render() {
-  const [data] = await Promise.all([loadFilaments(), loadIconChoices(), loadFonts()]);
+  const [data] = await Promise.all([loadFilaments(), loadIconChoices(), loadFonts(), loadPrinters()]);
   if ($('np').hidden) return;
   const spools = ((data && data.filaments) || []).filter(usable).filter((f) => hexOk(f.hex));
   const options = spools.length ? spools : PLAIN;
@@ -787,7 +766,7 @@ async function render() {
     placeholder: 'A link or a short note', enterKeyHint: 'done',
   });
   qrInput.oninput = () => { form.qr = qrInput.value; };
-  qrInput.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); preview(); } };
+  qrInput.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); qrInput.blur(); } };
   const qrRow = el('div', { class: 'np-line' },
     el('label', { class: 'np-lab', htmlFor: 'npQr', textContent: 'QR on the back (optional)' }),
     qrInput);
@@ -939,15 +918,24 @@ export function initNameplate() {
   $('npPreview').onclick = preview;
   $('npSave').onclick = () => save();
   $('npPrint').onclick = () => save(true);
-  initFiles(async () => {
+  const working = async (make) => {
     if (busy) return null;
     setBusy(true, 'file');
     say('', 'Making the file…');
+    try { return await make(); } finally { setBusy(false); }
+  };
+  initFiles(() => working(async () => {
     const d = await build();
-    setBusy(false);
     if (!d) return null;
     say(d.warnings.length ? 'warn' : '', d.warnings);
     return { key: d.key, name: form.many ? '' : plateName() };
-  }, (message) => say('bad', message));
+  }), (kind, tol) => working(async () => {
+    if (form.many) { say('bad', 'This file is made for one nameplate at a time. Turn off Many names.'); return null; }
+    if (notReady()) return null;
+    const spec = tagSpec(typedLines());
+    const made = await live.make({ job: kind, spec, tol, colours: spec.colours });
+    say(made.error ? 'bad' : '', made.error);
+    return made.error ? null : { file: made.file, name: plateName().replace(/[\\/:*?"<>|]+/g, '-') };
+  }), (message) => say('bad', message));
   $('plateBtn').onclick = () => go('#np');
 }
