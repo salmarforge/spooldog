@@ -15,7 +15,6 @@
 ### Improved
 - **A pet tag in a few taps:** name, shape, size, colours, font and the back text are all in sight, shapes are shown as small pictures of the real designs, and everything else is under More. Letters too thin to print are thickened for you.
 - **The ring hole of a bone, paw, heart, fish, cat's head or round tag** sits in its own tab instead of cutting through the shape, and the paw has toes.
-- **A very wide pet tag now says so** and how to make it smaller.
 - **The manual starts with making a tag for your pet**, with new pictures.
 ### Fixed
 - **A queue file edited by hand into the wrong shape** no longer breaks the queue page; a copy of it is kept when the queue is next saved.
