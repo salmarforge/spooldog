@@ -39,7 +39,7 @@ READ = frozenset({
     "/api/collections", "/api/move/targets",
     "/api/printer", "/api/printer/history", "/api/printer/cam", "/api/care",
     "/api/ar", "/api/estimate", "/api/check",
-    "/api/nameplate/mesh", "/api/nameplate/printers", "/api/nameplate/icons", "/api/nameplate/draft",
+    "/api/nameplate/mesh", "/api/nameplate/printers", "/api/nameplate/icons", "/api/nameplate/fonts", "/api/nameplate/draft",
     "/api/timelapse", "/api/backup", "/api/backup/file", "/api/files.csv", "/api/notify",
     "/thumb", "/mesh", "/raw",
 })

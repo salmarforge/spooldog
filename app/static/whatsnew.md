@@ -1,5 +1,13 @@
 # What's new
 
+## 2026-12-29
+### New
+- **Nameplate and tag lettering:** twelve more fonts or your own TTF or OTF file, letters raised, flush or cut in, with spacing, a bigger first letter, a curve on round tags and an outline in a third colour.
+- **Text on the back** of a nameplate or tag, up to four lines, such as a phone number.
+- **More icons for pet tags:** bone, fish, cat, dog, crown, bow, moon and lightning, also above or below the name.
+### Fixed
+- **A very large plate that follows the letters builds faster** and needs far less memory.
+
 ## 2026-12-28
 ### New
 - **Pet tags:** nameplates can be a bone, paw, heart, fish, cat's head, pill, circle or follow the letters, in a pet size or your own, with the ring hole where you want it, a raised border and a rounded or bevelled edge.
