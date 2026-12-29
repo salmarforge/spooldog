@@ -125,7 +125,7 @@ def _closing_shift(prev, cur, most: float) -> float:
     return 0.0
 
 
-def _line(text, font, size, spacing, first, script, missing):
+def _line(text, font, size, spacing, first, script):
     """One line's contours, baseline at y = 0, and its x extent."""
     pen, prev_gid, before = 0.0, None, None
     contours = []
@@ -140,7 +140,6 @@ def _line(text, font, size, spacing, first, script, missing):
             continue
         gid = font.glyph_id(ch)
         if not gid:
-            missing.append(ch)
             continue
         if prev_gid is not None:
             pen += font.kerning(prev_gid, gid) * scale
@@ -172,20 +171,30 @@ def _arc(contours, size):
 
 def layout(spec: dict, font_path: str):
     """(groups, bbox, warnings, error) like nameplate's own layout, which still does a plain name."""
+    try:
+        return _layout(spec, font_path)
+    except platefonts.LetterError as exc:
+        return [], None, [], str(exc)
+
+
+def _layout(spec: dict, font_path: str):
     lines = [ln for ln in spec["lines"] if isinstance(ln, dict) and str(ln.get("text") or "").strip()]
-    keys = ("font", "spacing_mm", "first_scale", "curve")
-    if not any(spec.get(k) for k in keys):
-        groups, bbox, warnings = npl._layout_text(spec["lines"], platefonts.load(font_path))
-        return groups, bbox, warnings, None
     font_id = str(spec.get("font") or platefonts.DEFAULT)
     font = platefonts.load(platefonts.path_of(font_id, font_path))
+    missing = [c for ln in lines for c in str(ln["text"]) if not c.isspace() and not font.glyph_id(c)]
+    if missing:
+        return [], None, [], (f"{platefonts.name_of(font_id)} has no letter {' '.join(dict.fromkeys(missing))}. "
+                              "Pick another font or change the text.")
+    if not any(spec.get(k) for k in ("font", "spacing_mm", "first_scale", "curve")):
+        groups, bbox, _ = npl._layout_text(spec["lines"], font)
+        return groups, bbox, [], None
     script = font_id in platefonts.SCRIPTS
     spacing = float(spec.get("spacing_mm") or 0.0)
-    groups, missing, bottom = [], [], None
+    groups, bottom = [], None
     for n, entry in enumerate(lines):
         size = float(entry.get("size_mm") or 12.0)
         first = float(spec.get("first_scale") or 1.0) if n == 0 else 1.0
-        contours = _line(str(entry["text"]).strip(), font, size, spacing, first, script, missing)
+        contours = _line(str(entry["text"]).strip(), font, size, spacing, first, script)
         if not contours:
             continue
         if n == 0 and spec.get("curve"):
@@ -197,10 +206,6 @@ def layout(spec: dict, font_path: str):
         dy = -y1 if bottom is None else bottom - 0.35 * size - y1
         bottom = y0 + dy
         groups += npl._shift_groups(made, float(dx), float(dy))
-    if missing:
-        letters = " ".join(dict.fromkeys(missing))
-        return [], None, [], (f"{platefonts.name_of(font_id)} has no letter {letters}. "
-                              "Pick another font or change the text.")
     if not groups:
         return [], None, [], None
     groups, bbox = npl._recenter_groups(groups)

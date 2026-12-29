@@ -144,4 +144,6 @@ STEP files are read in the browser by [meshStep](https://github.com/CNCKitchen/m
 under the AGPL-3.0 (`app/static/vendor/meshstep/`).
 The fonts in `app/fonts/`, [Atkinson Hyperlegible](https://brailleinstitute.org/freefont) and
 [Arimo](https://github.com/googlefonts/arimo), are under the SIL Open Font License (`app/fonts/OFL*.txt`).
+The nameplate fonts in `app/fonts/plate/` are under the SIL Open Font License or the Apache License 2.0, each with
+its licence file beside it.
 The screenshots show the built-in demo library: every model in it is made up.

@@ -8621,20 +8621,15 @@ class NameplateTest(unittest.TestCase):
         self.assertIsNone(err)
         self.assertEqual(norm["fixing"], "slot", "batch template lost the hanging choice")
 
-    def test_missing_characters_warn_and_empty_text_fails_plainly(self):
+    def test_missing_characters_and_empty_text_fail_plainly(self):
         import nameplate
         empty = nameplate.build({"lines": [{"text": "   ", "size_mm": 12}]})
         self.assertFalse(empty["ok"])
         self.assertEqual(empty.get("error"), "Text cannot be empty.")
-        glyphs = nameplate.build({"lines": [{"text": "\u2603", "size_mm": 12}]})
-        self.assertFalse(glyphs["ok"])
-        self.assertEqual(glyphs.get("error"), "None of these letters are in the lettering. Try plain letters or numbers.")
-
-        with_missing = nameplate.build({"lines": [{"text": "HI \u2603", "size_mm": 12}]})
-        self.assertTrue(with_missing["ok"])
-        self.assertEqual(len(with_missing["warnings"]), 1)
-        self.assertIn("\u2603", with_missing["warnings"][0])
-        self._assert_watertight(*with_missing["bodies"]["text"], "missing-char text")
+        for text in ("\u2603", "HI \u2603"):
+            res = nameplate.build({"lines": [{"text": text, "size_mm": 12}]})
+            self.assertFalse(res["ok"])
+            self.assertIn("has no letter \u2603", res.get("error"))
 
     def test_write_3mf_reads_back_with_two_objects_and_colours(self):
         import numpy as np

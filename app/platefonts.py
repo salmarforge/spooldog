@@ -32,6 +32,10 @@ FONTS = {
 SCRIPTS = ("lobster", "pacifico")
 
 
+class LetterError(ValueError):
+    """A font that cannot give its letters, in words for the user."""
+
+
 def _own_dir() -> str:
     return os.path.join(npl._draft_dir(), "fonts")
 
@@ -51,7 +55,7 @@ def path_of(font_id: str, default_path: str) -> str:
             p = os.path.join(_own_dir(), own.group(1) + ext)
             if os.path.isfile(p):
                 return p
-        raise ValueError("Your font is no longer on the server. Choose the file again.")
+        raise LetterError("Your font is no longer on the server. Choose the file again.")
     name = FONTS[font_id][2]
     return os.path.join(_DIR, name) if name else default_path
 
@@ -60,9 +64,21 @@ def path_of(font_id: str, default_path: str) -> str:
 def load(path: str):
     with open(path, "rb") as f:
         head = f.read(4)
-    if head == b"OTTO":
-        return type("CffFont", (platecff.Outlines, npl._TTFont), {})(path)
-    return npl._TTFont(path)
+    cls = type("CffFont", (platecff.Outlines, npl._TTFont), {}) if head == b"OTTO" else npl._TTFont
+    font = cls(path)
+    if os.path.dirname(path) == _own_dir():
+        font.glyph_polygons = _guarded(font.glyph_polygons)
+    return font
+
+
+def _guarded(read):
+    """A user's font may be damaged in any letter, not only the ones tried on upload."""
+    def glyph_polygons(*args, **kwargs):
+        try:
+            return read(*args, **kwargs)
+        except Exception:
+            raise LetterError("A letter in this font cannot be read. Pick another font or change the text.")
+    return glyph_polygons
 
 
 def api_fonts():
@@ -85,6 +101,8 @@ def api_upload(data: bytes):
         f.write(data)
     try:
         font = load(tmp)
+        if not 0.2 <= font.cap_height / font.units_per_em <= 1.5:
+            raise ValueError("letters of absurd size")
         drawn = sum(bool(font.glyph_polygons(font.glyph_id(c), 10.0 / font.cap_height))
                     for c in "ABCabc123" if font.glyph_id(c))
         if not drawn:

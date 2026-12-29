@@ -128,6 +128,11 @@ _SVG_UNSUPPORTED_ERROR = (
 
 # ---------------------------------------------------------------- TrueType glyf reader
 
+# Limits on what a font file may make the reader do; no real font comes near them.
+_MAX_CMAP_CODES = 0x10000
+_MAX_KERN_PAIRS = 200_000
+_MAX_GLYPH_POINTS = 20_000
+
 class _TTFont:
     """Minimal TrueType (glyf/loca/cmap-4/hmtx/kern) outline reader."""
 
@@ -239,10 +244,14 @@ class _TTFont:
         id_ranges = struct.unpack(f">{seg_count}H", data[p:p + 2 * seg_count])
 
         cmap = {}
+        covered = 0
         for i in range(seg_count):
             sc, ec = start_codes[i], end_codes[i]
             if sc == 0xFFFF and ec == 0xFFFF:
                 break
+            covered += max(0, ec - sc + 1)
+            if covered > _MAX_CMAP_CODES:
+                raise ValueError("the font's letter map is too large")
             delta = id_deltas[i]
             roff = id_ranges[i]
             if roff == 0:
@@ -272,15 +281,20 @@ class _TTFont:
         if ver != 0:
             return kern
         p = koff + 4
+        read = 0
         for _ in range(ntables):
             if p + 6 > koff + klen:
                 break
             _sver, slen, cov = struct.unpack(">HHH", data[p:p + 6])
+            if slen < 14 or read >= _MAX_KERN_PAIRS:
+                break
             fmt = cov >> 8
             horiz = cov & 1
             if fmt == 0 and horiz and p + 14 <= koff + klen:
                 npairs = struct.unpack(">H", data[p + 6:p + 8])[0]
                 q = p + 14
+                npairs = min(npairs, _MAX_KERN_PAIRS - read)
+                read += npairs
                 for _ in range(npairs):
                     if q + 6 > koff + klen:
                         break
@@ -319,6 +333,8 @@ class _TTFont:
             end_pts = struct.unpack(f">{n_contours}H", data[p:p + 2 * n_contours])
             p += 2 * n_contours
             n_pts = end_pts[-1] + 1
+            if n_pts > _MAX_GLYPH_POINTS:
+                raise ValueError("a letter in this font has too many points")
             instr_len = struct.unpack(">H", data[p:p + 2])[0]
             p += 2 + instr_len
 
@@ -368,6 +384,7 @@ class _TTFont:
 
         # Composite glyph (n_contours < 0)
         contours = []
+        size = 0
         while True:
             cflags, cgid = struct.unpack(">HH", data[p:p + 4])
             p += 4
@@ -393,6 +410,9 @@ class _TTFont:
                 m00, m01, m10, m11 = a / 16384.0, b / 16384.0, c / 16384.0, d / 16384.0
 
             sub_contours = self._read_glyph_raw(cgid, depth + 1)
+            size += sum(len(sc) + 1 for sc in sub_contours)
+            if size > _MAX_GLYPH_POINTS:
+                raise ValueError("a letter in this font has too many points")
             det = m00 * m11 - m01 * m10
             for sc in sub_contours:
                 transformed = [(m00 * x + m10 * y + dx, m01 * x + m11 * y + dy, on) for (x, y, on) in sc]

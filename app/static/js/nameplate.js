@@ -211,22 +211,14 @@ function spec() {
 const plateName = () => (form.many ? `Batch of ${draft && draft.count ? draft.count : 'nameplates'}`
   : form.lines.map((l) => l.text.trim()).find(Boolean) || 'Nameplate');
 
-// "Skipped unsupported character 'X'" from the server becomes one plain sentence.
 function plainWarnings(list) {
-  const skipped = [];
-  const other = [];
+  const out = [];
   for (const w of list || []) {
-    const m = /^Skipped unsupported character '(.+)'$/.exec(w);
-    if (m) { if (!skipped.includes(m[1])) skipped.push(m[1]); continue; }
     if (w.startsWith(THIN_PREFIX)) continue;   // phrased below from the measured numbers
     const bed = /^No printer bed size found in profiles; using (.+)\.$/.exec(w);
-    other.push(bed ? `The printer's bed size is not known, so the plates are laid out for ${bed[1]}.` : w);
+    out.push(bed ? `The printer's bed size is not known, so the plates are laid out for ${bed[1]}.` : w);
   }
-  const out = [];
-  if (skipped.length) {
-    out.push(`${skipped.length === 1 ? 'This letter is' : 'These letters are'} not in the lettering and ${skipped.length === 1 ? 'was' : 'were'} left out: ${skipped.join(' ')}`);
-  }
-  return out.concat(other);
+  return out;
 }
 
 // Thin lettering measured against the nozzle: a sentence of our own, from the numbers the server sends.
