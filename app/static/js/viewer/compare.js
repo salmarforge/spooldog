@@ -15,7 +15,12 @@ async function addCompare(path) {
   const token = V.loadToken;
   let md;
   try { md = await loadModel(path, token); }
-  catch (e) { toast('Could not load: ' + e.message); $('vload').hidden = true; return; }
+  catch (e) {
+    if (token !== V.loadToken) return;      // stepped on: the loading bar is the new model's
+    toast('Could not load: ' + e.message);
+    $('vload').hidden = true;
+    return;
+  }
   if (!md || token !== V.loadToken) return;
   if (V.models[1]) disposeModel(V.models.pop());
   V.models.push(md);

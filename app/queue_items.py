@@ -13,6 +13,7 @@ from config import (
     ValidationError,
 )
 from library import resolve, version_of
+from mover import moved_to
 from store import QUEUE_STORE
 from queue_ask import ask_agents
 from queue_spools import _known_spools, _spool_warnings, list_stock
@@ -93,7 +94,13 @@ def q_list():
 
 def q_add(body):
     path = str(body.get("path", "")).strip("/")
-    disk, inner = resolve(path)
+    try:
+        disk, inner = resolve(path)
+    except NotFound:
+        new = moved_to(path)
+        where = (f"It was moved to {os.path.dirname(new)}: add it from there." if new
+                 else "It may have been moved, renamed or deleted. Reload the page.")
+        raise NotFound(f"{os.path.basename(path)} is not there any more. {where}") from None
     if inner is None and os.path.isdir(disk):
         raise ValidationError("That is a folder. Open it and add the models you want.")
     if ext_of(path) in CAD_EXT:

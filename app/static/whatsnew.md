@@ -17,6 +17,10 @@
 - **A very wide pet tag now says so** and how to make it smaller.
 - **The manual starts with making a tag for your pet**, with new pictures.
 ### Fixed
+- **A queue file edited by hand into the wrong shape** no longer breaks the queue page; a copy of it is kept when the queue is next saved.
+- **A sliced file with a blank filament colour** now shows the other colours on the right slots.
+- **Adding a file to the queue just after it was moved** now says where it went.
+- **Comparing models:** one that fails to load after you have moved on no longer hides the next model's loading bar.
 - **A very large plate that follows the letters builds faster** and needs far less memory.
 
 ## 2026-12-28
