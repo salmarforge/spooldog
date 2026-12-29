@@ -423,6 +423,16 @@ def repath(old, new=None):
             STORE.save(d)
 
 
+def moved_to(path):
+    """Where a recorded move took the file that was at path, or None."""
+    for e in reversed(STORE.load()["moves"]):
+        if not e.get("undone"):
+            new = path_fixer(dict(e["items"] + e["pictures"]))(path)
+            if new != path and os.path.exists(_disk(new)):
+                return new
+    return None
+
+
 # ------------------------------------------------------------------ Where to
 def _alike(path):
     """{project: how many of its files are named like path} (as filing works out where an upload belongs)."""

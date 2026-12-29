@@ -17,7 +17,7 @@ from config import CACHE
 HEAD_MAX = 4 * 1024 * 1024      # thumbnails plus a Bambu-style config block at the top fit well inside this
 TAIL = 256 * 1024               # Orca's footer: "filament used" lines and its config block
 CHUNK = 64 * 1024
-FACTS_VERSION = 1
+FACTS_VERSION = 2
 
 _THUMB_RE = re.compile(r"^;\s*thumbnail(?:_(PNG|JPG|QOI))?\s+begin\s+(\d+)x(\d+)", re.I)
 _THUMB_END_RE = re.compile(r"^;\s*thumbnail(?:_(?:PNG|JPG|QOI))?\s+end", re.I)
@@ -43,7 +43,8 @@ def _nums(s):
 
 
 def _list(s):
-    return [x.strip().strip('"') for x in re.split(r"[;,]", s or "") if x.strip().strip('"')]
+    """One entry per slot: an empty one stays, so the later ones keep their place."""
+    return [x.strip().strip('"') for x in re.split(r"[;,]", s or "")]
 
 
 # ------------------------------------------------------------------ reading
@@ -192,7 +193,7 @@ def parse(head, tail):
         grams = _nums(kv.get("total filament weight [g]"))
     if not mm:
         mm = _nums(kv.get("total filament length [mm]"))
-    colours = [c for c in _list(kv.get("filament_colour") or kv.get("extruder_colour"))]
+    colours = _list(kv.get("filament_colour") or kv.get("extruder_colour"))
     types = _list(kv.get("filament_type"))
     n = max(len(grams), len(mm))
     fil = []
@@ -208,7 +209,7 @@ def parse(head, tail):
             f["mm"] = round(l_mm, 1)
         if i < len(colours) and re.fullmatch(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?", colours[i]):
             f["colour"] = colours[i][:7].upper()
-        if i < len(types):
+        if i < len(types) and types[i]:
             f["type"] = types[i][:20]
         fil.append(f)
     if fil:

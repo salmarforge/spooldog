@@ -65,3 +65,40 @@ assert.match(src('open.js'), /setXray\(false\);\s*setMeasure\(false\);\s*setKeys
 assert.match(src('menu.js'), /if \(!\$\('vkeys'\)\.hidden\) return true;/);
 assert.match(src('compare.js'), /if \(\$\('pkq'\)\.value\.trim\(\) !== q\) return;/);
 console.log('step, measure, keys and search: ok');
+
+// A compare model that fails after you have stepped on leaves the new model's loading bar alone.
+let pick;
+globalThis.cmp = { V: { loadToken: 1, models: [{ path: 'a.stl' }] }, said: [], card: (o) => (pick = o.onclick), fail: null };
+globalThis.history = { back() {}, pushState() {} };
+globalThis.location = { hash: '' };
+globalThis.localStorage = { getItem: () => '["b.stl"]' };
+const fake = {
+  '../api.js': 'export const state = {}, RECENT_KEY = "r";',
+  '../ui.js': 'export const toast = (t) => cmp.said.push(t), card = (o) => cmp.card(o), section = (t, x) => x.length, emptyState = () => 0;',
+  '../utils.js': 'export const $ = (id) => document.getElementById(id), thumbUrl = () => "", baseName = (p) => p, fmtSize = () => "", parentOf = () => "", enc = encodeURIComponent;',
+  './colours.js': 'export const applyColours = () => {};',
+  './load.js': 'export const loadModel = () => new Promise((_, no) => { cmp.fail = no; }), disposeModel = () => {};',
+  './panels.js': 'export const refreshPanels = () => {};',
+  './size.js': 'export const layout = () => {};',
+  './state.js': 'export const V = cmp.V, later = {};',
+};
+registerHooks({
+  resolve: (spec, ctx, next) => (ctx.parentURL?.endsWith('/compare.js') && spec in fake
+    ? { url: 'data:text/javascript,' + encodeURIComponent(fake[spec]), shortCircuit: true }
+    : next(spec, ctx)),
+});
+document.getElementById('pkq').addEventListener = () => {};
+document.getElementById('pkq').focus = () => {};
+document.getElementById('pkBody').append = () => {};
+const { openPicker } = await import('../app/static/js/viewer/compare.js');
+openPicker();
+for (const stepped of [true, false]) {
+  els.vload = { hidden: false };
+  const done = pick();
+  if (stepped) cmp.V.loadToken++;
+  cmp.fail(new Error('broken'));
+  await done;
+  assert.equal(els.vload.hidden, !stepped);
+}
+assert.deepEqual(cmp.said, ['Could not load: broken']);
+console.log('compare after stepping: ok');
