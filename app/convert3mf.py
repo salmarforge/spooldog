@@ -20,6 +20,7 @@ import xml.etree.ElementTree as ET
 import profiles
 import prusa3mf
 import spoolmatch
+from names import clip_name
 
 DAMAGED = "This project could not be read. It may be damaged."
 # What a cut-off or scrambled project makes the readers raise (ConvertError, a ValueError, is caught before these)
@@ -979,11 +980,13 @@ def default_out_path(path: str, target: dict) -> str:
     target = target if isinstance(target, dict) else {}
     printer = _strip_nozzle(target.get("printer") or target.get("printer_profile") or "converted")
     printer = _SAFE_NAME_RE.sub("", printer).replace("(", " ").replace(")", " ")
-    safe_printer = " ".join(printer.split()).lstrip(".") or "converted"
+    safe_printer = clip_name(" ".join(printer.split()).lstrip("."), 80, 100).strip() or "converted"
     folder = os.path.dirname(os.path.abspath(path))
     stem, ext = os.path.splitext(os.path.basename(path))
     ext = ext or ".3mf"
-    return os.path.join(folder, f"{stem} (for {safe_printer}){ext}")
+    end = f" (for {safe_printer}){ext}"
+    # a disk takes names of 255 bytes; 8 stay free for the " (2)" of a second copy
+    return os.path.join(folder, clip_name(stem, 255, 255 - 8 - len(end.encode("utf-8", "ignore"))) + end)
 
 
 def _link_unique(tmp_path: str, candidate: str, forbid: str) -> str:
@@ -2099,7 +2102,7 @@ def api_convert(body: dict) -> tuple[int, dict]:
     except OSError as e:
         if e.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
             return 409, {"error": "read_only", "message": "This folder is read-only, so a converted copy cannot be saved here."}
-        return 400, {"error": f"Could not write converted 3MF: {e}"}
+        return 400, {"error": f"The converted copy could not be saved: {e.strerror or 'the disk refused it'}."}
     except ConvertError as e:
         return 400, {"error": str(e)}
     except _BROKEN as e:

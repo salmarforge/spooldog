@@ -22,6 +22,11 @@
 - **Adding a file to the queue just after it was moved** now says where it went.
 - **Comparing models:** one that fails to load after you have moved on no longer hides the next model's loading bar.
 - **A very large plate that follows the letters builds faster** and needs far less memory.
+- **A restore can be taken back whole:** the backup made just before it also holds the time-lapses and pictures it writes over.
+- **Backups keep what you set aside** ("Not a catalog", ignored scan issues) for folders whose name ends in Token or Secret.
+- **A backup file damaged in the middle says so** instead of "Something went wrong".
+- **Convert works for a file with a very long name**, by shortening the name of the copy.
+- **The look-only demo names the spool for each colour of a file** in the 3D view again.
 
 ## 2026-12-28
 ### New

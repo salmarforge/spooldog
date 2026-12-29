@@ -1097,6 +1097,65 @@ class OldFaults(unittest.TestCase):
             notify._post("http://a..b/hook", b"{}", "application/json")
 
 
+class BackupsHoldEverything(unittest.TestCase):
+    """What a backup leaves out or writes over must not be lost by putting one back."""
+
+    def put(self, rel, data):
+        full = os.path.join(config.DATA, rel)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "wb") as f:
+            f.write(data if isinstance(data, bytes) else json.dumps(data).encode())
+        self.addCleanup(lambda: os.path.exists(full) and os.remove(full))
+        return full
+
+    @staticmethod
+    def read(full):
+        with open(full, "rb") as f:
+            return f.read()
+
+    def test_a_folder_named_like_a_secret_keeps_what_was_set_aside(self):
+        for section in ("dismissed", "ignored", "asked"):
+            self.assertEqual(backup.scrub({section: {"Games/Board Token": ["a.stl"]}, "api_key": "x"}),
+                             {section: {"Games/Board Token": ["a.stl"]}})
+            self.assertEqual(backup.keep_secrets({section: {}}, {section: {"Board Token": "1"}}), {section: {}})
+
+    def test_a_restore_can_be_taken_back_whole(self):
+        jpg = b"\xff\xd8\xff\xe0"
+        info, cover = "timelapses/aaaaaaaa/info.json", "catalog-covers/" + "a" * 20 + ".jpg"
+        self.put(info, {"keep": False})
+        full = self.put(cover, jpg + b"old")
+        with mock.patch.object(backup, "schedule", lambda: {"every": "off", "keep": 9, "pictures": False, "timelapses": False}):
+            old = backup.create(pictures=True, timelapses=True)
+            now = self.put(info, {"keep": True})
+            self.put(cover, jpg + b"new")
+            done = backup.restore({"name": old["name"]})
+            self.assertEqual((json.loads(self.read(now)), self.read(full)), ({"keep": False}, jpg + b"old"))
+            backup.restore({"name": done["before"]})
+            self.assertEqual((json.loads(self.read(now)), self.read(full)), ({"keep": True}, jpg + b"new"))
+
+    def test_a_backup_damaged_in_the_middle_says_so_and_is_not_kept(self):
+        self.put("odd.json", {"n": [zlib.crc32(b"%d" % i) for i in range(2000)]})
+        with open(backup.backup_path(backup.create()["name"]), "rb") as f:
+            raw = f.read()
+        at = raw.index(b"data/odd.json")
+        for off in range(at + 40, at + 4000, 40):
+            bad = bytearray(raw)
+            bad[off] ^= 0xFF
+            with self.assertRaisesRegex(ValidationError, "damaged"):
+                backup.preview({"token": backup.receive(io.BytesIO(bad), len(bad))})
+        self.assertEqual([n for n in os.listdir(backup.BACKUP_DIR) if n.startswith(".upload-")], [])
+
+
+class ConvertLongNames(unittest.TestCase):
+    def test_the_copy_of_a_long_name_fits_the_disk(self):
+        import convert3mf
+        for stem in ("n" * 250, "Ж" * 125):
+            name = os.path.basename(convert3mf.default_out_path(f"/x/{stem}.3mf", {"printer": "Printer (0.4 nozzle)"}))
+            self.assertLessEqual(len(name.encode()), 247)
+            self.assertTrue(name.endswith(" (for Printer).3mf"), name)
+        self.assertEqual(convert3mf.default_out_path("/x/a.3mf", {"printer": "Printer"}), "/x/a (for Printer).3mf")
+
+
 class QueueColoursAndMoves(unittest.TestCase):
     def test_a_queue_file_of_the_wrong_shape_is_read_as_damaged(self):
         for bad in ('{"version": 2, "items": null}', '{"items": [null]}', '{"items": [], "lists": [1]}',

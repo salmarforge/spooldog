@@ -141,6 +141,9 @@ class DemoReadonly(unittest.TestCase):
             body = self.get(path)
             self.assertTrue(body, path)
 
+    def test_the_viewer_is_told_the_spool_of_a_file_colour(self):
+        self.assertEqual(len(json.loads(self.get("/api/filaments/match?hex=%23FF0000,%230000FF"))["matches"]), 2)
+
     def test_the_reading_addresses_are_open(self):
         closed = {"/api/filament-list"}          # open as a reading, but it never asks another machine
         for path in sorted(demo_guard.READ - closed):

@@ -37,6 +37,7 @@ import time
 import traceback
 import urllib.parse
 import zipfile
+import zlib
 
 from config import DATA, IMAGE_EXT, AppError, ForbiddenError, NotFound, PayloadTooLarge, ValidationError, ext_of, log
 from store import QUEUE_STORE, JsonStore, atomic_write_text
@@ -55,6 +56,8 @@ EXCLUDE_FILES = frozenset({"backup.json", "filer.json", "moves.json", "notify.js
 EXCLUDE_FILE_RE = re.compile(r"(\.v\d+\.json|\.tmp|\.part)$", re.I)       # old-format copies, half-written files
 SECRET_KEY_RE = re.compile(r"(token|secret|password|passwd|api[_-]?key|private[_-]?key)$", re.I)
 SETTINGS_NAME = "settings.json"
+# Objects whose keys are library paths, not names of settings: a folder called "Board Token" is no secret
+PATH_KEYS = frozenset({"paths", "links", "packs", "fixes", "dismissed", "ignored", "asked", "uploads"})
 AGENT_SECRETS = ("hash",)       # settings.json: agents[].hash is the hash of an agent's token
 
 MAX_DEPTH = 4
@@ -134,9 +137,9 @@ def data_files(pictures=True, timelapses=False):
 
 def scrub(obj):
     """A copy of a JSON value without anything that looks like a secret (keys ending in token, secret, …).
-    The keys of an object stored under "paths" are library paths, not names of settings: those are all kept."""
+    The keys of an object stored under one of PATH_KEYS are library paths, not names of settings: those are all kept."""
     if isinstance(obj, dict):
-        return {k: {p: scrub(x) for p, x in v.items()} if k == "paths" and isinstance(v, dict) else scrub(v)
+        return {k: {p: scrub(x) for p, x in v.items()} if k in PATH_KEYS and isinstance(v, dict) else scrub(v)
                 for k, v in obj.items() if not SECRET_KEY_RE.search(str(k))}
     if isinstance(obj, list):
         return [scrub(v) for v in obj]
@@ -157,7 +160,7 @@ def keep_secrets(new, cur):
         for k, v in cur.items():
             if SECRET_KEY_RE.search(str(k)):
                 new[k] = v
-            elif k == "paths" and isinstance(v, dict) and isinstance(new.get(k), dict):
+            elif k in PATH_KEYS and isinstance(v, dict) and isinstance(new.get(k), dict):
                 for p in v.keys() & new[k].keys():      # library paths, whatever they end in
                     keep_secrets(new[k][p], v[p])
             elif k in new:
@@ -420,7 +423,7 @@ def _manifest_of(path):
                 m = json.loads(f.read(MAX_MANIFEST + 1).decode("utf-8"))
     except AppError:
         raise
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError):
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, zlib.error):
         raise ValidationError("That file is not a Spooldog backup, or it is damaged.")
     if not isinstance(m, dict) or m.get("app") != APP or isinstance(m.get("format"), bool) or not isinstance(m.get("format"), int):
         raise ValidationError("That file is not a Spooldog backup.")
@@ -606,7 +609,7 @@ def inspect(path):
                         raise ValueError(rel)
         except AppError:
             raise
-        except (ValueError, zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError, OSError):
+        except (ValueError, zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError, OSError, zlib.error):
             raise ValidationError("That backup is damaged: a file in it cannot be read.")
     return m, out
 
@@ -929,13 +932,16 @@ def restore(body):
             if body.get("token"):
                 _remove(path)
             raise
-        before = create("before-restore", protect=(os.path.basename(path),))
+        # what this backup writes over must be in the one that takes it back, whatever the schedule leaves out
+        lapses = any(rel.startswith(TIMELAPSES) for _i, rel, _k in entries)
+        pictures = any(kind == "picture" and not rel.startswith(TIMELAPSES) for _i, rel, kind in entries)
+        before = create("before-restore", pictures or None, lapses or None, protect=(os.path.basename(path),))
         stage = os.path.join(DATA, f".restore-{secrets.token_hex(6)}")
         held = []
         try:
             try:
                 staged = _stage(path, entries, stage)
-            except (ValidationError, PayloadTooLarge, zipfile.BadZipFile, ValueError, EOFError, RuntimeError) as e:
+            except (ValidationError, PayloadTooLarge, zipfile.BadZipFile, ValueError, EOFError, RuntimeError, zlib.error) as e:
                 if body.get("token"):           # this file can never be restored: do not keep it
                     _remove(path)
                 if isinstance(e, AppError):
