@@ -31,8 +31,10 @@ import backup  # noqa: E402  (needs the temp folders above)
 import config  # noqa: E402
 from config import NotFound, ValidationError  # noqa: E402
 import filer  # noqa: E402
+import gcode  # noqa: E402
 import library  # noqa: E402
 import mcp  # noqa: E402
+import mover  # noqa: E402
 import printer  # noqa: E402
 import queue_items  # noqa: E402
 import queue_send  # noqa: E402
@@ -1152,6 +1154,38 @@ class ConvertLongNames(unittest.TestCase):
             self.assertLessEqual(len(name.encode()), 247)
             self.assertTrue(name.endswith(" (for Printer).3mf"), name)
         self.assertEqual(convert3mf.default_out_path("/x/a.3mf", {"printer": "Printer"}), "/x/a (for Printer).3mf")
+
+
+class QueueColoursAndMoves(unittest.TestCase):
+    def test_a_queue_file_of_the_wrong_shape_is_read_as_damaged(self):
+        for bad in ('{"version": 2, "items": null}', '{"items": [null]}', '{"items": [], "lists": [1]}',
+                    '{"version": "2", "items": []}'):
+            path = os.path.join(tempfile.mkdtemp(dir=_TMP), "queue.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(bad)
+            q = store.QueueStore(path, lambda: {"version": 2, "items": []})
+            self.assertEqual(q.load()["items"], [], bad)
+            q.save(q.load())
+            kept = [n for n in os.listdir(os.path.dirname(path)) if ".damaged-" in n]
+            self.assertEqual(len(kept), 1, bad)
+
+    def test_an_empty_colour_keeps_its_slot(self):
+        out = gcode.parse(b"; filament used [g] = 1,2,3\n; filament_colour = #FF0000;;#0000FF\n"
+                          b"; filament_type = PLA;;PETG\n", b"")
+        self.assertEqual([(f.get("colour"), f.get("type")) for f in out["filaments"]],
+                         [("#FF0000", "PLA"), (None, None), ("#0000FF", "PETG")])
+
+    def test_adding_a_file_just_moved_says_where_it_went(self):
+        root = os.environ["PRINTS_ROOT"]
+        for name in ("Moved/From/cube.stl", "Moved/To/other.stl"):
+            os.makedirs(os.path.dirname(os.path.join(root, name)), exist_ok=True)
+            with open(os.path.join(root, name), "wb") as f:
+                f.write(b"x")
+        mover.move({"paths": ["Moved/From/cube.stl"], "to": "Moved/To"})
+        with self.assertRaisesRegex(NotFound, "moved to Moved/To"):
+            queue_items.q_add({"path": "Moved/From/cube.stl"})
+        with self.assertRaisesRegex(NotFound, "never.stl is not there"):
+            queue_items.q_add({"path": "Moved/never.stl"})
 
 
 if __name__ == "__main__":

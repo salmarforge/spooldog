@@ -82,8 +82,7 @@ class JsonStore:
             try:
                 with open(self.path, encoding="utf-8") as f:
                     data = json.load(f)
-                if not isinstance(data, dict):
-                    raise ValueError("JSON root must be an object")
+                self._check(data)
             except FileNotFoundError:
                 self._sig = None
                 self._cache = None
@@ -96,6 +95,11 @@ class JsonStore:
             self._sig = sig
             self._cache = data
             return copy.deepcopy(data)
+
+    def _check(self, data):
+        """ValueError when the file can be read but does not hold what this store keeps."""
+        if not isinstance(data, dict):
+            raise ValueError("JSON root must be an object")
 
     def save(self, data):
         """Atomically persist data to disk and update the in-memory cache."""
@@ -114,8 +118,8 @@ class JsonStore:
             return
         try:
             with open(self.path, encoding="utf-8") as f:
-                if isinstance(json.load(f), dict):
-                    return
+                self._check(json.load(f))
+                return
         except ValueError:
             pass
         kept = f"{self.path}.damaged-{time.strftime('%Y%m%d-%H%M%S')}"
@@ -620,6 +624,18 @@ def queue_v2(data):
 
 class QueueStore(JsonStore):
     """queue.json, always read as version 2. An older file is copied beside it once, then rewritten in place."""
+
+    def _check(self, data):
+        super()._check(data)
+        for key in ("items", "lists"):
+            rows = data.get(key, [])
+            # "lists" may be anything that is not a list: queue_v2 makes a new one
+            if key == "lists" and not isinstance(rows, list):
+                continue
+            if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+                raise ValueError(f'"{key}" must be a list of entries')
+        if not isinstance(data.get("version", 1), int):
+            raise ValueError('"version" must be a number')
 
     def load(self):
         with self.lock:
