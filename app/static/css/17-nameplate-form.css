@@ -34,6 +34,7 @@
 .np-add.mini { min-height: 44px; white-space: nowrap; }
 .np-shapes, .np-fonts, .np-pairs { display: flex; gap: 6px; overflow-x: auto; padding: 2px; scrollbar-width: thin; }
 .np-shape.mini { flex: 0 0 58px; height: 52px; min-height: 0; padding: 3px; display: flex; align-items: center; justify-content: center; }
+.np-shape.mini.on, .np-font.mini.on { border-color: var(--acc); }
 .np-shape svg { width: 50px; height: 44px; fill: currentColor; }
 .np-shape svg .a { fill: var(--np-a); }
 .np-shape svg .b { fill: var(--np-b); }

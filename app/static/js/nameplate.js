@@ -273,7 +273,7 @@ function say(kind, lines) {
 function setBusy(on, label) {
   busy = on;
   $('npPreview').disabled = on;
-  $('npSave').disabled = $('npPrint').disabled = $('npDownload').disabled = on;
+  for (const id of ['npSave', 'npPrint', 'npDownload']) if ($(id)) $(id).disabled = on;   // npPrint comes with the form
   $('npPreview').textContent = on && label === 'preview' ? 'Building…' : 'Show all plates';
   $('npSave').textContent = on && label === 'save' ? 'Saving…' : 'Save';
 }
