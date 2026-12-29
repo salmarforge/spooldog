@@ -827,5 +827,94 @@ class NameplateOvalSlotTest(unittest.TestCase):
             self.assertLessEqual(float(np.linalg.norm((letters[:, :2] - centre) / half, axis=1).max()), 1.0, text)
 
 
+class NameplateShapeTest(unittest.TestCase):
+    _assert_watertight = NameplateIconTest._assert_watertight
+
+    def _build(self, name="Biscuit", **kw):
+        spec = {"lines": [{"text": name, "size_mm": 10}], "fixing": "keyring", "edge": "round",
+                "ring": {"pos": "left"}}
+        spec.update(kw)
+        return nameplate.build(spec)
+
+    def _check(self, res, label):
+        self.assertTrue(res["ok"], f"{label}: {res.get('error')}")
+        for body in ("plate", "text"):
+            self._assert_watertight(*res["bodies"][body], f"{label} {body}")
+
+    def test_every_shape_is_closed_with_a_short_and_a_long_name(self):
+        for shape in ("pill", "circle", "rect", "bone", "paw", "heart", "fish", "cat", "letters"):
+            for name in ("Bo", "Biscuit 555-0142"):
+                self._check(self._build(name, shape=shape), f"{shape} {name}")
+
+    def test_ring_positions_and_border_on_a_fixed_height(self):
+        for pos, holes in (("left", 1), ("top", 1), ("corners", 2), ("sides", 2), ("none", 0)):
+            for shape in ("rounded", "bone", "letters"):
+                res = self._build(shape=shape, ring={"pos": pos}, size={"h_mm": 30}, border={"w_mm": 1.2})
+                self._check(res, f"{shape} {pos}")
+                self.assertEqual(len(res["holes_mm"]), holes)
+                self.assertLessEqual(res["size_mm"][1], 30.01)
+
+    def _assert_on_plate(self, res, ring_reach, label):
+        """Every letter point, and a circle round every hole, lies within the plate seen from above."""
+        verts, faces = res["bodies"]["plate"]
+        tri = np.asarray(verts)[np.asarray(faces)][:, :, :2]
+        a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
+
+        def cross(p, q, x):
+            return (q[..., 0] - p[..., 0]) * (x[..., 1] - p[..., 1]) - (q[..., 1] - p[..., 1]) * (x[..., 0] - p[..., 0])
+
+        area = cross(a, b, c)
+        flat = np.abs(area) > 1e-6    # walls have no area from above
+        a, b, c, sign = a[flat], b[flat], c[flat], np.sign(area[flat])
+        turn = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
+        ring = ring_reach * np.stack([np.cos(turn), np.sin(turn)], axis=1)
+        points = [np.asarray(res["bodies"]["text"][0])[:, :2]]
+        points += [ring + hole[:2] for hole in res["holes_mm"]]
+        for x in np.concatenate(points):
+            hit = (cross(a, b, x) * sign >= -1e-6) & (cross(b, c, x) * sign >= -1e-6) & (cross(c, a, x) * sign >= -1e-6)
+            self.assertTrue(hit.any(), f"{label}: nothing under {x}")
+
+    def test_a_ring_tab_stays_on_the_letters_outline(self):
+        for size in (14, 16):
+            for name in ("Biscuit", "Biscuit 555-0142"):
+                res = nameplate.build({"lines": [{"text": name, "size_mm": size}], "shape": "letters",
+                                       "fixing": "keyring", "ring": {"pos": "top"}})
+                self._check(res, f"{name} {size}")
+                self._assert_on_plate(res, 2.5 + 2.8, f"{name} {size}")
+                self.assertFalse(any("ring hole" in w for w in res["warnings"]), res["warnings"])
+
+    def test_a_short_second_line_stays_on_the_letters_outline(self):
+        for size, margin in ((12, 1), (18, 2)):
+            res = nameplate.build({"lines": [{"text": "Bo", "size_mm": size}, {"text": "555-0142", "size_mm": size}],
+                                   "shape": "letters", "fixing": "none", "margin_mm": margin})
+            self._check(res, f"two lines {size}")
+            self._assert_on_plate(res, 0.0, f"two lines {size}")
+
+    def test_small_letters_and_a_thin_wall_are_said(self):
+        res = self._build("Biscuit of the long garden", size={"w_mm": 30, "h_mm": 12}, ring={"pos": "none"})
+        self._check(res, "tiny")
+        self.assertTrue(any("too small to print" in w for w in res["warnings"]), res["warnings"])
+        res = self._build(shape="heart", ring={"pos": "left", "edge_mm": 1.5})
+        self.assertTrue(any("round the ring hole" in w for w in res["warnings"]), res["warnings"])
+
+    def test_back_features_on_a_drawn_shape(self):
+        for face_down in (False, True):
+            res = self._build(shape="fish", qr="555-0142", pockets=["magnet_6x2"], face_down=face_down)
+            self._check(res, f"fish back {face_down}")
+            self.assertTrue(res["qr"] and res["pockets"])
+
+    def test_a_plain_ring_hole_builds_as_before(self):
+        old = {"lines": [{"text": "Biscuit", "size_mm": 10}], "hole": {"d_mm": 5, "wall_mm": 3}}
+        new = dict(old, ring={"pos": "left", "d_mm": 5, "edge_mm": 3})
+        self.assertEqual(nameplate.build(old)["size_mm"], nameplate.build(new)["size_mm"])
+
+    def test_batch_and_preview_carry_the_shape(self):
+        status, out = nameplate.api_preview({"names": [["Biscuit"], ["Bo"]], "shape": "bone", "edge": "bevel"})
+        self.assertEqual(status, 200, out)
+        status, out = nameplate.api_preview({"lines": [{"text": "Bo"}], "shape": "cat", "size": {"h_mm": 22}})
+        self.assertEqual(status, 200, out)
+        self.assertLessEqual(out["size_mm"][1], 22.01)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

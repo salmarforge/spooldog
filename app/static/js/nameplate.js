@@ -9,22 +9,22 @@ import { loadFilaments, go, back, hooks } from './api.js';
 import { toast } from './ui.js';
 import { backCloses } from './backcloses.js';
 import { groupBy } from './filaments.js';
+import { SHAPE_DEFAULTS, shapeSpec, shapeFields } from './nameplate-shape.js';
 
 const MIN_MM = 4;
 const MAX_MM = 40;
 const MAX_NAMES = 200;   // the server's limit per batch
 const MAX_BOLDEN = 0.5;  // the server's cap on extra letter thickness
 const THIN_PREFIX = 'Thin letters:';   // the server's warning we phrase ourselves
-const HOLE = { d_mm: 4, wall_mm: 3 };
 const HANG = [
   ['none', 'None'],
-  ['keyring', 'Keyring hole'],
+  ['keyring', 'Ring hole'],
   ['screws', 'Two screw holes'],
   ['slot', 'Lanyard slot'],
 ];
 const HANG_HINT = {
   none: 'No hole: glue it, stick it, or stand it up.',
-  keyring: 'A small loop on the left end.',
+  keyring: 'A hole for a split ring, with at least 3 mm of plate round it.',
   screws: 'Two 4 mm holes, one at each end, for screwing it onto a door or a desk.',
   slot: 'A 14 × 4 mm slot above the name, for a lanyard or a badge strap.',
 };
@@ -49,6 +49,7 @@ const POCKET_FULL_HINT = 'Two pocket sizes is the most one plate carries. Untick
 const form = {
   lines: [{ text: '', size: 14 }, { text: '', size: 9 }, { text: '', size: 7 }],
   shape: 'rounded',
+  ...SHAPE_DEFAULTS,
   fixing: 'none',   // how the plate hangs: none | keyring | screws | slot
   colour_change: true,
   face_down: false,   // letters on the bed, plate printed on top of them
@@ -176,9 +177,8 @@ function spec() {
     return {
       names: nameRows(),
       lines: form.lines.map((l) => ({ size_mm: l.size })),
-      shape: form.shape,
+      ...shapeSpec(form),
       fixing: form.fixing,
-      hole: form.fixing === 'keyring' ? { ...HOLE } : null,
       face_down: form.face_down,
       colour_change: form.face_down ? false : form.colour_change,
       colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
@@ -191,9 +191,8 @@ function spec() {
   }
   return {
     lines: form.lines.filter((l) => l.text.trim()).map((l) => ({ text: l.text.trim(), size_mm: l.size })),
-    shape: form.shape,
+    ...shapeSpec(form),
     fixing: form.fixing,
-    hole: form.fixing === 'keyring' ? { ...HOLE } : null,
     face_down: form.face_down,
     colour_change: form.face_down ? false : form.colour_change,
     colours: { plate: form.plate ? form.plate.hex : PLAIN[0].hex, text: form.text ? form.text.hex : PLAIN[1].hex },
@@ -770,19 +769,23 @@ async function render() {
   }
   paintPockets();
 
+  const fields = shapeFields(form, { el, segmented });
+  fields.ring.hidden = form.fixing !== 'keyring';
   const plate = el('section', { class: 'np-card' }, el('h3', { textContent: 'Plate' }),
-    el('div', { class: 'np-lab', textContent: 'Shape' }),
-    segmented('Plate shape', [['rounded', 'Rounded corners'], ['oval', 'Oval']], () => form.shape, (v) => { form.shape = v; }),
+    fields.shape,
     el('div', { class: 'np-lab', textContent: 'Hang it with' }),
     (() => {
       const hint = el('p', { class: 'np-hint', textContent: HANG_HINT[form.fixing] });
       const seg = segmented('Hang it with', HANG, () => form.fixing, (v) => {
         form.fixing = v;
         hint.textContent = HANG_HINT[v];
+        fields.ring.hidden = v !== 'keyring';
       });
       seg.classList.add('np-hang');
       return el('div', {}, seg, hint);
     })(),
+    fields.ring,
+    fields.body,
     qrRow,
     qrHint,
     el('div', { class: 'np-lab', textContent: 'Pockets on the back (optional)' }),
@@ -827,7 +830,7 @@ async function render() {
 export function tagForSpool(spool, url) {
   const texts = [spool.colour, [spool.material, spool.finish === 'plain' ? '' : spool.finish].filter(Boolean).join(' '), spool.brand];
   form.lines = [10, 7, 6].map((size, i) => ({ text: String(texts[i] || '').slice(0, 40), size }));
-  Object.assign(form, { many: false, fixing: 'keyring', icon_side: 'none', qr: url, pockets: [], plate: hexOk(spool.hex) ? spool : null, text: null });
+  Object.assign(form, { ...SHAPE_DEFAULTS, shape: 'rounded', many: false, fixing: 'keyring', icon_side: 'none', qr: url, pockets: [], plate: hexOk(spool.hex) ? spool : null, text: null });
   draft = null;
   go('#np');
 }
