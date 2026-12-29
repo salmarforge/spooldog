@@ -10,6 +10,8 @@ import math
 import numpy as np
 
 import nameplate as npl
+import plateback
+import plateletters
 
 SHAPES = ("rounded", "oval", "pill", "circle", "rect", "bone", "paw", "heart", "fish", "cat", "letters")
 RING_POSITIONS = ("none", "left", "top", "corners", "sides")
@@ -197,7 +199,7 @@ def _simplify(pts, tol: float):
     return [(float(x), float(y)) for x, y in p[:-1][keep[:-1]]]
 
 
-def _level_contours(v, xs, ys, level: float):
+def _level_contours(v, xs, ys, level: float, least_area: float = 1.0):
     """Marching squares: the closed contours of v == level, counter-clockwise round the part below it."""
     f = v - level
     f[f == 0.0] = 1e-9
@@ -228,7 +230,7 @@ def _level_contours(v, xs, ys, level: float):
             loop.append(where[key])
             key = nxt.pop(key)
         loop = _tidy(_simplify(npl._clean_polygon(loop), 0.03))
-        if len(loop) >= 3 and abs(npl._signed_area(loop)) > 1.0:
+        if len(loop) >= 3 and abs(npl._signed_area(loop)) > least_area:
             loops.append(loop)
     return sorted(loops, key=lambda c: -abs(npl._signed_area(c)))
 
@@ -818,7 +820,8 @@ def _build(spec: dict, font_path: str, plate_mm, text_mm, margin_mm, corner_mm, 
             return _fail(str(exc), warnings)
     blocks = [npl._pocket_block(pid) for pid in pocket_ids]
 
-    job = _Job(shape, _sample(content_groups), pad, corner_mm, edge_mm, ring, hole_wall,
+    points = np.vstack([_sample(content_groups), *plateletters.anchor(spec, content_groups)])
+    job = _Job(shape, points, pad, corner_mm, edge_mm, ring, hole_wall,
                len(qr_grid) if qr_grid is not None else 0, blocks)
     job.face_down = face_down
     size = extra.get("size")
@@ -893,6 +896,12 @@ def _build(spec: dict, font_path: str, plate_mm, text_mm, margin_mm, corner_mm, 
                    "module_mm": round(module, 4), "depth_mm": npl._QR_DEPTH_MM,
                    "center_mm": [round(cx, 4), round(cy, 4)]}
 
+    back, back_groups = plateback.normalize(spec)[0].get("back"), []
+    if back:
+        taken = built_holes + [c for c, _ in cuts]
+        back_groups = plateback.place(back, npl.DEFAULT_FONT, built_outer, taken, plate_mm, face_down, warnings)
+        cuts += plateback.cuts(back_groups)
+
     rim_h = border["h_mm"] if border else 0.0
     total = plate_mm + max(text_mm, rim_h)
     if face_down:
@@ -910,6 +919,9 @@ def _build(spec: dict, font_path: str, plate_mm, text_mm, margin_mm, corner_mm, 
         light_z = (0.0, npl._QR_DEPTH_MM)
     if light is not None:
         plate_mesh = npl._join_meshes(plate_mesh, npl._extrude_groups(light, *light_z))
+    if back_groups:
+        z = (total - plateback.DEPTH_MM, total) if face_down else (0.0, plateback.DEPTH_MM)
+        plate_mesh, text_mesh = plateback.meshes(plate_mesh, text_mesh, back_groups, back["style"], *z)
 
     if border:
         rim_rings = _profile(edge, min(edge_mm, rim_h * 0.9, border["w_mm"] * 0.6), plate_mm, plate_mm + rim_h,
@@ -949,6 +961,7 @@ def _build(spec: dict, font_path: str, plate_mm, text_mm, margin_mm, corner_mm, 
         "size_mm": [round(max(xs) - min(xs), 4), round(max(ys) - min(ys), 4), round(float(total), 4)],
         "plate_mm": round(float(plate_mm), 4),
         "bodies": {"plate": plate_mesh, "text": text_mesh},
+        "layout": (outer, plate_holes, content_groups),
         "warnings": warnings,
         "stroke_mm": stroke["stroke_mm"],
         "nozzle_mm": stroke["nozzle_mm"],

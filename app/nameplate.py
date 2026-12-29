@@ -22,6 +22,11 @@ import zipfile
 
 import numpy as np
 
+import plateback
+import plateclip
+import plateicons
+import platefonts
+import plateletters
 import plateshape
 
 from names import clip_name
@@ -93,7 +98,7 @@ _POCKET_ROOM_ERROR = (
 )
 _POCKET_UNKNOWN_ERROR = "Unknown pocket size; pick one of the magnet or NFC sizes."
 _POCKET_TOO_MANY_ERROR = "At most two pocket sizes on one nameplate."
-_ICON_SIDES = ("none", "left", "right")
+_ICON_SIDES = ("none", "left", "right", "above", "below")
 _ICON_SCALE_MIN = 0.2
 _ICON_SCALE_MAX = 1.0
 _ICON_GAP_FACTOR = 0.5
@@ -133,14 +138,15 @@ class _TTFont:
         if len(data) < 12:
             raise ValueError("font file too small")
         sfnt, num_tables = struct.unpack(">IH", data[:6])
-        if sfnt not in (0x00010000, 0x74727565):  # 1.0 or 'true'
+        if sfnt not in (0x00010000, 0x74727565, 0x4F54544F):  # 1.0, 'true' or 'OTTO'
             raise ValueError("not a TrueType glyf font")
         tables = {}
         for i in range(num_tables):
             off = 12 + i * 16
             tag, _chk, toff, tlen = struct.unpack(">4sIII", data[off:off + 16])
             tables[tag.decode("latin1")] = (toff, tlen)
-        for req in ("head", "hhea", "hmtx", "maxp", "cmap", "loca", "glyf"):
+        cff = sfnt == 0x4F54544F and hasattr(self, "_load_outlines")
+        for req in ("head", "hhea", "hmtx", "maxp", "cmap", *(("CFF ",) if cff else ("loca", "glyf"))):
             if req not in tables:
                 raise ValueError(f"font missing required table {req}")
         self._tables = tables
@@ -185,6 +191,13 @@ class _TTFont:
             self._lsb[g] = struct.unpack(">h", data[extra_off + (g - num_hmetrics) * 2:
                                                     extra_off + (g - num_hmetrics) * 2 + 2])[0]
 
+        self._cmap = self._parse_cmap4()
+        self._kern = self._parse_kern()
+        self._raw_cache = {}
+        if cff:
+            self._load_outlines()
+            return
+
         # loca
         loff, _ = tables["loca"]
         if self._loca_fmt == 0:
@@ -194,9 +207,6 @@ class _TTFont:
             self._loca = list(struct.unpack(f">{self.num_glyphs + 1}I", data[loff:loff + (self.num_glyphs + 1) * 4]))
 
         self._glyf_off = tables["glyf"][0]
-        self._cmap = self._parse_cmap4()
-        self._kern = self._parse_kern()
-        self._raw_cache = {}
 
     def _parse_cmap4(self):
         data = self._data
@@ -772,6 +782,8 @@ def _ear_clip(poly):
     """Ear-clipping triangulation of a CCW simple polygon (possibly with bridge duplicates).
     Returns list of (i0, i1, i2) CCW triangles using original vertex indices.
     """
+    if len(poly) > 300:
+        return plateclip.ear_clip(poly)
     pts = list(poly)
     tris = []
     guard = len(pts) * len(pts) + 20
@@ -1814,7 +1826,8 @@ ICONS = {
 def _icon_groups_from_spec(icon):
     """Icon solids in unit space (outer CCW, holes CW), ready to scale into place. Raises ValueError."""
     if icon.get("kind") == "builtin":
-        built_in = ICONS.get(str(icon.get("name") or "").strip().lower())
+        name = str(icon.get("name") or "").strip().lower()
+        built_in = plateicons.groups(name) if name in plateicons.SHAPES else ICONS.get(name)
         if not built_in:
             raise ValueError("Pick one of the built-in icons, or upload an SVG logo.")
         return [(list(outer), [list(h) for h in holes]) for outer, holes in built_in]
@@ -1853,18 +1866,23 @@ def _place_icon(groups, text_bbox, text_h: float, side: str, scale: float, gap: 
     if size > 1e6 or nat_w * size > 1e4:
         raise ValueError("This logo does not fit the plate at that size. Try a smaller icon scale.")
     w = nat_w * size
-    txmin, txmax, _tymin, _tymax = text_bbox
+    txmin, txmax, tymin, tymax = text_bbox
+    cx, cy = 0.5 * (txmin + txmax), 0.5 * (tymin + tymax)
     if side == "left":
         cx = txmin - gap - 0.5 * w
-    else:
+    elif side == "right":
         cx = txmax + gap + 0.5 * w
+    elif side == "above":
+        cy = tymax + gap + 0.5 * target_h
+    else:
+        cy = tymin - gap - 0.5 * target_h
     placed = []
     for outer, holes in groups:
         placed.append((
-            [(x * size + cx, y * size) for (x, y) in outer],
-            [[(x * size + cx, y * size) for (x, y) in h] for h in holes],
+            [(x * size + cx, y * size + cy) for (x, y) in outer],
+            [[(x * size + cx, y * size + cy) for (x, y) in h] for h in holes],
         ))
-    return placed, (cx - 0.5 * w, cx + 0.5 * w, -0.5 * target_h, 0.5 * target_h)
+    return placed, (cx - 0.5 * w, cx + 0.5 * w, cy - 0.5 * target_h, cy + 0.5 * target_h)
 
 
 def _icon_preview_svg(groups) -> str:
@@ -3054,7 +3072,9 @@ def _plate_recess_body(outer, holes, recesses, z0: float, z1: float, back_at_top
 def _layout_content(spec: dict, font_path: str, margin_mm: float):
     """The name, boldened, with its icon: (text_groups, content_groups, icon_info, warnings, error)."""
     bolden_mm = _bolden_mm_from_spec(spec.get("bolden_mm"))
-    text_groups, bbox, warnings = _layout_text(spec["lines"], _load_font(font_path))
+    text_groups, bbox, warnings, error = plateletters.layout(spec, font_path)
+    if error:
+        return [], [], None, warnings, error
     if not text_groups or bbox is None:
         return [], [], None, warnings, "None of these letters are in the lettering. Try plain letters or numbers."
 
@@ -3077,7 +3097,7 @@ def _layout_content(spec: dict, font_path: str, margin_mm: float):
             return [], [], None, [], "Icon must be an object or null."
         icon_side = str(icon_spec.get("side") or "right").strip().lower()
         if icon_side not in _ICON_SIDES:
-            return [], [], None, [], "Unknown icon side; use left, right or none."
+            return [], [], None, [], "Unknown icon side; use left, right, above, below or none."
         icon_scale = _icon_scale_from_spec(icon_spec.get("scale"))
         if icon_side != "none":
             try:
@@ -3097,10 +3117,10 @@ def _layout_content(spec: dict, font_path: str, margin_mm: float):
                 txmax = max(txmax, icon_bbox[1])
                 # The icon widens the block on one side only, so name and icon move together and the
                 # whole content is centred at x = 0, which is where every hanging choice lays it out.
-                content_cx = 0.5 * (txmin + txmax)
-                if content_cx != 0.0:
-                    content_groups = _shift_groups(content_groups, -content_cx, 0.0)
-                    text_groups = _shift_groups(text_groups, -content_cx, 0.0)
+                tymin, tymax = min(tymin, icon_bbox[2]), max(tymax, icon_bbox[3])
+                content_cx, content_cy = 0.5 * (txmin + txmax), 0.5 * (tymin + tymax)
+                content_groups = _shift_groups(content_groups, -content_cx, -content_cy)
+                text_groups = _shift_groups(text_groups, -content_cx, -content_cy)
                 icon_kind = str(icon_spec.get("kind") or "").strip().lower()
                 icon_info = {
                     "kind": icon_kind,
@@ -3113,7 +3133,42 @@ def _layout_content(spec: dict, font_path: str, margin_mm: float):
     return text_groups, content_groups, icon_info, warnings, None
 
 
-def build(spec: dict, font_path: str = DEFAULT_FONT, _room=None) -> dict:
+def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
+    """The nameplate, with cut-in letters and the outline behind the letters laid on the plate as built."""
+    def fail(message):
+        return {"ok": False, "error": message, "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": []}
+
+    if not isinstance(spec, dict):
+        return _build_plate(spec, font_path)
+    letters, error = plateletters.normalize(spec)
+    if not error:
+        _back, error = plateback.normalize(spec)
+    if error:
+        return fail(error)
+    outline, cut = letters.get("outline"), letters.get("cut_in")
+    try:
+        plate = dict(spec)
+        text_mm = float(spec.get("text_mm") if spec.get("text_mm") is not None else 1.0)
+        if cut:
+            plate_mm = float(spec.get("plate_mm") if spec.get("plate_mm") is not None else 2.0)
+            plate["plate_mm"] = plateletters.under_cut(plate_mm, text_mm)
+            plate["edge"] = "square"
+        if outline:
+            plate["margin_mm"] = float(spec.get("margin_mm") if spec.get("margin_mm") is not None else 4.0) \
+                + outline["w_mm"]
+        res = _build_plate(plate, font_path)
+        if res.get("ok"):
+            if cut:
+                res = plateletters.cut_in(res, plate_mm, text_mm)
+            if outline:
+                res = plateletters.add_outline(res, outline, text_mm)
+    except ValueError as exc:
+        return fail(str(exc))
+    res.pop("layout", None)
+    return res
+
+
+def _build_plate(spec: dict, font_path: str = DEFAULT_FONT, _room=None) -> dict:
     """Build a two-colour nameplate from spec.
 
     Returns:
@@ -3446,7 +3501,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT, _room=None) -> dict:
                 room = side if _room is None else _room[0] * 1.08
                 if room > side * _QR_ROOM_MAX:
                     return {"ok": False, "error": _QR_ROOM_ERROR, "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": warnings}
-                return build(spec, font_path, _room=(room, *(_room[1:] if _room else (plate_w, plate_h))))
+                return _build_plate(spec, font_path, _room=(room, *(_room[1:] if _room else (plate_w, plate_h))))
             plate_w, plate_h, plate_outer, placed, grew_mm, grew_word = grown
             if _room is None:
                 warnings.append(f"The plate is {grew_mm:.0f} mm {grew_word} so the QR code fits on the back.")
@@ -3529,10 +3584,20 @@ def build(spec: dict, font_path: str = DEFAULT_FONT, _room=None) -> dict:
                 "centers_mm": [[round(cx, 4), round(cy, 4)] for cx, cy in centers],
             })
 
+    back, back_groups = plateback.normalize(spec)[0].get("back"), []
+    if back:
+        taken = [_mirror_contour_x(h) for h in plate_holes] if face_down else list(plate_holes)
+        taken += ([code_square] if qr_info is not None else []) + [c for c, _ in pocket_cuts]
+        try:
+            back_groups = plateback.place(back, DEFAULT_FONT, _mirror_contour_x(plate_outer) if face_down else plate_outer,
+                                          taken, plate_mm, face_down, warnings)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc), "size_mm": [0.0, 0.0, 0.0], "bodies": {}, "warnings": warnings}
+
     total_t = plate_mm + text_mm
 
     # Recess cuts on the back face of the plate: the code area and any magnet or NFC pockets.
-    recesses = ([(code_square, _QR_DEPTH_MM)] if qr_info is not None else []) + pocket_cuts
+    recesses = ([(code_square, _QR_DEPTH_MM)] if qr_info is not None else []) + pocket_cuts + plateback.cuts(back_groups)
 
     # Extrude plate and text. Face down mirrors the whole layout and inlays the letters into the
     # bottom of the plate, so both colours share the bottom face and sit on the bed together.
@@ -3558,6 +3623,13 @@ def build(spec: dict, font_path: str = DEFAULT_FONT, _room=None) -> dict:
                 (plate_verts, plate_tris),
                 _extrude_groups(light_groups, 0.0, _QR_DEPTH_MM),
             )
+
+    if back_groups:
+        z = (total_t - plateback.DEPTH_MM, total_t) if face_down else (0.0, plateback.DEPTH_MM)
+        (plate_verts, plate_tris), (text_verts, text_tris) = plateback.meshes(
+            (plate_verts, plate_tris), (text_verts, text_tris), back_groups, back["style"], *z)
+        if back["style"] == "flush":
+            warnings.append("Flush text on the back is in the letter colour. That takes two heads.")
 
     if len(plate_tris) == 0 or len(text_tris) == 0:
         return {
@@ -3587,6 +3659,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT, _room=None) -> dict:
             "plate": (plate_verts, plate_tris),
             "text": (text_verts, text_tris),
         },
+        "layout": (plate_outer, plate_holes, content_groups),
         "warnings": warnings,
         "stroke_mm": stroke_info["stroke_mm"],
         "nozzle_mm": stroke_info["nozzle_mm"],
@@ -3630,18 +3703,21 @@ def _mesh_xml(verts: np.ndarray, tris: np.ndarray) -> str:
     )
 
 
-def _custom_gcode_per_layer_xml(top_z_mm: float, colour_hex: str, plates: int = 1) -> str:
+def _custom_gcode_per_layer_xml(swaps, plates: int = 1) -> str:
     """The filament swap for each plate of the project: the slicer keeps these per plate, so a plate not listed gets none."""
-    z_str = f"{float(top_z_mm):.4f}".rstrip("0")
-    if z_str.endswith("."):
-        z_str += "0"
+    layers = ""
+    for top_z_mm, colour_hex in swaps:
+        z_str = f"{float(top_z_mm):.4f}".rstrip("0")
+        if z_str.endswith("."):
+            z_str += "0"
+        layers += f'    <layer top_z="{z_str}" type="0" extruder="2" color="{colour_hex}" extra="" gcode="color_change"/>\n'
     return (
         '<?xml version="1.0" encoding="utf-8"?>\n'
         "<custom_gcodes_per_layer>\n"
         + "".join(
             "  <plate>\n"
             f'    <plate_info id="{n}"/>\n'
-            f'    <layer top_z="{z_str}" type="0" extruder="2" color="{colour_hex}" extra="" gcode="color_change"/>\n'
+            f'{layers}'
             '    <mode value="SingleExtruder"/>\n'
             "  </plate>\n"
             for n in range(1, plates + 1)
@@ -3670,12 +3746,14 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
     plate_mm = float(res["plate_mm"]) if res.get("plate_mm") is not None else 2.0
     raw_cc = spec.get("colour_change")
     colour_change = True if raw_cc is None else bool(raw_cc)
-    if res.get("face_down"):
+    if res.get("face_down") or spec.get("cut_in"):
         # Both colours land in the first layers, so there is no mid-print swap to ask for.
         colour_change = False
 
     plate_verts, plate_tris = res["bodies"]["plate"]
     text_verts, text_tris = res["bodies"]["text"]
+    behind = res["bodies"].get("outline")
+    behind_col = spec["outline"]["colour"] if behind else None
 
     model_xml = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -3685,6 +3763,7 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
         '    <basematerials id="1">\n'
         f'      <base name="Plate" displaycolor="{plate_col}FF" />\n'
         f'      <base name="Text" displaycolor="{text_col}FF" />\n'
+        + (f'      <base name="Outline" displaycolor="{behind_col}FF" />\n' if behind else "") +
         "    </basematerials>\n"
         '    <object id="2" type="model" name="Plate" pid="1" pindex="0">\n'
         + _mesh_xml(plate_verts, plate_tris)
@@ -3692,10 +3771,13 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
         '    <object id="3" type="model" name="Text" pid="1" pindex="1">\n'
         + _mesh_xml(text_verts, text_tris)
         + "\n    </object>\n"
+        + ('    <object id="4" type="model" name="Outline" pid="1" pindex="2">\n' + _mesh_xml(*behind)
+           + "\n    </object>\n" if behind else "") +
         "  </resources>\n"
         "  <build>\n"
         '    <item objectid="2" />\n'
         '    <item objectid="3" />\n'
+        + ('    <item objectid="4" />\n' if behind else "") +
         "  </build>\n"
         "</model>\n"
     )
@@ -3706,7 +3788,9 @@ def write_3mf(spec: dict, path: str, font_path: str = DEFAULT_FONT) -> dict:
         zf.writestr("3D/3dmodel.model", model_xml)
         if colour_change:
             # Strictly above the built plate (below any real layer height) so Orca matches the first text layer, not the plate's top layer.
-            zf.writestr("Metadata/custom_gcode_per_layer.xml", _custom_gcode_per_layer_xml(plate_mm + 0.01, text_col))
+            swaps = [(plate_mm + 0.01, behind_col), (res["outline_top_mm"] + 0.01, text_col)] if behind \
+                else [(plate_mm + 0.01, text_col)]
+            zf.writestr("Metadata/custom_gcode_per_layer.xml", _custom_gcode_per_layer_xml(swaps))
 
     return out
 
@@ -3831,8 +3915,9 @@ def api_printers() -> tuple[int, dict]:
 def api_nameplate_icons() -> tuple[int, dict]:
     """Handle GET /api/nameplate/icons (built-in icon choices for the picker)."""
     out = []
-    for name in ("star", "heart", "paw", "wrench", "gear", "home", "smile", "trophy"):
-        groups = ICONS.get(name)
+    for name in ("paw", "bone", "fish", "cat", "dog", "heart", "star", "crown", "bow", "moon", "lightning",
+                 "home", "smile", "trophy", "wrench", "gear"):
+        groups = plateicons.groups(name) if name in plateicons.SHAPES else ICONS.get(name)
         if not groups:
             continue
         out.append({
@@ -4139,8 +4224,10 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
     text_col = colours["text"]
     colour_change = bool(batch_spec["colour_change"])
     face_down = bool(batch_spec.get("face_down"))
-    if face_down:
+    if face_down or batch_spec.get("cut_in"):
         colour_change = False
+    behind_col = (batch_spec.get("outline") or {}).get("colour")
+    outline_top = 0.0
     bolden_mm = _bolden_mm_from_spec(batch_spec.get("bolden_mm"))
     nozzle_mm = _nozzle_mm_from_spec(batch_spec.get("nozzle_mm")) or _DEFAULT_NOZZLE_MM
 
@@ -4182,7 +4269,8 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
             "icon": batch_spec.get("icon"),
             "qr": batch_spec.get("qr"),
             "pockets": batch_spec.get("pockets"),
-            **{k: batch_spec[k] for k in ("size", "ring", "border", "edge") if k in batch_spec},
+            **{k: batch_spec[k] for k in ("size", "ring", "border", "edge", "font", "spacing_mm", "first_scale",
+                                          "curve", "outline", "cut_in", "back") if k in batch_spec},
         }
         res = build(single_spec, font_path=font_path)
         if res.get("plate_mm") is not None:
@@ -4218,6 +4306,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
         # Use exact vertex extents so placement matches built geometry cleanly
         w_mm = float(pv[:, 0].max() - pv[:, 0].min())
         h_mm = float(pv[:, 1].max() - pv[:, 1].min())
+        outline_top = max(outline_top, float(res.get("outline_top_mm") or 0.0))
         built_items.append({
             "index": idx,
             "label": label,
@@ -4226,6 +4315,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
             "h": h_mm,
             "plate_body": (pv, pt),
             "text_body": (tv, tt),
+            "outline_body": res["bodies"].get("outline"),
             "overlay": res.get("overlay"),
         })
 
@@ -4267,7 +4357,9 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
             plate_part_id = next_id
             text_part_id = next_id + 1
             asm_id = next_id + 2
-            next_id += 3
+            behind = it["outline_body"]
+            behind_id = next_id + 3
+            next_id += 4 if behind else 3
 
             wx = cx + origin_x
             wy = cy + origin_y
@@ -4294,11 +4386,18 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
                 + _mesh_xml(tv, tt)
                 + "\n    </object>"
             )
+            if behind:
+                obj_xml_parts.append(
+                    f'    <object id="{behind_id}" type="model" name="Outline" pid="1" pindex="2">\n'
+                    + _mesh_xml(*behind)
+                    + "\n    </object>"
+                )
             obj_xml_parts.append(
                 f'    <object id="{asm_id}" type="model" name="{esc_name}">\n'
                 "      <components>\n"
                 f'        <component objectid="{plate_part_id}" />\n'
                 f'        <component objectid="{text_part_id}" />\n'
+                + (f'        <component objectid="{behind_id}" />\n' if behind else "") +
                 "      </components>\n"
                 "    </object>"
             )
@@ -4322,6 +4421,10 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
                 '      <metadata key="name" value="Text"/>\n'
                 '      <metadata key="extruder" value="2"/>\n'
                 '    </part>\n'
+                + (f'    <part id="{behind_id}" subtype="normal_part">\n'
+                   '      <metadata key="name" value="Outline"/>\n'
+                   '      <metadata key="extruder" value="3"/>\n'
+                   '    </part>\n' if behind else "") +
                 '  </object>'
             )
             plate_instances.append(
@@ -4349,6 +4452,7 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
         '    <basematerials id="1">\n'
         f'      <base name="Plate" displaycolor="{plate_col}FF" />\n'
         f'      <base name="Text" displaycolor="{text_col}FF" />\n'
+        + (f'      <base name="Outline" displaycolor="{behind_col}FF" />\n' if behind_col else "") +
         "    </basematerials>\n"
         + "\n".join(obj_xml_parts)
         + "\n  </resources>\n"
@@ -4367,11 +4471,12 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
         + "\n</config>\n"
     )
 
+    filaments = [plate_col, text_col] + ([behind_col] if behind_col else [])
     project_cfg = {
         "from": "project",
-        "filament_colour": [plate_col, text_col],
-        "filament_multi_colors": [plate_col, text_col],
-        "filament_type": ["PLA", "PLA"],
+        "filament_colour": filaments,
+        "filament_multi_colors": filaments,
+        "filament_type": ["PLA"] * len(filaments),
         "printable_area": [
             f"{bx0:g}x{by0:g}",
             f"{bx0 + bw:g}x{by0:g}",
@@ -4392,7 +4497,9 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
         if colour_change:
             # The same height on every plate, above the thickest nameplate built.
             zf.writestr("Metadata/custom_gcode_per_layer.xml",
-                        _custom_gcode_per_layer_xml(built_plate_mm + 0.01, text_col, plate_count))
+                        _custom_gcode_per_layer_xml(
+                            [(built_plate_mm + 0.01, behind_col), (outline_top + 0.01, text_col)] if behind_col
+                            else [(built_plate_mm + 0.01, text_col)], plate_count))
 
     return {
         "ok": True,
@@ -4462,7 +4569,7 @@ def _normalize_icon_spec(raw) -> tuple[dict | None, str | None]:
 
     side = str(raw.get("side") or "right").strip().lower()
     if side not in _ICON_SIDES:
-        return None, "Unknown icon side; use left, right or none."
+        return None, "Unknown icon side; use left, right, above, below or none."
 
     scale = _icon_scale_from_spec(raw.get("scale"))
     if side == "none":
@@ -4470,7 +4577,7 @@ def _normalize_icon_spec(raw) -> tuple[dict | None, str | None]:
 
     if kind == "builtin":
         name = str(raw.get("name") or "").strip().lower()
-        if name not in ICONS:
+        if name not in ICONS and name not in plateicons.SHAPES:
             return None, "Pick one of the built-in icons."
         return {"kind": "builtin", "name": name, "side": side, "scale": scale}, None
 
@@ -4557,6 +4664,13 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
         else:
             return None, f"Invalid {k} colour; use #RRGGBB."
 
+    letters, letters_err = plateletters.normalize(spec)
+    if letters_err is not None:
+        return None, letters_err
+    back, back_err = plateback.normalize(spec)
+    if back_err is not None:
+        return None, back_err
+
     raw_cc = spec.get("colour_change")
     if raw_cc is None:
         colour_change = True
@@ -4572,7 +4686,7 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
         face_down = raw_fd
     else:
         return None, "face_down must be true or false."
-    if face_down:
+    if face_down or letters.get("cut_in"):
         # A face-down plate swaps colours inside the first layers, so there is nothing to swap mid-print.
         colour_change = False
 
@@ -4592,6 +4706,8 @@ def _normalize_template(spec: dict) -> tuple[dict | None, str | None]:
         "qr": norm_qr,
         "pockets": norm_pockets,
         **shaped,
+        **letters,
+        **back,
     }, None
 
 
@@ -4708,7 +4824,7 @@ def _normalize_batch_spec(spec) -> tuple[dict | None, str | None]:
 
 
 # Raise it when the same choices give another file, so a draft kept from before an update is not used again.
-_BUILD_VERSION = b"3"
+_BUILD_VERSION = b"4"
 
 
 def _spec_key(norm_spec: dict) -> str:

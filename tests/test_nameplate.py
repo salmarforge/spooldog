@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import tempfile
+import collections
 import unittest
 import zipfile
 from unittest import mock
@@ -11,6 +12,7 @@ import numpy as np
 os.environ.setdefault("PRINTS_CACHE", os.path.join(tempfile.gettempdir(), "spooldog-nameplate-cache"))
 
 import nameplate  # noqa: E402  (needs the temp cache path above)
+import platefonts  # noqa: E402
 
 
 class NameplateIconTest(unittest.TestCase):
@@ -138,7 +140,7 @@ class NameplateIconTest(unittest.TestCase):
         _, kind_err = nameplate._normalize_template(dict(base, icon={"kind": "sprite", "side": "right", "name": "star"}))
         self.assertIn("Unknown icon kind", kind_err)
 
-        _, name_err = nameplate._normalize_template(dict(base, icon={"kind": "builtin", "side": "right", "name": "moon"}))
+        _, name_err = nameplate._normalize_template(dict(base, icon={"kind": "builtin", "side": "right", "name": "rocket"}))
         self.assertIn("built-in", name_err)
 
         _, side_err = nameplate._normalize_template(dict(base, icon={"kind": "builtin", "side": "middle", "name": "star"}))
@@ -285,7 +287,9 @@ class NameplateIconTest(unittest.TestCase):
         status, out = nameplate.api_nameplate_icons()
         self.assertEqual(status, 200)
         names = {item["name"] for item in out["icons"]}
-        self.assertEqual(names, set(nameplate.ICONS))
+        import plateicons
+
+        self.assertEqual(names, set(nameplate.ICONS) | set(plateicons.SHAPES))
         for item in out["icons"]:
             self.assertTrue(item["label"])
             self.assertTrue(item["svg"].startswith("<svg"))
@@ -914,6 +918,87 @@ class NameplateShapeTest(unittest.TestCase):
         status, out = nameplate.api_preview({"lines": [{"text": "Bo"}], "shape": "cat", "size": {"h_mm": 22}})
         self.assertEqual(status, 200, out)
         self.assertLessEqual(out["size_mm"][1], 22.01)
+
+
+class NameplateLettersTest(unittest.TestCase):
+    def _build(self, **extra):
+        spec = dict({"lines": [{"text": "Biscuit", "size_mm": 12}]}, **extra)
+        norm, err = nameplate._normalize_spec(spec)
+        self.assertIsNone(err)
+        res = nameplate.build(norm)
+        return res
+
+    def _closed(self, res, what):
+        self.assertTrue(res["ok"], f"{what}: {res.get('error')}")
+        for name, (verts, tris) in res["bodies"].items():
+            _, at = np.unique(np.round(verts, 3), axis=0, return_inverse=True)
+            edges = collections.Counter((a, b) for t in at.reshape(-1)[tris].tolist()
+                                        for a, b in zip(t, t[1:] + t[:1]))
+            self.assertTrue(all(edges[(b, a)] == n for (a, b), n in edges.items()), f"{what}: {name} is open")
+
+    def test_every_font_comes_with_a_licence_and_draws_a_name(self):
+        for font, (_name, _kind, file) in platefonts.FONTS.items():
+            self._closed(self._build(font=font), font)
+            if file:
+                folder = os.path.join(os.path.dirname(nameplate.DEFAULT_FONT), "plate")
+                family = file.split("-")[0].lower()
+                self.assertTrue(any(n.startswith(family + "-") and n.endswith(".txt") for n in os.listdir(folder)), font)
+
+    def test_a_letter_the_font_lacks_is_said(self):
+        res = self._build(font="marker", lines=[{"text": "Bis\u4e00", "size_mm": 12}])
+        self.assertFalse(res["ok"])
+        self.assertIn("has no letter \u4e00", res["error"])
+
+    def test_script_letters_join(self):
+        import plateletters
+
+        font = platefonts.load(platefonts.path_of("lobster", nameplate.DEFAULT_FONT))
+        spec = {"lines": [{"text": "mum", "size_mm": 12}], "font": "lobster"}
+        groups, _bbox, _warnings, error = plateletters.layout(spec, nameplate.DEFAULT_FONT)
+        self.assertIsNone(error)
+        self.assertEqual(len(groups), 1)
+
+    def test_letter_choices_build_closed(self):
+        for what, extra in (("spacing", {"spacing_mm": 2, "first_scale": 1.5}),
+                            ("outline", {"outline": {"w_mm": 1.2, "colour": "#E0A030"}}),
+                            ("cut", {"cut_in": True}),
+                            ("curve", {"shape": "circle", "curve": True}),
+                            ("icon above", {"icon": {"kind": "builtin", "name": "bone", "side": "above"}})):
+            self._closed(self._build(**extra), what)
+
+    def test_text_on_the_back(self):
+        back = {"lines": ["555-0142", "I'm chipped"]}
+        for what, extra in (("cut", {"back": back}), ("flush", {"back": dict(back, style="flush")}),
+                            ("face down", {"back": back, "face_down": True}), ("bone", {"back": back, "shape": "bone"})):
+            self._closed(self._build(**extra), what)
+        res = self._build(back={"lines": ["555-0142"]}, qr="555-0142")
+        self.assertFalse(res["ok"])
+        self.assertIn("does not fit", res["error"])
+
+    def test_outline_is_a_third_colour_with_its_own_swap(self):
+        spec = {"lines": [{"text": "Biscuit"}], "outline": {"w_mm": 1.2, "colour": "#E0A030"}}
+        norm, _ = nameplate._normalize_spec(spec)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "a.3mf")
+            self.assertTrue(nameplate.write_3mf(norm, path)["ok"])
+            with zipfile.ZipFile(path) as zf:
+                self.assertIn('name="Outline"', zf.read("3D/3dmodel.model").decode())
+                self.assertEqual(zf.read("Metadata/custom_gcode_per_layer.xml").decode().count("<layer "), 2)
+
+    def test_batch_carries_the_letter_choices(self):
+        status, out = nameplate.api_preview({"names": [["Biscuit"], ["Bo"]], "font": "luckiest",
+                                             "outline": {"w_mm": 1}, "back": {"lines": ["555-0142"]}})
+        self.assertEqual(status, 200, out)
+
+    def test_an_uploaded_font_is_checked(self):
+        status, out = platefonts.api_upload(b"not a font")
+        self.assertEqual(status, 400)
+        status, out = platefonts.api_upload(b"OTTO" + bytes(200))
+        self.assertEqual(status, 400)
+        with open(nameplate.DEFAULT_FONT, "rb") as f:
+            status, out = platefonts.api_upload(f.read())
+        self.assertEqual(status, 200, out)
+        self._closed(self._build(font=out["id"]), "own font")
 
 
 if __name__ == "__main__":

@@ -73,6 +73,7 @@ import meshio
 import mover
 import notify
 import nameplate
+import platefonts
 import profiles
 import proposals
 import scanner
@@ -617,6 +618,10 @@ class Handler(BaseHTTPRequestHandler):
                 _heavy_limiter.check(ip)
                 status, out = nameplate.api_preview(self.body_json())
                 return self.send_json(out, status)
+            if u.path == "/api/nameplate/font":
+                _heavy_limiter.check(ip)
+                status, out = platefonts.api_upload(self._read_exact(self._content_length(platefonts.MAX_UPLOAD)))
+                return self.send_json(out, status)
             if u.path == "/api/nameplate/save":
                 _heavy_limiter.check(ip)
                 status, out = nameplate.api_save(self.body_json())
@@ -940,6 +945,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_bytes(body, "application/octet-stream", "private, max-age=3600")
             if u.path == "/api/nameplate/printers":
                 status, out = nameplate.api_printers()
+                return self.send_json(out, status)
+            if u.path == "/api/nameplate/fonts":
+                status, out = platefonts.api_fonts()
                 return self.send_json(out, status)
             if u.path == "/api/nameplate/icons":
                 status, out = nameplate.api_nameplate_icons()
