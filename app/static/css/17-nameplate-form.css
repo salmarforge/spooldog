@@ -48,3 +48,6 @@
   .np-live { position: static; margin: 0 0 10px; padding: 0; border: 0; }
   .np-view { height: clamp(260px, 52dvh, 480px); }
 }
+
+/* a designed tag sizes its letters itself */
+.np-inlay .np-stepper { display: none; }

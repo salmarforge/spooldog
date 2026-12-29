@@ -11,7 +11,7 @@ const SHAPES = [
 const SIZES = [
   ['fit', 'Fits the text'],
   ['cat', 'Cat or small dog tag (20 to 25 mm tall)', 22],
-  ['medium', 'Medium dog tag (25 to 32 mm tall)', 28],
+  ['medium', 'Medium dog tag (about 35 mm tall)', 35],
   ['large', 'Large dog tag (35 to 45 mm tall)', 40],
   ['own', 'My own width and height'],
 ];
@@ -20,12 +20,12 @@ const PLAIN = { plateMm: 2, marginMm: 4, cornerMm: 3 };
 
 export const SHAPE_DEFAULTS = {
   size: 'fit', w: '', h: '', ringPos: 'auto', ringD: 5, ringEdge: 3, ...PLAIN,
-  border: false, borderW: 1.2, borderH: 1, borderColour: 'text', edge: 'square',
+  inlay: false, caps: false, border: false, borderW: 1.2, borderH: 1, borderColour: 'text', edge: 'square',
 };
 
 // What these fields add to the spec; anything left as it was is not sent.
 export function shapeSpec(form) {
-  const out = { shape: form.shape };
+  const out = { shape: form.shape, ...(form.inlay && form.shape !== 'letters' ? { inlay: true } : {}) };
   for (const [key, name] of [['plateMm', 'plate_mm'], ['marginMm', 'margin_mm'], ['cornerMm', 'corner_mm']]) {
     if (form[key] !== '' && Number(form[key]) !== PLAIN[key]) out[name] = Number(form[key]);
   }
@@ -95,8 +95,13 @@ export function shapeFields(form, { el, segmented }) {
     select('npRingPos', 'Ring hole', 'ringPos', RING),
     nums(num('npRingD', 'Hole across, mm', 'ringD', 2, 15, 0.5), num('npRingEdge', 'From the edge, mm', 'ringEdge', 1, 20, 0.5)));
 
+  const tick = (id, label, key) => {
+    const c = el('input', { type: 'checkbox', id, checked: form[key] });
+    c.onchange = () => { form[key] = c.checked; };
+    return el('label', { class: 'np-check', htmlFor: id }, c, el('span', {}, el('b', { textContent: label })));
+  };
   return {
-    shape: el('div', {}, shapes, size, own, height),
+    shape: el('div', {}, shapes, size, own, height, tick('npInlay', 'Rim and inner field', 'inlay'), tick('npCaps', 'Name in capitals', 'caps')),
     ring,
     body: el('div', {},
       nums(num('npPlateMm', 'Thickness, mm', 'plateMm', 1, 20, 0.2), num('npMargin', 'Padding, mm', 'marginMm', 0, 30, 0.5),

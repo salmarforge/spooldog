@@ -121,6 +121,35 @@ print(json.dumps(out))`));
   got.forEach((g, i) => sizes[i].forEach((v, k) => assert.ok(Math.abs(v - g[k]) < 0.02 && Math.abs(g[3]) < 0.01, `${files[i]} ${v} ${g[k]}`)));
 });
 
+test('a designed tag keeps its rim, its readable letters and its ring hole outside the field', () => {
+  const colours = { plate: '#1F55C4', text: '#1F55C4', outline: '#F4F4F0' };
+  for (const shape of SHAPES.filter((s) => s !== 'letters')) {
+    for (const text of ['PIP', 'BARTHOLOMEW']) {
+      const t = sound(make({ shape, inlay: true, text_mm: 0.8, size: { h_mm: 32 }, lines: [{ text, size_mm: 9 }] }), `${shape} ${text}`);
+      assert.ok(t.letter_mm >= 3.95, `${shape} ${text}: letters ${t.letter_mm}`);
+      assert.ok(!t.bodies.outline.empty && t.outline_top_mm > t.plate_mm, shape);
+      const { through: [hole], inner, fields, letters } = t.flat;
+      assert.ok(gap(hole, t.flat.outer) > 2.7, `${shape}: wall ${gap(hole, t.flat.outer)}`);
+      assert.ok(gap(hole, inner) > 0.3, `${shape}: the hole cuts the rim's inner edge`);
+      for (const g of letters) assert.ok(gap(g.outer, fields[0]) > 0.3 && gap(hole, g.outer) > 1, `${shape} ${text}: letters`);
+    }
+    for (const spec of [{ back: { lines: ['555-0142'], size_mm: 4, style: 'cut' } }, { pockets: ['magnet_6x2'] }, { qr: 'x' }, { icon: { side: 'above', scale: 0.8 } }]) {
+      sound(make({ shape, inlay: true, ...spec }), `${shape} ${Object.keys(spec)}`);
+    }
+  }
+  const two = make({ shape: 'circle', inlay: true, size: { h_mm: 32 }, lines: [{ text: 'SIR BARKSALOT', size_mm: 9 }] });
+  const one = make({ shape: 'circle', inlay: true, size: { h_mm: 32 }, lines: [{ text: 'SIRXBARKSALOT', size_mm: 9 }] });
+  assert.ok(two.size_mm[1] < one.size_mm[1], 'two lines make a smaller tag');
+  const paw = make({ shape: 'paw', inlay: true, text_mm: 0.8 });
+  const file = join(dir, 'paw-inlay.bin');
+  writeFileSync(file, new Uint8Array(pack([{ name: 'Pip', model: paw }], { many: false, colours })));
+  assert.deepEqual(JSON.parse(python(`
+import json, nameplate as npl
+status, r = npl.api_draft(open(${JSON.stringify(file)}, "rb").read())
+assert status == 200, r
+print(json.dumps(npl._swaps_in(npl.draft_path(r["key"]))))`)), [paw.plate_mm, paw.outline_top_mm].map((v) => Math.round(v * 100) / 100));
+});
+
 test('press-in parts and OpenSCAD', async () => {
   const tag = make({ shape: 'heart' });
   const bytes = Buffer.from(await pressIn(tag, 0.15).arrayBuffer());
@@ -134,6 +163,8 @@ test('press-in parts and OpenSCAD', async () => {
   for (const c of '{}[]()') assert.ok(scad.includes(c));
   assert.equal(scad.split('{').length, scad.split('}').length);
   assert.match(scad, /module letters\(\)/);
+  const designed = await openScad(make({ shape: 'paw', inlay: true }), { plate: '#112233', text: '#112233' }, '#FFEEDD').text();
+  assert.match(designed, /module field\(\)[\s\S]*module rim\(\)/);
 });
 
 test('the page keeps no second builder', () => {

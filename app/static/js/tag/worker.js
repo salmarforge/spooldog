@@ -98,7 +98,9 @@ async function answer({ id, job, spec, specs, header, tol, colours }) {
     const body = pack(models, header);
     return void postMessage({ id, done: true, body, notes }, [body]);
   }
-  const model = build(spec, await needs(spec, true));
+  // press-in parts are a flat plate and loose letters: no rim and no inner field
+  const made = job === 'parts' ? { ...spec, inlay: false, border: undefined, outline: undefined } : spec;
+  const model = build(made, await needs(made, true));
   if (!model.ok || model.problem) return void postMessage({ id, done: true, error: model.error || model.problem });
   postMessage({ id, done: true, file: job === 'parts' ? pressIn(model, tol) : openScad(model, colours, spec.outline && spec.outline.colour) });
 }

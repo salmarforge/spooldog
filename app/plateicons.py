@@ -166,7 +166,16 @@ def _lightning():
     return [_poly((0.6, 5), (-3, -0.6), (-0.4, -0.6), (-1.4, -5), (3, 1.0), (0.4, 1.0), (2.2, 5))], []
 
 
-SHAPES = {"bone": _bone, "fish": _fish, "cat": _cat, "dog": _dog, "crown": _crown, "bow": _bow,
+def _waves():
+    """What an NFC tag sends: a dot and two arcs."""
+    def arc(r, thick=1.4):
+        angles = [math.radians(-50 + 100 * k / 20) for k in range(21)]
+        return ([((r + thick) * math.cos(a), (r + thick) * math.sin(a)) for a in angles]
+                + [(r * math.cos(a), r * math.sin(a)) for a in reversed(angles)])
+    return [_oval(0.8, 0.0, 1.1, 1.1), arc(2.9), arc(5.6)], []
+
+
+SHAPES = {"waves": _waves, "bone": _bone, "fish": _fish, "cat": _cat, "dog": _dog, "crown": _crown, "bow": _bow,
           "moon": _moon, "lightning": _lightning}
 
 
