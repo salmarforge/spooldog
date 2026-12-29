@@ -33,7 +33,7 @@ READ = frozenset({
     "/api/scan", "/api/scan/issues", "/api/sources", "/api/dupes",
     "/api/ai",                          # its status only; asking it needs a POST
     "/api/filament-list",               # answers "off" in this mode (settings.filament_list)
-    "/api/filaments", "/api/filaments/prints", "/api/gcode", "/api/spool-label",
+    "/api/filaments", "/api/filaments/prints", "/api/filaments/match", "/api/gcode", "/api/spool-label",
     "/api/settings", "/api/firstrun", "/api/health", "/api/proposals", "/api/presets",
     "/api/wishes", "/api/queue", "/api/queue/history", "/api/queue/history.csv", "/api/queue/history.pdf",
     "/api/collections", "/api/move/targets",

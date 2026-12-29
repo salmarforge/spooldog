@@ -414,7 +414,11 @@ export async function openTagEditor(items) {
   };
   let downOn = null;
   d.onpointerdown = (e) => { downOn = e.target; };
-  d.onclick = (e) => { if (e.target === d && downOn === d) d.close(); };
+  d.onclick = (e) => {
+    if (e.target !== d || downOn !== d) return;
+    // a tap beside the box keeps what was typed, as Done does
+    if (!inp.disabled && (inp.value.trim() || (desc && desc.editing()))) { inp.blur(); f.requestSubmit(); } else d.close();
+  };
   d.onclose = () => { d.remove(); if (changed) refresh(); };
   d.showModal();
   ownBox.textContent = 'Loading…';

@@ -10,6 +10,7 @@ const node = () => {
 };
 let body = node();
 globalThis.window = Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false, addEventListener() {} }) });
+globalThis.history = { state: null };
 globalThis.location = { hash: '', origin: '' };
 globalThis.addEventListener = () => {};
 globalThis.removeEventListener = () => {};
