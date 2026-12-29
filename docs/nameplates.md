@@ -3,9 +3,20 @@
 **New in version 1.6.0:** icons, screw holes and the lanyard slot, the QR code, pockets for magnets and NFC
 tags, letter boldness and flush letters.
 
-Press **Nameplate** at the top of the page (on a phone, under **⋯**). Type up to three lines, pick the colours
-from your spools and press **Preview** to see it in 3D. **Save to library** puts it in a folder called
-Nameplates as a multi-colour 3MF, which you queue like any model.
+Press **Nameplate** at the top of the page (on a phone, under **⋯**). Choose **What are you making?**: a pet tag,
+keychain, desk or door plate, badge or label. Each starts with sensible sizes and shows the settings that matter for
+it; the rest are under **More settings**. Type up to three lines and pick the colours from your spools.
+
+The preview beside the form (above it on a phone) shows the front and the back and follows every change. Under it
+are the outer size (press it to switch between mm and inches), the weight and, when your spools have a price, what
+the filament costs. **3D view** turns the plate every way. **Save to library** puts it in a folder called Nameplates
+as a multi-colour 3MF, which you queue like any model.
+
+**Save as my style** keeps everything but the words, on that device, for **Use my style** next time. **Reset to
+default** goes back to the starting values of what you are making.
+
+For a pet: print the tag in PETG or TPU (PLA goes soft in a hot car), use a breakaway collar for a cat, and keep a
+cat's tag under about 5 g.
 
 ![The nameplate form: text, shape, how it hangs, icon and colours](screenshots/nameplate-form-desktop.webp)
 
@@ -40,8 +51,9 @@ Nameplates as a multi-colour 3MF, which you queue like any model.
 ## Names for a whole class
 
 Switch to **Many names** and type or paste one name per line, or choose a CSV file from a spreadsheet. A comma
-starts the next line on the same plate. Pick the printer, and Preview lays them all out on as few beds as it can
-and says how many it takes.
+starts the next line on the same plate. Words after `|` go on that plate's back (`Biscuit | 555-0142`); a CSV file
+can also have columns headed **Name** and **Back**. The preview shows the first name. Pick the printer, and **3D view**
+lays them all out on as few beds as it can and says how many it takes.
 
 ## Two colours with one head
 

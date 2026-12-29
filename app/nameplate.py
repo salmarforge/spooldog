@@ -4297,6 +4297,9 @@ def write_batch_3mf(batch_spec: dict, path: str, font_path: str = DEFAULT_FONT) 
             **{k: batch_spec[k] for k in ("size", "ring", "border", "edge", "font", "spacing_mm", "first_scale",
                                           "curve", "outline", "cut_in", "back") if k in batch_spec},
         }
+        own_back = batch_spec.get("backs") and batch_spec["backs"][idx]
+        if own_back:
+            single_spec["back"] = own_back
         res = build(single_spec, font_path=font_path)
         if res.get("plate_mm") is not None:
             built_plate_mm = max(built_plate_mm, float(res["plate_mm"]))
@@ -4845,6 +4848,10 @@ def _normalize_batch_spec(spec) -> tuple[dict | None, str | None]:
         "nozzle_mm": nozzle_spec_mm or bed_info.get("nozzle_mm") or _DEFAULT_NOZZLE_MM,
     }
     out.update(tmpl)
+    backs, err = plateback.per_name(spec, rows)
+    if err:
+        return None, err
+    out.update(backs)
     return out, None
 
 

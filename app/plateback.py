@@ -37,6 +37,22 @@ def normalize(spec: dict):
     return {"back": {"lines": lines, "size_mm": size, "style": style}}, None
 
 
+def per_name(spec: dict, rows: list):
+    """({"backs": [a back or None per row]} or {}, error), for "Many names" with each name's own back."""
+    backs = spec.get("backs")
+    if not backs:
+        return {}, None
+    if not isinstance(backs, list) or len(backs) != len(rows):
+        return None, "Give one back for each name."
+    out = []
+    for row, back in zip(rows, backs):
+        got, err = normalize({"back": back})
+        if err:
+            return None, f"{next((c for c in row if c), 'A name')}: {err}"
+        out.append(got.get("back"))
+    return {"backs": out}, None
+
+
 def rect_of(contour):
     pts = np.asarray(contour)
     (x0, y0), (x1, y1) = pts.min(axis=0), pts.max(axis=0)

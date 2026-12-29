@@ -227,11 +227,6 @@ dialog.dlg .cvt-plate input { width: 18px; height: 18px; min-height: 0; margin: 
 @media (max-width: 899px) {
   body:has(#np:not([hidden])) #tabs { display: none; }
 }
-.np-grid { display: grid; gap: 14px; max-width: 1100px; }
-.np-side { display: grid; gap: 14px; align-content: start; min-width: 0; }
-@media (min-width: 900px) {
-  .np-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; }
-}
 .np-card {
   min-width: 0;
   padding: 14px;

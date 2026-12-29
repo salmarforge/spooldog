@@ -22,3 +22,11 @@ test('ordinary lists are still read', () => {
 test('a preview is not asked whether it can be printed', () => {
   assert.match(source('viewer/open.js'), /viewerCanLine\(isDraft \? '' : path\)/);
 });
+
+test('a row’s own back comes after | or from columns headed Back', async () => {
+  const { splitRows } = await import(`data:text/javascript,${encodeURIComponent(source('nameplate-many.js'))}`);
+  assert.deepEqual(splitRows([['Biscuit | 555-0142', 'I’m chipped'], ['Bo']]).rows,
+    [{ lines: ['Biscuit'], back: ['555-0142', 'I’m chipped'] }, { lines: ['Bo'], back: [] }]);
+  assert.deepEqual(splitRows([['Name', 'Back', 'Line 2'], ['Biscuit', '555-0142', 'Cat']]),
+    { headed: true, rows: [{ lines: ['Biscuit', 'Cat'], back: ['555-0142'] }] });
+});
