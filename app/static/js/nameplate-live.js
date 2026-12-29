@@ -73,6 +73,11 @@ export function createLive(read) {
     grams.textContent = total ? `${total.toFixed(1)} g${many ? ' each' : ''}` : '';
     price.textContent = total && priced ? `about ${fmtCost(cost)}` : '';
     advice.replaceChildren(...(pet ? PET_ADVICE.map((t) => node('li', '', t)) : []));
+    const wide = pet && s ? Math.round(s[0]) : 0;
+    if (wide > 70) {
+      advice.prepend(node('li', 'np-heavy', `This tag is ${wide} mm wide. For a smaller one, put the name on two lines `
+        + 'or choose My own width and height.'));
+    }
     if (pet && cat && total > 5) advice.prepend(node('li', 'np-heavy', `This one is ${total.toFixed(1)} g, heavy for a cat.`));
   };
   size.onclick = () => {

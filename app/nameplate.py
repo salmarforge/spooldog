@@ -3185,6 +3185,7 @@ def build(spec: dict, font_path: str = DEFAULT_FONT) -> dict:
     except ValueError as exc:
         return fail(str(exc))
     res.pop("layout", None)
+    res.pop("backside", None)
     return res
 
 
@@ -3685,6 +3686,11 @@ def _build_plate(spec: dict, font_path: str = DEFAULT_FONT, _room=None) -> dict:
             "text": (text_verts, text_tris),
         },
         "layout": (plate_outer, plate_holes, content_groups),
+        # what is cut into the back, what stands in the cuts again (with its depth), and flush letters there
+        "backside": (recesses,
+                     ([(g, _QR_DEPTH_MM) for g in light_groups] if qr_info is not None else [])
+                     + [((list(reversed(h)), []), None) for _, hs in back_groups for h in hs],
+                     back_groups if back_groups and back["style"] == "flush" else []),
         "warnings": warnings,
         "stroke_mm": stroke_info["stroke_mm"],
         "nozzle_mm": stroke_info["nozzle_mm"],
@@ -5041,7 +5047,7 @@ def api_preview(body: dict) -> tuple[int, dict]:
     with _DRAFT_LOCK:
         if os.path.isfile(p3mf) and os.path.isfile(pmeta):
             meta = _read_draft_meta(key)
-            if "size_mm" in meta and "warnings" in meta and "stroke_mm" in meta and "overlay" in meta:
+            if "size_mm" in meta and "warnings" in meta and "stroke_mm" in meta and "spec" in meta:
                 try:
                     os.utime(p3mf, None)
                 except OSError:
@@ -5074,6 +5080,7 @@ def api_preview(body: dict) -> tuple[int, dict]:
             "thin_strokes": res.get("thin_strokes"),
             "bolden_mm": res.get("bolden_mm"),
             "first_line": first_line,
+            "spec": norm,
             "overlay": res.get("overlay"),
             "pockets": res.get("pockets"),
         }
@@ -5259,4 +5266,5 @@ def api_save(body: dict) -> tuple[int, dict]:
     if os.path.basename(dst) != fname:     # saved again under a name that is taken: made from that one
         versions.link(rel_out, os.path.relpath(os.path.join(target_dir, fname), root_real).replace(os.sep, "/"),
                       "nameplate")
-    return 200, {"path": rel_out}
+    import platefiles
+    return 200, {"path": rel_out, "swaps": platefiles.swaps_in(dst)}

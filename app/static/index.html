@@ -37,6 +37,7 @@
 <link rel="stylesheet" href="/css/care.css">
 <link rel="stylesheet" href="/css/16-tablet.css">
 <link rel="stylesheet" href="/css/17-nameplate-form.css">
+<link rel="stylesheet" href="/css/18-nameplate-files.css">
 <script type="importmap">{"imports": {"three": "/vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -590,9 +591,18 @@
   <div id="npBody" class="sbody"></div>
   <div class="np-bar">
     <div id="npMsg" class="np-msg" role="status" aria-live="polite"></div>
+    <div id="npFiles" class="np-files" hidden>
+      <button type="button" class="mini" data-kind="3mf">3MF, two colours</button>
+      <button type="button" class="mini" data-kind="stl">STL, one piece</button>
+      <button type="button" class="mini" data-kind="parts">Press-in parts (ZIP)</button>
+      <button type="button" class="mini" data-kind="scad">OpenSCAD</button>
+      <label>Tolerance for press-in parts <input id="npTol" type="number" min="0" max="0.5" step="0.05" value="0.15" inputmode="decimal"> mm</label>
+    </div>
     <div class="np-acts">
       <button id="npPreview" type="button" class="mini">3D view</button>
-      <button id="npSave" type="button" class="mini sendb">Save to library</button>
+      <button id="npDownload" type="button" class="mini" aria-expanded="false" aria-controls="npFiles">Download</button>
+      <button id="npSave" type="button" class="mini">Save to library</button>
+      <button id="npPrint" type="button" class="mini sendb">Save and queue</button>
     </div>
   </div>
 </section>

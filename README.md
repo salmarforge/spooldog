@@ -72,7 +72,7 @@ switch it on, and Spooldog never starts, pauses or stops a print.
   Spoolman if you use it.
 - **[While it prints](docs/printing.md).** The camera, a message when it is done, a time-lapse, and reminders
   to look after the printer.
-- **[Nameplates](docs/nameplates.md).** With icons, a QR code, screw holes, and pockets for magnets or an NFC tag.
+- **[Nameplates and pet tags](docs/nameplates.md).** A name on a two-colour tag, with a phone number on the back: save and queue it, or download 3MF, STL, press-in parts or OpenSCAD.
 - **[Converting a project for your printer](docs/converter.md).** Somebody else's 3MF, from PrusaSlicer too, set up
   for your printer and your spools.
 - **[As an app](docs/first-run.md).** Install it from the browser on a phone or a computer, and open model files

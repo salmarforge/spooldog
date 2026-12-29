@@ -14,6 +14,7 @@ import { LETTER_DEFAULTS, loadFonts, letterSpec, letterCards } from './nameplate
 import { KINDS, kindOf, applyKind, savedStyle, saveStyle, useStyle } from './nameplate-kinds.js';
 import { splitRows } from './nameplate-many.js';
 import { createLive } from './nameplate-live.js';
+import { initFiles, addToQueue } from './nameplate-files.js';
 
 const MIN_MM = 4;
 const MAX_MM = 40;
@@ -286,7 +287,7 @@ function say(kind, lines) {
 function setBusy(on, label) {
   busy = on;
   $('npPreview').disabled = on;
-  $('npSave').disabled = on;
+  $('npSave').disabled = $('npPrint').disabled = $('npDownload').disabled = on;
   $('npPreview').textContent = on && label === 'preview' ? 'Building…' : '3D view';
   $('npSave').textContent = on && label === 'save' ? 'Saving…' : 'Save to library';
 }
@@ -386,7 +387,7 @@ async function preview() {
   });
 }
 
-async function save() {
+async function save(queue = false) {
   if (busy) return;
   setBusy(true, 'save');
   say('', 'Saving…');
@@ -409,8 +410,9 @@ async function save() {
   }
   say(d.too_big ? 'warn' : 'ok', [d.too_big, `Saved as ${j.path}.`]);
   if (d.too_big) toast(`Saved. ${d.too_big}`, 8000);
-  else toast(form.many ? 'Nameplates saved to the library' : 'Nameplate saved to the library');
-  go(viewHash(j.path));
+  else if (!queue) toast(form.many ? 'Nameplates saved to the library' : 'Nameplate saved to the library');
+  if (queue) await addToQueue(j.path, j.swaps);
+  else go(viewHash(j.path));
 }
 
 // ------------------------------------------------------------------ Fields
@@ -935,6 +937,17 @@ export async function openNameplate() {
 export function initNameplate() {
   $('npclose').onclick = () => back('#/');
   $('npPreview').onclick = preview;
-  $('npSave').onclick = save;
+  $('npSave').onclick = () => save();
+  $('npPrint').onclick = () => save(true);
+  initFiles(async () => {
+    if (busy) return null;
+    setBusy(true, 'file');
+    say('', 'Making the file…');
+    const d = await build();
+    setBusy(false);
+    if (!d) return null;
+    say(d.warnings.length ? 'warn' : '', d.warnings);
+    return { key: d.key, name: form.many ? '' : plateName() };
+  }, (message) => say('bad', message));
   $('plateBtn').onclick = () => go('#np');
 }

@@ -73,6 +73,7 @@ import meshio
 import mover
 import notify
 import nameplate
+import platefiles
 import platefonts
 import profiles
 import proposals
@@ -960,6 +961,14 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/nameplate/icons":
                 status, out = nameplate.api_nameplate_icons()
                 return self.send_json(out, status)
+            if u.path == "/api/nameplate/file":
+                _preview_limiter.check(self._client_ip())
+                status, out = platefiles.api_file(q("key"), q("kind"), q("tol"), q("name"))
+                if status != 200:
+                    return self.send_json(out, status)
+                body, fname, ctype = out
+                return self.send_bytes(body, ctype, extra={
+                    "Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(fname)}"})
             if u.path == "/api/nameplate/draft":
                 p, dl_name = nameplate.draft_download(q("key"), q("name"))
                 return self.send_file(
