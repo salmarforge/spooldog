@@ -16,6 +16,8 @@
 - **A very wide pet tag now says so** and how to make it smaller.
 - **The manual starts with making a tag for your pet**, with new pictures.
 ### Fixed
+- **Back over a spool's form** now closes only the label box, and what you typed in the form stays. A question such as removing a spool no longer stays on screen after Back.
+- **A tap beside the Tags box** saves a tag or description you had typed instead of throwing it away.
 - **A very large plate that follows the letters builds faster** and needs far less memory.
 
 ## 2026-12-28
