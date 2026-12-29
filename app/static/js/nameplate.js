@@ -9,7 +9,7 @@ import { loadFilaments, go, back, hooks } from './api.js';
 import { toast } from './ui.js';
 import { backCloses } from './backcloses.js';
 import { groupBy } from './filaments.js';
-import { SHAPE_DEFAULTS, shapeSpec, shapeFields } from './nameplate-shape.js';
+import { SHAPE_DEFAULTS, SHAPES, shapeSpec, shapeFields } from './nameplate-shape.js';
 import { LETTER_DEFAULTS, loadFonts, letterSpec, letterCards } from './nameplate-letters.js';
 import { KINDS, kindOf, applyKind, savedStyle, saveStyle, useStyle } from './nameplate-kinds.js';
 import { splitRows } from './nameplate-many.js';
@@ -219,12 +219,12 @@ function previewSpec() {
   if (rows.length) return { spec: rowSpec(rows[0]), caption: `Showing the first of ${rows.length} ${rows.length === 1 ? 'name' : 'names'}.` };
   const lines = form.many ? [] : typedLines();
   if (lines.length) return { spec: tagSpec(lines), caption: '' };
-  return { spec: tagSpec([{ text: kindOf(form).sample, size_mm: form.lines[0].size }]), caption: 'An example until you type your own words.' };
+  return { spec: tagSpec([{ text: kindOf(form).sample, size_mm: form.lines[0].size }]), caption: '' };
 }
 
 const sampleName = () => (form.many ? (nameRows()[0] || [])[0] : form.lines[0].text.trim()) || kindOf(form).sample;
 
-const liveWarnings = (j) => [tooBig(j.size_mm), ...j.warnings, thinLine(j), pocketLine(j)].filter(Boolean);
+const liveWarnings = (j) => [tooBig(j.size_mm), ...j.warnings, thinLine(j)].filter(Boolean);
 
 // A tag the printer's bed cannot take either way round.
 function tooBig(size) {
@@ -257,9 +257,9 @@ function thinLine(d) {
   if (form.many && d.count > 1) {
     const total = d.count || d.thin_count;
     const thinnest = stroke ? `; the thinnest is ${stroke}` : '';
-    return `${d.thin_count} of ${total} nameplates have letter strokes ${tooThin}${thinnest}. Make the text bigger, or raise Letter boldness.`;
+    return `${d.thin_count} of ${total} nameplates have letter strokes ${tooThin}${thinnest}. Make the text bigger.`;
   }
-  return `The thinnest letter stroke is ${stroke || 'very thin'}, ${tooThin}. Make the text bigger, or raise Letter boldness.`;
+  return `The thinnest letter stroke is ${stroke || 'very thin'}, ${tooThin}. Make the text bigger.`;
 }
 
 function say(kind, lines) {
@@ -273,9 +273,9 @@ function say(kind, lines) {
 function setBusy(on, label) {
   busy = on;
   $('npPreview').disabled = on;
-  $('npSave').disabled = $('npPrint').disabled = $('npDownload').disabled = on;
+  for (const id of ['npSave', 'npPrint', 'npDownload']) if ($(id)) $(id).disabled = on;   // npPrint comes with the form
   $('npPreview').textContent = on && label === 'preview' ? 'Building…' : 'Show all plates';
-  $('npSave').textContent = on && label === 'save' ? 'Saving…' : 'Save to library';
+  $('npSave').textContent = on && label === 'save' ? 'Saving…' : 'Save';
 }
 
 async function postJson(url, body) {
@@ -425,19 +425,26 @@ function stepper(i) {
     el('span', { class: 'np-steplab', textContent: form.many ? `${label}, letter height` : 'Letter height' }), dn, val, up);
 }
 
-function lineRow(i) {
-  const l = form.lines[i];
-  const label = LINE_LABELS[i];
-  const input = el('input', {
-    id: 'npL' + i, type: 'text', value: l.text, maxLength: 60, autocomplete: 'off',
-    placeholder: i === 0 ? kindOf(form).sample : 'Optional', enterKeyHint: 'done',
+// The name, and a line more when it is asked for.
+function nameBlock() {
+  const used = form.lines.reduce((n, l, i) => (l.text.trim() ? i + 1 : n), 1);
+  const inputs = form.lines.map((l, i) => {
+    const input = el('input', {
+      id: 'npL' + i, type: 'text', value: l.text, maxLength: 60, autocomplete: 'off', enterKeyHint: 'done', hidden: i >= used,
+      placeholder: i ? LINE_LABELS[i] : form.kind === 'pet' ? 'Pet’s name' : 'Name', 'aria-label': i ? LINE_LABELS[i] : 'Name',
+    });
+    input.oninput = () => { l.text = input.value; };
+    input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } };
+    return input;
   });
-  input.oninput = () => { l.text = input.value; };
-  input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } };
-  return el('div', { class: 'np-line' },
-    el('label', { class: 'np-lab', htmlFor: 'npL' + i, textContent: label }),
-    input,
-    stepper(i));
+  const add = el('button', { type: 'button', class: 'mini np-add', textContent: '+ Line', 'aria-label': 'Add a line', hidden: used >= inputs.length });
+  add.onclick = () => {
+    const next = inputs.find((x) => x.hidden);
+    next.hidden = false;
+    add.hidden = !inputs.some((x) => x.hidden);
+    next.focus();
+  };
+  return el('div', { class: 'np-field' }, el('div', { class: 'np-stack' }, ...inputs), add);
 }
 
 // Thicker letters, in whole tenths up to the 0.5 mm the server allows.
@@ -553,31 +560,19 @@ function namesBlock() {
     el('p', { class: 'np-hint', textContent: 'One nameplate per line. A comma or a tab starts the next line on the same plate, up to three lines. Put | before words for the back, such as Biscuit | 555-0142. A CSV file works too, with columns headed Name and Back.' }),
     box, out,
     el('div', { class: 'np-filerow' }, pick, file),
-    printerRow(),
-    el('div', { class: 'np-lab', textContent: 'Letter height' }),
-    stepper(0), stepper(1), stepper(2));
+    printerRow());
 }
 
-function textCard() {
-  const card = el('section', { class: 'np-card' });
-  const fill = () => {
-    $('npPreview').hidden = !form.many;
-    card.innerHTML = '';
-    card.append(el('h3', { textContent: 'Text' }),
-      segmented('How many', [[false, 'One plate'], [true, 'Many names']], () => form.many, (v) => {
-        if (v === form.many) return;
-        form.many = v;
-        draft = null;
-        say('', '');
-        fill();
-        const first = card.querySelector('.np-seg .on');
-        if (first) first.focus();
-      }),
-      ...(form.many ? [namesBlock()]
-        : [el('p', { class: 'np-hint np-hint-top', textContent: 'Up to three lines. Empty lines are left out.' }), lineRow(0), lineRow(1), lineRow(2)]));
+// "Many names" swaps the name field for the list.
+function manyTick() {
+  const cb = el('input', { type: 'checkbox', id: 'npMany', checked: form.many });
+  cb.onchange = () => {
+    form.many = cb.checked;
+    draft = null;
+    say('', '');
+    redraw(form.many ? 'npNames' : 'npL0');
   };
-  fill();
-  return card;
+  return el('label', { class: 'np-check', htmlFor: 'npMany' }, cb, el('span', {}, el('b', { textContent: 'Many names at once' })));
 }
 
 function segmented(name, options, get, set) {
@@ -645,14 +640,47 @@ function colourRow(id, label, which, options) {
 }
 
 function pairRow() {
-  const row = el('div', { class: 'np-chips', role: 'group', 'aria-label': 'Ready colours' });
+  const row = el('div', { class: 'np-pairs', role: 'group', 'aria-label': 'Colours' });
   for (const p of PAIRS) {
-    const b = el('button', { type: 'button', class: 'chip np-pair', title: p.label, 'aria-label': p.label },
-      el('i', { style: `background:linear-gradient(135deg, ${p.plate.hex} 50%, ${p.text.hex} 50%)` }), el('span', { textContent: p.label }));
+    const on = sameColour(p.plate, form.plate) && sameColour(p.text, form.text);
+    const b = el('button', { type: 'button', class: 'np-pair' + (on ? ' on' : ''), title: p.label, 'aria-label': p.label, 'aria-pressed': String(on) },
+      el('i', { style: `background:linear-gradient(135deg, ${p.plate.hex} 50%, ${p.text.hex} 50%)` }));
     b.onclick = () => { Object.assign(form, { plate: p.plate, text: p.text }); redraw(); live.schedule(); };
     row.append(b);
   }
-  return el('div', { class: 'np-colour' }, el('div', { class: 'np-lab', textContent: 'Ready colours' }), row);
+  return row;
+}
+
+// Small pictures of the designs, drawn once by the builder itself; the chosen colours paint them.
+const thumbs = {};
+let thumbsAsked = false;
+function paintThumbs(box) {
+  box.style.setProperty('--np-a', form.plate.hex);
+  box.style.setProperty('--np-b', form.text.hex);
+  if (!form.inlay) return;       // a plain plate keeps the outlines
+  for (const b of box.children) {
+    const t = thumbs[b.dataset.v];
+    if (t) {
+      b.innerHTML = `<svg viewBox="${t.box}" fill-rule="evenodd" aria-hidden="true"><path class="a" d="${t.plate}"/>`
+        + `<path class="b" d="${t.field}"/><path class="${t.inlay ? 'a' : 'b'}" d="${t.name}"/></svg>`;
+    }
+  }
+}
+
+function askThumbs() {
+  if (thumbsAsked) return;
+  thumbsAsked = true;
+  const specs = SHAPES.map(([shape]) => ({
+    lines: [{ text: 'MAX', size_mm: 9 }], shape, inlay: shape !== 'letters', size: { h_mm: 35 }, margin_mm: 2, text_mm: 0.8, edge: 'round',
+    ring: { pos: 'auto', d_mm: 5, edge_mm: 3 }, hole: { d_mm: 5, wall_mm: 3 },
+  }));
+  live.ask({ job: 'thumbs', specs }, (got) => {
+    if (got.error) thumbsAsked = false;
+    if (!got.thumb) return;
+    thumbs[got.shape] = got.thumb;
+    const box = $('npBody').querySelector('.np-shapes');
+    if (box) paintThumbs(box);
+  });
 }
 
 function iconCard() {
@@ -757,7 +785,7 @@ function skeleton() {
   live = createLive({
     spec: previewSpec,
     warnings: liveWarnings,
-    facts: () => ({ spools: [form.plate, form.text], many: form.many, pet: form.kind === 'pet', cat: form.size === 'cat' }),
+    facts: () => ({ spools: [form.plate, form.text], many: form.many }),
   });
   const formBox = el('div', { class: 'np-form' });
   body.replaceChildren(el('div', { class: 'np-wrap' }, formBox, el('div', { class: 'np-preview' }, live.el, live.notes)));
@@ -781,7 +809,7 @@ async function render() {
   }
 
   const formBox = skeleton();
-  const text = textCard();
+  $('npPreview').hidden = !form.many;
 
   const qrInput = el('input', {
     id: 'npQr', type: 'text', value: form.qr, maxLength: QR_MAX_CHARS, autocomplete: 'off',
@@ -826,7 +854,7 @@ async function render() {
   const fields = shapeFields(form, { el, segmented });
   fields.ring.hidden = form.fixing !== 'keyring';
   const card = (title, ...kids) => el('section', { class: 'np-card' }, el('h3', { textContent: title }), ...kids);
-  const shape = card('Shape and size', fields.shape);
+  const shape = card('Shape and size', fields.sizing);
   const hint = el('p', { class: 'np-hint', textContent: HANG_HINT[form.fixing] });
   const seg = segmented('Hang it with', HANG, () => form.fixing, (v) => {
     form.fixing = v;
@@ -857,34 +885,54 @@ async function render() {
   paintSwap();
 
   const lettering = letterCards(form, { el, segmented, say, onStyle: paintSwap, sample: sampleName });
-  shape.addEventListener('click', lettering.paintStyle);   // the curve is for round tags only
+  fields.shapes.addEventListener('click', lettering.paintStyle);   // the curve is for round tags only
   shape.addEventListener('change', (e) => { if (e.target.id === 'npInlay') redraw('npInlay'); });   // the colours change their names
-  text.addEventListener('input', () => lettering.paintWords());   // the fonts show the name typed
+
+  const name = form.many ? namesBlock() : nameBlock();
+  name.addEventListener('input', () => lettering.paintWords());   // the fonts show the name typed
 
   const colours = card('Colours',
     spools.length ? null : el('p', { class: 'np-hint' }, 'No spools set up yet, so here are two plain colours. ',
       el('a', { href: '#f', textContent: 'Add your spools under Filaments' }), ' to pick from what you own.'),
-    pairRow(),
     colourRow('npPlateCol', form.inlay ? 'Base, rim and name' : 'Plate colour', 'plate', options),
     colourRow('npTextCol', form.inlay ? 'Inner field' : 'Letter colour', 'text', options),
     swapLabel,
     swapNote);
 
-  const sections = {
-    text, font: lettering.font, shape, hang, back: lettering.back, icon: iconCard(), colours,
-    letters: lettering.letters, plate: body3, qr, pockets,
-  };
-  const main = kindOf(form).main;
+  const queue = el('button', { type: 'button', id: 'npPrint', class: 'mini np-file', textContent: 'Save and queue', onclick: () => save(true) });
+  const heights = form.inlay ? null : card('Letter height', stepper(0), stepper(1), stepper(2));
   const more = el('details', { class: 'np-more', open: moreOpen },
-    el('summary', { textContent: 'More settings' }),
-    ...Object.keys(sections).filter((k) => !main.includes(k)).map((k) => sections[k]));
+    el('summary', { textContent: 'More' }),
+    el('div', { class: 'np-filerow' }, queue), manyTick(),
+    shape, hang, colours, heights, lettering.back, iconCard(),
+    card('Lettering and fonts', lettering.ownFont), lettering.letters, body3, qr, pockets, styleCard());
   more.ontoggle = () => { moreOpen = more.open; };
 
-  formBox.classList.toggle('np-inlay', form.inlay);
-  formBox.replaceChildren(kindCard(), ...main.map((k) => sections[k]), more, styleCard());
+  const row = (label, node) => el('div', { class: 'np-row' }, el('div', { class: 'np-lab', textContent: label }), node);
+  const main = el('div', { class: 'np-main' },
+    row('Name', name),
+    row('Shape', fields.shapes),
+    form.kind === 'pet' ? row('Size', fields.tags) : null,
+    row('Colours', pairRow()),
+    row('Font', lettering.font),
+    form.many ? null : row('Back', lettering.backLines));
+
+  const kind = $('npKind');
+  kind.replaceChildren(...KINDS.map((k) => el('option', { value: k.id, textContent: k.label, selected: k.id === form.kind })));
+  kind.onchange = () => { applyKind(form, kind.value); redraw('npKind'); };
+
+  const fontsAt = formBox.querySelector('.np-fonts');
+  const scrolled = fontsAt ? fontsAt.scrollLeft : 0;
+  formBox.replaceChildren(main, more);
+  lettering.font.firstElementChild.scrollLeft = scrolled;
+  paintThumbs(fields.shapes);
+  formBox.onclick = () => paintThumbs(fields.shapes);
+  const first = !built;
   built = true;
   live.paintFacts();
   live.schedule(0);
+  setTimeout(askThumbs, 200);     // after the tag itself
+  if (first && matchMedia('(pointer: fine)').matches) $('npL0')?.focus({ preventScroll: true });
 }
 
 // Draw the form again after many values changed at once, and keep the keyboard where it was.
@@ -892,22 +940,6 @@ async function redraw(focusId) {
   await render();
   const b = $(focusId);
   if (b) b.focus({ preventScroll: true });
-}
-
-function kindCard() {
-  const kinds = el('div', { class: 'np-kinds', role: 'radiogroup', 'aria-label': 'What are you making?' });
-  for (const k of KINDS) {
-    const on = k.id === form.kind;
-    const b = el('button', { type: 'button', id: 'npKind-' + k.id, class: 'mini' + (on ? ' on' : ''), role: 'radio', textContent: k.label });
-    b.setAttribute('aria-checked', on ? 'true' : 'false');
-    b.onclick = () => {
-      if (k.id === form.kind) return;
-      applyKind(form, k.id);
-      redraw(b.id);
-    };
-    kinds.append(b);
-  }
-  return el('section', { class: 'np-card' }, el('h3', { textContent: 'What are you making?' }), kinds);
 }
 
 function styleCard() {
@@ -942,7 +974,6 @@ export function initNameplate() {
   $('npclose').onclick = () => back('#/');
   $('npPreview').onclick = preview;
   $('npSave').onclick = () => save();
-  $('npPrint').onclick = () => save(true);
   const working = async (make) => {
     if (busy) return null;
     setBusy(true, 'file');

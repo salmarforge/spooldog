@@ -1,26 +1,21 @@
-// "What are you making?": each kind's starting values and the settings it shows first. Also the user's own saved style.
+// "What are you making?": each kind's starting values. Also the user's own saved style.
 
 import { SHAPE_DEFAULTS } from './nameplate-shape.js';
 import { LETTER_DEFAULTS } from './nameplate-letters.js';
 
-const BASE = { textMm: 1, bolden: 0, face_down: false, colour_change: true, icon_side: 'none', qr: '', pockets: [] };
+const BASE = { textMm: 1, bolden: 0, face_down: false, colour_change: true, icon_side: 'none', pockets: [] };
 
 export const KINDS = [
   { id: 'pet', label: 'Pet tag', sample: 'Biscuit', sizes: [9, 7, 6],
-    set: { shape: 'paw', inlay: true, caps: true, fixing: 'keyring', size: 'medium', h: 35, textMm: 0.8, marginMm: 2, edge: 'round' },
-    main: ['text', 'font', 'shape', 'hang', 'back', 'icon', 'colours'] },
+    set: { shape: 'paw', inlay: true, caps: true, fixing: 'keyring', size: 'medium', h: 35, textMm: 0.8, marginMm: 2, edge: 'round' } },
   { id: 'keychain', label: 'Keychain', sample: 'Sam', sizes: [10, 7, 6],
-    set: { shape: 'rounded', fixing: 'keyring', plateMm: 3, edge: 'round' },
-    main: ['text', 'font', 'shape', 'hang', 'back', 'icon', 'colours'] },
+    set: { shape: 'rounded', fixing: 'keyring', plateMm: 3, edge: 'round' } },
   { id: 'door', label: 'Desk or door plate', sample: 'Sam Rivers', sizes: [18, 10, 8],
-    set: { shape: 'rounded', fixing: 'screws', plateMm: 3, textMm: 1.2, border: true },
-    main: ['text', 'font', 'shape', 'hang', 'colours'] },
+    set: { shape: 'rounded', fixing: 'screws', plateMm: 3, textMm: 1.2, border: true } },
   { id: 'badge', label: 'Badge', sample: 'Alex Moreno', sizes: [10, 7, 6],
-    set: { shape: 'rounded', fixing: 'slot' },
-    main: ['text', 'font', 'shape', 'hang', 'icon', 'pockets', 'colours'] },
+    set: { shape: 'rounded', fixing: 'slot' } },
   { id: 'label', label: 'Label', sample: 'Screws M3', sizes: [8, 6, 5],
-    set: { shape: 'rect', fixing: 'none', plateMm: 1.6, textMm: 0.8, marginMm: 3 },
-    main: ['text', 'font', 'shape', 'colours'] },
+    set: { shape: 'rect', fixing: 'none', plateMm: 1.6, textMm: 0.8, marginMm: 3 } },
 ];
 
 export const kindOf = (form) => KINDS.find((k) => k.id === form.kind) || KINDS[0];
@@ -35,7 +30,7 @@ export function applyKind(form, id) {
 
 const KEY = 'nameplateStyle';
 const STYLE_KEYS = [...Object.keys(SHAPE_DEFAULTS), ...Object.keys(LETTER_DEFAULTS).filter((k) => k !== 'back'),
-  ...Object.keys(BASE).filter((k) => k !== 'qr'), 'kind', 'shape', 'fixing', 'icon', 'icon_scale', 'icon_logo_name', 'plate', 'text'];
+  ...Object.keys(BASE), 'kind', 'shape', 'fixing', 'icon', 'icon_scale', 'icon_logo_name', 'plate', 'text'];
 
 export function savedStyle() {
   try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; }

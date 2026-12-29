@@ -2,10 +2,9 @@
 
 import { shapePicker } from './nameplate-pickers.js';
 
-const SHAPES = [
-  ['rounded', 'Rounded corners'], ['oval', 'Oval'], ['pill', 'Pill'], ['circle', 'Circle'], ['rect', 'Rectangle'],
-  ['bone', 'Bone'], ['paw', 'Paw'], ['heart', 'Heart'], ['fish', 'Fish'], ['cat', 'Cat’s head'],
-  ['letters', 'Follows the letters'],
+export const SHAPES = [
+  ['paw', 'Paw'], ['bone', 'Bone'], ['heart', 'Heart'], ['fish', 'Fish'], ['cat', 'Cat’s head'], ['circle', 'Circle'],
+  ['rounded', 'Rounded corners'], ['oval', 'Oval'], ['pill', 'Pill'], ['rect', 'Rectangle'], ['letters', 'Follows the letters'],
 ];
 // Pet sizes go by tag height; the width follows the name.
 const SIZES = [
@@ -15,6 +14,7 @@ const SIZES = [
   ['large', 'Large dog tag (35 to 45 mm tall)', 40],
   ['own', 'My own width and height'],
 ];
+const TAG_SIZES = [['cat', 'Cat'], ['medium', 'Medium'], ['large', 'Large']];
 const RING = [['auto', 'Where it fits best'], ['left', 'Left'], ['top', 'Top middle'], ['corners', 'Two top corners'], ['sides', 'Both sides'], ['none', 'No hole']];
 const PLAIN = { plateMm: 2, marginMm: 4, cornerMm: 3 };
 
@@ -66,8 +66,8 @@ export function shapeFields(form, { el, segmented }) {
     own.hidden = form.size !== 'own';
     height.hidden = form.size === 'fit';
   };
-  const shapes = el('div', {}, el('div', { class: 'np-lab', textContent: 'Shape' }),
-    shapePicker(SHAPES, () => form.shape, (v) => { form.shape = v; }));
+  const shapes = shapePicker(SHAPES, () => form.shape, (v) => { form.shape = v; });
+  let tags = null;     // the three tag sizes in sight
   const size = select('npSizeSel', 'Size', 'size', SIZES, () => {
     const preset = SIZES.find(([v]) => v === form.size)[2];
     if (preset) {
@@ -77,8 +77,23 @@ export function shapeFields(form, { el, segmented }) {
       edge.querySelector('[data-v="' + form.edge + '"]').click();
     }
     paintSize();
+    paintTags();
   });
   paintSize();
+  const pickSize = (v) => {
+    const s = size.querySelector('select');
+    s.value = v;
+    s.onchange();
+  };
+  const paintTags = () => {
+    if (!tags) return;
+    for (const b of tags.children) {
+      const on = b.dataset.v === form.size;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+      b.tabIndex = on || (b === tags.firstChild && !TAG_SIZES.some(([v]) => v === form.size)) ? 0 : -1;
+    }
+  };
 
   const borderMore = el('div', {},
     nums(num('npBorderW', 'Border width, mm', 'borderW', 0.8, 5, 0.2), num('npBorderH', 'Border height, mm', 'borderH', 0.4, 3, 0.2)),
@@ -100,8 +115,12 @@ export function shapeFields(form, { el, segmented }) {
     c.onchange = () => { form[key] = c.checked; };
     return el('label', { class: 'np-check', htmlFor: id }, c, el('span', {}, el('b', { textContent: label })));
   };
+  tags = segmented('Size', TAG_SIZES, () => form.size, pickSize);
+  paintTags();
   return {
-    shape: el('div', {}, shapes, size, own, height, tick('npInlay', 'Rim and inner field', 'inlay'), tick('npCaps', 'Name in capitals', 'caps')),
+    shapes,
+    tags,
+    sizing: el('div', {}, size, own, height, tick('npInlay', 'Rim and inner field', 'inlay'), tick('npCaps', 'Name in capitals', 'caps')),
     ring,
     body: el('div', {},
       nums(num('npPlateMm', 'Thickness, mm', 'plateMm', 1, 20, 0.2), num('npMargin', 'Padding, mm', 'marginMm', 0, 30, 0.5),

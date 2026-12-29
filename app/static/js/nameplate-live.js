@@ -5,11 +5,6 @@
 import { fmtCost } from './utils.js';
 
 const DENSITY = { PLA: 1.24, PETG: 1.27, TPU: 1.21, ABS: 1.04, ASA: 1.07 };   // g per cm³
-const PET_ADVICE = [
-  'Print it in PETG or TPU: PLA goes soft in a hot car.',
-  'A cat needs a breakaway collar.',
-  'Keep a cat’s tag under about 5 g.',
-];
 const FACE = [-0.13, -0.3, 1];     // where the view starts: a little from below and the left, so the letters show their height
 const FAR = 330;
 
@@ -68,9 +63,8 @@ export function createLive(read) {
   const which = node('p', 'np-hint np-which');
   const warnings = node('ul', 'np-warns');
   warnings.setAttribute('aria-live', 'polite');
-  const advice = node('ul', 'np-advice');
   const notes = node('div', 'np-notes');
-  notes.append(which, warnings, advice);
+  notes.append(which, warnings);
 
   const ask = builder();
   let inches = false;
@@ -86,7 +80,7 @@ export function createLive(read) {
     const s = shown && shown.size_mm;
     const n = (v) => (inches ? (v / 25.4).toFixed(2) : String(Math.round(v * 10) / 10));
     size.textContent = s ? `${n(s[0])} × ${n(s[1])} × ${n(s[2])} ${inches ? 'in' : 'mm'}` : '';
-    const { spools, many, pet, cat } = read.facts();
+    const { spools, many } = read.facts();
     let total = 0;
     let cost = 0;
     let priced = true;
@@ -101,13 +95,6 @@ export function createLive(read) {
     }
     grams.textContent = total ? `${total.toFixed(1)} g${many ? ' each' : ''}` : '';
     price.textContent = total && priced ? `about ${fmtCost(cost)}` : '';
-    advice.replaceChildren(...(pet ? PET_ADVICE.map((t) => node('li', '', t)) : []));
-    const wide = pet && s ? Math.round(s[0]) : 0;
-    if (wide > 70) {
-      advice.prepend(node('li', 'np-heavy', `This tag is ${wide} mm wide. For a smaller one, put the name on two lines `
-        + 'or choose My own width and height.'));
-    }
-    if (pet && cat && total > 5) advice.prepend(node('li', 'np-heavy', `This one is ${total.toFixed(1)} g, heavy for a cat.`));
   };
   size.onclick = () => {
     inches = !inches;
@@ -297,5 +284,5 @@ export function createLive(read) {
   // The finished tag or tags for the server, or a file made here: { body, notes }, { file } or { error }.
   const make = (job) => new Promise((resolve) => { ask(job, resolve); });
 
-  return { el, notes, schedule, paintFacts, make };
+  return { el, notes, schedule, paintFacts, make, ask };
 }
