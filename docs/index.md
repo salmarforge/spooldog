@@ -26,6 +26,22 @@ and stand it on your desk in AR before you print it.
 |:-:|:-:|:-:|
 | ![A model on a phone with a picker for each of its colours](screenshots/viewer-spools-phone.webp) | ![The Size pane: percentage, height in mm and whether it fits the bed](screenshots/viewer-size-phone.webp) | ![The AR sheet, with the files for iPhone and Android](screenshots/viewer-ar-phone.webp) |
 
+## New: make a tag for your pet
+
+Type a name and watch the tag change in 3D as you type. New in version 1.8.0 (December 2026).
+
+[![The tag maker: name, shape, size, colours and font beside a paw-shaped tag in 3D](screenshots/nameplate-form-desktop.webp)](nameplates.md)
+
+- **Tags that look like real ones:** paw, bone, heart, fish, cat's head and more, with a raised rim, two colours and
+  the ring hole in its own tab.
+- **Your lettering:** thirteen fonts or your own font file, and on the back a phone number, a pocket for an NFC tag
+  or, on bigger plates, a QR code.
+- **Print it or take it with you:** save it and queue it, or download a two-colour 3MF, an STL, press-in parts or
+  OpenSCAD.
+- **More than pets:** keychains, door plates, badges and labels, and a whole list of names at once.
+
+[Make a tag](nameplates.md){ .md-button }
+
 ## Quickstart
 
 You need Docker and a folder of models (STL, 3MF, OBJ, loose or in zip, 7z and rar packs).
@@ -55,14 +71,15 @@ Then follow [the first ten minutes](first-run.md).
 No account, no cloud, no database. Your library stays a plain folder, nothing leaves your server unless you
 switch it on, and Spooldog never starts, pauses or stops a print.
 
-Each page says at the top what came with version 1.6.0 (December 2026).
+Each page says at the top what is new and since which version. Everything that changed is in the
+[release notes](https://github.com/salmarforge/spooldog/releases).
 
 - [The 3D view and AR](viewer.md): see a model in your own colours, at its real size, in your own room.
 - [The library](library.md): find, tag, collect and move models, and clear out duplicates.
 - [The queue](queue.md): what to print next, whether your spools will do, and wishes from others at home.
 - [Filaments](filaments.md): what is left, what a print costs, and a label with a code for every spool.
 - [While it prints](printing.md): the camera, messages, time-lapses and care for the printer.
-- [Nameplates](nameplates.md): one name, or a whole list at once.
+- [Nameplates and pet tags](nameplates.md): a live 3D maker for two-colour tags, one name or a whole list at once.
 - [Convert a project](converter.md): a copy of someone else's 3MF, set up for your printer.
 - [AI and assistants](assistants.md): suggested tags, or an assistant that asks before it changes anything.
 
