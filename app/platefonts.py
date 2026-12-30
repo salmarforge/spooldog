@@ -2,6 +2,7 @@
 import hashlib
 import os
 import re
+import secrets
 from functools import lru_cache
 
 import nameplate as npl
@@ -86,6 +87,7 @@ def api_fonts():
                            for k, (n, kind, _f) in FONTS.items()]}
 
 
+_MAX_SHEET = 6_000_000      # numbers in one answer, some 30 MB of them; a real font of 2 MB stays well below
 _LATIN = 0x250      # letters past this come in a second part, asked for when a text needs one
 
 
@@ -95,7 +97,7 @@ def api_glyphs(font_id: str, more: bool, default_path: str):
     if not known(font_id):
         raise LetterError("Unknown font.")
     font = load(path_of(font_id, default_path))
-    glyphs, seen = {}, {}
+    glyphs, seen, size = {}, {}, 0
     for code in sorted(font._cmap):
         if code < 33 or 0xD800 <= code < 0xE000 or (code >= _LATIN and not 0x2010 <= code <= 0x20BF) != more:
             continue
@@ -107,10 +109,16 @@ def api_glyphs(font_id: str, more: bool, default_path: str):
                 seen[gid] = None
         if seen[gid]:
             glyphs[chr(code)] = seen[gid]
+            size += sum(map(len, seen[gid][1:]))
+            if size > _MAX_SHEET:
+                raise LetterError("This font has too many letters to use here. Pick another font.")
     letters = {}
     for ch in glyphs:
         letters.setdefault(font.glyph_id(ch), []).append(ch)
-    kern = {a + b: v for (l, r), v in font._kern.items() if v for a in letters.get(l, ()) for b in letters.get(r, ())}
+    kern = {}
+    for (l, r), v in font._kern.items():
+        if v and len(kern) < npl._MAX_KERN_PAIRS:       # one glyph may stand for thousands of letters
+            kern.update({a + b: v for a in letters.get(l, ())[:99] for b in letters.get(r, ())[:99]})
     space = font.glyph_id(" ")
     return 200, {"name": name_of(font_id), "cap": font.cap_height, "script": font_id in SCRIPTS,
                  "space": font.advance(space) if space else round(font.units_per_em * 0.28), "glyphs": glyphs, "kern": kern}
@@ -124,6 +132,34 @@ def font_bytes(font_id: str, default_path: str) -> bytes:
         return f.read()
 
 
+def _check(path: str) -> None:
+    """Raises, one way or another, for a font whose letters cannot be used."""
+    font = load.__wrapped__(path)
+    if not 0.2 <= font.cap_height / font.units_per_em <= 1.5:
+        raise ValueError("letters of absurd size")
+    if not any(font.glyph_polygons(font.glyph_id(c), 10.0 / font.cap_height) for c in "ABCabc123" if font.glyph_id(c)):
+        raise ValueError("no letters")
+
+
+def _remove(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _prune(folder: str) -> None:
+    kept = []
+    for name in os.listdir(folder):
+        if name.endswith((".ttf", ".otf")):
+            try:
+                kept.append((os.path.getmtime(os.path.join(folder, name)), name))
+            except OSError:         # another upload tidied it away first
+                pass
+    for _when, name in sorted(kept, reverse=True)[_MAX_OWN:]:
+        _remove(os.path.join(folder, name))
+
+
 def api_upload(data: bytes):
     """Check a TTF or OTF the user chose and keep it; the reply's id goes in the spec."""
     if not data or len(data) > MAX_UPLOAD:
@@ -134,22 +170,17 @@ def api_upload(data: bytes):
     folder = _own_dir()
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, key + (".otf" if data[:4] == b"OTTO" else ".ttf"))
-    tmp = path + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(data)
+    tmp = f"{path}.{secrets.token_hex(4)}.tmp"       # its own: two people may choose the same font at once
     try:
-        font = load(tmp)
-        if not 0.2 <= font.cap_height / font.units_per_em <= 1.5:
-            raise ValueError("letters of absurd size")
-        drawn = sum(bool(font.glyph_polygons(font.glyph_id(c), 10.0 / font.cap_height))
-                    for c in "ABCabc123" if font.glyph_id(c))
-        if not drawn:
-            raise ValueError("no letters")
+        with open(tmp, "wb") as f:
+            f.write(data)
+        _check(tmp)
+        os.replace(tmp, path)
+    except OSError:         # the disk, not the font: the site says which
+        raise
     except Exception:       # a damaged file fails in many ways; all of them mean the same to the user
-        os.remove(tmp)
         return 400, {"error": "This font file cannot be read. Try another TTF or OTF file."}
-    os.replace(tmp, path)
-    kept = sorted((os.path.join(folder, n) for n in os.listdir(folder)), key=os.path.getmtime, reverse=True)
-    for old in kept[_MAX_OWN:]:
-        os.remove(old)
+    finally:
+        _remove(tmp)
+    _prune(folder)
     return 200, {"id": "own:" + key}
