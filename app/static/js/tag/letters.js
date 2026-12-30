@@ -157,5 +157,12 @@ export function solidLetters(made, bolden = 0) {
   return joined(contours, grow);
 }
 
+// A picture as groups. Its holes may run into each other, like eyes into a mouth: those are made one first.
+export function picture(contours, bolden = 0) {
+  const holes = contours.filter((c) => area(c) < 0).map(reversed);
+  const whole = overlap(holes) ? [...contours.filter((c) => area(c) > 0), ...joined(holes).map((g) => reversed(g.outer))] : contours;
+  return bolden ? joined(whole, bolden) : group(whole);
+}
+
 export const grown = (groups, mm) => joined(contoursOf(groups), mm);
 export { crossesItself };

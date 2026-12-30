@@ -2,6 +2,13 @@
 
 ## 2026-12-30
 ### Fixed
+- **A tag no longer fails with "This shape could not be built"** for a long name in a script font, a long text on the back, or a ring hole at the left of a small designed tag.
+- **Two top corners** now gives two separate holes that stay on the plate, also for a one-letter name or on a pill or oval.
+- **The smiley picture** can be used on a tag.
+- **Ring holes on a very wide oval tag** keep enough plate round them.
+- **A strap slot no longer cuts into the toes of a paw or the top of a heart**, and a name no longer runs onto a paw's toes.
+- **Magnet and NFC pockets and the text on the back** no longer break through the edge of a fish or heart.
+- **With Padding at 0** the letters stop just short of the edge, so press-in parts can be made.
 - **A pack swapped for another with the same date shows its new contents** without a restart.
 - **Some SVG logos for a tag kept the site busy for ever.** A logo that cannot be read now says so at once.
 - **A logo from Figma or Inkscape** no longer turns into a solid square or gets its holes filled, and small logos have smooth curves.

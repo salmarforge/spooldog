@@ -77,8 +77,9 @@ export function unit(name, aspect) {
     }
     const b = box([loop]);
     const even = (o) => o.map((v, i) => (i % 2 ? (v - (b.y0 + b.y1) / 2) / b.h : (v - (b.x0 + b.x1) / 2) / b.w * aspect));
-    const c = even(loop);
-    return { contour: c, marks: (d.marks || []).map(even), field: fieldOf([c], { step: Math.max(aspect, 1) / 120, band: 0.4, pad: 0.4 }) };
+    const c = even(loop), marks = (d.marks || []).map(even);
+    const toes = marks.length ? fieldOf(marks, { step: Math.max(aspect, 1) / 240, band: 0.2, pad: 0.2 }) : null;
+    return { contour: c, marks, toes, field: fieldOf([c], { step: Math.max(aspect, 1) / 120, band: 0.4, pad: 0.4 }) };
   });
 }
 
@@ -149,7 +150,12 @@ export function tabSpots(name, aspect, h, hole) {
     let t = h * Math.max(aspect, 1);
     while (t > 0 && at(dx * t, dy * t) > 0) t -= 0.1;
     const edge = t;
-    while (t < edge + 40 && at(dx * t, dy * t) < clear) t += 0.1;
+    const { toes } = unit(name, aspect), room = Math.min(hole.r + 0.6, 0.19 * h);
+    // all along a slot, not only at its middle: the lobes of a heart and the toes of a paw stand up beside it
+    const along = hole.half ? [-1, -0.5, 0, 0.5, 1] : [0];
+    const near = () => along.some((s) => at(dx * t + s * hole.half, dy * t) < clear
+      || (s && toes && toes.at((dx * t + s * hole.half) / h, dy * t / h) * h < room));
+    while (t < edge + 40 && near()) t += 0.1;
     if (clear < 0) while (t > edge / 2 && at(dx * t, dy * t) > clear) t -= 0.1;
     return { x: dx * t, y: dy * t, inX: dx * Math.max(0, edge - 3), inY: dy * Math.max(0, edge - 3) };
   });
