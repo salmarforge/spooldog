@@ -18,7 +18,7 @@
 .np-over.mini { position: absolute; right: 8px; top: 8px; min-height: 40px; background: var(--glass); }
 .np-view canvas.np-move, .np-view canvas.np-move:active { cursor: move; }
 .np-middle.mini { right: auto; left: 8px; }
-.np-middle[hidden] { display: none; }
+.np-over[hidden] { display: none; }
 .np-view-note { position: absolute; left: 8px; right: 8px; bottom: 6px; margin: 0; padding: 4px 8px; border-radius: var(--r-md); background: var(--glass); font-size: 12.5px; text-align: center; color: var(--text); }
 .np-view-note[hidden], .np-which[hidden] { display: none; }
 .np-facts { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 24px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }

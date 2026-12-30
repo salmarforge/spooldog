@@ -9,8 +9,8 @@ from PIL import Image, ImageOps
 
 import settings
 from config import (
-    CAD_EXT, CAD_REFUSED, IMAGE_EXT, MAX_PHOTO_BYTES, MODEL_EXT, PHOTO_DIR, ext_of, log, NotFound, PayloadTooLarge, stem_of,
-    ValidationError,
+    CAD_EXT, CAD_REFUSED, IMAGE_EXT, MAX_PHOTO_BYTES, MODEL_EXT, PHOTO_DIR, ext_of, log, NotFound, PayloadTooLarge, same_version,
+    stem_of, ValidationError,
 )
 from library import resolve, version_of
 from mover import moved_to
@@ -32,7 +32,7 @@ def _file_changed(it):
         v = version_of(it["path"])
     except Exception:
         return None
-    return v if v != it["v"] else None
+    return None if same_version(it["v"], v) else v
 
 
 def _refresh_replaced(q):

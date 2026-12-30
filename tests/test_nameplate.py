@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import re
@@ -6,12 +7,15 @@ import struct
 import tempfile
 import unittest
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
+from xml.etree import ElementTree
 
 import numpy as np
 
 os.environ.setdefault("PRINTS_CACHE", os.path.join(tempfile.gettempdir(), "spooldog-nameplate-cache"))
 
+import config  # noqa: E402
 import nameplate  # noqa: E402  (needs the temp cache path above)
 import platefonts  # noqa: E402
 
@@ -31,6 +35,49 @@ class NameplateIconTest(unittest.TestCase):
             xs = [x for x, _y in c]
             self.assertAlmostEqual(min(xs), 10.0, places=6)
             self.assertAlmostEqual(max(xs), 12.0, places=6)
+
+    @staticmethod
+    def _logo(body, box="0 0 24 24"):
+        status, out = nameplate.api_icon({"svg": f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{box}">{body}</svg>'})
+        return status, out.get("error") or [(len(g["outer"]) // 2, len(g["holes"])) for g in out["groups"]]
+
+    def test_what_a_drawing_program_hides_is_not_built(self):
+        dot = '<circle cx="12" cy="12" r="5"/>'
+        alone = self._logo(dot)
+        square = '<rect width="24" height="24"{}/>'
+        for label, body in (
+            ("clip", f'{dot}<defs><clipPath id="a">{square.format("")}</clipPath></defs>'),
+            ("no fill", square.format(' style="stroke:#000;fill:none"') + dot),
+            ("hidden", f'<g style="display:none">{square.format("")}</g>{dot}'),
+        ):
+            self.assertEqual(self._logo(body), alone, label)
+        ring = '<path style="fill-rule:evenodd" d="M0 0H20V20H0ZM5 5H15V15H5Z"/>'
+        self.assertEqual(self._logo(ring), (200, [(4, 1)]))
+
+    def test_curves_are_as_fine_at_any_scale(self):
+        def points(k):
+            return f'<path d="M0 {12 / k}C0 0 {24 / k} 0 {24 / k} {12 / k}C{24 / k} {24 / k} 0 {24 / k} 0 {12 / k}Z"/>'
+
+        plain = self._logo(points(1))
+        self.assertGreater(plain[1][0][0], 40)
+        self.assertEqual(self._logo(f'<g transform="scale(100)">{points(100)}</g>'), plain)
+        self.assertEqual(self._logo(points(24), "0 0 1 1"), plain)
+
+    def test_a_line_after_a_closed_shape_starts_where_that_began(self):
+        self.assertEqual(self._logo('<path d="M0 0h9v9zl-5 0l0 -5z"/>'), (200, [(3, 0), (3, 0)]))
+
+    def test_a_logo_that_cannot_be_read_says_so_at_once(self):
+        for label, body in (
+            ("a number after the end", '<path d="M0 0L9 0L9 9Z 5 5"/>'),
+            ("groups in groups", "<g>" * 5000 + "</g>" * 5000),
+            ("wild curves", '<path d="M0 0' + "c1e6 1e6 -1e6 1e6 9 9" * 2500 + 'z"/>'),
+            ("turned for ever", '<g transform="rotate(1e999)"><rect width="5" height="5"/></g>'),
+            ("endless", '<circle r="inf"/>'),
+            ("half a letter", '<g id="\ud83d"/>'),
+        ):
+            status, said = self._logo(body)
+            self.assertEqual(status, 400, label)
+            self.assertRegex(said, r"^This SVG .*\.$", label)
 
     def test_icon_api_lists_builtin_icons(self):
         import nameplate
@@ -223,6 +270,14 @@ class NameplateLettersTest(unittest.TestCase):
         self.assertNotIn("Z", sheet["glyphs"])
         self.assertIn("Y", sheet["glyphs"])
 
+    def test_a_font_two_people_choose_at_once(self):
+        with open(platefonts.path_of("lobster", ""), "rb") as f:
+            data = f.read()
+        with ThreadPoolExecutor(8) as pool:
+            found = list(pool.map(lambda _: platefonts.api_upload(data), range(16)))
+        self.assertEqual({status for status, _ in found}, {200})
+        self.assertEqual([n for n in os.listdir(platefonts._own_dir()) if n.endswith(".tmp")], [])
+
     def test_only_fonts_are_taken(self):
         for data in (b"", b"no font at all", b"\x00\x01\x00\x00" + bytes(40), bytes(platefonts.MAX_UPLOAD + 1)):
             self.assertEqual(platefonts.api_upload(data)[0], 400)
@@ -331,7 +386,70 @@ class NameplateDraftTest(unittest.TestCase):
         good = self._pack()
         for data in (b"", good[:3], good[:-8], b"\xff\xff\xff\xff" + good[4:], good[:4] + b"[" + good[5:], self._pack(["x"] * 201)):
             self.assertEqual(nameplate.api_draft(data)[0], 400)
+        for head in (b"[" * 9000, b'{"items":' + b"9" * 9000 + b"}", b'{"items":[{"plate_mm":2,"bodies":[]}]}',
+                     b'{"items":[{"bodies":[{"part":"plate","corners":"lots","triangles":4}]}]}'):
+            said = nameplate.api_draft(len(head).to_bytes(4, "little") + head)
+            self.assertEqual(said, (400, {"error": "The nameplate could not be read. Reload the page and try again."}))
         self.assertEqual(os.listdir(self.dir), [])
+
+    def test_a_name_with_marks_no_file_may_hold(self):
+        for names in (["Bis\x0bcuit \ud83d"], ["Bis\x0bcuit \ud83d", "B"]):
+            status, out = nameplate.api_draft(self._pack(names))
+            self.assertEqual(status, 200, out)
+            for name, text in self._model(out["key"])[1].items():
+                if name.endswith((".model", "settings.config")) and text.startswith("<"):
+                    ElementTree.fromstring(text.encode())
+        self.assertIn('name="Biscuit"', self._model(out["key"])[0])
+
+    def _library(self):
+        root = tempfile.mkdtemp(prefix="spooldog-np-lib-")
+        self.addCleanup(shutil.rmtree, root, True)
+        patch = mock.patch.object(config, "ROOT", root)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return root, nameplate.api_draft(self._pack())[1]["key"]
+
+    def test_two_people_save_the_same_name_at_once(self):
+        root, key = self._library()
+        with ThreadPoolExecutor(6) as pool:
+            found = list(pool.map(lambda _: nameplate.api_save({"key": key, "name": "Same"}), range(6)))
+        self.assertEqual({status for status, _ in found}, {200}, found)
+        self.assertEqual(len({out["path"] for _, out in found}), 6)
+        self.assertEqual(len(os.listdir(os.path.join(root, "Nameplates"))), 6)
+
+    def test_a_save_that_cannot_be_done_says_why(self):
+        root, key = self._library()
+        with open(os.path.join(root, "Taken"), "w"):
+            pass
+        real = shutil.copyfile
+        full = OSError(errno.ENOSPC, "No space left on device", root)
+
+        def tidied(src, dst):
+            os.remove(src)
+            return real(src, dst)
+
+        for label, body, copy, status, words in (
+            ("a file in the way", {"folder": "Taken"}, real, 400, "There is a file called Taken"),
+            ("too deep", {"folder": "/".join(["y" * 100] * 60)}, real, 400, "too long"),
+            ("full", {}, mock.Mock(side_effect=full), 400, "The disk is full"),
+            ("tidied away", {}, tidied, 404, "no longer on the server"),
+        ):
+            with mock.patch.object(shutil, "copyfile", copy):
+                got, out = nameplate.api_save({"key": key, "name": "Tag", **body})
+            self.assertEqual(got, status, label)
+            self.assertIn(words, out["error"], label)
+            self.assertNotIn(root, out["error"], label)
+        self.assertEqual(sorted(n for _, dirs, files in os.walk(root) for n in dirs + files), ["Nameplates", "Taken"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root may write anywhere")
+    def test_a_read_only_library_keeps_nothing(self):
+        root, key = self._library()
+        os.chmod(root, 0o555)
+        self.addCleanup(os.chmod, root, 0o755)
+        status, out = nameplate.api_save({"key": key, "name": "Tag"})
+        self.assertEqual((status, out["error"]), (409, "read_only"))
+        self.assertIn("read-only", out["message"])
+        self.assertEqual(os.listdir(root), [])
 
     def test_only_the_newest_drafts_are_kept(self):
         for i in range(nameplate._MAX_DRAFTS + 3):

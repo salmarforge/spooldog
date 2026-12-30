@@ -19,7 +19,7 @@ import zipfile
 from functools import lru_cache
 
 import sources
-from config import DATA, ROOT, ModelTooBig, NotFound, log
+from config import DATA, ROOT, ModelTooBig, NotFound, log, same_version
 
 # Timings (seconds); the tests shorten them.
 SAFETY_S = 300          # the index is read again this often whatever the watcher says
@@ -273,7 +273,7 @@ def _listed():
     ign = _ignored_map()
     shown, n_ign = [], 0
     for p, it in _issues.items():
-        if ign.get(p) == it["v"]:
+        if p in ign and same_version(ign[p], it["v"]):
             n_ign += 1
         else:
             shown.append({"path": p, "reason": it["reason"], "seen": _iso(it["seen"]), "_t": it["seen"]})

@@ -239,8 +239,17 @@ class Handler(BaseHTTPRequestHandler):
         if n < 0:
             raise ValidationError("Invalid Content-Length header.")
         if n > max_bytes:
-            raise PayloadTooLarge(f"Request is too large (over {max_bytes // 1024 // 1024 or 1} MB).")
+            raise PayloadTooLarge(f"Request is too large (over {round(max_bytes / 1e6) or 1} MB).")
         return n
+
+    def _read_away(self, most):
+        """Take in a body that is refused: a browser that is still sending would lose the answer and say the server is gone."""
+        try:
+            n = min(int(self.headers.get("Content-Length") or 0), most)
+        except ValueError:
+            return
+        while n > 0 and (chunk := self.rfile.read(min(n, 1 << 20))):
+            n -= len(chunk)
 
     def _read_exact(self, n):
         if n <= 0:
@@ -616,10 +625,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(out, status)
             if u.path == "/api/nameplate/draft":
                 _heavy_limiter.check(ip)
-                status, out = nameplate.api_draft(self._read_exact(self._content_length(nameplate.MAX_BODIES)))
+                try:
+                    n = self._content_length(nameplate.MAX_BODIES)
+                except PayloadTooLarge:
+                    self._read_away(4 * nameplate.MAX_BODIES)
+                    raise PayloadTooLarge("These nameplates are too detailed to make in one go. Make fewer names at a time.")
+                status, out = nameplate.api_draft(self._read_exact(n))
                 return self.send_json(out, status)
-            if u.path == "/api/nameplate/icon":
-                _heavy_limiter.check(ip)
+            if u.path == "/api/nameplate/icon":      # asked again with every key typed: the limit for all writes is enough
                 status, out = nameplate.api_icon(self.body_json())
                 return self.send_json(out, status)
             if u.path == "/api/nameplate/font":

@@ -144,7 +144,7 @@ export function createLive(read) {
     controls.addEventListener('start', () => { gl.spin = null; });
     new ResizeObserver(resize).observe(view);
     resize();
-  })().catch(() => { note.textContent = 'This browser cannot draw the 3D preview. Size and weight are still shown.'; });
+  })().catch(() => { over.hidden = true; note.textContent = 'This browser cannot draw the 3D preview. Size and weight are still shown.'; });
 
   let frame = 0;
   function draw() {

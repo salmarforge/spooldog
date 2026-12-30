@@ -9,6 +9,18 @@
 - **A strap slot no longer cuts into the toes of a paw or the top of a heart**, and a name no longer runs onto a paw's toes.
 - **Magnet and NFC pockets and the text on the back** no longer break through the edge of a fish or heart.
 - **With Padding at 0** the letters stop just short of the edge, so press-in parts can be made.
+- **A pack swapped for another with the same date shows its new contents** without a restart.
+- **Some SVG logos for a tag kept the site busy for ever.** A logo that cannot be read now says so at once.
+- **A logo from Figma or Inkscape** no longer turns into a solid square or gets its holes filled, and small logos have smooth curves.
+- **Typing a name with your own logo on the tag** no longer stops with "Too many requests".
+- **A tag made from a name with half an emoji or a hidden mark in it**, as a pasted list can hold, can now be saved.
+- **A long list of detailed tags** needs far less memory to make, and one that is too much for one go says so.
+- **Two people using the same font file at the same moment** both get it.
+- **A tag that cannot be saved says why:** the disk is full, a file is in the way of the folder, or the tag has to be made again.
+- **What you typed for a tag survives a reload** of the page, also when a phone reloads it after you were in another app.
+- **A spool's QR code stays off your pet tag** when you go from a spool's two-colour tag to Pet tag.
+- **The QR code and pocket hints say when a tag grows:** with a set size it stays that big.
+- **No dead Turn over button** in a browser that cannot show 3D.
 
 ## 2026-12-29
 ### New

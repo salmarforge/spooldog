@@ -29,7 +29,8 @@ DEFAULT_FONT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts",
 _DEFAULT_COLOURS = {"plate": "#2B2B2E", "text": "#F0F0EA"}
 _HEX_COLOUR = re.compile(r"^#?[0-9A-Fa-f]{6}$")
 _DRAFT_KEY_RE = re.compile(r"^[0-9a-f]{16,32}$")
-_SAFE_NAME_RE = re.compile(r'[\x00-\x1f:*?"<>|]')
+_SAFE_NAME_RE = re.compile(r'[\x00-\x1f:*?"<>|\ud800-\udfff]')
+_NOT_IN_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")   # one of these and no slicer opens the file
 _MAX_DRAFTS = 20
 _MAX_BATCH_NAMES = 200
 _MAX_CORNERS = 200_000        # of one body; a long name in a busy font has some thousands
@@ -43,6 +44,7 @@ _DEFAULT_NOZZLE_MM = 0.4
 _MIN_NOZZLE_MM = 0.1
 _MAX_NOZZLE_MM = 2.0
 _DRAFT_LOCK = threading.Lock()
+_DRAFT_GONE = "This nameplate is no longer on the server. Go back to the form and make it again."
 _QR_MAX_CHARS = 100
 _QR_TEXT_ERROR = "QR text must be a link or a short note of at most 100 characters."
 _QR_TOO_LONG_ERROR = "That QR text is too long for the back of a nameplate."
@@ -61,6 +63,10 @@ _ICON_LABELS = {
 _MAX_SVG_CHARS = 60_000
 _MAX_SVG_CONTOURS = 80
 _MAX_SVG_POINTS = 3000
+_MAX_SVG_RAW_POINTS = 50_000     # of all curves as they are drawn, before they are tidied
+_MAX_SVG_REACH = 1e9
+_SVG_TOO_MANY_ERROR = "This SVG has too many shapes to build. Save it as a simpler logo and try again."
+_SVG_INVALID_ERROR = "This SVG is not valid, so it cannot be read."
 _SVG_SHAPE_ERROR = (
     "This SVG has no closed shapes to build. A logo needs filled paths, rectangles, circles, "
     "ellipses or polygons."
@@ -663,9 +669,13 @@ def _contour_is_simple(contour) -> bool:
 
 
 def _contours_cross(a, b) -> bool:
+    x0, x1 = min(x for x, _ in b), max(x for x, _ in b)
+    y0, y1 = min(y for _, y in b), max(y for _, y in b)
     for i in range(len(a)):
         ax, ay = a[i]
         bx, by = a[(i + 1) % len(a)]
+        if (ax < x0 and bx < x0) or (ax > x1 and bx > x1) or (ay < y0 and by < y0) or (ay > y1 and by > y1):
+            continue        # nowhere near the other shape
         for j in range(len(b)):
             cx, cy = b[j]
             dx, dy = b[(j + 1) % len(b)]
@@ -802,7 +812,7 @@ def _icon_trophy():
 
 
 _SVG_TOKEN_RE = re.compile(r"([A-Za-z])|([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)")
-_SVG_FUNC_RE = re.compile(r"([A-Za-z]+)\s*\(([^()]*)\)")
+_SVG_FUNC_RE = re.compile(r"\b([A-Za-z]+)\s*\(([^()]*)\)")
 _SVG_UNSUPPORTED_TRANSFORM = "This SVG uses a transform we cannot apply."
 
 
@@ -819,6 +829,16 @@ def _svg_attr(elem, *names):
             continue
         return value
     return None
+
+
+def _svg_style(elem, name):
+    """A drawing property, from style="..." (as Inkscape writes it) or from an attribute of its own."""
+    found = None
+    for rule in (elem.get("style") or "").split(";"):
+        key, _, value = rule.partition(":")
+        if key.strip().lower() == name:
+            found = value.split("!")[0]
+    return (found or _svg_attr(elem, name) or "").strip().lower()
 
 
 def _svg_len(value, default: float = 0.0) -> float:
@@ -865,11 +885,13 @@ def _parse_svg_transform(value: str):
             part = (sx, 0.0, 0.0, sy, 0.0, 0.0)
         elif kind == "rotate":
             angle = math.radians(args[0]) if args else 0.0
+            if not math.isfinite(angle):
+                raise ValueError(_SVG_UNSUPPORTED_TRANSFORM)
             cx = args[1] if len(args) > 2 else 0.0
             cy = args[2] if len(args) > 2 else 0.0
             ca, sa = math.cos(angle), math.sin(angle)
             part = (ca, sa, -sa, ca, cx - ca * cx + sa * cy, cy - sa * cx - ca * cy)
-        elif kind in ("skewx", "skewy") and not args:
+        elif kind in ("skewx", "skewy") and not (args and math.isfinite(args[0])):
             raise ValueError(_SVG_UNSUPPORTED_TRANSFORM)
         elif kind == "skewx":
             part = (1.0, 0.0, math.tan(math.radians(args[0])), 1.0, 0.0, 0.0)
@@ -878,6 +900,8 @@ def _parse_svg_transform(value: str):
         elif kind == "matrix" and len(args) == 6:
             part = tuple(args)
         else:
+            raise ValueError(_SVG_UNSUPPORTED_TRANSFORM)
+        if not all(math.isfinite(v) for v in part):
             raise ValueError(_SVG_UNSUPPORTED_TRANSFORM)
         mat = _mat_mul(mat, part)   # SVG lists apply right to left, so each part goes on the right
     return mat
@@ -939,8 +963,12 @@ def _svg_path_contours(d: str, tol: float):
         cur[0], cur[1] = x, y
 
     while i < len(tokens):
+        if len(poly) > _MAX_SVG_RAW_POINTS:
+            raise ValueError(_SVG_TOO_MANY_ERROR)
         letter, number = tokens[i]
         if number != "":
+            if cmd in ("Z", "z"):       # nothing to read it as, and it would be looked at for ever
+                raise ValueError(_SVG_INVALID_ERROR)
             if cmd is None:
                 raise ValueError(_SVG_SHAPE_ERROR)
             if cmd in "Mm":
@@ -954,7 +982,7 @@ def _svg_path_contours(d: str, tol: float):
             if len(poly) >= 3:
                 poly.append((start[0], start[1]))
                 contours.append(poly)
-            poly = []
+            poly = [(start[0], start[1])]       # a line right after this starts here
             move_to(start[0], start[1])
             ctrl = None
             continue
@@ -1014,15 +1042,15 @@ def _svg_path_contours(d: str, tol: float):
     return contours
 
 
-_SVG_SKIP_TAGS = {"title", "desc", "metadata", "defs", "style", "clippath", "mask", "pattern", "text", "tspan", "image"}
+# Not drawn, nor is anything inside them: the clip of a Figma logo is a square as big as the logo.
+_SVG_SKIP_TAGS = {"title", "desc", "metadata", "defs", "style", "clippath", "mask", "pattern", "text", "tspan", "image",
+                  "symbol", "marker"}
 _SVG_REJECT_TAGS = {"use", "line", "polyline", "textpath", "filter", "foreignobject"}
 
 
 def _svg_shape_contours(elem, tol: float):
     """Raw (unflipped, user-unit) contours of one shape element; empty for anything not solid."""
     tag = _svg_local_name(elem.tag)
-    if tag in _SVG_SKIP_TAGS:
-        return []
     if tag in _SVG_REJECT_TAGS:
         raise ValueError(_SVG_UNSUPPORTED_ERROR)
     if tag not in ("path", "rect", "circle", "ellipse", "polygon"):
@@ -1073,18 +1101,24 @@ def _svg_local_name(tag) -> str:
 
 def _svg_walk(elem, mat, tol, even_odd, out, fill_none: bool = False):
     """Collect every solid shape in the tree, applying each element's transform."""
+    if _svg_local_name(elem.tag) in _SVG_SKIP_TAGS or _svg_style(elem, "display") == "none":
+        return even_odd
     local_mat = mat
     transform = _svg_attr(elem, "transform")
     if transform:
         local_mat = _mat_mul(mat, _parse_svg_transform(transform))
-    fill = _svg_attr(elem, "fill")
-    if fill is not None:
-        fill_none = fill.strip().lower() in ("none", "transparent")
-    if (_svg_attr(elem, "fill-rule") or "").strip().lower() == "evenodd":
+    fill = _svg_style(elem, "fill")
+    if fill and fill != "inherit":
+        fill_none = fill in ("none", "transparent")
+    if _svg_style(elem, "fill-rule") == "evenodd":
         even_odd = True
     if not fill_none:
-        for contour in _svg_shape_contours(elem, tol):
+        a, b, c, d, _e, _f = local_mat
+        drawn_at = math.sqrt(abs(a * d - b * c)) or 1.0      # a shape drawn small and scaled up needs finer curves
+        for contour in _svg_shape_contours(elem, tol / drawn_at):
             out.append([_mat_apply(local_mat, x, y) for (x, y) in contour])
+        if sum(map(len, out)) > _MAX_SVG_RAW_POINTS:
+            raise ValueError(_SVG_TOO_MANY_ERROR)
     for child in elem:
         even_odd = _svg_walk(child, local_mat, tol, even_odd, out, fill_none)
     return even_odd
@@ -1097,27 +1131,42 @@ def _svg_contours(text: str):
         raise ValueError("This SVG uses features we cannot read. Save it as a plain SVG and try again.")
     try:
         root = _ET.fromstring(text)
-    except _ET.ParseError:
-        raise ValueError("This SVG is not valid, so it cannot be read.")
+    except (_ET.ParseError, UnicodeEncodeError):
+        raise ValueError(_SVG_INVALID_ERROR) from None
     if _svg_local_name(root.tag) != "svg":
         raise ValueError("This does not look like an SVG logo.")
     view = _svg_attr(root, "viewBox")
     numbers = _svg_numbers(view) if view else []
     vb_w = abs(numbers[2]) if len(numbers) == 4 else _svg_len(_svg_attr(root, "width") or "0")
     vb_h = abs(numbers[3]) if len(numbers) == 4 else _svg_len(_svg_attr(root, "height") or "0")
-    tol = 0.5 * _ICON_FLAT_TOL * max(vb_w, vb_h, 100.0)
+    size = max(vb_w, vb_h)
+    tol = 0.5 * _ICON_FLAT_TOL * (size if 0.0 < size < _MAX_SVG_REACH else 100.0)
+    try:
+        return _svg_drawn(root, tol)
+    except ValueError as exc:
+        if str(exc) != _SVG_TOO_MANY_ERROR:
+            raise
+        return _svg_drawn(root, 4.0 * tol)      # a busy logo may still fit with its curves a little coarser
+
+
+def _svg_drawn(root, tol):
     contours = []
-    even_odd = _svg_walk(root, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), tol, False, contours)
+    try:
+        even_odd = _svg_walk(root, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), tol, False, contours)
+    except RecursionError:
+        raise ValueError("This SVG has too many groups inside each other. Ungroup the logo and try again.") from None
     kept = []
     total_points = 0
     for contour in contours:
+        if not all(abs(v) <= _MAX_SVG_REACH for p in contour for v in p):
+            raise ValueError(_SVG_UNSUPPORTED_ERROR)
         contour = _clean_polygon(contour)
         if len(contour) < 3 or abs(_signed_area(contour)) < 1e-9:
             continue
         total_points += len(contour)
         kept.append(contour)
     if len(kept) > _MAX_SVG_CONTOURS or total_points > _MAX_SVG_POINTS:
-        raise ValueError("This SVG has too many shapes to build. Save it as a simpler logo and try again.")
+        raise ValueError(_SVG_TOO_MANY_ERROR)
     return kept, even_odd
 
 
@@ -1749,18 +1798,10 @@ _RELS_XML = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 def _mesh_xml(verts: np.ndarray, tris: np.ndarray) -> str:
-    v_lines = [f'          <vertex x="{v[0]:.4f}" y="{v[1]:.4f}" z="{v[2]:.4f}" />' for v in verts]
-    t_lines = [f'          <triangle v1="{int(t[0])}" v2="{int(t[1])}" v3="{int(t[2])}" />' for t in tris]
-    return (
-        "      <mesh>\n"
-        "        <vertices>\n"
-        + "\n".join(v_lines)
-        + "\n        </vertices>\n"
-        "        <triangles>\n"
-        + "\n".join(t_lines)
-        + "\n        </triangles>\n"
-        "      </mesh>"
-    )
+    corners = '          <vertex x="%.4f" y="%.4f" z="%.4f" />\n' * len(verts) % tuple(verts.ravel().tolist())
+    faces = '          <triangle v1="%d" v2="%d" v3="%d" />\n' * len(tris) % tuple(tris.ravel().tolist())
+    return ("      <mesh>\n        <vertices>\n" + corners + "        </vertices>\n        <triangles>\n" + faces
+            + "        </triangles>\n      </mesh>")
 
 
 def _custom_gcode_per_layer_xml(swaps, plates: int = 1) -> str:
@@ -2244,7 +2285,7 @@ def write_batch_3mf(items: list, bed: dict, colours: dict, colour_change: bool, 
         raise ValueError(nest_err)
 
     # Assemble 3D/3dmodel.model and Metadata/model_settings.config
-    obj_xml_parts = []
+    objects = []         # (first line, corners, triangles), or the finished lines of an assembly
     build_items = []
     ms_objects = []
     ms_plates = []
@@ -2274,30 +2315,18 @@ def write_batch_3mf(items: list, bed: dict, colours: dict, colour_change: bool, 
             tv, tt = it["text_body"]
             esc_name = _xml_escape(it["obj_name"], {'"': "&quot;", "'": "&apos;"})
 
-            obj_xml_parts.append(
-                f'    <object id="{plate_part_id}" type="model" name="Plate" pid="1" pindex="0">\n'
-                + _mesh_xml(pv, pt)
-                + "\n    </object>"
-            )
-            obj_xml_parts.append(
-                f'    <object id="{text_part_id}" type="model" name="Text" pid="1" pindex="1">\n'
-                + _mesh_xml(tv, tt)
-                + "\n    </object>"
-            )
+            objects.append((f'    <object id="{plate_part_id}" type="model" name="Plate" pid="1" pindex="0">\n', pv, pt))
+            objects.append((f'    <object id="{text_part_id}" type="model" name="Text" pid="1" pindex="1">\n', tv, tt))
             if behind:
-                obj_xml_parts.append(
-                    f'    <object id="{behind_id}" type="model" name="Outline" pid="1" pindex="2">\n'
-                    + _mesh_xml(*behind)
-                    + "\n    </object>"
-                )
-            obj_xml_parts.append(
+                objects.append((f'    <object id="{behind_id}" type="model" name="Outline" pid="1" pindex="2">\n', *behind))
+            objects.append(
                 f'    <object id="{asm_id}" type="model" name="{esc_name}">\n'
                 "      <components>\n"
                 f'        <component objectid="{plate_part_id}" />\n'
                 f'        <component objectid="{text_part_id}" />\n'
                 + (f'        <component objectid="{behind_id}" />\n' if behind else "") +
                 "      </components>\n"
-                "    </object>"
+                "    </object>\n"
             )
             tf = (
                 f"0 1 0 -1 0 0 0 0 1 {wx:.4f} {wy:.4f} 0"
@@ -2342,7 +2371,7 @@ def write_batch_3mf(items: list, bed: dict, colours: dict, colour_change: bool, 
             + '\n  </plate>'
         )
 
-    model_xml = (
+    model_head = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<model unit="millimeter" xml:lang="en-US" '
         'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
@@ -2352,8 +2381,9 @@ def write_batch_3mf(items: list, bed: dict, colours: dict, colour_change: bool, 
         f'      <base name="Text" displaycolor="{text_col}FF" />\n'
         + (f'      <base name="Outline" displaycolor="{behind_col}FF" />\n' if behind_col else "") +
         "    </basematerials>\n"
-        + "\n".join(obj_xml_parts)
-        + "\n  </resources>\n"
+    )
+    model_tail = (
+        "  </resources>\n"
         "  <build>\n"
         + "\n".join(build_items)
         + "\n  </build>\n"
@@ -2389,7 +2419,11 @@ def write_batch_3mf(items: list, bed: dict, colours: dict, colour_change: bool, 
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("[Content_Types].xml", _CONTENT_TYPES_XML)
         zf.writestr("_rels/.rels", _RELS_XML)
-        zf.writestr("3D/3dmodel.model", model_xml)
+        with zf.open("3D/3dmodel.model", "w") as f:      # part by part: 200 names as one text took over a gigabyte
+            f.write(model_head.encode())
+            for part in objects:
+                f.write((part if isinstance(part, str) else f"{part[0]}{_mesh_xml(*part[1:])}\n    </object>\n").encode())
+            f.write(model_tail.encode())
         zf.writestr("Metadata/model_settings.config", model_settings_xml)
         zf.writestr("Metadata/project_settings.config", json.dumps(project_cfg, indent=2))
         if colour_change:
@@ -2414,7 +2448,7 @@ def draft_path(key: str) -> str:
     import config
     k = str(key or "").strip()
     if not _DRAFT_KEY_RE.match(k):
-        raise config.NotFound("Nameplate draft not found.")
+        raise config.NotFound(_DRAFT_GONE)
     return os.path.join(_draft_dir(), f"{k}.3mf")
 
 
@@ -2482,8 +2516,12 @@ def _read_bodies(data: bytes):
     head = int.from_bytes(data[:4], "little")
     if head > _MAX_HEADER or 4 + head > len(data):
         raise ValueError("The nameplate did not arrive whole. Try again.")
+    unread = "The nameplate could not be read. Reload the page and try again."
     try:
         header = json.loads(data[4:4 + head])
+    except (ValueError, RecursionError):
+        raise ValueError(unread) from None
+    try:
         listed = header["items"]
         if not isinstance(listed, list) or not 1 <= len(listed) <= _MAX_BATCH_NAMES:
             raise ValueError(f"One batch takes at most {_MAX_BATCH_NAMES} names.")
@@ -2491,7 +2529,7 @@ def _read_bodies(data: bytes):
         for entry in listed:
             bodies = {}
             for body in entry["bodies"]:
-                part, nv, nt = body["part"], int(body["corners"]), int(body["triangles"])
+                part, nv, nt = body["part"], body["corners"], body["triangles"]
                 if part not in ("plate", "text", "outline") or part in bodies:
                     raise KeyError(part)
                 if not (4 <= nv <= _MAX_CORNERS and 4 <= nt <= 2 * _MAX_CORNERS) or at + 12 * (nv + nt) > len(data):
@@ -2501,15 +2539,17 @@ def _read_bodies(data: bytes):
                 at += 12 * (nv + nt)
                 _check_solid(verts, tris)
                 bodies[part] = (verts, tris.astype(np.int64))
-            plate_mm, outline_top = float(entry["plate_mm"]), float(entry.get("outline_top_mm") or 0.0)
+            if "plate" not in bodies or "text" not in bodies:
+                raise KeyError("bodies")
+            plate_mm, outline_top = entry["plate_mm"] + 0.0, (entry.get("outline_top_mm") or 0.0) + 0.0
             top = max(float(v[:, 2].max()) for v, _ in bodies.values())
-            if "plate" not in bodies or "text" not in bodies or not 0.0 < plate_mm <= top + 1e-3 \
+            if not 0.0 < plate_mm <= top + 1e-3 \
                     or not 0.0 <= outline_top <= top + 1e-3:
                 raise KeyError("heights")
-            items.append({"name": str(entry.get("name") or "").strip()[:120], "bodies": bodies,
+            items.append({"name": _NOT_IN_XML.sub("", str(entry.get("name") or "")).strip()[:120], "bodies": bodies,
                           "plate_mm": plate_mm, "outline_top_mm": outline_top})
-    except (KeyError, TypeError, AttributeError, json.JSONDecodeError, UnicodeDecodeError, OverflowError):
-        raise ValueError("The nameplate could not be read. Reload the page and try again.") from None
+    except (KeyError, TypeError, AttributeError, OverflowError):
+        raise ValueError(unread) from None
     return header, items
 
 
@@ -2581,7 +2621,7 @@ def draft_mesh(key: str, max_faces=None) -> bytes:
 
     p = draft_path(key)
     if not os.path.isfile(p):
-        raise config.NotFound("Nameplate draft not found.")
+        raise config.NotFound(_DRAFT_GONE)
     try:
         mf = int(max_faces) if max_faces is not None else config.MAX_FACES
     except (TypeError, ValueError):
@@ -2625,7 +2665,7 @@ def draft_download(key: str, name: str = "") -> tuple[str, str]:
 
     p = draft_path(key)
     if not os.path.isfile(p):
-        raise config.NotFound("Nameplate draft not found.")
+        raise config.NotFound(_DRAFT_GONE)
     raw_name = str(name or "").strip()
     if not raw_name:
         raw_name = _read_draft_meta(key).get("first_line") or "Nameplate"
@@ -2638,6 +2678,7 @@ def api_save(body: dict) -> tuple[int, dict]:
     import convert3mf
     import library
     import versions
+    from config import log
 
     if not isinstance(body, dict):
         return 400, {"error": "Request body must be a JSON object."}
@@ -2650,7 +2691,7 @@ def api_save(body: dict) -> tuple[int, dict]:
 
     src = draft_path(key)
     if not os.path.isfile(src):
-        return 404, {"error": "That nameplate draft is no longer available. Preview it again to rebuild."}
+        return 404, {"error": _DRAFT_GONE}
 
     meta = _read_draft_meta(key)
     raw_name = str(body.get("name") or "").strip()
@@ -2669,11 +2710,13 @@ def api_save(body: dict) -> tuple[int, dict]:
                 continue
             if part == "..":
                 return 400, {"error": "Invalid folder path."}
-            part = _SAFE_NAME_RE.sub("", part).lstrip(".").strip()
+            part = clip_name(_SAFE_NAME_RE.sub("", part).lstrip("."), 150).strip()
             if not part:
                 return 400, {"error": "Invalid folder path."}
             parts.append(part)
         folder_rel = "/".join(parts) or "Nameplates"
+        if len(folder_rel.encode()) > 1000:     # before any part of it is made
+            return 400, {"error": "That folder name is too long."}
 
     root_real = os.path.realpath(config.ROOT)
     target_dir = os.path.realpath(os.path.join(root_real, folder_rel))
@@ -2719,7 +2762,14 @@ def api_save(body: dict) -> tuple[int, dict]:
     except OSError as e:
         if e.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
             return 409, {"error": "read_only", "message": "This folder is read-only, so a nameplate cannot be saved here."}
-        return 400, {"error": f"Could not save nameplate: {e}"}
+        if e.errno in (errno.ENOSPC, errno.EDQUOT):
+            return 400, {"error": "The disk is full, so the nameplate was not saved."}
+        if not os.path.isfile(src):     # twenty newer ones were made meanwhile
+            return 404, {"error": _DRAFT_GONE}
+        if e.errno in (errno.EEXIST, errno.ENOTDIR):
+            return 400, {"error": f"There is a file called {folder_rel} where the folder should be. Rename that file and try again."}
+        log("a nameplate could not be saved:", e.strerror)
+        return 400, {"error": "The nameplate could not be saved in that folder."}
     finally:
         if tmp and os.path.exists(tmp):
             try:
