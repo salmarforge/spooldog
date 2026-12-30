@@ -16,6 +16,8 @@ def _index(data, p):
     size = data[p + 2]
     base = p + 3
     offs = [int.from_bytes(data[base + i * size:base + (i + 1) * size], "big") for i in range(count + 1)]
+    if offs != sorted(offs):
+        raise ValueError("the font's letters lie across each other")
     start = base + (count + 1) * size - 1
     return [data[start + offs[i]:start + offs[i + 1]] for i in range(count)], start + offs[-1]
 
