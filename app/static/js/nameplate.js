@@ -11,7 +11,7 @@ import { backCloses } from './backcloses.js';
 import { groupBy } from './filaments.js';
 import { SHAPE_DEFAULTS, SHAPES, shapeSpec, shapeFields } from './nameplate-shape.js';
 import { LETTER_DEFAULTS, loadFonts, letterSpec, letterCards, backSpec } from './nameplate-letters.js';
-import { KINDS, kindOf, applyKind, savedStyle, saveStyle, useStyle } from './nameplate-kinds.js';
+import { KINDS, kindOf, applyKind, savedStyle, saveStyle, useStyle, keepForm } from './nameplate-kinds.js';
 import { splitRows } from './nameplate-many.js';
 import { createLive } from './nameplate-live.js';
 import { initFiles, addToQueue } from './nameplate-files.js';
@@ -51,7 +51,7 @@ const POCKET_SIZES = [
 ];
 const POCKET_MAX = 2;   // the server's cap on pocket sizes per plate
 const POCKET_HINT = 'Recesses cut open on the back of the plate, clear of the name, the holes and the code. '
-  + 'The plate gets bigger when a pocket needs room.';
+  + 'With a set size the plate stays that big; otherwise it grows when a pocket needs room.';
 const POCKET_FULL_HINT = 'Two pocket sizes is the most one plate carries. Untick one to swap it.';
 
 const form = {
@@ -79,6 +79,7 @@ const form = {
   textMm: 1,    // how far the letters stand above the plate
 };
 applyKind(form, 'pet');
+keepForm(form);
 let live = null;
 let moreOpen = false;
 let draft = null;      // { key, spec: JSON string it was built from, size_mm, warnings, count, plates, stroke_mm, nozzle_mm }
@@ -824,7 +825,7 @@ async function render() {
     qrInput);
   const qrHint = el('p', {
     class: 'np-hint',
-    textContent: 'A link or a short note cut into the back of the plate. The plate gets bigger when the code needs room. Leave it empty for no code.',
+    textContent: 'A link or a short note cut into the back of the plate. With “Fits the text” as the size, the plate grows to make room; a set size has to be big enough. Leave it empty for no code.',
   });
 
   const pocketRows = el('div', {});
@@ -961,7 +962,7 @@ export function tagForSpool(spool, url) {
   const texts = [spool.colour, [spool.material, spool.finish === 'plain' ? '' : spool.finish].filter(Boolean).join(' '), spool.brand];
   applyKind(form, 'keychain');
   form.lines = [10, 7, 6].map((size, i) => ({ text: String(texts[i] || '').slice(0, 40), size }));
-  Object.assign(form, { ...SHAPE_DEFAULTS, ...LETTER_DEFAULTS, back: [...LETTER_DEFAULTS.back], plateMm: 2, edge: 'square', shape: 'rounded', many: false, fixing: 'keyring', icon_side: 'none', qr: url, pockets: [], plate: hexOk(spool.hex) ? spool : null, text: null });
+  Object.assign(form, { ...SHAPE_DEFAULTS, ...LETTER_DEFAULTS, back: [...LETTER_DEFAULTS.back], plateMm: 2, edge: 'square', shape: 'rounded', many: false, fixing: 'keyring', icon_side: 'none', qr: url, spoolQr: url, pockets: [], plate: hexOk(spool.hex) ? spool : null, text: null });
   draft = null;
   go('#np');
 }

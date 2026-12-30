@@ -10,6 +10,10 @@
 - **A long list of detailed tags** needs far less memory to make, and one that is too much for one go says so.
 - **Two people using the same font file at the same moment** both get it.
 - **A tag that cannot be saved says why:** the disk is full, a file is in the way of the folder, or the tag has to be made again.
+- **What you typed for a tag survives a reload** of the page, also when a phone reloads it after you were in another app.
+- **A spool's QR code stays off your pet tag** when you go from a spool's two-colour tag to Pet tag.
+- **The QR code and pocket hints say when a tag grows:** with a set size it stays that big.
+- **No dead Turn over button** in a browser that cannot show 3D.
 
 ## 2026-12-29
 ### New
