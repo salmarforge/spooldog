@@ -3,10 +3,10 @@
 //
 // It is always built face up, back at z = 0. Flush letters print face down: that turn is made when the file is written.
 
-import { box, contoursOf, dense, group, hull, mapGroups, mirrored, moved, reversed } from './poly.js';
+import { box, contoursOf, dense, hull, mapGroups, mirrored, moved, reversed } from './poly.js';
 import { bar, fieldOf, levelContours } from './field.js';
 import { placeInlay } from './inlay.js';
-import { centred, grown, joined, missingIn, setLines, solidLetters } from './letters.js';
+import { centred, grown, joined, missingIn, picture, setLines, solidLetters } from './letters.js';
 import { DRAWN, drawn, plainOutline, plainRoom, tabSpots, towards, unit, withTabs } from './shapes.js';
 import { Mesh, profile, softest } from './solid.js';
 
@@ -103,6 +103,7 @@ function placePlain(job) {
     if (ends === 2 && !inCorners) x1 = spots[1][0] - gap;
     if (inCorners && tb.w * k > spots[1][0] - spots[0][0] - 2 * gap) y1 = spots[0][1] - gap;
     if (inTop) y1 = spots[0][1] - gap;
+    if (spots.length > 1 && spots[1][0] - spots[0][0] < 2 * (hole.r + hole.half) + HOLE_GAP) return null;     // two holes, not one
     if (x1 - x0 < tb.w * k - 1e-6 || y1 + h / 2 - pad < tb.h * k - 1e-6) return null;
     // beside a hole the name is centred between the hole and the edge, or as near to that as a round end allows
     const mid = (x0 + x1) / 2, dy = (y1 - h / 2 + pad) / 2;
@@ -171,10 +172,10 @@ function placeDrawn(job) {
   const best = (aspect, h, most, least = 0.04) => {
     const u = unit(shape, aspect).field;
     const spots = hole ? tabSpots(shape, aspect, h, hole) : [];
-    const marks = unit(shape, aspect).marks.map((m) => { const b = box([m]); return { x: (b.x0 + b.x1) / 2 * h, y: (b.y0 + b.y1) / 2 * h, rx: b.w / 2 * h + 1, ry: b.h / 2 * h + 1 }; });
+    const { toes } = unit(shape, aspect);
     const fits = (x, y) => u.at(x / h, y / h) * h <= -pad
       && spots.every((s) => Math.hypot(Math.max(Math.abs(x - s.x) - hole.half, 0), y - s.y) >= hole.r + HOLE_GAP)
-      && marks.every((m) => Math.hypot((x - m.x) / m.rx, (y - m.y) / m.ry) >= 1);
+      && (!toes || toes.at(x / h, y / h) * h >= 1);
     let found = null;
     const tries = [];
     for (let i = -14; i <= 14; i++) for (const j of shape === 'fish' ? [0, 1, 2, 3, 4, 5] : [0]) tries.push([j * 0.03 * aspect, def.text + i * 0.02]);
@@ -289,7 +290,8 @@ const around = (x, y, w, h) => ({ x0: x - w / 2, y0: y - h / 2, x1: x + w / 2, y
 function spot(field, plate, taken, w, h, clear, want = null) {
   const mx = (plate.x0 + plate.x1) / 2, my = (plate.y0 + plate.y1) / 2;
   const rim = [];
-  for (let i = 0; i <= 12; i++) for (const s of [-1, 1]) { rim.push([(i / 6 - 1) * w / 2, s * h / 2], [s * w / 2, (i / 6 - 1) * h / 2]); }
+  const parts = Math.max(12, Math.ceil(Math.max(w, h) / 2));       // close enough that a heart's notch cannot slip between
+  for (let i = 0; i <= parts; i++) for (const s of [-1, 1]) { rim.push([(i / parts - 0.5) * w, s * h / 2], [s * w / 2, (i / parts - 0.5) * h]); }
   const fits = (x, y) => {
     const me = around(x, y, w, h);
     return !taken.some((t) => touch(me, t)) && rim.every(([a, b]) => field.at(x + a, y + b) <= -clear);
@@ -345,7 +347,7 @@ function placePockets(ids, field, plate, name, taken) {
   const free = (x, y, p) => {
     const me = around(x, y, p.w, p.h);
     if (busy.some((t) => touch(me, t))) return false;
-    for (const a of [-0.5, 0, 0.5]) for (const b of [-0.5, 0, 0.5]) if (field.at(x + a * p.w, y + b * p.h) > -1.5) return false;
+    for (const a of [-0.5, -0.25, 0, 0.25, 0.5]) for (const b of [-0.5, -0.25, 0, 0.25, 0.5]) if (field.at(x + a * p.w, y + b * p.h) > -1.5) return false;
     return true;
   };
   for (const p of kinds) {
@@ -476,7 +478,7 @@ function assemble(spec, res) {
   const points = convex ? hull(all.flat()) : all.flatMap((c) => dense(c, 1.2));
   if (made.anchor) points.push(...made.anchor);
   const hole = holesOf(spec, set.edge, rim && rim.w);
-  const pad = Math.max(num(spec.margin_mm, 4), set.edge ? set.edge + 0.5 : 0, rim ? rim.w + 0.8 : 0) + set.outline + bolden;
+  const pad = Math.max(num(spec.margin_mm, 4), 0.6, set.edge ? set.edge + 0.5 : 0, rim ? rim.w + 0.8 : 0) + set.outline + bolden;
   const job = { shape: set.shape, points, area: whole, hole, pad, corner: set.corner, size: set.size };
 
   if (set.inlay) job.pad = Math.min(5, Math.max(0.5, num(spec.margin_mm, 2) * 0.48)) + bolden;
@@ -576,7 +578,7 @@ function assemble(spec, res) {
 
   const lay = (contours) => contours.map((c) => moved(c, k, dx, dy));
   const letters = [...solidLetters({ ...made, contours: lay(made.contours) }, bolden),
-    ...(made.icon.length ? (bolden ? joined(lay(made.icon), bolden) : group(lay(made.icon))) : []),
+    ...(made.icon.length ? picture(lay(made.icon), bolden) : []),
     ...(place.marks || []).map((outer) => ({ outer, holes: [] }))];
   const through = spots.map(([x, y]) => reversed(hole.half ? stadium(x, y, 2 * (hole.half + hole.r), 2 * hole.r) : circle(x, y, hole.r)));
 

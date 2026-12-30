@@ -166,7 +166,7 @@ export function group(contours) {
 export function triangulate(outer, holes) {
   const p = holes.length ? [].concat(outer, ...holes) : outer;
   const want = Math.abs(area(outer)) - holes.reduce((s, h) => s + Math.abs(area(h)), 0);
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < 12; attempt++) {
     const tris = clip(p, outer.length / 2, holes, attempt);
     let got = 0;
     for (let i = 0; i < tris.length; i += 3) {

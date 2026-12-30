@@ -1,7 +1,7 @@
 // Distance fields: how far each point of a grid is from an outline, negative inside. They join letters that overlap,
 // grow and shrink outlines, melt a ring tab into a shape, and say whether a letter fits.
 
-import { area, simplify } from './poly.js';
+import { area, crossesItself, simplify } from './poly.js';
 
 const FAR = 1e9;
 
@@ -131,7 +131,8 @@ export function levelContours(f, level = 0, { tol = 0.012, least = 0.05, smalles
       closed = e === s;
     }
     if (!closed) continue;
-    const c = simplify(loop, tol, least);
+    let c = simplify(loop, tol, least);
+    if (crossesItself(c)) c = simplify(loop, tol / 8);      // dropping points folded a narrow notch over itself
     if (c.length >= 6 && Math.abs(area(c)) > smallest) loops.push(c);
   }
   return loops.sort((a, b) => Math.abs(area(b)) - Math.abs(area(a)));

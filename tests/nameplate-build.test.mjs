@@ -15,10 +15,10 @@ const dir = mkdtempSync(join(tmpdir(), 'spooldog-tag-'));
 const python = (code) => execFileSync('python3', ['-s', '-c', code], {
   env: { ...process.env, PYTHONPATH: `${app}/lib:${app}`, PRINTS_CACHE: dir, PRINTS_DATA: dir }, maxBuffer: 1e8, stdio: ['ignore', 'pipe', 'ignore'],
 }).toString().trim().split('\n').pop();      // the last line: the log comes before it
-const { sheets, grid, icon } = JSON.parse(python(`
+const { sheets, grid, icon, smile } = JSON.parse(python(`
 import json, platefonts as pf, nameplate as npl
 print(json.dumps({"sheets": {k: pf.api_glyphs(k, False, npl.DEFAULT_FONT)[1] for k in pf.FONTS},
-                  "grid": npl.api_qr("https://example.com/tag")[1]["grid"], "icon": npl._flat_groups(npl.ICONS["heart"])}))`));
+                  "grid": npl.api_qr("https://example.com/tag")[1]["grid"], "icon": npl._flat_groups(npl.ICONS["heart"]), "smile": npl._flat_groups(npl.ICONS["smile"])}))`));
 
 const SHAPES = ['rounded', 'oval', 'pill', 'circle', 'rect', 'bone', 'paw', 'heart', 'fish', 'cat', 'letters'];
 const base = { plate_mm: 2, text_mm: 1.5, margin_mm: 2, fixing: 'keyring', ring: { pos: 'auto', d_mm: 5, edge_mm: 3 }, edge: 'round', lines: [{ text: 'Biscuit', size_mm: 9 }] };
@@ -165,6 +165,61 @@ test('text on the back goes where it is put, or to the nearest place with room',
     assert.equal(t.w, free.w, 'it keeps its size');
   }
   assert.ok(at([0, 1]).y > free.y - 0.01, 'up against the ring hole, no further');
+});
+
+test('a long name in a script font, and tight spots on a designed tag, do not fold over themselves', () => {
+  const name = [{ text: 'Bartholomew Maximust', size_mm: 9 }];
+  sound(make({ shape: 'rect', lines: name, size: { h_mm: 22 }, ring: { pos: 'corners', d_mm: 5, edge_mm: 3 } }, 'pacifico'), 'script name');
+  const two = [{ text: 'Biscuit', size_mm: 9 }, { text: '555 0142', size_mm: 7 }];
+  for (const shape of ['fish', 'pill', 'oval', 'rect', 'rounded']) {
+    sound(make({ shape, inlay: true, text_mm: 0.8, lines: two, size: { h_mm: 22 }, ring: { pos: 'left', d_mm: 5, edge_mm: 3 } }), `${shape} ring left`);
+  }
+});
+
+test('two corner holes stay two holes, and on the plate', () => {
+  for (const shape of ['rect', 'rounded', 'pill', 'oval']) {
+    for (const spec of [{ cut_in: true, plate_mm: 3, size: { h_mm: 35 } }, { inlay: true, size: { h_mm: 35 } }]) {
+      const t = sound(make({ shape, lines: [{ text: 'I', size_mm: 9 }], ring: { pos: 'corners', d_mm: 5, edge_mm: 3 }, ...spec }), `${shape} corners`);
+      const [a, b] = t.flat.through;
+      assert.ok(gap(a, b) > 1, `${shape}: holes ${gap(a, b)}`);
+      for (const h of t.flat.through) assert.ok(gap(h, t.flat.outer) > 2.7, `${shape}: wall ${gap(h, t.flat.outer)}`);
+    }
+  }
+  const wide = make({ shape: 'oval', inlay: true, size: { w_mm: 300, h_mm: 20, whole: true }, ring: { pos: 'sides', d_mm: 5, edge_mm: 3 } });
+  for (const h of sound(wide, 'wide oval').flat.through) assert.ok(gap(h, wide.flat.outer) > 2.7, `wide oval: wall ${gap(h, wide.flat.outer)}`);
+});
+
+// whether two outlines cross or one lies on the other
+const meet = (a, b) => gap(a, b) < 0.05 || gap(b, a) < 0.05;
+
+test('a strap slot and the letters keep off the toes and lobes', () => {
+  for (const shape of ['paw', 'heart']) sound(make({ shape, inlay: true, fixing: 'slot' }, 'pacifico'), `${shape} designed slot`);
+  const slot = sound(make({ shape: 'paw', fixing: 'slot' }, 'lobster'), 'paw slot');
+  const lines = [{ text: 'Sir Reginald', size_mm: 9 }, { text: 'of the Elms', size_mm: 7 }, { text: 'Ñ É ß Ø', size_mm: 6 }];
+  const cut = sound(make({ shape: 'paw', lines, cut_in: true, plate_mm: 3 }, 'alfa'), 'paw three lines');
+  for (const t of [slot, cut]) {
+    const all = [...t.flat.letters.map((g) => g.outer), ...t.flat.through];
+    all.forEach((a, i) => all.slice(i + 1).forEach((b) => assert.ok(!meet(a, b), 'outlines meet')));
+  }
+});
+
+test('a picture whose holes run into each other, and a back full of letters', () => {
+  const t = build({ ...base, shape: 'rounded', icon: { side: 'below', scale: 0.8 } }, { font: sheets.archivo, icon: smile, nozzle: 0.4 });
+  sound(t, 'smile');
+  const back = { lines: ['Please call my family', '+00 555 01 42 42', 'My name is Bølle', 'Thank you'], size_mm: 4, style: 'cut' };
+  sound(make({ shape: 'heart', back, border: { w_mm: 1.2, h_mm: 1 }, ring: { pos: 'sides', d_mm: 5, edge_mm: 3 } }, 'lobster'), 'long back');
+});
+
+test('nothing reaches the edge: letters without padding, a big pocket, text on the back', () => {
+  const inside = (t, outlines, least, label) => { for (const c of outlines) assert.ok(gap(c, t.flat.outer) > least, `${label}: ${gap(c, t.flat.outer)}`); };
+  const bare = sound(make({ shape: 'rect', margin_mm: 0 }), 'no padding');
+  inside(bare, bare.flat.letters.map((g) => g.outer), 0.4, 'no padding');
+  pressIn(bare, 0.15);
+  const nfc = sound(make({ shape: 'fish', pockets: ['nfc_25'], ring: { pos: 'corners', d_mm: 5, edge_mm: 3 } }, 'atkinson'), 'nfc');
+  inside(nfc, nfc.flat.cuts.flatMap((c) => c.groups.map((g) => g.outer)), 1, 'pocket');
+  const back = { lines: ['Please call my family', '+00 555 01 42 42', 'My name is Bølle', 'Thank you'], size_mm: 4, style: 'cut' };
+  const heart = sound(make({ shape: 'heart', back, border: { w_mm: 1.2, h_mm: 1 }, ring: { pos: 'sides', d_mm: 5, edge_mm: 3 } }, 'lobster'), 'back');
+  inside(heart, heart.flat.cuts.flatMap((c) => c.groups.map((g) => g.outer)), 0.6, 'back text');
 });
 
 test('press-in parts and OpenSCAD', async () => {

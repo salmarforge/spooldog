@@ -3,7 +3,7 @@
 
 import { box, moved, simplify } from './poly.js';
 import { bar, fieldOf, levelContours } from './field.js';
-import { DRAWN, drawn, plainOutline, towards, withTabs } from './shapes.js';
+import { DRAWN, drawn, plainOutline, plainRoom, towards, withTabs } from './shapes.js';
 
 const LEAST_CAP = 4;          // capital letters, mm
 const FIT_CAP = 6;            // and what a tag that fits itself to the name aims for
@@ -62,20 +62,27 @@ function bodyOf(shape, aspect, h, corner, m) {
 }
 
 // Where the holes go: outside a drawn shape, in from the edge of a plain one.
-function spotsOf(shape, outline, hole) {
+function spotsOf(shape, outline, hole, corner) {
   const b = box([outline]), isDrawn = !!DRAWN[shape], need = hole.r + hole.wall;
   const step = stepFor(b.w, b.h), clear = hole.r + 0.5;
   const field = isDrawn ? fieldOf([outline], { step, band: clear + 2, pad: clear + 4 }) : null;
   const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
   return towards(hole.pos).map(([dx, dy]) => {
     if (!isDrawn) {
-      if (hole.pos === 'top') return { x: cx, y: b.y1 - need };
-      if (hole.pos === 'corners') return { x: cx + Math.sign(dx) * (b.w / 2 - need - 0.5), y: b.y1 - need - 0.5 };
-      return { x: cx + Math.sign(dx) * (b.w / 2 - need - hole.half), y: cy };
+      // in from the edge or corner until the plate is all round it: a pill and an oval have no corner there
+      const room = plainRoom(shape, b.w, b.h, corner);
+      const fromTop = hole.pos === 'top' || hole.pos === 'corners', spare = hole.pos === 'corners' ? 0.5 : 0;
+      let x = hole.pos === 'top' ? 0 : b.w / 2 - need - spare - hole.half, y = fromTop ? b.h / 2 - need - spare : 0;
+      while ((x > 0 || y > 0) && !(room(x + hole.half, y, need) && room(x - hole.half, y, need))) {
+        if (hole.pos !== 'top') x -= 0.1;
+        if (fromTop) y -= 0.1;
+      }
+      return { x: cx + Math.sign(dx) * x, y: cy + y };
     }
     // in from outside until the hole nearly touches the shape
     let t = Math.hypot(b.w, b.h) / 2 + clear + 2;
-    while (t > 0 && field.at(cx + dx * t, cy + dy * t) > clear) t -= 0.1;
+    const along = hole.half ? [-1, -0.5, 0, 0.5, 1] : [0];      // all along a slot: a heart's lobes stand up beside its middle
+    while (t > 0 && along.every((s) => field.at(cx + dx * t + s * hole.half, cy + dy * t) > clear)) t -= 0.1;
     const x = cx + dx * t, y = cy + dy * t;
     let inside = t;
     while (inside > 0 && field.at(cx + dx * inside, cy + dy * inside) > -2) inside -= 0.2;
@@ -101,7 +108,7 @@ function frame(shape, aspect, h, job) {
     for (let n = 0; n < 4; n++) {
       if (tall < 8) return null;
       body = bodyOf(shape, aspect, tall, corner, rim + gap);
-      spots = hole ? spotsOf(shape, body.outline, hole) : [];
+      spots = hole ? spotsOf(shape, body.outline, hole, corner) : [];
       // how tall it will be with the tabs, without drawing them yet
       const o = box([body.outline]), reach = hole && DRAWN[shape] ? hole.r + hole.wall : 0;
       const over = Math.max(o.y1, ...(reach ? spots.map((p) => p.y + reach) : [])) - o.y0 - h;       // a size is the size of the whole tag, ring tab and all
@@ -111,9 +118,11 @@ function frame(shape, aspect, h, job) {
     outer = hole && DRAWN[shape] ? withTabs(body.outline, spots, hole.r + hole.wall, hole.half) : body.outline;
     const b = box([body.outline]), step = stepFor(b.w, b.h);
     const f = fieldOf([body.outline], { step, band: rim + gap + 2 * step, pad: 1 });
-    // a hole inside the shape gets the rim round it too
+    if (spots.length > 1 && Math.abs(spots[1].x - spots[0].x) < 2 * (hole.r + hole.half) + 2) return null;
+    // a hole inside the shape gets the rim round it too, all the way out to the edge so that no sliver of field is behind it
     if (hole && !DRAWN[shape]) {
-      const holes = spots.map((s) => bar(s.x - hole.half, s.y, s.x + hole.half, s.y, hole.r));
+      const out = towards(hole.pos), far = b.w + b.h;
+      const holes = spots.flatMap((s, i) => [bar(s.x - hole.half, s.y, s.x + hole.half, s.y, hole.r), bar(s.x, s.y, s.x + out[i][0] * far, s.y + out[i][1] * far, hole.r)]);
       f.each((v, x, y) => holes.reduce((a, d) => Math.max(a, -d(x, y)), v));
     }
     const inner = largest(f, -rim);

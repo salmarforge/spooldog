@@ -1,7 +1,7 @@
 // Closed bodies out of flat outlines: plates with soft edges and cuts, and letters. Corners are shared between the
 // walls and the faces, so a body has no gaps.
 
-import { reversed, triangulate } from './poly.js';
+import { crossesItself, reversed, triangulate } from './poly.js';
 
 export class Mesh {
   constructor() {
@@ -131,7 +131,7 @@ export function softest(c, e) {
       const j = (i + 2) % c.length;
       ok = (c[j] - c[i]) * (s[j] - s[i]) + (c[j + 1] - c[i + 1]) * (s[j + 1] - s[i + 1]) > 0;
     }
-    if (ok) return e;
+    if (ok && !crossesItself(s)) return e;
   }
   return 0;
 }
