@@ -82,8 +82,13 @@ def _add_archive_entry(tree, name, size, full, is_dir):
 TAR_EXT = (".tar", ".tgz", ".tar.gz")     # read with the standard library, like zip
 
 
+def pack_stamp(st):
+    """What tells a pack from another put in its place: a copy that keeps dates can't keep the change time."""
+    return st.st_mtime_ns, st.st_size, st.st_ctime_ns, st.st_ino
+
+
 @lru_cache(maxsize=2048)
-def archive_index(path, mtime):
+def archive_index(path, stamp):
     """{dir: {'dirs': set, 'files': [(name, size, full name in the archive)]}}, junk removed."""
     tree = {"": {"dirs": set(), "files": []}}
     if ext_of(path) == ".zip":
@@ -105,7 +110,7 @@ def archive_index(path, mtime):
 
 
 def archive_tree(path):
-    return archive_index(path, os.stat(path).st_mtime)
+    return archive_index(path, pack_stamp(os.stat(path)))
 
 
 def read_member(disk, full):
@@ -352,5 +357,10 @@ def path_exists(rel):
 
 def version_of(rel):
     disk, _inner = resolve(rel)
-    st = os.stat(disk)
-    return f"{int(st.st_mtime)}-{st.st_size}"
+    return file_version(disk, os.stat(disk))
+
+
+def file_version(name, st):
+    v = f"{int(st.st_mtime)}-{st.st_size}"
+    return f"{v}-{st.st_ctime_ns}" if ext_of(name) in ARCH_EXT else v
+

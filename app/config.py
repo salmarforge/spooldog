@@ -214,6 +214,11 @@ def ext_of(name):
     return os.path.splitext(name)[1].lower()
 
 
+def same_version(stored, now):
+    """Also true for a pack's version saved before it carried the change time."""
+    return now == stored or bool(stored) and now.startswith(stored + "-")
+
+
 def stem_of(path):
     base = path.rsplit("/", 1)[-1]
     return base[:-7] if base.lower().endswith(".tar.gz") else os.path.splitext(base)[0]

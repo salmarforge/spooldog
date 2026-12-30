@@ -1,5 +1,9 @@
 # What's new
 
+## 2026-12-30
+### Fixed
+- **A pack swapped for another with the same date shows its new contents** without a restart.
+
 ## 2026-12-29
 ### New
 - **Move the text on the back of a tag:** turn it over and drag the text where you want it. It stays on the tag and off the ring hole.
