@@ -18,7 +18,9 @@ import versions
 from config import (
     ARCH_EXT, CACHE, CAD_EXT, DATA, GCODE_EXT, MODEL_EXT, ROOT, AppError, catalog, ext_of, is_junk, log, mem_mb,
 )
-from library_read import INDEX_WAKE, archive_index, archive_tree, fs_lock, is_protected, path_exists, read_member
+from library_read import (
+    INDEX_WAKE, archive_index, archive_tree, file_version, fs_lock, is_protected, pack_stamp, path_exists, read_member,
+)
 from names import fold, odd_name, shown_name
 from library_changes import repath, trash_purge
 
@@ -136,7 +138,7 @@ def _walk(base, pre, found, old=None):
             full_f = os.path.join(dirpath, fn)
             try:
                 st = os.stat(full_f)
-                v = f"{int(st.st_mtime)}-{st.st_size}"
+                v = file_version(fn, st)
             except OSError:
                 continue
             stats[p] = (st.st_size, int(st.st_mtime), int(st.st_ctime))
@@ -153,7 +155,7 @@ def _walk(base, pre, found, old=None):
                         stats[it[1]] = old_stats[it[1]]
                     continue
                 try:
-                    tree = archive_index(full_f, st.st_mtime)
+                    tree = archive_index(full_f, pack_stamp(st))
                     for d, node in tree.items():
                         for name, size, _full in node["files"]:
                             k = "model" if ext_of(name) in MODEL_EXT | CAD_EXT else "gcode" if ext_of(name) in GCODE_EXT else None

@@ -8,7 +8,7 @@ import sources
 import scanner
 import tags
 from config import ARCH_EXT, CAD_EXT, FILAMENT_FILE, GCODE_EXT, IMAGE_EXT, MODEL_EXT, ext_of, is_junk, NotFound, ValidationError
-from library_read import archive_tree, file_kind, gcode_facts, resolve, version_of
+from library_read import archive_tree, file_kind, file_version, gcode_facts, resolve, version_of
 from library_index import get_index
 
 # ------------------------------------------------------------------ Directory listing
@@ -66,7 +66,7 @@ def list_dir(rel, show_hidden=False):
                 out["folders"].append({"name": e.name, "path": p, "v": int(st.st_mtime)})
                 continue
             x = ext_of(e.name)
-            item = {"name": e.name, "path": p, "size": st.st_size, "v": f"{int(st.st_mtime)}-{st.st_size}"}
+            item = {"name": e.name, "path": p, "size": st.st_size, "v": file_version(e.name, st)}
             if x in ARCH_EXT:
                 item["kind"] = x[1:].upper()
                 out["archives"].append(item)

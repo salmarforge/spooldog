@@ -31,7 +31,7 @@ class PrintAgain(unittest.TestCase):
         old = qs.q_add({"path": PATH, "title": "Hook", "scale": 120, "copies": 3, "note": "4 walls",
                         "size": [10, 20, 30], "estimate": {"grams": 40, "minutes": 60, "profile": "strong"},
                         "colours": [{"slot": 1, "hex": "#2F6B3A", "colour": "Forest", "material": "PETG"}]})
-        qs.q_change(old["id"], {"outcome": "failed", "minutes": 20, "grams": 9})
+        qs.q_change(old["id"], {"outcome": "failed", "minutes": 20, "used_g": 9})
         qs.q_change(old["id"], {"log": "Lifted at one corner."})
         qs.q_change(old["id"], {"log": "Sent to the printer from the site."})
         self.old = old["id"]

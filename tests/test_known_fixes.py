@@ -1188,5 +1188,30 @@ class QueueColoursAndMoves(unittest.TestCase):
             queue_items.q_add({"path": "Moved/never.stl"})
 
 
+class SwappedPack(unittest.TestCase):
+    """A pack put in another's place by a copy that keeps dates."""
+
+    def put(self, name, text):
+        path = os.path.join(config.ROOT, "Swap", "pack.zip")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr(name, text)
+        os.utime(path, (1_600_000_000, 1_600_000_000))
+        time.sleep(0.05)     # change times move in small steps
+
+    def test_new_contents_show_and_an_unchanged_pack_is_read_once(self):
+        seen = []
+        for name, text in (("one.txt", "first"), ("two.txt", "other"), ("three.txt", "a longer one")):
+            self.put(name, text)
+            self.assertEqual(library.read_bytes(f"Swap/pack.zip/{name}"), text.encode())
+            seen.append(library.version_of("Swap/pack.zip"))
+        self.assertEqual(len(set(seen)), 3, "what is kept by version is made again")
+        reads = library.archive_index.cache_info().misses
+        library.read_bytes("Swap/pack.zip/three.txt")
+        self.assertEqual(library.archive_index.cache_info().misses, reads)
+        self.assertTrue(config.same_version("1600000000-9", "1600000000-9-5"), "saved before: not redone")
+        self.assertFalse(config.same_version("1600000000-9-4", "1600000000-9-5"))
+
+
 if __name__ == "__main__":
     unittest.main()
