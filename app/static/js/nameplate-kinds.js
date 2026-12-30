@@ -26,6 +26,17 @@ export function applyKind(form, id) {
   const kind = kindOf(form);
   Object.assign(form, SHAPE_DEFAULTS, { ...LETTER_DEFAULTS, back: form.back }, BASE, { pockets: [], icon: null }, kind.set);
   form.lines.forEach((l, i) => { l.size = kind.sizes[i]; });
+  if (id === 'pet' && form.qr && form.qr === form.spoolQr) form.qr = '';     // a spool's link is no pet's
+}
+
+const KEEP = 'nameplateForm';
+
+// What is typed and picked outlives a reload of the page, or a phone dropping it while another app is in front.
+export function keepForm(form, win = window) {
+  try { Object.assign(form, JSON.parse(win.sessionStorage.getItem(KEEP))); } catch { /* starts empty */ }
+  const keep = () => { try { win.sessionStorage.setItem(KEEP, JSON.stringify(form)); } catch { /* not kept */ } };
+  win.addEventListener('pagehide', keep);
+  win.addEventListener('visibilitychange', keep);
 }
 
 const KEY = 'nameplateStyle';

@@ -1,5 +1,12 @@
 # What's new
 
+## 2026-12-30
+### Fixed
+- **What you typed for a tag survives a reload** of the page, also when a phone reloads it after you were in another app.
+- **A spool's QR code stays off your pet tag** when you go from a spool's two-colour tag to Pet tag.
+- **The QR code and pocket hints say when a tag grows:** with a set size it stays that big.
+- **No dead Turn over button** in a browser that cannot show 3D.
+
 ## 2026-12-29
 ### New
 - **Move the text on the back of a tag:** turn it over and drag the text where you want it. It stays on the tag and off the ring hole.
