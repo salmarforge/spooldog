@@ -363,4 +363,3 @@ def version_of(rel):
 def file_version(name, st):
     v = f"{int(st.st_mtime)}-{st.st_size}"
     return f"{v}-{st.st_ctime_ns}" if ext_of(name) in ARCH_EXT else v
-
