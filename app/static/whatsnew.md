@@ -1,5 +1,10 @@
 # What's new
 
+## 2026-12-31
+### Fixed
+- **“Use my style” no longer puts a spool's link on a pet tag.**
+- **When a QR code does not fit on a tag, the message now says what to change.**
+
 ## 2026-12-30
 ### Fixed
 - **A tag no longer fails with "This shape could not be built"** for a long name in a script font, a long text on the back, or a ring hole at the left of a small designed tag.
