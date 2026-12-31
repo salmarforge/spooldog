@@ -31,6 +31,8 @@ That covers every POST, PUT, PATCH and DELETE on the site - uploads, adding to t
 renaming, deleting, Setup changes, agent requests and the MCP interface. An upload is refused before
 any of it is read. The wish page for others is not offered at all, and its port stays closed.
 
+The one exception is a visitor's own SVG logo for a tag: the outlines come back and nothing is kept.
+
 The refusal happens in one place in the server, in front of every route, and only a list of reading
 addresses is open. So a route added later is closed in the demo until somebody decides to open it.
 The page shows a small **Demo** mark, and the notice appears wherever an action was refused.

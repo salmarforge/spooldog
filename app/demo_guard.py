@@ -1,7 +1,7 @@
 """The demo's look-only mode: SPOOLDOG_DEMO_READONLY=1 together with SPOOLDOG_DEMO=1.
 
 One gate, run before any route: only the addresses below are open, and only for reading.
-Everything else - every POST, PUT, PATCH and DELETE, an upload before its body is read, and any
+Everything else - every other POST, PUT, PATCH and DELETE, an upload before its body is read, and any
 address that is not on this list - is answered with the same plain sentence. A route added later
 is closed in the demo until somebody puts it here on purpose.
 
@@ -58,6 +58,10 @@ READ_RE = tuple(re.compile(rx) for rx in (
 ))
 
 
+# Asked with a POST because of its size, and only answers: the outlines of a visitor's own logo, kept nowhere.
+READ_POST = frozenset({"/api/nameplate/icon"})
+
+
 def _inside_static(path):
     """GET of a file of the site itself (its page, its scripts, its pictures): reading."""
     p = posixpath.normpath(urllib.parse.unquote(path if path not in ("", "/") else "/index.html")).lstrip("/")
@@ -78,6 +82,8 @@ def _inside_guide(path):
 
 
 def reading(method, path):
+    if method == "POST" and path in READ_POST:
+        return True
     if method not in ("GET", "HEAD"):
         return False
     if path in READ or any(rx.match(path) for rx in READ_RE):
