@@ -222,6 +222,28 @@ test('nothing reaches the edge: letters without padding, a big pocket, text on t
   inside(heart, heart.flat.cuts.flatMap((c) => c.groups.map((g) => g.outer)), 0.6, 'back text');
 });
 
+test('a designed tag that fits its text grows once for a code or a pocket, and quickly', () => {
+  for (const shape of SHAPES.filter((s) => s !== 'letters')) {
+    for (const spec of [{ qr: 'x' }, { pockets: ['nfc_25'] }]) {
+      make({ shape, inlay: true });
+      const from = performance.now(), t = sound(make({ shape, inlay: true, ...spec }), `${shape} ${Object.keys(spec)}`);
+      assert.equal(t.problem, '', shape);
+      assert.ok(t.size_mm[1] < 80, `${shape}: ${t.size_mm}`);
+      assert.ok(performance.now() - from < 2500, `${shape}: ${performance.now() - from} ms`);
+    }
+  }
+});
+
+test('the toes of a small paw stay off its border', () => {
+  for (const size of [{ w_mm: 22, whole: true }, { h_mm: 22, whole: true }, { h_mm: 30, whole: true }, undefined]) {
+    for (const w_mm of [0.8, 1.2, 3]) {
+      const t = sound(make({ shape: 'paw', size, lines: [{ text: 'I', size_mm: 9 }], border: { w_mm, h_mm: 1 } }), `paw ${w_mm}`);
+      for (const g of t.flat.letters) assert.ok(gap(g.outer, t.flat.ring[0]) > 0.4, `border ${w_mm}: ${gap(g.outer, t.flat.ring[0])}`);
+      if (size && size.w_mm && w_mm === 1.2) assert.equal(t.flat.letters.length, 5, 'and are still there');
+    }
+  }
+});
+
 test('press-in parts and OpenSCAD', async () => {
   const tag = make({ shape: 'heart' });
   const bytes = Buffer.from(await pressIn(tag, 0.15).arrayBuffer());
@@ -229,6 +251,9 @@ test('press-in parts and OpenSCAD', async () => {
   writeFileSync(file, bytes);
   assert.deepEqual(JSON.parse(python(`import json, zipfile; z = zipfile.ZipFile(${JSON.stringify(file)}); assert z.testzip() is None; print(json.dumps(z.namelist()))`)),
     ['plate.stl', 'letters.stl', 'README.txt']);
+  const flushBack = async (style) => pressIn(make({ back: { lines: ['555'], size_mm: 4, style } }), 0.15).text();
+  assert.match(await flushBack('flush'), /fill with paint/);
+  assert.doesNotMatch(await flushBack('cut'), /fill with paint/);
   assert.throws(() => pressIn(make({ border: { w_mm: 1.2, h_mm: 1 } }), 0.15), /raised border/);
   assert.throws(() => pressIn(make({ plate_mm: 1.2 }), 0.15), /too thin/);
   const scad = await openScad(tag, { plate: '#112233', text: '#FFEEDD' }, null).text();

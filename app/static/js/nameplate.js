@@ -994,7 +994,7 @@ export function initNameplate() {
     const spec = tagSpec(typedLines());
     const made = await live.make({ job: kind, spec, tol, colours: spec.colours });
     say(made.error ? 'bad' : '', made.error);
-    return made.error ? null : { file: made.file, name: plateName().replace(/[\\/:*?"<>|]+/g, '-') };
+    return made.error ? null : { file: made.file, paint: made.paint, name: plateName().replace(/[\\/:*?"<>|]+/g, '-') };
   }), (message) => say('bad', message));
   $('plateBtn').onclick = () => go('#np');
 }

@@ -63,6 +63,29 @@ class NameplateIconTest(unittest.TestCase):
         self.assertEqual(self._logo(f'<g transform="scale(100)">{points(100)}</g>'), plain)
         self.assertEqual(self._logo(points(24), "0 0 1 1"), plain)
 
+    def test_arcs_and_smooth_curves(self):
+        import nameplate
+
+        def extent(d):
+            (c,), _ = nameplate._svg_contours(f'<svg viewBox="0 0 24 24"><path d="{d}"/></svg>')
+            xs, ys = zip(*c)
+            return [round(v, 1) for v in (min(xs), max(xs), min(ys), max(ys))]
+
+        self.assertEqual(extent("M2 12A10 10 0 1 1 22 12A10 10 0 1 1 2 12Z"), [2, 22, 2, 22])
+        self.assertEqual(extent("M2 12a10 10 0 0120 0z"), [2, 22, 2, 12])      # flags written together
+        self.assertEqual(extent("M0 12C0 4 12 4 12 12S24 20 24 12L12 24Z")[1:], [24, 6, 24])
+        self.assertEqual(extent("M0 12Q6 0 12 12T24 12L12 24Z"), [0, 24, 6, 24])
+
+    def test_a_colour_set_by_a_class_is_read(self):
+        dot = '<circle cx="12" cy="12" r="5"/>'
+        sheet = '<defs><style>.a, .cls-1 { fill: none; stroke: #000 }</style></defs>'
+        self.assertEqual(self._logo(f'{sheet}<rect class="cls-1" width="24" height="24"/>{dot}'), self._logo(dot))
+
+    def test_a_logo_with_no_size_has_smooth_curves(self):
+        status, out = nameplate.api_icon({"svg": '<svg><path d="M0 1C0 0 2 0 2 1C2 2 0 2 0 1Z"/></svg>'})
+        self.assertEqual(status, 200, out)
+        self.assertGreater(len(out["groups"][0]["outer"]), 80)
+
     def test_a_line_after_a_closed_shape_starts_where_that_began(self):
         self.assertEqual(self._logo('<path d="M0 0h9v9zl-5 0l0 -5z"/>'), (200, [(3, 0), (3, 0)]))
 

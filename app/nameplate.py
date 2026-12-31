@@ -72,8 +72,7 @@ _SVG_SHAPE_ERROR = (
     "ellipses or polygons."
 )
 _SVG_UNSUPPORTED_ERROR = (
-    "This SVG uses shapes we cannot build. Keep it to paths made of straight lines and simple curves, "
-    "rectangles, circles and polygons."
+    "This SVG uses shapes we cannot build. Keep it to filled paths, rectangles, circles and polygons."
 )
 
 
@@ -841,6 +840,46 @@ def _svg_style(elem, name):
     return (found or _svg_attr(elem, name) or "").strip().lower()
 
 
+def _svg_apply_classes(root):
+    """What a <style> sheet says about fill and display, written onto the shapes it names (.a, path, path.a, #id).
+    What a shape's own style says still wins."""
+    rules = {}
+    order = 0
+    for sheet in root.iter():
+        if _svg_local_name(sheet.tag) != "style":
+            continue
+        css = re.sub(r"/\*.*?(\*/|$)", " ", "".join(sheet.itertext()), flags=re.S)
+        for block in css.split("}"):
+            selectors, _, body = block.partition("{")
+            said = {}
+            for part in body.split(";"):
+                key, _, value = part.partition(":")
+                if key.strip().lower() in ("fill", "fill-rule", "display") and value.strip():
+                    said[key.strip().lower()] = value.strip()
+            if not said:
+                continue
+            for selector in selectors.split(","):
+                order += 1
+                rank = 2 if "#" in selector else 1 if "." in selector else 0
+                have = rules.setdefault(selector.strip(), {})
+                for name, value in said.items():
+                    have[name] = ((rank, order), value)
+    if not rules:
+        return
+    for elem in root.iter():
+        tag = str(elem.tag).rsplit("}", 1)[-1]
+        names = [tag, "#" + (elem.get("id") or "")]
+        for cls in (elem.get("class") or "").split():
+            names += ["." + cls, f"{tag}.{cls}"]
+        said = {}
+        for selector in names:
+            for name, ranked in rules.get(selector, {}).items():
+                said[name] = max(said.get(name, ranked), ranked)
+        if said:
+            css = "".join(f"{name}:{value};" for name, (_, value) in said.items())
+            elem.set("style", css + (elem.get("style") or ""))
+
+
 def _svg_len(value, default: float = 0.0) -> float:
     """A user-unit length, with the few units SVG lets a logo author write."""
     s = str(value).strip().lower()
@@ -940,14 +979,55 @@ def _flatten_cubic(p0, p1, p2, p3, tol, out, depth: int = 0):
     _flatten_cubic(mid, m123, m23, p3, tol, out, depth + 1)
 
 
+def _flatten_arc(p0, rx, ry, turn, large, sweep, p1, tol, out):
+    """An SVG arc as cubics of a quarter turn at most, into `out` (excluding p0, including p1)."""
+    rx, ry = abs(rx), abs(ry)
+    if not all(math.isfinite(v) for v in (*p0, *p1, rx, ry, turn)):
+        raise ValueError(_SVG_UNSUPPORTED_ERROR)
+    cos, sin = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    hx, hy = 0.5 * (p0[0] - p1[0]), 0.5 * (p0[1] - p1[1])
+    x, y = cos * hx + sin * hy, cos * hy - sin * hx
+    reach = math.hypot(x / rx, y / ry) if rx and ry else 0.0
+    if not 0.0 < reach < _MAX_SVG_REACH:      # no radius or nowhere to go: a straight line
+        out.append(p1)
+        return
+    if reach > 1.0:                            # radii too small to get there are grown until they do
+        rx, ry = rx * reach, ry * reach
+    ux, uy = x / rx, y / ry
+    off = math.sqrt(max(0.0, 1.0 / (ux * ux + uy * uy) - 1.0)) * (-1.0 if large == sweep else 1.0)
+    cu, cv = off * uy, -off * ux               # the centre, on the circle the ellipse is stretched from
+    a0 = math.atan2(uy - cv, ux - cu)
+    delta = math.atan2(-uy - cv, -ux - cu) - a0
+    if sweep and delta < 0.0:
+        delta += 2.0 * math.pi
+    elif not sweep and delta > 0.0:
+        delta -= 2.0 * math.pi
+    mx, my = 0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1])
+
+    def place(u, v):
+        return (mx + cos * rx * (u + cu) - sin * ry * (v + cv), my + sin * rx * (u + cu) + cos * ry * (v + cv))
+
+    steps = max(1, math.ceil(abs(delta) / (0.5 * math.pi) - 1e-9))
+    step = delta / steps
+    k = 4.0 / 3.0 * math.tan(step / 4.0)
+    start = p0
+    for n in range(steps):
+        a, b = a0 + n * step, a0 + (n + 1) * step
+        end = p1 if n == steps - 1 else place(math.cos(b), math.sin(b))
+        _flatten_cubic(start, place(math.cos(a) - k * math.sin(a), math.sin(a) + k * math.cos(a)),
+                       place(math.cos(b) + k * math.sin(b), math.sin(b) - k * math.cos(b)), end, tol, out)
+        start = end
+
+
 def _svg_path_contours(d: str, tol: float):
-    """Closed contours from an SVG path, straight lines and simple curves only."""
+    """Closed contours from an SVG path."""
     tokens = _SVG_TOKEN_RE.findall(d)
     contours = []
     poly = []
     cur = [0.0, 0.0]
     start = [0.0, 0.0]
     ctrl = None
+    drawn = ""          # the command before this one: S and T mirror its control point
     cmd = None
     i = 0
 
@@ -958,6 +1038,18 @@ def _svg_path_contours(d: str, tol: float):
         value = float(tokens[i][1])
         i += 1
         return value
+
+    def flag() -> bool:
+        """An arc's 0 or 1, which may be written against what follows: "011 5" is 0, 1, 1, 5."""
+        nonlocal i
+        number = tokens[i][1] if i < len(tokens) else ""
+        if number[:1] not in ("0", "1"):
+            raise ValueError(_SVG_INVALID_ERROR)
+        if len(number) > 1:
+            tokens[i] = ("", number[1:])
+        else:
+            i += 1
+        return number[0] == "1"
 
     def move_to(x: float, y: float):
         cur[0], cur[1] = x, y
@@ -984,9 +1076,9 @@ def _svg_path_contours(d: str, tol: float):
                 contours.append(poly)
             poly = [(start[0], start[1])]       # a line right after this starts here
             move_to(start[0], start[1])
-            ctrl = None
+            drawn = upper
             continue
-        if upper not in "MLHVQC":
+        if upper not in "MLHVQCSTA":
             raise ValueError(_SVG_UNSUPPORTED_ERROR)
         if upper == "M":
             if len(poly) >= 3:
@@ -998,7 +1090,6 @@ def _svg_path_contours(d: str, tol: float):
             move_to(x, y)
             start = [cur[0], cur[1]]
             poly = [(cur[0], cur[1])]
-            ctrl = None
         elif upper in "LVH":
             if upper == "H":
                 x, y = take(), cur[1]
@@ -1011,24 +1102,44 @@ def _svg_path_contours(d: str, tol: float):
                 y += cur[1]
             move_to(x, y)
             poly.append((x, y))
-            ctrl = None
-        elif upper == "Q":
-            x1, y1 = take(), take()
+        elif upper == "A":
+            rx, ry, turn = take(), take(), take()
+            large, sweep = flag(), flag()
             x, y = take(), take()
             if rel:
-                x1 += cur[0]
-                y1 += cur[1]
+                x += cur[0]
+                y += cur[1]
+            _flatten_arc((cur[0], cur[1]), rx, ry, turn, large, sweep, (x, y), tol, poly)
+            move_to(x, y)
+        elif upper in "QT":
+            if upper == "Q":
+                x1, y1 = take(), take()
+                if rel:
+                    x1 += cur[0]
+                    y1 += cur[1]
+            elif drawn in ("Q", "T"):
+                x1, y1 = 2.0 * cur[0] - ctrl[0], 2.0 * cur[1] - ctrl[1]
+            else:
+                x1, y1 = cur[0], cur[1]
+            x, y = take(), take()
+            if rel:
                 x += cur[0]
                 y += cur[1]
             _flatten_quad((cur[0], cur[1]), (x1, y1), (x, y), tol, poly)
             move_to(x, y)
             ctrl = (x1, y1)
         else:
-            x1, y1, x2, y2 = take(), take(), take(), take()
-            x, y = take(), take()
+            if upper == "C":
+                x1, y1 = take(), take()
+                if rel:
+                    x1 += cur[0]
+                    y1 += cur[1]
+            elif drawn in ("C", "S"):
+                x1, y1 = 2.0 * cur[0] - ctrl[0], 2.0 * cur[1] - ctrl[1]
+            else:
+                x1, y1 = cur[0], cur[1]
+            x2, y2, x, y = take(), take(), take(), take()
             if rel:
-                x1 += cur[0]
-                y1 += cur[1]
                 x2 += cur[0]
                 y2 += cur[1]
                 x += cur[0]
@@ -1036,6 +1147,7 @@ def _svg_path_contours(d: str, tol: float):
             _flatten_cubic((cur[0], cur[1]), (x1, y1), (x2, y2), (x, y), tol, poly)
             move_to(x, y)
             ctrl = (x2, y2)
+        drawn = upper
 
     if len(poly) >= 3:
         contours.append(poly)
@@ -1135,11 +1247,20 @@ def _svg_contours(text: str):
         raise ValueError(_SVG_INVALID_ERROR) from None
     if _svg_local_name(root.tag) != "svg":
         raise ValueError("This does not look like an SVG logo.")
+    _svg_apply_classes(root)
     view = _svg_attr(root, "viewBox")
     numbers = _svg_numbers(view) if view else []
     vb_w = abs(numbers[2]) if len(numbers) == 4 else _svg_len(_svg_attr(root, "width") or "0")
     vb_h = abs(numbers[3]) if len(numbers) == 4 else _svg_len(_svg_attr(root, "height") or "0")
     size = max(vb_w, vb_h)
+    if not 0.0 < size < _MAX_SVG_REACH:      # no size written: go by what is drawn, roughly
+        rough = []
+        try:
+            _svg_walk(root, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), math.inf, False, rough)
+        except RecursionError:
+            pass                              # drawing it says so
+        xs, ys = [x for c in rough for x, _ in c], [y for c in rough for _, y in c]
+        size = max(max(xs) - min(xs), max(ys) - min(ys)) if xs else 0.0
     tol = 0.5 * _ICON_FLAT_TOL * (size if 0.0 < size < _MAX_SVG_REACH else 100.0)
     try:
         return _svg_drawn(root, tol)

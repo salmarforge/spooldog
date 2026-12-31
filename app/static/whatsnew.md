@@ -2,6 +2,14 @@
 
 ## 2026-12-31
 ### Fixed
+- **A designed tag with a QR code or pocket** that fits its text now grows until there is room, on every shape, and each change shows without the long wait.
+- **Press-in parts say that flush text on the back has to be painted**, as it is cut into the plate and has no loose letters.
+- **The toes of a small paw** no longer touch a raised border. Where the border leaves no room for them, they are left out.
+- **A logo drawn with arcs or smooth curves** can now be used on a tag.
+- **A logo whose colours are set by a style class** no longer turns an outline into a solid shape.
+- **A logo file with no size written in it** has smooth curves.
+- **Typing a name with your own logo on the tag** no longer sends the logo again at every key.
+- **The public demo takes your own logo** for a tag; nothing of it is saved.
 - **“Use my style” no longer puts a spool's link on a pet tag.**
 - **When a QR code does not fit on a tag, the message now says what to change.**
 

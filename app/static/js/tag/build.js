@@ -165,6 +165,23 @@ function drawnPlate(shape, aspect, h, hole) {
   return made;
 }
 
+// The toes of a shape h mm high, made smaller where they come within `clear` of its edge; with one too small to print, none.
+function marksOff(shape, aspect, h, clear) {
+  const { marks, field } = unit(shape, aspect);
+  const put = marks.map((m) => moved(m, h, 0, 0)).map((m) => {
+    if (!clear) return m;
+    const b = box([m]), x = (b.x0 + b.x1) / 2, y = (b.y0 + b.y1) / 2;
+    for (let k = 1; k * b.w >= 1; k -= 0.04) {
+      const c = moved(m, k, x * (1 - k), y * (1 - k));
+      let ok = true;
+      for (let i = 0; ok && i < c.length; i += 2) ok = field.at(c[i] / h, c[i + 1] / h) * h <= -clear;
+      if (ok) return c;
+    }
+    return null;
+  });
+  return put.every(Boolean) ? put : [];
+}
+
 function placeDrawn(job) {
   const { shape, points, hole, pad, size } = job;
   const def = DRAWN[shape];
@@ -193,7 +210,7 @@ function placeDrawn(job) {
     const p = drawnPlate(shape, aspect, h, hole), b = box([p.outer]);
     const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
     return { k: f.k, dx: f.dx - cx, dy: f.dy - cy, w: b.w, h: b.h, outer: moved(p.outer, 1, -cx, -cy), spots: p.spots.map(([x, y]) => [x - cx, y - cy]),
-      marks: unit(shape, aspect).marks.map((m) => moved(m, h, -cx, -cy)) };
+      marks: marksOff(shape, aspect, h, job.rim).map((m) => moved(m, 1, -cx, -cy)) };
   };
   if (!size) {
     let win = null;
@@ -479,7 +496,9 @@ function assemble(spec, res) {
   if (made.anchor) points.push(...made.anchor);
   const hole = holesOf(spec, set.edge, rim && rim.w);
   const pad = Math.max(num(spec.margin_mm, 4), 0.6, set.edge ? set.edge + 0.5 : 0, rim ? rim.w + 0.8 : 0) + set.outline + bolden;
-  const job = { shape: set.shape, points, area: whole, hole, pad, corner: set.corner, size: set.size };
+  const job = { shape: set.shape, points, area: whole, hole, pad, corner: set.corner, size: set.size,
+    // what stands on a drawn shape, like toes, stays off the border, or with its outline on the plate
+    rim: (rim ? rim.w + 0.5 : set.outline ? set.edge + 0.3 : 0) + set.outline + bolden };
 
   if (set.inlay) job.pad = Math.min(5, Math.max(0.5, num(spec.margin_mm, 2) * 0.48)) + bolden;
 
@@ -490,16 +509,46 @@ function assemble(spec, res) {
   const letterGroups = outlineLetters ? joined(outlineLetters, 0.01) : null;
 
   let place = null, back = null, problem = '';
+  const none = () => refuse(set.size ? 'The name does not fit on a plate this size. Make it bigger, or use less padding.' : 'This shape cannot take that name. Try another shape.');
+  const laid = (p) => { made = p.made; whole = box([...made.contours, ...made.icon]); return backSide(p); };
+  if (set.inlay) {
+    place = placeInlay(job, ways) || none();
+    back = laid(place);
+    problem = back.problem;
+    if (!back.ok && !set.size) roomBehind();
+  }
+
+  // A designed tag that fits itself to the name grows until the code and the pockets fit too. Drawing one is slow, so
+  // the height is worked out on the outline there is, made bigger, and only the tags that come out of that are drawn.
+  function roomBehind() {
+    const most = code || pockets.length ? 160 : place.h * 1.35, high = (n) => 32 * 1.035 ** n;      // in steps, as the outlines are kept
+    let low = Math.floor(Math.log(place.h / 32) / Math.log(1.035)), good = null, p = place;
+    const top = Math.floor(Math.log(most / 32) / Math.log(1.035));
+    const fits = (n) => {
+      const s = high(n) / p.h, big = { ...p, k: p.k * s, dx: p.dx * s, dy: p.dy * s, outer: moved(p.outer, s, 0, 0), spots: p.spots.map(([x, y]) => [x * s, y * s]) };
+      return laid(big).ok;
+    };
+    for (let tries = 0; tries < 6; tries++) {
+      let lo = low, hi = good === null ? top : good;      // lo has no room, hi has or is the last
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (fits(mid)) hi = mid; else lo = mid; }
+      if (hi === good || hi <= low) break;
+      const next = placeInlay(job, ways, high(hi));
+      if (!next) break;
+      const b = laid(next);
+      if (b.ok) { good = hi; place = next; back = b; problem = ''; } else low = hi;
+      p = next;
+    }
+  }
+
   // a plate that fits itself to the name grows until the code and the pockets fit too
-  for (let more = 0; more < 26; more += more < 4 ? 1 : 2) {
-    if (!set.inlay) job.pad = pad + more;
-    const p = set.inlay ? placeInlay(job, ways, 1 + more * 0.035) : set.shape === 'letters' ? placeLetters(job, letterGroups) : convex ? placePlain(job) : placeDrawn(job);
+  for (let more = 0; !set.inlay && more < 26; more += more < 4 ? 1 : 2) {
+    job.pad = pad + more;
+    const p = set.shape === 'letters' ? placeLetters(job, letterGroups) : convex ? placePlain(job) : placeDrawn(job);
     if (!p) {
       if (place) break;
-      refuse(set.size ? 'The name does not fit on a plate this size. Make it bigger, or use less padding.' : 'This shape cannot take that name. Try another shape.');
+      none();
     }
     if (!p.outer) p.outer = plainOutline(set.shape, p.w, p.h, set.corner, set.edge);
-    if (p.made) { made = p.made; whole = box([...made.contours, ...made.icon]); }
     const b = backSide(p);
     if (!place || b.ok) { place = p; back = b; problem = b.problem; }
     if (b.ok || set.size || (!code && !pockets.length && more > 8)) break;

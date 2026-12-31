@@ -99,7 +99,8 @@ export function pressIn(model, tol) {
   return zip([['plate.stl', stl(plate)], ['letters.stl', stl(loose)], ['README.txt', new TextEncoder().encode(
     'Print plate.stl in one colour and letters.stl in another, both as they lie.\n'
     + `Press the letters into the recess. It is ${depth} mm deep and ${tol} mm wider than each letter.\n`
-    + 'If they are too tight, download again with a larger tolerance.\n')]]);
+    + 'If they are too tight, download again with a larger tolerance.\n'
+    + (f.cuts.some((c) => c.flush) ? 'The text on the back has no loose letters, they would be too thin to press in: it is cut into the plate, to fill with paint.\n' : ''))]]);
 }
 
 const g2 = (v) => String(Math.round(v * 1000) / 1000);
