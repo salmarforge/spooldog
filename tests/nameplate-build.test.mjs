@@ -89,7 +89,7 @@ test('letter styles, the back, pictures and pockets build closed on every shape'
       flushBack: { face_down: true, back: { ...back, style: 'flush' } }, code: { qr: 'x' }, pockets: { pockets: ['magnet_6x2'] },
     })) sound(make({ shape, lines, ...spec }), `${shape} ${label}`);
   }
-  assert.match(make({ qr: 'x', shape: 'bone', size: { h_mm: 22 } }).problem, /no room for a QR code/);
+  assert.match(make({ qr: 'x', shape: 'bone', size: { h_mm: 22 } }).problem, /no room for a QR code.*Fits the text/);
   assert.match(make({ lines: [{ text: 'Bi一', size_mm: 9 }] }).error, /has no letter 一/);
 });
 

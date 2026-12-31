@@ -10,6 +10,8 @@
 - **A logo file with no size written in it** has smooth curves.
 - **Typing a name with your own logo on the tag** no longer sends the logo again at every key.
 - **The public demo takes your own logo** for a tag; nothing of it is saved.
+- **“Use my style” no longer puts a spool's link on a pet tag.**
+- **When a QR code does not fit on a tag, the message now says what to change.**
 
 ## 2026-12-30
 ### Fixed

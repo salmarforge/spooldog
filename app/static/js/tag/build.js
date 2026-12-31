@@ -567,7 +567,7 @@ function assemble(spec, res) {
     if (code) {
       const side = (code.length + 4) * 1.2, at = spot(field, plateBox, busy, side, side, 1.5);
       if (plate <= BACK_MM + 0.4) fail('The plate is too thin for a QR code on the back.');
-      else if (!at) fail('There is no room for a QR code on the back of this plate.');
+      else if (!at) fail(`There is no room for a QR code on the back of this plate. ${set.size ? 'Under More, set Size to “Fits the text”.' : 'Use a shorter link or note, or another shape.'}`);
       else {
         const b = around(at[0], at[1], side, side);
         cuts.push({ groups: [{ outer: [b.x0, b.y0, b.x1, b.y0, b.x1, b.y1, b.x0, b.y1], holes: [] }], z0: 0, z1: BACK_MM });

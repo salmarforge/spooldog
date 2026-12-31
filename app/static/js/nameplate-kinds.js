@@ -26,7 +26,12 @@ export function applyKind(form, id) {
   const kind = kindOf(form);
   Object.assign(form, SHAPE_DEFAULTS, { ...LETTER_DEFAULTS, back: form.back }, BASE, { pockets: [], icon: null }, kind.set);
   form.lines.forEach((l, i) => { l.size = kind.sizes[i]; });
-  if (id === 'pet' && form.qr && form.qr === form.spoolQr) form.qr = '';     // a spool's link is no pet's
+  dropSpoolLink(form);
+}
+
+// A spool's link is no pet's.
+function dropSpoolLink(form) {
+  if (form.kind === 'pet' && form.qr && form.qr === form.spoolQr) form.qr = '';
 }
 
 const KEEP = 'nameplateForm';
@@ -59,5 +64,6 @@ export function useStyle(form) {
   Object.assign(form, { inlay: false, caps: false });     // a style saved without them had neither
   for (const k of STYLE_KEYS) if (style[k] !== undefined) form[k] = style[k];
   form.lines.forEach((l, i) => { if (style.sizes && style.sizes[i]) l.size = style.sizes[i]; });
+  dropSpoolLink(form);
   return true;
 }

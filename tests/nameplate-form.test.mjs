@@ -1,6 +1,6 @@
 // The nameplate form's own memory, run with `node tests/nameplate-form.test.mjs`.
 import assert from 'node:assert/strict';
-import { applyKind, keepForm } from '../app/static/js/nameplate-kinds.js';
+import { applyKind, keepForm, saveStyle, useStyle } from '../app/static/js/nameplate-kinds.js';
 
 const lines = () => [{ text: '' }, { text: '' }, { text: '' }];
 
@@ -27,5 +27,14 @@ assert.equal(form.qr, '');
 form.qr = 'call me';
 applyKind(form, 'pet');
 assert.equal(form.qr, 'call me');
+
+// nor does a saved pet style keep it
+const kept = new Map();
+globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
+applyKind(form, 'pet');
+saveStyle(form);
+Object.assign(form, { kind: 'keychain', qr: 'https://example.com/spool' });
+useStyle(form);
+assert.equal(form.qr, '');
 
 console.log('ok');
