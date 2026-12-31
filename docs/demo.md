@@ -27,7 +27,9 @@ Anything that would change something is refused with one plain sentence, shown a
 
 > This is the public demo: nothing is saved here.
 
-That covers every POST, PUT, PATCH and DELETE on the site - uploads, adding to the queue, tags,
+The one thing a visitor can send is their own SVG logo for a tag: the outlines come back and nothing is kept.
+
+That covers every other POST, PUT, PATCH and DELETE on the site - uploads, adding to the queue, tags,
 renaming, deleting, Setup changes, agent requests and the MCP interface. An upload is refused before
 any of it is read. The wish page for others is not offered at all, and its port stays closed.
 

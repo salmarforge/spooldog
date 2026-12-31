@@ -1,5 +1,13 @@
 # What's new
 
+## 2026-12-31
+### Fixed
+- **A logo drawn with arcs or smooth curves** can now be used on a tag.
+- **A logo whose colours are set by a style class** no longer turns an outline into a solid shape.
+- **A logo file with no size written in it** has smooth curves.
+- **Typing a name with your own logo on the tag** no longer sends the logo again at every key.
+- **The public demo takes your own logo** for a tag; nothing of it is saved.
+
 ## 2026-12-30
 ### Fixed
 - **A tag no longer fails with "This shape could not be built"** for a long name in a script font, a long text on the back, or a ring hole at the left of a small designed tag.

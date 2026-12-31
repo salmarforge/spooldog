@@ -32,10 +32,14 @@ async function sheet(id, text) {
   return sheets.get(id);
 }
 
+const logos = new Map();
 async function icon(spec) {
   const i = spec.icon;
   if (!i || i.side === 'none') return null;
-  if (i.kind === 'svg') return (await get('/api/nameplate/icon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ svg: i.svg }) })).groups;
+  if (i.kind === 'svg') {
+    if (!logos.has(i.svg)) logos.set(i.svg, (await get('/api/nameplate/icon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ svg: i.svg }) })).groups);
+    return logos.get(i.svg);
+  }
   const found = (await get('/api/nameplate/icons')).icons.find((x) => x.name === i.name);
   return found ? found.groups : null;
 }

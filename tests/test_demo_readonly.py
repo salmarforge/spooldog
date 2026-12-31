@@ -100,7 +100,14 @@ class DemoReadonly(unittest.TestCase):
         self.assertGreater(len(routes), 60, "the site's own addresses were not found")
         for path in routes:
             for method in METHODS:
-                self.refused(method, path)
+                if not (method == "POST" and path in demo_guard.READ_POST):
+                    self.refused(method, path)
+
+    def test_your_own_logo_is_read(self):
+        svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="5" height="5"/></svg>'
+        status, raw = self.ask("POST", "/api/nameplate/icon", body=json.dumps({"svg": svg}).encode(),
+                               headers={"Content-Type": "application/json"})
+        self.assertEqual(status, 200, raw)
 
     def test_a_change_on_a_page_address_is_refused_too(self):
         for path in ("/", "/app.js", "/css/01-base.css", "/docs/index.md", "/thumb?path=a.stl", "/release"):
