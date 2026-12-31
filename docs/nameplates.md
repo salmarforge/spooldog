@@ -36,7 +36,8 @@ under about 5 g.
   - **STL, one piece**, for anything else.
   - **Press-in parts (ZIP)**: a plate with a recess and loose letters to print in another colour and press in. The
     recess is wider than the letters by the tolerance, 0.15 mm to start. These have square edges, and leave out the
-    outline behind the letters, the rim and the inner field; turn a raised border off first.
+    outline behind the letters, the rim and the inner field; turn a raised border off first. Flush text on the back is cut
+    into the plate instead, to fill with paint: letters that thin cannot be pressed in.
   - **OpenSCAD**: the outlines, with the thicknesses as variables. The outer edge is square.
 
   The parts and OpenSCAD files are made for one nameplate at a time.

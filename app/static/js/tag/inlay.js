@@ -182,8 +182,8 @@ function aspectsOf(shape, size) {
 }
 
 // layouts: the ways to set the name, each { made, points, cap } with cap the smallest capital height at scale 1.
-// grow: how much bigger than needed, for what goes on the back. Gives the placed tag, or null.
-export function placeInlay(job, layouts, grow = 1) {
+// tall: exactly this high instead, for what goes on the back. Gives the placed tag, or null.
+export function placeInlay(job, layouts, tall = 0) {
   const { shape, pad } = job;
   let { size } = job;
   // the best aspect and layout on a tag h mm high: the plainest one unless another has clearly bigger letters
@@ -202,7 +202,7 @@ export function placeInlay(job, layouts, grow = 1) {
   };
   const asked = size;
   const aim = size ? LEAST_CAP : FIT_CAP;
-  const first = (size ? size.h || size.w / aspectsOf(shape, size)[0] : 32) * grow;
+  const first = (size ? size.h || size.w / aspectsOf(shape, size)[0] : tall || 32);
   // heights go in steps, so that the outlines made for one keystroke serve the next
   const rung = (n) => Math.min(250, first * 1.07 ** n);
   let n = 0, win = at(first), low = size ? 0 : -5;
@@ -221,7 +221,7 @@ export function placeInlay(job, layouts, grow = 1) {
       n--;
       win = less;
     }
-  } else if (!asked) {
+  } else if (!asked && !tall) {
     n = Math.max(low, Math.floor(Math.log(aim / win.cap) / Math.log(1.07)));
     if (n < 0) {
       const less = at(rung(n));

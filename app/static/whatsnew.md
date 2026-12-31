@@ -1,5 +1,11 @@
 # What's new
 
+## 2026-12-31
+### Fixed
+- **A designed tag with a QR code or pocket** that fits its text now grows until there is room, on every shape, and each change shows without the long wait.
+- **Press-in parts say that flush text on the back has to be painted**, as it is cut into the plate and has no loose letters.
+- **The toes of a small paw** no longer touch a raised border. Where the border leaves no room for them, they are left out.
+
 ## 2026-12-30
 ### Fixed
 - **A tag no longer fails with "This shape could not be built"** for a long name in a script font, a long text on the back, or a ring hole at the left of a small designed tag.

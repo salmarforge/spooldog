@@ -40,6 +40,7 @@ export function initFiles(draft, make, fail) {
           const made = await make(kind, tol);
           if (!made) return;
           give(made.file, made.name + (kind === 'parts' ? ' parts.zip' : '.scad'));
+          if (made.paint) toast('The text on the back is cut into the plate: fill it with paint. It has no loose letters.', 8000);
         } else {
           const d = await draft();
           if (!d) return;
