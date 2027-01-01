@@ -5,8 +5,9 @@ import re
 import secrets
 from functools import lru_cache
 
-import nameplate as npl
+import nameplate
 import platecff
+from platettf import MAX_KERN_PAIRS, TTFont
 
 _DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "plate")
 DEFAULT = "atkinson"
@@ -38,7 +39,7 @@ class LetterError(ValueError):
 
 
 def _own_dir() -> str:
-    return os.path.join(npl._draft_dir(), "fonts")
+    return os.path.join(nameplate.draft_dir(), "fonts")
 
 
 def known(font_id: str) -> bool:
@@ -65,7 +66,7 @@ def path_of(font_id: str, default_path: str) -> str:
 def load(path: str):
     with open(path, "rb") as f:
         head = f.read(4)
-    cls = type("CffFont", (platecff.Outlines, npl._TTFont), {}) if head == b"OTTO" else npl._TTFont
+    cls = type("CffFont", (platecff.Outlines, TTFont), {}) if head == b"OTTO" else TTFont
     font = cls(path)
     if os.path.dirname(path) == _own_dir():
         font.glyph_polygons = _guarded(font.glyph_polygons)
@@ -117,7 +118,7 @@ def api_glyphs(font_id: str, more: bool, default_path: str):
         letters.setdefault(font.glyph_id(ch), []).append(ch)
     kern = {}
     for (l, r), v in font._kern.items():
-        if v and len(kern) < npl._MAX_KERN_PAIRS:       # one glyph may stand for thousands of letters
+        if v and len(kern) < MAX_KERN_PAIRS:       # one glyph may stand for thousands of letters
             kern.update({a + b: v for a in letters.get(l, ())[:99] for b in letters.get(r, ())[:99]})
     space = font.glyph_id(" ")
     return 200, {"name": name_of(font_id), "cap": font.cap_height, "script": font_id in SCRIPTS,

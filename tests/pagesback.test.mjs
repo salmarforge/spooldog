@@ -24,8 +24,10 @@ const touch = src('css/16-tablet.css');
 assert.match(touch, /\.cdel \{ min-height: 28px; \}/);
 assert.match(touch, /\.kchip \{ flex-wrap: wrap; align-content: center; \}/);
 // a print log that could not be read says so, keeps what it had and is asked for again
-const sheets = src('js/sheets.js');
-assert.match(sheets, /if \(j\.error && state\.printerHist && state\.printerHist\.jobs\.length\) j\.jobs = state\.printerHist\.jobs;/);
-assert.match(sheets, /title: 'Print log not read'/);
-assert.match(sheets, /state\.printerData\.state !== 'offline'\) loadPrinterHist\(\);/);
+const printer = src('js/printer.js');
+assert.match(printer, /if \(j\.error && state\.printerHist && state\.printerHist\.jobs\.length\) j\.jobs = state\.printerHist\.jobs;/);
+assert.match(printer, /title: 'Print log not read'/);
+assert.match(printer, /state\.printerData\.state !== 'offline'\) loadPrinterHist\(\);/);
+// the print queue's close button goes back to the library
+assert.match(src('app.js'), /\$\('qclose'\)\.onclick = \(\) => back\('#\/'\);/);
 console.log('pages back: ok');

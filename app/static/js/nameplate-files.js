@@ -9,6 +9,11 @@ function show(open) {
   $('npDownload').setAttribute('aria-expanded', String(open));
 }
 
+// The press-in parts and OpenSCAD are made from one nameplate, so Many names does not offer them.
+export function offerFiles(many) {
+  for (const e of $('npFiles').querySelectorAll('[data-kind="parts"], [data-kind="scad"], label')) e.hidden = many;
+}
+
 function give(blob, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);

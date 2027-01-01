@@ -70,5 +70,5 @@ assert.notEqual(makeCards(makers, next, next[0])[0], next[0]);
 assert.notEqual(makeCards(makers, next, 'all')[0], next[0]);
 
 // an empty Printed page promises camera photos only where there is a printer
-assert.match(readFileSync(new URL('../app/static/js/sheets.js', import.meta.url), 'utf8'), /hasPrinter\(\) \? 'Finished prints.*camera photos/);
+assert.match(readFileSync(new URL('../app/static/js/history.js', import.meta.url), 'utf8'), /hasPrinter\(\) \? 'Finished prints.*camera photos/);
 console.log('first pages: ok');

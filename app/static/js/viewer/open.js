@@ -1,7 +1,7 @@
 // Model viewer: opening, closing and stepping between models.
 
 import { state, loadQueue, remember, forget, back } from '../api.js';
-import { updateStar } from '../sheets.js';
+import { updateStar } from '../collections.js';
 import { toast } from '../ui.js';
 import { $, baseName, enc, srcHash, viewHash, dirHash, parentOf, isCad } from '../utils.js';
 import { canMove } from '../move.js';

@@ -16,7 +16,7 @@ import { loadPicture } from './pictures.js';
 import { hidQ } from './filters.js';
 import { showDir, runSearch } from './browse.js';
 import { openTagEditor, startSelect } from './tags.js';
-import { openSaveTo } from './sheets.js';
+import { openSaveTo } from './collections.js';
 import { photoStrip } from './queue.js';
 import { OUTCOME_TEXT } from './planner.js';
 import { creditBadge, openCreditEditor } from './credits.js';

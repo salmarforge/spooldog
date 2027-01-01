@@ -1,10 +1,14 @@
-"""Icons for pet tags: bone, fish, cat, dog, crown, bow, moon and lightning."""
+"""The built-in icons of the tag maker: drawn outlines in ICONS, and in SHAPES the ones whose parts overlap, which
+`groups` joins when first asked for."""
 import math
 from functools import lru_cache
 
 import numpy as np
 
-import nameplate as npl
+from plategeom import (
+    ICON_FLAT_TOL, circle_hole_contour, classify_contours_by_depth, clean_polygon, fit_groups_unit, merge_groups,
+    orient_group, oval_contour, shift_contour, signed_area,
+)
 
 
 # ---------------------------------------------------------------- Parts that overlap, joined
@@ -74,10 +78,10 @@ def _level_contours(v, xs, ys, level: float, least_area: float = 1.0):
         while key != start:
             loop.append(where[key])
             key = nxt.pop(key)
-        loop = _tidy(_simplify(npl._clean_polygon(loop), 0.03))
-        if len(loop) >= 3 and abs(npl._signed_area(loop)) > least_area:
+        loop = _tidy(_simplify(clean_polygon(loop), 0.03))
+        if len(loop) >= 3 and abs(signed_area(loop)) > least_area:
             loops.append(loop)
-    return sorted(loops, key=lambda c: -abs(npl._signed_area(c)))
+    return sorted(loops, key=lambda c: -abs(signed_area(c)))
 
 
 def _merge(contours, grow: float = 0.0):
@@ -106,7 +110,7 @@ def _merge(contours, grow: float = 0.0):
     inside = np.cumsum(wind[:, :-1], axis=1) != 0
     field = np.where(inside, -dist, dist)
     loops = _level_contours(field, xs, ys, grow, least_area=0.1)
-    return npl._classify_contours_by_depth(loops)
+    return classify_contours_by_depth(loops)
 
 
 # ---------------------------------------------------------------- The pictures
@@ -183,6 +187,146 @@ SHAPES = {"waves": _waves, "bone": _bone, "fish": _fish, "cat": _cat, "dog": _do
 def groups(name: str):
     """One icon as clean solids, its overlapping parts made one."""
     solids, holes = SHAPES[name]()
-    wound = [c if (npl._signed_area(c) > 0) == solid else c[::-1]
+    wound = [c if (signed_area(c) > 0) == solid else c[::-1]
              for contours, solid in ((solids, True), (holes, False)) for c in contours]
-    return npl._fit_groups_unit(_merge([[(3 * x, 3 * y) for x, y in c] for c in wound]))
+    return fit_groups_unit(_merge([[(3 * x, 3 * y) for x, y in c] for c in wound]))
+
+
+# ---------------------------------------------------------------- The drawn icons, and the picker's names and pictures
+
+ICON_LABELS = {
+    "waves": "NFC waves",
+    "star": "Star",
+    "heart": "Heart",
+    "paw": "Paw print",
+    "wrench": "Wrench",
+    "gear": "Gear",
+    "home": "House",
+    "smile": "Smiley",
+    "trophy": "Trophy",
+}
+
+
+def _icon_star():
+    pts = []
+    for k in range(5):
+        a_out = math.pi / 2.0 + k * (2.0 * math.pi / 5.0)
+        a_in = a_out + math.pi / 5.0
+        pts.append((0.5 * math.cos(a_out), 0.5 * math.sin(a_out)))
+        pts.append((0.21 * math.cos(a_in), 0.21 * math.sin(a_in)))
+    return [orient_group(pts, [])]
+
+
+def _icon_heart():
+    pts = []
+    steps = 96
+    for i in range(steps):
+        t = 2.0 * math.pi * i / steps
+        pts.append((
+            16.0 * math.sin(t) ** 3,
+            13.0 * math.cos(t) - 5.0 * math.cos(2.0 * t) - 2.0 * math.cos(3.0 * t) - math.cos(4.0 * t),
+        ))
+    return [orient_group(pts, [])]
+
+
+def _icon_paw():
+    pad = shift_contour(oval_contour(0.64, 0.50, ICON_FLAT_TOL), 0.0, -0.22)
+    toes = [
+        shift_contour(circle_hole_contour(0.0, 0.0, 0.130, ICON_FLAT_TOL), -0.38, 0.19),
+        shift_contour(circle_hole_contour(0.0, 0.0, 0.135, ICON_FLAT_TOL), -0.16, 0.37),
+        shift_contour(circle_hole_contour(0.0, 0.0, 0.135, ICON_FLAT_TOL), 0.16, 0.37),
+        shift_contour(circle_hole_contour(0.0, 0.0, 0.130, ICON_FLAT_TOL), 0.38, 0.19),
+    ]
+    return [orient_group(c, []) for c in [pad] + toes]
+
+
+def _icon_wrench():
+    outer = [
+        (-0.09, -0.50), (0.09, -0.50), (0.09, 0.052), (0.12, 0.052), (0.24, 0.26),
+        (0.12, 0.468), (-0.12, 0.468), (-0.24, 0.26), (-0.12, 0.052), (-0.09, 0.052),
+    ]
+    hole = circle_hole_contour(0.0, 0.26, 0.115, ICON_FLAT_TOL)
+    return [orient_group(outer, [hole])]
+
+
+def _icon_gear():
+    pts = []
+    for k in range(8):
+        base = k * (math.pi / 4.0)
+        for r, a in ((0.36, base - 0.24), (0.50, base - 0.145), (0.50, base + 0.145), (0.36, base + 0.24)):
+            pts.append((r * math.cos(a), r * math.sin(a)))
+    hole = circle_hole_contour(0.0, 0.0, 0.17, ICON_FLAT_TOL)
+    return [orient_group(pts, [hole])]
+
+
+def _icon_home():
+    outer = [
+        (-0.34, -0.50), (-0.34, 0.02), (-0.50, 0.02), (0.0, 0.50),
+        (0.50, 0.02), (0.34, 0.02), (0.34, -0.50),
+    ]
+    return [orient_group(outer, [])]
+
+
+def _icon_smile():
+    mouth = []
+    for i in range(13):
+        a = math.pi + (math.pi * i / 12.0)
+        mouth.append((0.36 * math.cos(a), 0.10 + 0.36 * math.sin(a)))
+    for i in range(13):
+        a = 2.0 * math.pi - (math.pi * i / 12.0)
+        mouth.append((0.24 * math.cos(a), 0.10 + 0.24 * math.sin(a)))
+    eyes = [
+        circle_hole_contour(-0.19, 0.16, 0.085, ICON_FLAT_TOL),
+        circle_hole_contour(0.19, 0.16, 0.085, ICON_FLAT_TOL),
+    ]
+    return [orient_group(circle_hole_contour(0.0, 0.0, 0.50, ICON_FLAT_TOL), [mouth] + eyes)]
+
+
+def _icon_trophy():
+    outer = [
+        (-0.40, 0.50), (0.40, 0.50), (0.30, 0.05), (0.10, -0.10), (0.05, -0.13), (0.07, -0.32),
+        (0.30, -0.35), (0.30, -0.50), (-0.30, -0.50), (-0.30, -0.35), (-0.07, -0.32),
+        (-0.05, -0.13), (-0.10, -0.10), (-0.30, 0.05),
+    ]
+    return [orient_group(outer, [])]
+
+
+ICONS = {
+    name: fit_groups_unit(merge_groups(builder()))
+    for name, builder in (
+        ("star", _icon_star),
+        ("heart", _icon_heart),
+        ("paw", _icon_paw),
+        ("wrench", _icon_wrench),
+        ("gear", _icon_gear),
+        ("home", _icon_home),
+        ("smile", _icon_smile),
+        ("trophy", _icon_trophy),
+    )
+}
+
+
+def icon_preview_svg(groups) -> str:
+    """Small 24×24 SVG preview for an icon group list (holes stay holes under even-odd fill)."""
+    contours = [c for outer, holes in groups for c in [outer] + list(holes)]
+    pts = [(x, y) for c in contours for (x, y) in c]
+    if not pts:
+        return ""
+    xs = [x for x, _ in pts]
+    ys = [y for _, y in pts]
+    min_x, max_x, min_y, max_y = min(xs), max(xs), min(ys), max(ys)
+    w = max_x - min_x
+    h = max_y - min_y
+    if w <= 0.0 or h <= 0.0:
+        return ""
+    scale = 20.0 / max(w, h)
+    cx = 12.0 - 0.5 * (min_x + max_x) * scale
+    cy = 12.0 + 0.5 * (min_y + max_y) * scale
+    parts = []
+    for c in contours:
+        points = [f"{x * scale + cx:.2f},{-y * scale + cy:.2f}" for (x, y) in c]
+        parts.append("M" + "L".join(points) + "Z")
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true">'
+        f'<path fill-rule="evenodd" d="{"".join(parts)}" /></svg>'
+    )
