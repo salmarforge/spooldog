@@ -149,7 +149,7 @@ export function crumbs(path, gone) {
       c.append(s);
     }
     const a = document.createElement('a');
-    a.textContent = label;
+    a.textContent = a.title = label;
     a.href = dirHash(p);
     c.append(a);
   };
