@@ -224,6 +224,8 @@ export function renderPrinter() {
   const d = state.printerData || {};
   const body = $('printerBody');
   const held = carePanel().contains(document.activeElement) ? document.activeElement : null;
+  const old = body.querySelector('.printer-left');
+  const at = old ? old.scrollTop : 0;       // on a wide screen this side scrolls by itself; keep its place
   body.innerHTML = '';
 
   const grid = document.createElement('div');
@@ -281,6 +283,7 @@ export function renderPrinter() {
 
   grid.append(left, printLog());
   body.append(grid);
+  if (at) left.scrollTop = at;
   if (held) held.focus({ preventScroll: true });
   paintStale('printer');
 }

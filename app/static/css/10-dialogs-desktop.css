@@ -326,7 +326,19 @@ dialog.movedlg .dbtns { margin-top: 0; }
     align-items: start;
     gap: 20px;
   }
-  .printer-left { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 68px; }
+  /* Stays in view beside a long print log and scrolls by itself, so the time-lapses are always in reach */
+  .printer-left {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    position: sticky;
+    top: 68px;
+    max-height: calc(100dvh - 68px - var(--safe-b));
+    overflow-y: auto;
+    padding-bottom: 16px;
+    scrollbar-width: thin;
+  }
+  .printer-left > * { flex: none; }
 
   /* Floating inspector drawer in 3D viewer on desktop */
   #panel {
