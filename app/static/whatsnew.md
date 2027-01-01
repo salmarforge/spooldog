@@ -1,6 +1,8 @@
 # What's new
 
 ## 2027-01-01
+### New
+- **Look at one plate of a 3MF project.** When a file has two or more plates, pick one above the model: you see only that plate, with its size, filament and estimate, and the link keeps the choice.
 ### Fixed
 - **A long folder name no longer pushes the folder path out of reach with a mouse**: it takes two lines, and the folders above it can be clicked.
 - **On the Printer page, the left side scrolls by itself**, so the time-lapses are in reach without going to the end of a long print log.

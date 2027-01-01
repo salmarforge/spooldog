@@ -44,7 +44,7 @@ console.log('two fingers: ok');
 const src = (n) => readFileSync(new URL('../app/static/js/viewer/' + n, import.meta.url), 'utf8');
 assert.match(css, /#viewer\.nomodel :is\(#vtools,/);                      // a file that will not draw has no tools
 assert.match(src('open.js'), /classList\.add\('nomodel'\)[^\n]*\n\s*openPanel\(null\)/);   // nor the last file's panel
-assert.match(src('open.js'), /later\.followActive = [\s\S]{0,700}viewerCanLine\(md\.path\)/);
+assert.match(src('open.js'), /later\.followActive = [\s\S]{0,700}viewerCanLine\(md\.path, md\.plate\)/);
 assert.match(src('compare.js'), /later\.followActive\(\)/);
 assert.match(src('panels.js'), /later\.followActive\(\)/);             // the spool line follows the picked model
 console.log('broken file and compare: ok');

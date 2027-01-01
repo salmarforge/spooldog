@@ -35,13 +35,13 @@ export function canNote(main, data, redo) {
   main.append(p);
 }
 
-export async function showCanLine(into, path, live) {
+export async function showCanLine(into, path, live, plate = null) {
   into.textContent = '';
   if (!path || isCad(path)) return;
   try {
     // Each answer waits a few seconds on the server while the model is read.
     for (let tries = 0; tries < 5; tries++) {
-      const r = await fetch('/api/canprint?path=' + enc(path));
+      const r = await fetch('/api/canprint?path=' + enc(path) + (plate ? '&plate=' + plate : ''));
       if (!r.ok || !live()) break;
       const d = await r.json();
       if (!live()) return;
@@ -65,7 +65,7 @@ function note(text) {
 }
 
 let shown = 0;
-export function viewerCanLine(path) {
+export function viewerCanLine(path, plate) {
   const t = ++shown;
-  showCanLine($('vcan'), path, () => t === shown);
+  showCanLine($('vcan'), path, () => t === shown, plate);
 }

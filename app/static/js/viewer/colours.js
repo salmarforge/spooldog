@@ -14,10 +14,18 @@ let named = new Map();
 let namedFrom = null;
 const spoolFor = (hex) => named.get(hex) || null;
 
+// With one plate shown, what goes to the queue is still the whole file: every plate's filaments.
+function fileGroups(md) {
+  if (!md.plate) return md.groups;
+  const all = new Map(V.plates.flatMap((p) => p.colours).map((c) => [c.slot, { slot: c.slot, hex: c.hex || null }]));
+  for (const g of md.groups) all.set(g.slot, g);
+  return [...all.values()].sort((a, b) => a.slot - b.slot);
+}
+
 export async function nameColours(md) {
   await loadFilaments();
   if (state.filaments !== namedFrom) { named = new Map(); namedFrom = state.filaments; }
-  const ask = [...new Set(md.groups.map((g) => g.hex).filter((h) => h && !named.has(h)))];
+  const ask = [...new Set(fileGroups(md).map((g) => g.hex).filter((h) => h && !named.has(h)))];
   if (!ask.length) return false;
   try {
     const r = await request('/api/filaments/match?hex=' + encodeURIComponent(ask.join(',')));
@@ -178,7 +186,7 @@ export async function buildColourPane() {
 
 export function queueColours(md) {
   const out = [];
-  for (const g of md.groups) {
+  for (const g of fileGroups(md)) {
     const c = md.colours.get(g.slot);
     if (c) out.push({ slot: g.slot, hex: c.hex, colour: c.colour, finish: c.finish || '', brand: c.brand || '', material: c.material || '' });
     else if (md.painted && g.hex) {

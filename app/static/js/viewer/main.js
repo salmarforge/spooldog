@@ -11,6 +11,7 @@ import { wire as wireSize } from './size.js';
 import { wire as wireDelete } from './delete.js';
 import { wire as wirePhotos } from './photos.js';
 import { wire as wireLoad } from './load.js';
+import { wire as wirePlates } from './plates.js';
 
 export { getActiveModel, hasOpenPanel, shownModel } from './state.js';
 export { handleViewerEscape, handleViewerKey } from './menu.js';
@@ -31,4 +32,5 @@ export function initViewer() {
   wireDelete();
   wirePhotos();
   wireLoad();
+  wirePlates();
 }

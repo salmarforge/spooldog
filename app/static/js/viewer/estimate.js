@@ -176,7 +176,7 @@ function currentTune() {
   return Object.keys(out).length ? out : null;
 }
 
-const estKey = (md) => `${md.path}|${md.scale}|${$('estProfile').value}|${JSON.stringify(currentTune() || '')}`;
+const estKey = (md) => `${md.path}|${md.plate || ''}|${md.scale}|${$('estProfile').value}|${JSON.stringify(currentTune() || '')}`;
 export const estFor = (md) => estimates.get(estKey(md));
 
 function docAnchor(label = 'How to set up a slicer', url = slicerDocUrl()) {
@@ -229,9 +229,11 @@ function writeEstimate(out, e) {
     const parts = (e.per_g || []).map((g, i) => (g > 0 ? `head ${i + 1}: ${Math.round(g)} g` : '')).filter(Boolean).join(', ');
     const detail = [parts, e.changes != null ? `${e.changes} colour changes` : ''].filter(Boolean).join('; ');
     out.append(`≈ ${Math.round(e.grams)} g · ${fmtMin(e.minutes)} for this multicolour print as it is saved${detail ? ` (${detail})` : ''}. Estimate only: nothing is sent to the printer.`);
+  } else if (e.state === 'ready' && e.plate && e.profile === 'file') {
+    out.append(`≈ ${fmtEst(e)} for plate ${e.plate}, as it was sliced in the file. Estimate only: nothing is sent to the printer.`);
   } else if (e.state === 'ready') {
     const fb = e.fallback ? ' (sliced from the mesh using the chosen profile)' : '';
-    out.append(`≈ ${fmtEst(e)} per copy, printed in one colour${fb}. Estimate only: nothing is sent to the printer.`);
+    out.append(`≈ ${fmtEst(e)} ${e.plate ? `for plate ${e.plate}` : 'per copy'}, printed in one colour${fb}. Estimate only: nothing is sent to the printer.`);
   } else if (e.state === 'unavailable') {
     out.append(
       'The OrcaSlicer helper is not answering right now, so there is no estimate. Check that it is running (',
@@ -349,12 +351,14 @@ export function wire() {
     try {
       const payload = { path: md.path, scale: md.scale, profile, retry: !!(prev && prev.state === 'error') };
       if (tune) payload.tune = tune;
+      if (md.plate) payload.plate = md.plate;
+      const of = md.plate ? `&path=${enc(md.path)}&plate=${md.plate}` : '';
       let r = await qpost('/api/estimate', payload);
       while (r.state === 'pending') {
         estimates.set(k, r);
         if (V.models[V.active] === md) showEstimate(md);
         await new Promise((res) => setTimeout(res, 3000));
-        r = await (await fetch('/api/estimate?id=' + r.id)).json();
+        r = await (await fetch('/api/estimate?id=' + r.id + of)).json();
       }
       estimates.set(k, r);
     } catch (e) { estimates.set(k, { state: 'error', error: e.message }); }

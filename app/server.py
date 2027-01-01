@@ -765,7 +765,7 @@ class Handler(BaseHTTPRequestHandler):
                     q("source"), split("tag"), q("q"), show_hidden, off, lim, printed_by_path(),
                     q("can") or "any", canprint.check))
             if u.path == "/api/canprint":
-                return self.send_json(canprint.one(q("path")))
+                return self.send_json(canprint.one(q("path"), q("plate")))
             if u.path == "/api/versions":
                 if q("path"):
                     return self.send_json(versions.family(q("path"), path_exists, printed_by_path()))

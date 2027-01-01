@@ -65,7 +65,7 @@ function readLocal(buf, name) {
   });
 }
 
-export async function loadModel(path, token, draftKey = '', local = null) {
+export async function loadModel(path, token, draftKey = '', local = null, plate = null) {
   $('vload').hidden = false;
   $('vbar').hidden = false;
   $('vloadAct').hidden = true;
@@ -86,7 +86,7 @@ export async function loadModel(path, token, draftKey = '', local = null) {
   } else {
     const url = draftKey
       ? ('/api/nameplate/mesh?key=' + enc(draftKey))
-      : ('/mesh?r=3&path=' + enc(path));
+      : ('/mesh?r=3&path=' + enc(path) + (plate ? '&plate=' + plate : ''));
     const buf = await fetchWithProgress(url, token);
     if (!buf || token !== V.loadToken) return null;
     $('vmsg').textContent = 'Building 3D view…';
@@ -114,6 +114,7 @@ export async function loadModel(path, token, draftKey = '', local = null) {
   const model = {
     path: draftKey ? '' : path,
     draft: draftKey || '',
+    plate,
     name: draftKey ? (path || 'Nameplate.3mf') : baseName(path),
     root,
     mesh,

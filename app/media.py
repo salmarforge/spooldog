@@ -630,7 +630,7 @@ def make_mesh(rel, max_faces=MAX_FACES, plate=None):
     import plates
     one = plates.pick(rel, plate)
     items = one and one["items"]
-    of = f"|plate {one['n']}" if one else ""
+    of = f"|plate {one['n']}|2" if one else ""
     key = hashlib.sha1(f"{rel}|{version_of(rel)}|{mf}|{MESH_VERSION}{of}".encode()).hexdigest()
     path = os.path.join(CACHE, "mesh", key + ".pmsh")
     hit = _cache_get(path)
@@ -740,7 +740,10 @@ def _ar_spec(raw):
             continue
         path = str(it.get("path", "")).strip("/")
         resolve(path)
+        import plates
+        one = plates.pick(path, it.get("plate"))
         items.append({
+            **({"items": one["items"]} if one else {}),
             "path": path,
             "v": version_of(path),
             "scale": max(1.0, min(float(it.get("scale") or 100), 2000.0)),
@@ -786,7 +789,11 @@ def _ar_files(spec, key):
     parts = []
     for it in spec["items"]:
         data = read_bytes(it["path"])
-        tris, slots, palette = meshio.read_mesh(data, ext_of(it["path"]))
+        if it.get("items"):
+            import plates
+            tris, slots, palette = plates.mesh(data, it["items"])
+        else:
+            tris, slots, palette = meshio.read_mesh(data, ext_of(it["path"]))
         del data
         colours = _parse_cspec(it["c"])
         default = colours.pop(0, None) or ("#B0B6BE", "plain")

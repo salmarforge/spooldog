@@ -7,6 +7,7 @@ import { $ } from '../utils.js';
 export const V = {
   renderer: null, scene: null, camera: null, controls: null, plate: null, bedBox: null, refObj: null, running: false,
   models: [],
+  plates: [],          // the plates of the file on screen, when it has two or more
   active: 0,
   path: '',           // the library file asked for, from the moment it is, loaded or not
   loadToken: 0,

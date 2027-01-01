@@ -55,7 +55,7 @@ function hiddenTop() {
   if (!canvas.clientHeight) return 0;
   const top = canvas.getBoundingClientRect().top;
   let cut = 0;
-  for (const id of ['vtop', 'vpills']) {
+  for (const id of ['vtop', 'vpills', 'vplates']) {
     const el = $(id);
     if (el && !el.hidden) cut = Math.max(cut, el.getBoundingClientRect().bottom - top);
   }

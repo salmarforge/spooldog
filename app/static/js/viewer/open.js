@@ -13,6 +13,7 @@ import { takeWanted } from '../printcheck.js';
 import { localChrome, stepLocal } from './local.js';
 import { openPanel, refreshPanels, arHide } from './panels.js';
 import { offerDelete } from './photos.js';
+import { choosePlate, fetchPlates, hidePlates, plateHash, showPlates } from './plates.js';
 import { initGL, resize, loop, measureReset, setSpin, setMenuOpen, setMeasure } from './scene.js';
 import { layout } from './size.js';
 import { V, later } from './state.js';
@@ -65,7 +66,10 @@ export async function openViewer(path, opts = {}) {
   V.localFile = local;
   if (localUrl) URL.revokeObjectURL(localUrl);
   localUrl = local ? URL.createObjectURL(local) : '';
-  if (V.models[0] && (isDraft ? V.models[0].draft === draftKey : (!V.models[0].draft && V.models[0].path === path)) && !opts.queueItem) return;
+  if (V.models[0] && (isDraft ? V.models[0].draft === draftKey : (!V.models[0].draft && V.models[0].path === path)) && !opts.queueItem) {
+    if (!isDraft) choosePlate(opts.plate || null);
+    return;
+  }
   if (V.stopCad) V.stopCad();
   V.draftClose = isDraft ? (typeof opts.onClose === 'function' ? opts.onClose : true) : null;
   V.openView = OPEN_VIEWS[opts.view] || null;
@@ -81,6 +85,7 @@ export async function openViewer(path, opts = {}) {
   V.models = [];
   V.active = 0;
   $('vpills').hidden = true;
+  hidePlates();
   $('viewer').classList.remove('gone');
   setDraftChrome(isDraft);
   setCadChrome((!isDraft || !!local) && isCad(path));
@@ -108,12 +113,23 @@ export async function openViewer(path, opts = {}) {
     $('tOrig').hidden = true;
   }
   $('vinfo').textContent = '';
-  viewerCanLine(isDraft ? '' : path);
   viewerVersions(isDraft ? '' : path);
+
+  const plates = isDraft ? Promise.resolve([]) : fetchPlates(path);
+  let plate = null;
+  if (opts.plate && !isDraft) {      // a link to one plate: know that it is there before asking for its mesh
+    $('vload').hidden = false;
+    $('vmsg').textContent = 'Preparing…';
+    const list = await plates;
+    if (token !== V.loadToken) return;
+    if (list.some((p) => p.n === opts.plate)) plate = opts.plate;
+    else if (location.hash.startsWith('#m/')) history.replaceState(null, '', plateHash(path, null));
+  }
+  viewerCanLine(isDraft ? '' : path, plate);
 
   let md;
   try {
-    md = await loadModel(path, token, draftKey, local);
+    md = await loadModel(path, token, draftKey, local, plate);
   } catch (e) {
     const gone = e.code === 'not_found' || /not found/i.test(e.message);
     if (!isDraft && gone) forget(path);
@@ -171,6 +187,7 @@ export async function openViewer(path, opts = {}) {
   measureReset();
   if (!isDraft) updateStar(md.path);
   arHide();
+  plates.then((list) => { if (V.models[0] === md) showPlates(list, md.plate); });
   if (md.cut) {
     $('vcad').hidden = false;
     $('vcad').textContent = 'This file is cut off, so part of the model is missing. Copy or download it again. ' + $('vcad').textContent;
@@ -211,7 +228,7 @@ later.followActive = () => {
   localChrome(null);
   setCadChrome(isCad(md.path));
   $('tMove').hidden = !canMove(md.path);
-  viewerCanLine(md.path);
+  viewerCanLine(md.path, md.plate);
   viewerVersions(md.path);
   updateStar(md.path);
 };
@@ -237,6 +254,7 @@ export function closeViewer() {
   V.models = [];
   V.pendingQueueItem = null;
   $('vpills').hidden = true;
+  hidePlates();
   setMenuOpen(false);
   setMeasure(false);
   arHide();

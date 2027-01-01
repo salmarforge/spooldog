@@ -701,3 +701,44 @@ button.check[aria-pressed="true"] { background: rgba(255, 176, 32, 0.14); }
 
 /* a file that would not draw */
 #viewer.nomodel :is(#vtools, #tCut, #tXray, #tMeasure, #tSpin, #tReset, .vmenu-views) { display: none; }
+
+/* Plates of a project: one row to swipe on a phone, wrapping where there is a mouse or room */
+#vplates {
+  position: absolute;
+  top: calc(48px + var(--safe-t));
+  left: 8px;
+  z-index: 3;
+  display: flex;
+  gap: 6px;
+  max-width: calc(100% - 16px);
+  padding: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+#vplates[hidden] { display: none; }
+#vplates::-webkit-scrollbar { display: none; }
+#vplates button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 3px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: rgba(24, 28, 36, 0.88);
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+#vplates button:has(img) { padding-left: 4px; }
+#vplates img { width: 36px; height: 36px; object-fit: contain; }
+#vplates button.on { border-color: var(--acc); background: var(--acc); color: var(--acc-ink); }
+@media (min-width: 900px), (hover: hover) and (pointer: fine) {
+  #vplates { flex-wrap: wrap; overflow: hidden auto; max-height: 150px; }
+  #viewer:has(#panel:not([hidden])) #vplates { max-width: calc(100% - 420px); }
+}
+#viewer:has(#vpills:not([hidden])) #vplates, #viewer:is(.gone, .nomodel) #vplates { display: none; }
+#viewer:has(#vplates:not([hidden])) :is(#vtags, #vcredit, #vmade, #vtip) { margin-top: var(--plates-h, 0px); }

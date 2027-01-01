@@ -70,7 +70,10 @@ export function buildQueuePane() {
     cs.append(w);
   }
   sum.append(t, d, cs);
-  showCheck($('qcheck'), md);
+  // the print check's places are on the whole model
+  if (md.plate) $('qcheck').innerHTML = '';
+  else showCheck($('qcheck'), md);
+  if (md.plate) sum.append(Object.assign(document.createElement('small'), { textContent: `Plate ${md.plate} is shown. The queue takes the whole file.` }));
 
   const qi = V.pendingQueueItem && V.pendingQueueItem.path === md.path ? V.pendingQueueItem : null;
   // Filament for the list it is on (or goes to: the first list), as the Queue page shows it. Nothing without spools.
@@ -159,9 +162,9 @@ export function wire() {
     tQueueBusy = true;
     await nameColours(md);
     const s = scaledSize(md);
-    const body = { path: md.path, scale: md.scale, size: [s.x, s.y, s.z], colours: queueColours(md), copies: 1, note: '' };
+    const body = { path: md.path, scale: md.scale, size: md.plate ? undefined : [s.x, s.y, s.z], colours: queueColours(md), copies: 1, note: '' };
     const est = estFor(md);
-    if (est && est.state === 'ready') body.estimate = { grams: est.grams, minutes: est.minutes, profile: est.profile, colours: est.colours };
+    if (!md.plate && est && est.state === 'ready') body.estimate = { grams: est.grams, minutes: est.minutes, profile: est.profile, colours: est.colours };
     try {
       V.pendingQueueItem = await qpost('/api/queue', body);
       await loadQueue();
@@ -179,13 +182,13 @@ export function wire() {
     const body = {
       path: md.path,
       scale: md.scale,
-      size: [s.x, s.y, s.z],
+      size: md.plate ? undefined : [s.x, s.y, s.z],
       colours: queueColours(md),
       copies: +$('qcopies').value || 1,
       note: $('qnote').value.trim(),
     };
     const est = estFor(md);
-    if (est && est.state === 'ready') body.estimate = { grams: est.grams, minutes: est.minutes, profile: est.profile, colours: est.colours };
+    if (!md.plate && est && est.state === 'ready') body.estimate = { grams: est.grams, minutes: est.minutes, profile: est.profile, colours: est.colours };
     try {
       const qi = V.pendingQueueItem && V.pendingQueueItem.path === md.path ? V.pendingQueueItem : null;
       if (qi && !body.estimate && qi.scale !== md.scale) body.estimate = {};

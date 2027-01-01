@@ -18,7 +18,7 @@ function arColours(md) {
 }
 
 function arSpec() {
-  const spec = { items: V.models.map((md) => ({ path: md.path, scale: md.scale, c: arColours(md), x: md.root.position.x })), ref: null };
+  const spec = { items: V.models.map((md) => ({ path: md.path, plate: md.plate, scale: md.scale, c: arColours(md), x: md.root.position.x })), ref: null };
   if (V.refObj && V.refKey !== 'none') spec.ref = { key: V.refKey, x: V.refObj.position.x };
   return spec;
 }

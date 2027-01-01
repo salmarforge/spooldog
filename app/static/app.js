@@ -63,7 +63,10 @@ function parseHash() {
   if (raw === 'k' || raw.startsWith('k?')) return { cat: new URLSearchParams(raw.slice(2)) };
   let h = raw;
   try { h = decodeURIComponent(raw); } catch { /* a bare % in a typed or cut-off address: read it as it stands */ }
-  if (h.startsWith('m/')) return { view: h.slice(2) };
+  if (h.startsWith('m/')) {
+    const plate = /\?plate=(\d+)$/.exec(raw);      // a "?" in a file's name is written %3F, so this is not part of it
+    return plate ? { view: h.slice(2, -plate[0].length), plate: +plate[1] } : { view: h.slice(2) };
+  }
   if (h.startsWith('q/')) return { qitem: h.slice(2) };
   if (h.startsWith('g/')) return { catp: h.slice(2) };
   if (h === 'f') return { fil: true };
@@ -175,7 +178,7 @@ async function route() {
     const h0 = location.hash;
     if (state.current === null && !state.searchMode) await showDir(parentOf(r.view));
     if (location.hash !== h0) return;
-    openViewer(r.view);
+    openViewer(r.view, { plate: r.plate });
     return;
   }
 
