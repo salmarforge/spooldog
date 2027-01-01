@@ -3,6 +3,8 @@
 ## 2027-01-01
 ### Fixed
 - **Download with Many names on** offers only the files it can make, without the press-in parts and OpenSCAD.
+- **On a tablet held sideways, Add files is no longer hidden** when a file's details are open, and the folder path stays in view.
+- **Hide and Cancel for selected cards no longer sit under the details panel.**
 
 ## 2026-12-31
 ### Fixed

@@ -29,6 +29,13 @@
   body.dp-on .lt-search .lt-kbd, body.dp-on .lt-btn .lt-lbl { display: none; }
   body.dp-on .lt-btn { padding: 0 9px; }
   body.dp-on .lt-fwrap { margin-left: auto; }
+  /* The selection bar is centred beside the panel, not under it. */
+  body.dp-on #selbar { left: calc((100% + var(--rail) - var(--dp-w)) / 2); max-width: calc(100vw - var(--rail) - var(--dp-w) - 32px); min-width: min(560px, calc(100vw - var(--rail) - var(--dp-w) - 32px)); }
+}
+/* Between a tablet and a wide screen the panel leaves the header too narrow for words: Add files slid under it. */
+@media (min-width: 1100px) and (max-width: 1299px) {
+  body.dp-on .add-label { display: none; }
+  body.dp-on .add-btn { padding: 0 8px; }
 }
 .dp-head { display: flex; align-items: flex-start; gap: 8px; }
 .dp-name {
