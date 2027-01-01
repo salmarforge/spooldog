@@ -4,6 +4,7 @@ fixtures/update-1.5.0 is that data folder, filled through 1.5.0's own pages and 
 itself is rebuilt here from library.txt with tiny stand-in files. No printer."""
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -60,6 +61,8 @@ def tree(top):
         for name in files:
             with open(os.path.join(base, name), "rb") as f:
                 out[os.path.relpath(os.path.join(base, name), top)] = f.read()
+    if "queue.json" in out:     # "v" is the model file's own stamp, and the library here is made of new files
+        out["queue.json"] = re.sub(rb'"v": "\d+-\d+"', b'"v": ""', out["queue.json"])
     return out
 
 
