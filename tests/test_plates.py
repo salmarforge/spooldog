@@ -1,0 +1,164 @@
+"""The plates of a 3MF: two, one, none, and lists that make no sense. Small boxes made here; no slicer, no printer."""
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+import zipfile
+from http.server import ThreadingHTTPServer
+from unittest import mock
+
+_TMP = tempfile.mkdtemp(prefix="spooldog-plates-")
+ROOT = os.path.join(_TMP, "root")
+os.environ.update(PRINTS_ROOT=ROOT, PRINTS_DATA=os.path.join(_TMP, "data"), PRINTS_CACHE=os.path.join(_TMP, "cache"),
+                  PRINTS_PRINTER_URL="", PRINTS_ESTIMATE="/nonexistent", PRINTS_FILER="0", PRINTS_WARM="0")
+os.environ.pop("SPOOLDOG_DEMO", None)
+os.makedirs(ROOT)
+os.makedirs(os.environ["PRINTS_DATA"])
+
+import estimate  # noqa: E402  (needs the temp folders above)
+import media  # noqa: E402
+import plates  # noqa: E402
+import queue_estimate  # noqa: E402
+import server  # noqa: E402
+from config import NotFound, ValidationError  # noqa: E402
+
+PNG = b"\x89PNG\r\n\x1a\n-plate 2"
+FACES = ((0, 2, 1), (1, 2, 3), (4, 5, 6), (5, 7, 6), (0, 1, 4), (1, 5, 4), (2, 6, 3), (3, 6, 7), (0, 4, 2), (2, 4, 6), (1, 3, 5), (3, 7, 5))
+
+
+def obj(oid, w, d, h):
+    v = "".join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for z in (0, h) for y in (0, d) for x in (0, w))
+    t = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in FACES)
+    return f'<object id="{oid}" type="model"><mesh><vertices>{v}</vertices><triangles>{t}</triangles></mesh></object>'
+
+
+def plate(n, items, name=""):
+    return (f'<plate><metadata key="plater_id" value="{n}"/><metadata key="plater_name" value="{name}"/>' + "".join(
+        f'<model_instance><metadata key="object_id" value="{o}"/><metadata key="instance_id" value="{i}"/></model_instance>'
+        for o, i in items) + "</plate>")
+
+
+TWO = (plate(1, [(1, 0)], "Bottom &amp; lid"), plate(2, [(2, 0), (1, 1)]))
+
+
+def project(name, plate_list, slots=(1, 2), sliced=""):
+    """Box 1 (10 x 20 x 5) stands on the first plate and once more on the second, next to box 2 (30 x 10 x 8)."""
+    with zipfile.ZipFile(os.path.join(ROOT, name), "w") as z:
+        z.writestr("3D/3dmodel.model", '<model unit="millimeter"><metadata name="Application">OrcaSlicer</metadata><resources>'
+                   + obj(1, 10, 20, 5) + obj(2, 30, 10, 8) + "</resources><build>"
+                   + "".join(f'<item objectid="{o}" transform="1 0 0 0 1 0 0 0 1 {x} 0 0"/>' for o, x in ((1, 0), (2, 300), (1, 340)))
+                   + "</build></model>")
+        if plate_list is not None:
+            z.writestr("Metadata/model_settings.config", "<config>" + "".join(
+                f'<object id="{i}"><metadata key="name" value="Box {i}"/><metadata key="extruder" value="{s}"/></object>'
+                for i, s in enumerate(slots, 1)) + "".join(plate_list) + "</config>")
+        z.writestr("Metadata/project_settings.config", json.dumps(
+            {"filament_colour": ["#CC2222", "#2222CC"], "filament_type": ["PLA", "PETG"]}))
+        z.writestr("Metadata/plate_2.png", PNG)
+        if sliced:
+            z.writestr("Metadata/slice_info.config", sliced)
+    return name
+
+
+
+class Plates(unittest.TestCase):
+    def test_two_plates(self):
+        got = plates.listing(project("two.3mf", TWO))["plates"]
+        red = {"slot": 1, "hex": "#CC2222", "material": "PLA"}
+        blue = {"slot": 2, "hex": "#2222CC", "material": "PETG"}
+        link = got[1].pop("picture")
+        self.assertIsNone(got[0].pop("picture"))
+        self.assertEqual(got, [
+            {"n": 1, "name": "Bottom & lid", "objects": ["Box 1"], "colours": [red], "size": [10.0, 20.0, 5.0]},
+            {"n": 2, "name": "", "objects": ["Box 2", "Box 1"], "colours": [red, blue], "size": [50.0, 20.0, 8.0]}])
+        self.assertTrue(link.startswith("/api/plates/picture?path=two.3mf&plate=2&v="))
+        self.assertEqual(plates.picture("two.3mf", "2"), PNG)
+        self.assertRaises(NotFound, plates.picture, "two.3mf", "1")
+
+    def test_one_plate_and_none_are_one_model(self):
+        for name, listed in (("one.3mf", TWO[:1]), ("none.3mf", None), ("blank.3mf", (TWO[0], plate(2, [])))):
+            project(name, listed)
+            self.assertEqual(plates.listing(name)["plates"], [], name)
+            self.assertEqual(media.make_mesh(name, plate="1"), media.make_mesh(name), name)
+
+    def test_an_odd_list_is_one_model(self):
+        for i, listed in enumerate((
+                (TWO[0], plate(1, [(2, 0)])),                       # two plates with one number
+                (TWO[0], plate(2, [(1, 0)])),                       # one thing on two plates
+                (TWO[0], plate(2, [(9, 0)])),                       # a thing that is not there
+                (TWO[0], "<plate>"))):                              # cut off
+            name = project(f"odd{i}.3mf", listed)
+            self.assertEqual(plates.listing(name)["plates"], [], i)
+            self.assertIsNone(plates.pick(name, 2))
+            self.assertTrue(media.make_mesh(name, plate=2))
+
+    def test_the_mesh_of_one_plate(self):
+        name = project("mesh.3mf", TWO)
+        with open(os.path.join(ROOT, name), "rb") as f:
+            data = f.read()
+        one, two = (plates.mesh(data, plates.pick(name, n)["items"]) for n in (1, 2))
+        self.assertEqual((len(one[0]), one[1], float(one[0].max())), (12, None, 20.0))
+        self.assertEqual((len(two[0]), sorted(set(two[1].tolist())), float(two[0][..., 0].min())), (24, [1, 2], 300.0))
+        self.assertEqual(len({media.make_mesh(name), media.make_mesh(name, plate=1), media.make_mesh(name, plate=2)}), 3)
+        self.assertRaises(NotFound, media.make_mesh, name, plate=3)
+        self.assertRaises(ValidationError, media.make_mesh, name, plate="x")
+
+    def test_a_big_project_is_read_in_the_helper(self):
+        name = project("helper.3mf", TWO)
+        with mock.patch.object(media, "_needs_child", return_value=True):
+            self.assertEqual([p["n"] for p in plates.listing(name)["plates"]], [1, 2])
+            helped = media.make_mesh(name, plate=2)
+        self.assertEqual(helped, media.make_mesh(name, plate=2))
+
+    def test_each_plate_has_its_own_estimate(self):
+        out = tempfile.mkdtemp(dir=_TMP)
+        for d in ("req", "done", "out"):
+            os.mkdir(os.path.join(out, d))
+        sliced = ('<config><plate><metadata key="index" value="2"/><metadata key="prediction" value="600"/><metadata key="weight" '
+                  'value="5"/><filament id="1" used_g="2"/><filament id="2" used_g="3"/></plate></config>')
+        plain, known = project("est.3mf", TWO), project("sliced.3mf", TWO, sliced=sliced)
+        start = queue_estimate.estimate_start
+        with mock.patch.object(estimate, "ESTIMATE_DIR", out), mock.patch.object(queue_estimate, "estimate", estimate), \
+                mock.patch.object(estimate, "available", return_value=True):
+            ids = [start(plain, 100, "everyday", plate=n)["id"] for n in (None, 1, 2)]
+            self.assertEqual(len(set(ids)), 3)
+            sizes = [os.path.getsize(os.path.join(out, "req", i + ".stl")) for i in ids]
+            self.assertEqual(sizes, [84 + 50 * n for n in (36, 12, 24)])
+            for i, grams in zip(ids[1:], (4.0, 9.0)):
+                with open(os.path.join(out, "done", i + ".json"), "w") as f:
+                    json.dump({"ok": True, "grams": grams, "minutes": 7}, f)
+            one, two = (start(plain, 100, "everyday", plate=n) for n in (1, 2))
+            self.assertEqual((one["state"], one["plate"], one["grams"], one["per_g"]), ("ready", 1, 4.0, [4.0]))
+            self.assertEqual((two["plate"], two["grams"], two["fallback"], "per_g" in two), (2, 9.0, True, False))
+            self.assertEqual(queue_estimate.estimate_get(ids[1], plain, "1"), one)
+            self.assertEqual(start(plain, 100, "everyday")["state"], "pending")
+            two = start(known, 100, "everyday", plate=2)
+            self.assertEqual((two["state"], two["minutes"], two["grams"], two["per_g"]), ("ready", 10.0, 5.0, [2.0, 3.0]))
+
+    def test_over_http(self):
+        name = project("web.3mf", TWO)
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        base = f"http://127.0.0.1:{httpd.server_port}"
+
+        def get(path):
+            with urllib.request.urlopen(base + path) as r:
+                return r.headers, r.read()
+        listed = json.loads(get("/api/plates?path=" + name)[1])["plates"]
+        head, body = get(listed[1]["picture"])
+        self.assertEqual((head["Content-Type"], body), ("image/png", PNG))
+        whole, one = get("/mesh?path=" + name), get(f"/mesh?path={name}&plate=1")
+        self.assertNotEqual(whole[0]["ETag"], one[0]["ETag"])
+        self.assertLess(len(one[1]), len(whole[1]))
+        with self.assertRaises(urllib.error.HTTPError) as gone:
+            get(f"/mesh?path={name}&plate=7")
+        self.assertEqual(gone.exception.code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

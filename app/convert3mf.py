@@ -502,6 +502,7 @@ def read_project(path: str, plates_wanted=None, require_orca: bool = False) -> d
         "printer": str,
         "nozzle": float | None,
         "plates": [{"n": int, "objects": [str, ...]}, ...],
+        "plate_items": [{"n": int, "name": str, "items": [(object id, instance), ...]}, ...],
         "colours": [{"slot": int, "hex": str, "material": str, "objects": [str, ...]}, ...],
         "settings": {key: value, ...},
       }
@@ -590,7 +591,7 @@ def read_project(path: str, plates_wanted=None, require_orca: bool = False) -> d
         obj_names = {}        # oid -> display name
         obj_extruders = {}    # oid -> set[int]
         obj_settings = []     # list[(obj_name, key, value)]
-        plates = []
+        plates, plate_items = [], []
         if "Metadata/model_settings.config" in names:
             try:
                 ms = ET.fromstring(_read_zip_bounded(zf, "Metadata/model_settings.config", MAX_META_BYTES))
@@ -640,7 +641,11 @@ def read_project(path: str, plates_wanted=None, require_orca: bool = False) -> d
                     if oname not in p_objs:
                         p_objs.append(oname)
                 plates.append({"n": _plate_number(pl, idx), "objects": p_objs})
+                name = next((md.get("value") for md in pl.findall("metadata") if md.get("key") == "plater_name"), "")
+                plate_items.append({"n": _plate_number(pl, idx), "name": (name or "").strip()[:200],
+                                    "items": _plate_instances(pl)})
             plates.sort(key=lambda p: p["n"])
+            plate_items.sort(key=lambda p: p["n"])
 
         all_oids = list(obj_names.keys()) or list(dict.fromkeys(root_item_ids))
         for oid in all_oids:
@@ -704,6 +709,7 @@ def read_project(path: str, plates_wanted=None, require_orca: bool = False) -> d
             "printer": printer,
             "nozzle": _parse_nozzle(cfg, printer),
             "plates": plates,
+            "plate_items": plate_items,
             "colours": colours,
             "settings": settings_map,
             "machine_keys": machine_keys,

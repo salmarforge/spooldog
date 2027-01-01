@@ -73,6 +73,7 @@ import meshio
 import mover
 import notify
 import nameplate
+import plates
 import platefonts
 import platettf
 import profiles
@@ -614,7 +615,7 @@ class Handler(BaseHTTPRequestHandler):
                 _heavy_limiter.check(ip)
                 b = self.body_json()
                 return self.send_json(
-                    estimate_start(str(b.get("path", "")), b.get("scale"), b.get("profile"), b.get("tune"), bool(b.get("retry")))
+                    estimate_start(str(b.get("path", "")), b.get("scale"), b.get("profile"), b.get("tune"), bool(b.get("retry")), b.get("plate"))
                 )
             if u.path == "/api/convert/inspect":
                 _heavy_limiter.check(ip)
@@ -926,7 +927,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/ar":
                 return self.send_json(ar_status(q("key")))
             if u.path == "/api/estimate":
-                return self.send_json(estimate_get(q("id")))
+                return self.send_json(estimate_get(q("id"), q("path"), q("plate")))
             if u.path == "/api/check":
                 return self.send_json(printcheck.check(q("path"), q("scale", "100")))
             m = _RE_AR_FILE.match(u.path)
@@ -945,18 +946,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(p, "image/jpeg", {})
             if u.path == "/thumb":
                 return send_thumb(self, q("path"), q("v"))
+            if u.path == "/api/plates":
+                return self.send_json(plates.listing(q("path")))
+            if u.path == "/api/plates/picture":
+                return self.send_bytes(plates.picture(q("path"), q("plate")), "image/png", "private, max-age=86400")
             if u.path == "/mesh":
                 # revalidated on every open: a file replaced in place must never show its old mesh
                 # (was max-age=86400 with no version in the address)
                 try:
                     import hashlib
                     from library import version_of
-                    tag = '"' + hashlib.sha1(f'{q("path")}|{version_of(q("path").strip("/"))}|{q("max")}'.encode()).hexdigest() + '"'
+                    tag = '"' + hashlib.sha1(f'{q("path")}|{version_of(q("path").strip("/"))}|{q("max")}|{q("plate")}'.encode()).hexdigest() + '"'
                 except Exception:
                     tag = ""
                 if tag and self.headers.get("If-None-Match") == tag:
                     return self.send_bytes(b"", "application/octet-stream", "private, no-cache", status=304, extra={"ETag": tag})
-                body = make_mesh(q("path"), q("max") or MAX_FACES)
+                body = make_mesh(q("path"), q("max") or MAX_FACES, q("plate"))
                 return self.send_bytes(body, "application/octet-stream", "private, no-cache", extra={"ETag": tag} if tag else None)
             if u.path == "/api/nameplate/mesh":
                 body = nameplate.draft_mesh(q("key"), q("max") or MAX_FACES)

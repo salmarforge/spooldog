@@ -6,6 +6,7 @@ import numpy as np
 
 import membudget
 import meshio
+import plates
 import profiles
 import settings
 from config import (
@@ -39,8 +40,26 @@ def file_estimate(path):
 
 
 # ------------------------------------------------------------------ Estimates
-def estimate_start(path, scale, profile, tune=None, retry=False):
-    """Start an OrcaSlicer estimate for an unsliced model or saved 3MF project."""
+def _of_plate(r, one):
+    """An answer about one plate says which, and the grams of each colour when they are known."""
+    if one is None:
+        return r
+    r = dict(r, plate=one["n"])
+    if r["state"] == "ready":
+        if len(one["colours"]) == 1:
+            r["per_g"] = [0.0] * (one["colours"][0]["slot"] - 1) + [r.get("grams")]
+        else:
+            r["fallback"] = True        # several colours, sliced as one
+    return r
+
+
+def estimate_start(path, scale, profile, tune=None, retry=False, plate=None):
+    """Start an OrcaSlicer estimate for an unsliced model or saved 3MF project, or for one plate of a project.
+    The slicer helper slices a project whole, so a plate is sliced from its mesh; for a plate in several colours the
+    numbers its own slicer saved in the file come first, since those know each colour."""
+    one = plates.pick(path or "", plate)
+    if one and len(one["colours"]) > 1 and one.get("sliced") and str(scale or 100) in ("100", "100.0"):
+        return dict(one["sliced"], state="ready", ok=True, profile="file", plate=one["n"])
     if estimate is None or not estimate.configured():
         return {
             "state": "unconfigured",
@@ -69,18 +88,20 @@ def estimate_start(path, scale, profile, tune=None, retry=False):
         unit = meshio.unit_mm(disk if inner is None else io.BytesIO(read_bytes(path)))
         if unit != 1.0:     # answers kept under the plain key were worked out with the numbers taken as millimetres
             key += f"|unit {unit:g}"
+    if one:
+        key += f"|plate {one['n']}"
     # A job for this file version, scale and profile that is already done, failed or queued answers without
     # reading the model again (the same ids submit/submit_project would work out after reading it).
-    as_project = abs(sc - 100) < 0.01 and os.path.isfile(os.path.join(ROOT, path))
+    as_project = one is None and abs(sc - 100) < 0.01 and os.path.isfile(os.path.join(ROOT, path))
     if as_project and estimate.cached(estimate.job_id(key, 100, "project"), retry=bool(retry)):
         return estimate_get(estimate.job_id(key, 100, "project"))
     jid = estimate.job_id(key, sc, orca_prof, overrides=overrides, nozzle=resolved["nozzle"])
     if estimate.cached(jid, retry=bool(retry)):
-        return estimate_get(jid)
+        return _of_plate(estimate_get(jid), one)
     # the whole mesh is read here (what is sliced must be the file itself), so it takes its share of one memory pool
     with membudget.HEAVY.take(membudget.guess_peak(path), f"estimate {path}"), membudget.watch("estimate", path) as w:
         data = read_bytes(path)
-        tris, slots, _pal = meshio.read_mesh(data, ext_of(path))
+        tris, slots, _pal = plates.mesh(data, one["items"]) if one else meshio.read_mesh(data, ext_of(path))
         w["faces"] = len(tris)
         multi = slots is not None and len(np.unique(slots)) > 1 and b"Metadata/project_settings.config" in data
         del data, slots, _pal
@@ -109,10 +130,11 @@ def estimate_start(path, scale, profile, tune=None, retry=False):
             retry=bool(retry),
         )
         del tris
-    return estimate_get(jid)
+    return _of_plate(estimate_get(jid), one)
 
 
-def estimate_get(jid):
+def estimate_get(jid, path=None, plate=None):
+    """path and plate: what estimate_start was asked, so the answer about a plate has its colours too."""
     if estimate is None:
         return {"state": "unavailable"}
     if not isinstance(jid, str) or not EST_ID_RE.match(jid):
@@ -123,4 +145,4 @@ def estimate_get(jid):
     r = dict(r)
     r["id"] = jid
     r["state"] = "pending" if r.get("pending") else ("ready" if r.get("ok") else "error")
-    return r
+    return _of_plate(r, plates.pick(path, plate) if path else None)
