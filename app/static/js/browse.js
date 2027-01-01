@@ -29,7 +29,7 @@ import { toPrint } from './toprint.js';
 import { uploadedMessage } from './uploadmsg.js';
 import { gcodeLine, openGcode } from './gcodesheet.js';
 import { catalogParts, catalogResult, scopeChip, scopeQ, catScope } from './catalogs.js';
-import { saveSmart, collSelect } from './sheets.js';
+import { saveSmart, collSelect } from './collections.js';
 import { readmeBox, fileRows } from './packfiles.js';
 import { similarSection } from './similar.js';
 import { loadPicture } from './pictures.js';

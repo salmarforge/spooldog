@@ -10,7 +10,7 @@ import { scanCard, sourcesCard } from './scan.js';
 import { timelapseCard } from './timelapse.js';
 import { notifyCard } from './notify.js';
 import { openOrcaModal } from './orca-modal.js';
-import { collSelect } from './sheets.js';
+import { collSelect } from './collections.js';
 import { wishSetupCard } from './wishes.js';
 import { filamentListCard } from './filamentlist.js';
 

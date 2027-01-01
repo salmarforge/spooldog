@@ -11,7 +11,7 @@ import { toast, toastAction, svgIcon } from './ui.js';
 import { leaveCloses } from './backcloses.js';
 import { TEXT, setShowHidden } from './filters.js';
 import { showDir, runSearch, canDeleteFolder, deleteFolder } from './browse.js';
-import { openCollections, moveColl, openSaveTo } from './sheets.js';
+import { openCollections, moveColl, openSaveTo } from './collections.js';
 import { downloadFileList } from './backup.js';
 import { rescanFolder } from './scan.js';
 import { CTEXT, openCreditEditor, initCredits } from './credits.js';

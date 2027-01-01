@@ -1,5 +1,9 @@
 # What's new
 
+## 2027-01-01
+### Fixed
+- **Download with Many names on** offers only the files it can make, without the press-in parts and OpenSCAD.
+
 ## 2026-12-31
 ### Fixed
 - **A designed tag with a QR code or pocket** that fits its text now grows until there is room, on every shape, and each change shows without the long wait.
