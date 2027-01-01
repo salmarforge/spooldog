@@ -13,7 +13,7 @@ import { takeWanted } from '../printcheck.js';
 import { localChrome, stepLocal } from './local.js';
 import { openPanel, refreshPanels, arHide } from './panels.js';
 import { offerDelete } from './photos.js';
-import { choosePlate, fetchPlates, hidePlates, plateHash, showPlates } from './plates.js';
+import { choosePlate, fetchPlates, hidePlates, plateHash, samePrint, showPlates } from './plates.js';
 import { initGL, resize, loop, measureReset, setSpin, setMenuOpen, setMeasure } from './scene.js';
 import { layout } from './size.js';
 import { V, later } from './state.js';
@@ -166,7 +166,7 @@ export async function openViewer(path, opts = {}) {
   if (!isDraft) {
     if (!V.pendingQueueItem) {
       V.pendingQueueItem = ((state.queueData && state.queueData.items) || [])
-        .find((i) => i.path === path && i.status !== 'printed') || null;
+        .find((i) => samePrint(i, md) && i.status !== 'printed') || null;
     }
     if (V.pendingQueueItem) {
       applyQueueItem(md, V.pendingQueueItem);

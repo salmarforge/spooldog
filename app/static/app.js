@@ -171,7 +171,7 @@ async function route() {
     }
     if (state.current === null) await showDir(parentOf(item.path));
     if (location.hash !== h0) return;
-    openViewer(item.path, { queueItem: item });
+    openViewer(item.path, { queueItem: item, plate: item.plate });
     return;
   }
   if (r.view !== undefined) {

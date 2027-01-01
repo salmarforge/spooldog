@@ -61,8 +61,10 @@ def _key(name):
 
 
 def _names(it):
-    """The words a job file sliced by hand would carry for this queue item: its model file's name and its title."""
-    return {k for k in (_key(it.get("path")), _key(it.get("title"))) if len(k) >= 6}
+    """The words a job file sliced by hand would carry for this queue item: its model file's name and its title.
+    One plate of a project goes by its title only: the file's name says nothing about which plate."""
+    path = None if it.get("plate") else it.get("path")
+    return {k for k in (_key(path), _key(it.get("title"))) if len(k) >= 6}
 
 
 def matches(it, fname):

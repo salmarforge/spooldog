@@ -102,6 +102,8 @@ def _apply_fields(item, body, agent=None, new_fils=None):
                 item["colours"] = _colours_for_file(item.get("colours"), new_fils[1])
         if agent is not None and item.get("ask") and item.get("path") not in (None, p):
             _link_made(p, item["path"], item["ask"].get("t", ""))
+        if item.get("path") != p:
+            item.pop("plate", None)     # the plate number was the old file's
         item["path"] = p
         if "size" not in body:
             item.pop("size", None)      # the old file's measurements: a re-scaled version is another size

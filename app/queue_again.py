@@ -74,7 +74,7 @@ def q_again(qid):
     last = _last_time(src)
     est = src.get("estimate") or {}
     whole = last if last["outcome"] == "printed" else {}      # a failed print's numbers are only part of one
-    out = {k: src[k] for k in ("id", "path", "title", "scale", "size") if k in src}
+    out = {k: src[k] for k in ("id", "path", "plate", "title", "scale", "size") if k in src}
     return dict(out, copies=int(src.get("copies", 1)), note=src.get("note", ""), colours=colours, last=last,
                 grams=est.get("grams") or whole.get("grams"), minutes=est.get("minutes") or whole.get("minutes"),
                 waiting=src.get("status") != "printed", missing="" if _file_now(src["path"]) else _GONE)
@@ -99,7 +99,7 @@ def q_reprint(qid, body=None):
         "again_of": src["id"],
         "log": [{"t": now_str, "note": "Print again (was printed before)."}],
     }
-    for k in ("path", "source", "title", "scale", "colours", "size", "estimate", "copies", "note", "list"):
+    for k in ("path", "plate", "source", "title", "scale", "colours", "size", "estimate", "copies", "note", "list"):
         if k in src:
             item[k] = json.loads(json.dumps(src[k]))
     item["v"] = v

@@ -969,10 +969,12 @@ function queueRow(it, i, n) {
     mid.append(dt);
   }
   if (it.status !== 'printed' && !it.wont_print) {
-    mid.append(checkBox(it.path, it.scale, {
-      version: it.v,
-      onTap: (n) => { want(it.path, n.kind); location.hash = '#q/' + it.id; },
-    }));
+    if (!it.plate) {       // the print check looks at the whole file
+      mid.append(checkBox(it.path, it.scale, {
+        version: it.v,
+        onTap: (n) => { want(it.path, n.kind); location.hash = '#q/' + it.id; },
+      }));
+    }
     const actions = document.createElement('div');
     actions.className = 'qactions';
     const sb = sendBox(it, () => openQueue());

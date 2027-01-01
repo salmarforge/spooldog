@@ -18,6 +18,18 @@ When a print is over, press **How did it end?** and choose Printed, Failed or Ca
 a copy done. **+1** and setting an item to Printed also take the print's grams off its spool; **−** or
 setting it back gives them back. With a [printer connected](printers.md) this happens by itself.
 
+## A project with several plates
+
+Each plate of a 3MF project can be a print of its own, with its own colour, size, time, filament and done mark.
+
+- [Choose a plate](viewer.md#one-plate-of-a-project) and press **Queue**: only that plate is added.
+- With **All** chosen, **Queue** asks once: each plate as its own print, or the whole project as one.
+
+**Send to printer** slices only the item's plate, so a plate in one colour can be sent even when the project has
+several. **Convert for my printer**, opened from a plate, has only that plate ticked.
+
+![Two plates of one project in the queue](screenshots/plates-queue-phone.webp)
+
 ## Can I print this now?
 
 Every model says in its 3D view whether the loaded spools will do, whether a spool on your shelf will, or which

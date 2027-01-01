@@ -22,9 +22,14 @@ def _fine_nozzle(head=None):
     return any(abs(h.get("nozzle", 0.4) - 0.2) < 0.01 for h in heads if head is None or h["head"] == head)
 
 
-def file_estimate(path):
-    """Minutes and grams a sliced file already carries: a G-code's header, or a sliced 3MF's plates. None if not."""
+def file_estimate(path, plate=None):
+    """Minutes and grams a sliced file already carries: a G-code's header, or a sliced 3MF's plates (or the one
+    plate asked for). None if not."""
     try:
+        one = plates.pick(path, plate)
+        if one:
+            s = one.get("sliced")
+            return {"minutes": s["minutes"], "grams": s["grams"], "profile": "file"} if s else None
         x = ext_of(path)
         if x == ".gcode":
             f = gcode_facts(path)

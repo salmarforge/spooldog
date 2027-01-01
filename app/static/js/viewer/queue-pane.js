@@ -1,13 +1,14 @@
 // Model viewer: the Queue pane and print history.
 
-import { state, loadQueue, qpost } from '../api.js';
+import { state, loadQueue, qpost, go } from '../api.js';
 import { logView, stockLine, askName, printPhotos, sendBox, PREP_HELP, askBox, askHelp } from '../queue.js';
-import { toastAction, toast } from '../ui.js';
+import { toastAction, toast, dialog } from '../ui.js';
 import { $, enc, qDescribe, stem, mm, swatchBg, colourWithFinish, isPack } from '../utils.js';
 import { queueColours, applyColours, nameColours } from './colours.js';
 import { showEstimate, estFor } from './estimate.js';
 import { applyQueueItem } from './load.js';
 import { showCheck } from './marks.js';
+import { samePrint, queuedPrint } from './plates.js';
 import { layout } from './size.js';
 import { V, scaledSize, later } from './state.js';
 
@@ -19,7 +20,8 @@ async function buildHistory(md) {
   if (!md || md.draft) return;
   let items = [];
   try { items = (await (await fetch('/api/history?path=' + enc(md.path))).json()).items; } catch { return; }
-  items = items.filter((it) => it.status === 'printed' || (it.log && it.log.length));
+  // one plate shown: its own prints and those of the whole file
+  items = items.filter((it) => (it.status === 'printed' || (it.log && it.log.length)) && (!md.plate || !it.plate || it.plate === md.plate));
   if (!items.length || V.models[V.active] !== md) return;
   const h = document.createElement('div');
   h.className = 'lbl';
@@ -30,6 +32,7 @@ async function buildHistory(md) {
     r.className = 'qhist-item';
     const s = document.createElement('small');
     s.textContent = [
+      it.plate ? `Plate ${it.plate}` : '',
       (it.history || []).filter((x) => x.status === 'printed').map((x) => x.t.slice(0, 10)).pop() || it.added.slice(0, 10),
       qDescribe(it) || '100 %',
       (it.colours || []).map((c) => c.colour).join(', '),
@@ -48,7 +51,7 @@ export function buildQueuePane() {
   const sum = $('qsummary');
   sum.innerHTML = '';
   const t = document.createElement('b');
-  t.textContent = stem(md.path);
+  t.textContent = stem(md.path) + (md.plate ? `, plate ${md.plate}` : '');
   const d = document.createElement('small');
   d.textContent = `${md.scale} % · ${mm(s.x)} × ${mm(s.y)} × ${mm(s.z)} mm`;
   const cs = document.createElement('div');
@@ -73,9 +76,8 @@ export function buildQueuePane() {
   // the print check's places are on the whole model
   if (md.plate) $('qcheck').innerHTML = '';
   else showCheck($('qcheck'), md);
-  if (md.plate) sum.append(Object.assign(document.createElement('small'), { textContent: `Plate ${md.plate} is shown. The queue takes the whole file.` }));
 
-  const qi = V.pendingQueueItem && V.pendingQueueItem.path === md.path ? V.pendingQueueItem : null;
+  const qi = V.pendingQueueItem && samePrint(V.pendingQueueItem, md) ? V.pendingQueueItem : null;
   // Filament for the list it is on (or goes to: the first list), as the Queue page shows it. Nothing without spools.
   const lists = (state.queueData && state.queueData.lists) || [];
   const lst = (qi && lists.find((l) => l.id === qi.list)) || lists[0];
@@ -144,15 +146,51 @@ export function buildQueuePane() {
   buildHistory(md);
 }
 
+function queueBody(md, copies, note) {
+  const s = scaledSize(md);
+  const body = { path: md.path, plate: md.plate || undefined, scale: md.scale, size: [s.x, s.y, s.z], colours: queueColours(md), copies, note };
+  const est = estFor(md);
+  if (est && est.state === 'ready') body.estimate = { grams: est.grams, minutes: est.minutes, profile: est.profile, colours: est.colours };
+  return body;
+}
+
+// With All shown on a project of several plates: 'each', 'whole', or null when closed without choosing.
+async function askPlates(n) {
+  let whole = false;
+  const b = Object.assign(document.createElement('button'), { type: 'button', className: 'mini', textContent: 'The whole project as one print' });
+  b.onclick = () => { whole = true; b.closest('dialog').close(); };
+  const each = await dialog({ title: 'Queue this project', body: b, ok: `Each plate: ${n} prints` });
+  return each ? 'each' : whole ? 'whole' : null;
+}
+
+// One queue item per plate that is not waiting there already.
+async function queuePlates(md, copies, note) {
+  const all = queueColours(md);
+  await loadQueue();
+  let added = 0;
+  for (const p of V.plates) {
+    if (queuedPrint({ path: md.path, plate: p.n })) continue;
+    const slots = new Set(p.colours.map((c) => c.slot));
+    await qpost('/api/queue', {
+      path: md.path, plate: p.n, scale: md.scale, size: p.size.map((v) => Math.round(v * md.scale) / 100),
+      colours: md.painted ? all.filter((c) => slots.has(c.slot)) : all, copies, note,
+    });
+    added++;
+  }
+  await loadQueue();
+  if (!added) toast('Every plate is in the queue already.');
+  else toastAction(`Added ${added} ${added === 1 ? 'plate' : 'plates'} to the print queue.`, 'See', () => go('#queue'));
+}
+
 export function wire() {
 
   $('tQueue').onclick = async () => {
     const md = V.models[V.active];
     if (!md || V.openPane === 'queue') { later.openPanel('queue'); return; }
-    const queued = V.pendingQueueItem && V.pendingQueueItem.path === md.path;
-    const already = state.queueData && state.queueData.items.some((i) => i.path === md.path && i.status !== 'printed');
+    const queued = V.pendingQueueItem && samePrint(V.pendingQueueItem, md);
+    const already = !!queuedPrint(md);
     if (!queued && already) {
-      V.pendingQueueItem = state.queueData.items.find((i) => i.path === md.path && i.status !== 'printed');
+      V.pendingQueueItem = queuedPrint(md);
       applyQueueItem(md, V.pendingQueueItem);
       applyColours(md);
       layout(false);
@@ -161,14 +199,14 @@ export function wire() {
     if (tQueueBusy) return;
     tQueueBusy = true;
     await nameColours(md);
-    const s = scaledSize(md);
-    const body = { path: md.path, scale: md.scale, size: md.plate ? undefined : [s.x, s.y, s.z], colours: queueColours(md), copies: 1, note: '' };
-    const est = estFor(md);
-    if (!md.plate && est && est.state === 'ready') body.estimate = { grams: est.grams, minutes: est.minutes, profile: est.profile, colours: est.colours };
     try {
-      V.pendingQueueItem = await qpost('/api/queue', body);
-      await loadQueue();
-      toastAction(`Added to the print queue (${md.scale} %).`, 'Edit', () => later.openPanel('queue'));
+      const how = !md.plate && V.plates.length > 1 ? await askPlates(V.plates.length) : 'whole';
+      if (how === 'each') await queuePlates(md, 1, '');
+      else if (how) {
+        V.pendingQueueItem = await qpost('/api/queue', queueBody(md, 1, ''));
+        await loadQueue();
+        toastAction(`Added to the print queue (${md.scale} %).`, 'Edit', () => later.openPanel('queue'));
+      }
     } catch (e) { toast('Could not add: ' + e.message); }
     tQueueBusy = false;
   };
@@ -178,24 +216,18 @@ export function wire() {
     if (!md || $('qadd').disabled) return;
     $('qadd').disabled = true;
     await nameColours(md);
-    const s = scaledSize(md);
-    const body = {
-      path: md.path,
-      scale: md.scale,
-      size: md.plate ? undefined : [s.x, s.y, s.z],
-      colours: queueColours(md),
-      copies: +$('qcopies').value || 1,
-      note: $('qnote').value.trim(),
-    };
-    const est = estFor(md);
-    if (!md.plate && est && est.state === 'ready') body.estimate = { grams: est.grams, minutes: est.minutes, profile: est.profile, colours: est.colours };
+    const body = queueBody(md, +$('qcopies').value || 1, $('qnote').value.trim());
     try {
-      const qi = V.pendingQueueItem && V.pendingQueueItem.path === md.path ? V.pendingQueueItem : null;
+      const qi = V.pendingQueueItem && samePrint(V.pendingQueueItem, md) ? V.pendingQueueItem : null;
+      const how = !qi && !md.plate && V.plates.length > 1 ? await askPlates(V.plates.length) : 'whole';
       if (qi && !body.estimate && qi.scale !== md.scale) body.estimate = {};
       if (qi) { V.pendingQueueItem = await qpost('/api/queue/' + qi.id, body); toast('Queue item saved.'); }
-      else { V.pendingQueueItem = await qpost('/api/queue', body); toast('Added to the print queue.'); }
-      await loadQueue();
-      later.openPanel(null);
+      else if (how === 'each') await queuePlates(md, body.copies, body.note);
+      else if (how) { V.pendingQueueItem = await qpost('/api/queue', body); toast('Added to the print queue.'); }
+      if (how) {
+        await loadQueue();
+        later.openPanel(null);
+      }
     } catch (e) { toast('Could not save: ' + e.message); }
     $('qadd').disabled = false;
   };
