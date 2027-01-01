@@ -1,5 +1,10 @@
 # What's new
 
+## 2027-01-01
+### Fixed
+- **On a tablet held sideways, Add files is no longer hidden** when a file's details are open, and the folder path stays in view.
+- **Hide and Cancel for selected cards no longer sit under the details panel.**
+
 ## 2026-12-31
 ### Fixed
 - **A designed tag with a QR code or pocket** that fits its text now grows until there is room, on every shape, and each change shows without the long wait.

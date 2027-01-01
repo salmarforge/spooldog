@@ -542,6 +542,13 @@ class PageDetails(unittest.TestCase):
         self.assertIn("#selCount { flex: 1 0 auto;", css)
         self.assertIn("width: max-content;", css)
 
+    def test_add_files_stays_on_a_tablet_with_the_details_panel_open(self):
+        self.assertRegex(self.read("details.css"),
+                         r"max-width: 1299px\) \{\s*body\.dp-on \.add-label \{ display: none; \}")
+
+    def test_the_selection_bar_stays_out_from_under_the_details_panel(self):
+        self.assertRegex(self.read("details.css"), r"body\.dp-on #selbar \{ left: [^}]*var\(--dp-w\)")
+
     def test_closing_the_welcome_card_brings_back_the_empty_library_text(self):
         js = self.read("js/welcome.js")
         self.assertIn("e.hidden = true;", js)
