@@ -6423,6 +6423,12 @@ class PrusaConvertTest(unittest.TestCase):
                              [(1, 125, 105), (2, 125 + 347.95 + 40, 105), (3, 125, 105 + 307.95 - 30)])
             proj = convert3mf.read_project(src)
             self.assertEqual([p["objects"] for p in proj["plates"]], [["Pot"], ["Saucer"], ["Label"]])
+            import plates
+            with open(src, "rb") as f:
+                listed = plates._read(f.read())
+            self.assertEqual([(p["n"], p["objects"], [c["hex"] for c in p["colours"]], p["size"]) for p in listed],
+                             [(1, ["Pot"], ["#CC2222"], [20.0] * 3), (2, ["Saucer"], ["#F2F2EE"], [20.0] * 3),
+                              (3, ["Label"], ["#334455"], [20.0] * 3)])
             rep, _ = self._convert(src)
             _, settings, _, places = self._open(rep["out_path"])
             self.assertEqual([(round(x, 2), round(y, 2)) for x, y in places],

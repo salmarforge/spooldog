@@ -53,6 +53,17 @@ def read_mesh(data: bytes, ext: str):
     return tris, slots, palette
 
 
+def read_items(data: bytes):
+    """A 3MF with each thing on its beds told apart: (tris, slots, palette, {(object id, how manyth of it): (first
+    face, end)}). Slots are always given, also when there is one colour."""
+    spans = {}
+    try:
+        tris, slots, palette = _read_3mf(data, spans)
+    except _BROKEN as e:
+        raise MeshError(DAMAGED) from e
+    return tris, slots, palette, spans
+
+
 def _read_any(data: bytes, ext: str):
     if ext == ".stl":
         return _read_stl(data), None, []
@@ -373,7 +384,7 @@ def _read_zip_bounded(z, name, limit):
 _STAND_IN = ["#C9A23A", "#B5231D", "#2B2B2E", "#F0F0EA", "#3A6EA5", "#6B7A3A", "#F28C28", "#8E9093"]
 
 
-def _read_3mf(data: bytes):
+def _read_3mf(data: bytes, spans=None):
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -492,8 +503,13 @@ def _read_3mf(data: bytes):
             emit(cf, cid, cm @ mat, top_id, depth + 1)
 
     if root_items:
+        seen = {}
         for it in root_items:
-            emit(root_model, it.get("objectid"), _matrix(it.get("transform")), it.get("objectid"))
+            oid, first = it.get("objectid"), emitted_faces[0]
+            emit(root_model, oid, _matrix(it.get("transform")), oid)
+            if spans is not None:
+                spans[(oid, seen.get(oid, 0))] = (first, emitted_faces[0])
+                seen[oid] = seen.get(oid, 0) + 1
     else:
         for (file, oid) in list(objects):
             if file == root_model:
@@ -512,7 +528,7 @@ def _read_3mf(data: bytes):
     for c in fil_colors:
         c = (c or "").lstrip("#")[:6]
         palette.append("#" + c.upper() if len(c) == 6 else "#B0B6BE")
-    if len(np.unique(slots)) < 2:
+    if spans is None and len(np.unique(slots)) < 2:
         return tris, None, []
     # painted but saved without filament colours (e.g. written by a script): stand-in colours so the parts still show
     while len(palette) < int(slots.max()):
@@ -551,23 +567,36 @@ def thumbnail_from_3mf(data: bytes):
     return None
 
 
-def sliced_3mf_facts(data: bytes):
-    """Print time and filament of a sliced 3MF (Orca/Bambu Metadata/slice_info.config), summed over its plates:
-    {"minutes", "grams", "plates"}, or None when it was not sliced."""
+def sliced_plates(data: bytes):
+    """[(plate number, seconds, grams, {filament number: grams})] of the plates of a 3MF that were sliced
+    (Orca/Bambu Metadata/slice_info.config)."""
     try:
         root = ET.fromstring(zipfile.ZipFile(io.BytesIO(data)).read("Metadata/slice_info.config"))
     except Exception:
-        return None
-    secs = grams = 0.0
-    n = 0
-    for plate in root.iter("plate"):
+        return []
+    out = []
+    for nth, plate in enumerate(root.iter("plate"), 1):
         md = {m.get("key"): m.get("value") for m in plate.iter("metadata")}
         try:
             s, g = float(md.get("prediction") or 0), float(md.get("weight") or 0)
         except ValueError:
             continue
-        if s > 0:
-            secs, grams, n = secs + s, grams + g, n + 1
+        if not (0 < s < 1e9 and 0 <= g < 1e9):
+            continue
+        try:
+            n = int(md.get("index") or nth)
+            per = {int(f.get("id")): float(f.get("used_g")) for f in plate.iter("filament")}
+        except (TypeError, ValueError):
+            n, per = nth, {}
+        out.append((n, s, g, {k: v for k, v in per.items() if 0 < k < 256 and 0 <= v < 1e9}))
+    return out
+
+
+def sliced_3mf_facts(data: bytes):
+    """Print time and filament of a sliced 3MF, summed over its plates: {"minutes", "grams", "plates"}, or None when
+    it was not sliced."""
+    found = sliced_plates(data)
+    n, secs, grams = len(found), sum(p[1] for p in found), sum(p[2] for p in found)
     return {"minutes": round(secs / 60, 1), "grams": round(grams, 2), "plates": n} if n else None
 
 

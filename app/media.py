@@ -156,7 +156,7 @@ def child_job(req):
     """The helper's side of run_child: build the preview and write it to the cache."""
     job, rel = req["job"], req["rel"]
     if job == "mesh":
-        tris, slots, palette, total, cut = load_simplified(rel, int(req["mf"]))
+        tris, slots, palette, total, cut = load_simplified(rel, int(req["mf"]), req.get("items"))
         _cache_put(req["out"], meshio.encode(tris, slots, palette, total, cut))
         return {"faces": total}
     if job == "thumb":
@@ -171,6 +171,9 @@ def child_job(req):
     if job == "check":
         import printcheck
         return printcheck.child(req)
+    if job == "plates":
+        import plates
+        return plates.child(req)
     if job == "timelapse":
         import timelapse
         timelapse.encode(req["frames"], req["out"])
@@ -225,7 +228,7 @@ def prune_mesh_cache():
     try:
         with os.scandir(d) as it:
             for e in it:
-                if e.name.endswith((".pmsh", ".usdz", ".glb")):
+                if e.name.endswith((".pmsh", ".usdz", ".glb", ".plates")):
                     try:
                         st = e.stat()
                     except OSError:
@@ -601,9 +604,14 @@ def warmer():
 
 
 # ------------------------------------------------------------------ 3D Mesh & USDZ / AR
-def load_simplified(rel, max_faces):
+def load_simplified(rel, max_faces, items=None):
+    """items: what stands on the one plate wanted (plates.py), None for the whole model."""
     data = read_bytes(rel)
-    tris, slots, palette = meshio.read_mesh(data, ext_of(rel))
+    if items:
+        import plates
+        tris, slots, palette = plates.mesh(data, items)
+    else:
+        tris, slots, palette = meshio.read_mesh(data, ext_of(rel))
     cut = meshio.cut_off(data, ext_of(rel))
     del data
     total = len(tris)
@@ -611,7 +619,7 @@ def load_simplified(rel, max_faces):
     return tris, slots, palette, total, cut
 
 
-def make_mesh(rel, max_faces=MAX_FACES):
+def make_mesh(rel, max_faces=MAX_FACES, plate=None):
     if ext_of(rel) in CAD_EXT:
         raise ValidationError(CAD_REFUSED)
     try:
@@ -619,7 +627,11 @@ def make_mesh(rel, max_faces=MAX_FACES):
     except (TypeError, ValueError):
         mf = MAX_FACES
     mf = max(20_000, min(mf, MAX_FACES))
-    key = hashlib.sha1(f"{rel}|{version_of(rel)}|{mf}|{MESH_VERSION}".encode()).hexdigest()
+    import plates
+    one = plates.pick(rel, plate)
+    items = one and one["items"]
+    of = f"|plate {one['n']}" if one else ""
+    key = hashlib.sha1(f"{rel}|{version_of(rel)}|{mf}|{MESH_VERSION}{of}".encode()).hexdigest()
     path = os.path.join(CACHE, "mesh", key + ".pmsh")
     hit = _cache_get(path)
     if hit:
@@ -631,14 +643,14 @@ def make_mesh(rel, max_faces=MAX_FACES):
         if hit:
             return hit
         if _needs_child(rel):
-            run_child("mesh", rel, mf=mf, out=path)
+            run_child("mesh", rel, mf=mf, out=path, items=items)
             hit = _cache_get(path)
             if hit is None:
                 raise RuntimeError("the preview helper wrote no mesh")
             return hit
         t = time.time()
         try:
-            tris, slots, palette, total, cut = load_simplified(rel, mf)
+            tris, slots, palette, total, cut = load_simplified(rel, mf, items)
             out = meshio.encode(tris, slots, palette, total, cut)
             del tris, slots
         finally:
