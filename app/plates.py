@@ -17,7 +17,7 @@ import prusa3mf
 from config import CACHE, MESH_MEM_MB, AppError, NotFound, ValidationError, ext_of, log, release_memory
 from library import read_bytes, resolve, version_of
 
-VERSION = 1                     # raise it when what is kept per file changes
+VERSION = 2                     # raise it when what is kept per file changes
 MAX_PICTURE = 8 << 20
 _PNG = b"\x89PNG\r\n\x1a\n"
 _SETTINGS = "Metadata/model_settings.config"
@@ -86,6 +86,11 @@ def _read(data):
                 "picture": _picture(z, p["n"]) is not None,
                 "items": p["items"],
             }
+            import canprint      # here: it imports the queue, which imports this file
+            on = np.concatenate([np.arange(a, b) for a, b in parts])
+            grams, areas = canprint.estimate_grams(tris[on])
+            of_slot = np.maximum(1, slots[on])
+            plate["est_g"] = {str(s): grams * float(areas[of_slot == s].sum()) / (float(areas.sum()) or 1.0) for s in used}
             if p["n"] in sliced:
                 secs, grams, per = sliced[p["n"]]
                 plate["sliced"] = {"minutes": round(secs / 60, 1), "grams": round(grams, 1),
@@ -145,7 +150,7 @@ def listing(rel):
     resolve(rel)
     out = []
     for p in _plates(rel):
-        p = {k: v for k, v in p.items() if k not in ("items", "sliced")}
+        p = {k: v for k, v in p.items() if k not in ("items", "sliced", "est_g")}
         p["picture"] = "/api/plates/picture?" + urllib.parse.urlencode(
             {"path": rel, "plate": p["n"], "v": version_of(rel)}) if p["picture"] else None
         out.append(p)
@@ -189,5 +194,7 @@ def mesh(data, items):
         if isinstance(e, meshio.MeshError):
             raise
         raise meshio.MeshError(meshio.DAMAGED) from e
+    # slot numbers as in the whole model, so a one-colour plate of a project keeps its colour
+    several = len(np.unique(slots)) > 1
     tris, slots = tris[keep], slots[keep]
-    return (tris, slots, palette) if len(np.unique(slots)) > 1 else (tris, None, [])
+    return (tris, slots, palette) if several else (tris, None, [])

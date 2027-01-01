@@ -18,7 +18,8 @@ os.environ.pop("SPOOLDOG_DEMO", None)
 os.makedirs(ROOT)
 os.makedirs(os.environ["PRINTS_DATA"])
 
-import estimate  # noqa: E402  (needs the temp folders above)
+import canprint  # noqa: E402  (needs the temp folders above)
+import estimate  # noqa: E402
 import media  # noqa: E402
 import plates  # noqa: E402
 import queue_estimate  # noqa: E402
@@ -65,6 +66,24 @@ def project(name, plate_list, slots=(1, 2), sliced=""):
 
 
 class Plates(unittest.TestCase):
+    def test_a_plate_for_the_viewer(self):
+        """A one-colour plate keeps its slot and colour, and has its own filament line and AR scene."""
+        name = project("view.3mf", TWO)
+        one = plates.pick(name, 1)
+        tris, slots, palette = plates.mesh(open(os.path.join(ROOT, name), "rb").read(), one["items"])
+        self.assertEqual((len(tris), set(slots.tolist()), palette[0]), (12, {1}, "#CC2222"))
+        needs = canprint._plate_needs(one)
+        self.assertEqual([(p["slot"], p["hex"], p["material"]) for p in needs["parts"]], [(1, "#CC2222", "PLA")])
+        self.assertLess(needs["parts"][0]["g"], canprint._plate_needs(plates.pick(name, 2))["parts"][0]["g"] * 2)
+        self.assertGreater(needs["parts"][0]["g"], 0)
+        spec, key = media._ar_spec({"items": [{"path": name, "plate": 1}]})
+        whole, other = media._ar_spec({"items": [{"path": name}]})
+        self.assertEqual(spec["items"][0]["items"], one["items"])
+        self.assertNotIn("items", whole["items"][0])
+        self.assertNotEqual(key, other)
+        media._ar_files(json.loads(json.dumps(spec)), key)
+        self.assertTrue(os.path.exists(media.ar_path(key, "usdz")))
+
     def test_two_plates(self):
         got = plates.listing(project("two.3mf", TWO))["plates"]
         red = {"slot": 1, "hex": "#CC2222", "material": "PLA"}
@@ -100,7 +119,7 @@ class Plates(unittest.TestCase):
         with open(os.path.join(ROOT, name), "rb") as f:
             data = f.read()
         one, two = (plates.mesh(data, plates.pick(name, n)["items"]) for n in (1, 2))
-        self.assertEqual((len(one[0]), one[1], float(one[0].max())), (12, None, 20.0))
+        self.assertEqual((len(one[0]), set(one[1].tolist()), float(one[0].max())), (12, {1}, 20.0))
         self.assertEqual((len(two[0]), sorted(set(two[1].tolist())), float(two[0][..., 0].min())), (24, [1, 2], 300.0))
         self.assertEqual(len({media.make_mesh(name), media.make_mesh(name, plate=1), media.make_mesh(name, plate=2)}), 3)
         self.assertRaises(NotFound, media.make_mesh, name, plate=3)

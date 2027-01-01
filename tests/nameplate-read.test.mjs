@@ -20,7 +20,7 @@ test('ordinary lists are still read', () => {
 });
 
 test('a preview is not asked whether it can be printed', () => {
-  assert.match(source('viewer/open.js'), /viewerCanLine\(isDraft \? '' : path\)/);
+  assert.match(source('viewer/open.js'), /viewerCanLine\(isDraft \? '' : path, plate\)/);
 });
 
 test('a row’s own back comes after | or from columns headed Back', async () => {

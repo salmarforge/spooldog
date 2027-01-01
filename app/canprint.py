@@ -458,8 +458,35 @@ def check(files, wait=2.0, first=False):
     return verdicts(files, QUEUE_STORE.load()["items"], rows, heads, wait, first)
 
 
-def one(path):
-    """GET /api/canprint: the line for one model."""
+def _plate_needs(plate):
+    """needs_of for one plate (plates.pick): its sliced grams when the file has them, else an estimate."""
+    per = plate.get("sliced", {}).get("per_g") or []
+    parts = []
+    for c in plate["colours"]:
+        slot, hx = c["slot"], str(c["hex"] or "").upper() or None
+        g = per[slot - 1] if slot <= len(per) else 0.0
+        if hx in (meshio._STAND_IN[(slot - 1) % len(meshio._STAND_IN)], "#B0B6BE"):
+            hx = None
+        parts.append(_part(slot, g, hx, c["material"]))
+    sliced = any(p["g"] > 0 for p in parts)
+    if sliced:
+        parts = [p for p in parts if p["g"] > 0]
+    else:
+        parts = [dict(p, g=round(plate["est_g"][str(p["slot"])], 1)) for p in parts]
+    return {"parts": parts, "sliced": sliced, "size": plate["size"]}
+
+
+def one(path, plate=None):
+    """GET /api/canprint: the line for one model, or for one plate of a project."""
     path = (path or "").strip("/")
+    import plates
+    picked = plates.pick(path, plate)
+    if picked:
+        rows = spool_rows()[0]
+        loaded = printer_loaded()
+        chosen = headspool.current(loaded) if PRINTER_URL else {}
+        heads = spoolmatch.match_heads(loaded, rows, chosen).get("heads")
+        can = verdict(_plate_needs(picked), spool_places(rows), head_places(heads, rows))
+        return {"path": path, "can": can, "checking": 0}
     out, pending = check([(path, version_of(path))], wait=8.0, first=True)
     return {"path": path, "can": out.get(path), "checking": pending}

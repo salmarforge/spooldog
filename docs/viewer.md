@@ -7,6 +7,13 @@ inside a zip, 7z or rar pack. Drag to turn it, pinch or scroll to zoom. The bar 
 
 ![A model in the 3D view, with the Colour pane listing the spools on the shelf](screenshots/viewer-desktop.webp)
 
+## One plate of a project
+
+A 3MF with two or more plates shows **All**, **1**, **2** and so on above the model, with the slicer's picture of each
+plate when the file has one. Choose a plate to see only what is on it. The size, the filament line and the estimate are
+then that plate's, and Colour, Size and AR work on it. Colours you picked stay when you change plates, and the link
+opens the same plate again. **Queue** still takes the whole file.
+
 ## Paint it with your own spools
 
 Press **Colour** and tap a spool: the model takes its colour. A model with several colours has one tab for each.
