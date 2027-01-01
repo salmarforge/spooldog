@@ -28,4 +28,6 @@ const printer = src('js/printer.js');
 assert.match(printer, /if \(j\.error && state\.printerHist && state\.printerHist\.jobs\.length\) j\.jobs = state\.printerHist\.jobs;/);
 assert.match(printer, /title: 'Print log not read'/);
 assert.match(printer, /state\.printerData\.state !== 'offline'\) loadPrinterHist\(\);/);
+// the print queue's close button goes back to the library
+assert.match(src('app.js'), /\$\('qclose'\)\.onclick = \(\) => back\('#\/'\);/);
 console.log('pages back: ok');

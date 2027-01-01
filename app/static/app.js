@@ -329,6 +329,7 @@ initRelease();
 initKeyboard();
 initPhotoLightbox();
 initHeadMenu();
+$('qclose').onclick = () => back('#/');
 initHistory();
 initCollections();
 initPrinter();

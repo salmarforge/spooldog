@@ -4,7 +4,7 @@ import { $, cfg, inCatLib, parentOf, dirHash, viewHash, thumbUrl, fmtSize } from
 import { state, loadCatalog, back } from './api.js';
 import { card, section, svgIcon, emptyState, errorState, skeletonGrid, applyBadges } from './ui.js';
 import { suggestCatalog, libraryHasFolders } from './setup.js';
-import { rowCard, isCatId } from './catalogs.js';
+import { rowCard, isCatId, TEXT as CAT } from './catalogs.js';
 
 // ================================================================== Catalog of a read-only library
 // The filters' labels, orders and the folder-to-group map come with the settings (cfg.catalog), from the
