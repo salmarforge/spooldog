@@ -18,18 +18,20 @@ os.environ.setdefault("PRINTS_CACHE", os.path.join(tempfile.gettempdir(), "spool
 import config  # noqa: E402
 import nameplate  # noqa: E402  (needs the temp cache path above)
 import platefonts  # noqa: E402
+import plateicons  # noqa: E402
+import plateqr  # noqa: E402
+import platesvg  # noqa: E402
+import platettf  # noqa: E402
 
 
 class NameplateIconTest(unittest.TestCase):
 
     def test_svg_transforms_compose_in_order(self):
-        import nameplate
-
         # translate then scale: a 1x1 square at the origin lands at x 10..12.
         svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">'
                '<g transform="translate(10 0)"><rect transform="scale(2)" width="1" height="1"/></g>'
                '<rect transform="translate(10 5) scale(2)" width="1" height="1"/></svg>')
-        contours, _ = nameplate._svg_contours(svg)
+        contours, _ = platesvg._svg_contours(svg)
         self.assertEqual(len(contours), 2)
         for c in contours:
             xs = [x for x, _y in c]
@@ -64,10 +66,8 @@ class NameplateIconTest(unittest.TestCase):
         self.assertEqual(self._logo(points(24), "0 0 1 1"), plain)
 
     def test_arcs_and_smooth_curves(self):
-        import nameplate
-
         def extent(d):
-            (c,), _ = nameplate._svg_contours(f'<svg viewBox="0 0 24 24"><path d="{d}"/></svg>')
+            (c,), _ = platesvg._svg_contours(f'<svg viewBox="0 0 24 24"><path d="{d}"/></svg>')
             xs, ys = zip(*c)
             return [round(v, 1) for v in (min(xs), max(xs), min(ys), max(ys))]
 
@@ -103,14 +103,10 @@ class NameplateIconTest(unittest.TestCase):
             self.assertRegex(said, r"^This SVG .*\.$", label)
 
     def test_icon_api_lists_builtin_icons(self):
-        import nameplate
-
         status, out = nameplate.api_nameplate_icons()
         self.assertEqual(status, 200)
         names = {item["name"] for item in out["icons"]}
-        import plateicons
-
-        self.assertEqual(names, set(nameplate.ICONS) | set(plateicons.SHAPES))
+        self.assertEqual(names, set(plateicons.ICONS) | set(plateicons.SHAPES))
         for item in out["icons"]:
             self.assertTrue(item["label"])
             self.assertTrue(item["svg"].startswith("<svg"))
@@ -126,8 +122,6 @@ class NameplateQRTest(unittest.TestCase):
         The reference library lives outside the repo; the vectors below are its output for the same
         two strings, and the module's own encoder reproduces them exactly.
         """
-        import nameplate
-
         vectors = {
             "hi": (1, 21, [
                 "111111100111101111111",
@@ -182,67 +176,63 @@ class NameplateQRTest(unittest.TestCase):
         }
 
         for text, (version, size, rows) in vectors.items():
-            grid, got_version = nameplate._qr_encode(text)
+            grid, got_version = plateqr.qr_encode(text)
             self.assertEqual(got_version, version, text)
             self.assertEqual(len(grid), size, text)
             self.assertEqual(["".join(str(v) for v in row) for row in grid], rows, text)
 
-        codewords = nameplate._qr_codewords(b"hi", 1)
+        codewords = plateqr._qr_codewords(b"hi", 1)
         self.assertEqual(codewords[:4], [64, 38, 134, 144], codewords)
         self.assertEqual(len(codewords), 26, codewords)
 
     def test_encoder_picks_the_lowest_penalty_mask_like_the_reference(self):
-        import nameplate
-
         for text in ("hi", "https://example.com/p/7"):
             data = text.encode("utf-8")
-            grid, version = nameplate._qr_encode(text)
-            size = nameplate._qr_matrix_size(version)
-            reserved = nameplate._qr_reserved_cells(version)
-            fn = nameplate._qr_function_modules(version)
+            grid, version = plateqr.qr_encode(text)
+            size = plateqr._qr_matrix_size(version)
+            reserved = plateqr._qr_reserved_cells(version)
+            fn = plateqr._qr_function_modules(version)
 
             def masked(mask):
                 data_grid = [[0] * size for _ in range(size)]
-                nameplate._qr_place_codewords(data_grid, reserved, version, data)
+                plateqr._qr_place_codewords(data_grid, reserved, version, data)
                 out = [row[:] for row in data_grid]
                 for r in range(size):
                     for c in range(size):
                         if reserved[r][c]:
                             out[r][c] = fn[r][c]
-                        elif nameplate._QR_MASK_FN[mask](r, c):
+                        elif plateqr._QR_MASK_FN[mask](r, c):
                             out[r][c] ^= 1
-                bits = nameplate._qr_format_bits(mask)
-                for r, c, bit in nameplate._qr_format_positions(size):
+                bits = plateqr._qr_format_bits(mask)
+                for r, c, bit in plateqr._qr_format_positions(size):
                     out[r][c] = bits[bit]
                 return out
 
-            scores = [nameplate._qr_mask_penalty(masked(mask)) for mask in range(8)]
+            scores = [plateqr._qr_mask_penalty(masked(mask)) for mask in range(8)]
             chosen = next(mask for mask in range(8) if masked(mask) == grid)
             self.assertEqual(chosen, min(range(8), key=lambda mask: scores[mask]), (text, scores))
 
     def test_versions_and_matrix_sizes_follow_byte_mode_limits(self):
-        import nameplate
-
         for byte_len, version in ((1, 1), (14, 1), (15, 2), (26, 2), (27, 3), (42, 3), (43, 4), (62, 4), (63, 5), (84, 5), (85, 6), (100, 6)):
-            self.assertEqual(nameplate._qr_pick_version(byte_len), version, byte_len)
-        self.assertEqual(len(nameplate._qr_encode("x" * 100)[0]), 41)
+            self.assertEqual(plateqr._qr_pick_version(byte_len), version, byte_len)
+        self.assertEqual(len(plateqr.qr_encode("x" * 100)[0]), 41)
         with self.assertRaises(ValueError) as ctx:
-            nameplate._qr_pick_version(107)
-        self.assertEqual(str(ctx.exception), nameplate._QR_TOO_LONG_ERROR)
+            plateqr._qr_pick_version(107)
+        self.assertEqual(str(ctx.exception), plateqr._QR_TOO_LONG_ERROR)
 
 
 class NameplateShapeTest(unittest.TestCase):
     def test_the_form_gets_the_font_files(self):
         for font_id in platefonts.FONTS:
-            self.assertGreater(len(platefonts.font_bytes(font_id, nameplate.DEFAULT_FONT)), 1000)
+            self.assertGreater(len(platefonts.font_bytes(font_id, platettf.DEFAULT_FONT)), 1000)
         with self.assertRaises(platefonts.LetterError):
-            platefonts.font_bytes("../server", nameplate.DEFAULT_FONT)
+            platefonts.font_bytes("../server", platettf.DEFAULT_FONT)
 
 
 class NameplateLettersTest(unittest.TestCase):
     def _crafted(self, change):
         """The default font with some tables replaced."""
-        with open(nameplate.DEFAULT_FONT, "rb") as f:
+        with open(platettf.DEFAULT_FONT, "rb") as f:
             data = bytearray(f.read())
         for i in range(struct.unpack(">H", data[4:6])[0]):
             at = 12 + 16 * i
@@ -262,7 +252,7 @@ class NameplateLettersTest(unittest.TestCase):
         self.assertEqual(platefonts.api_upload(data)[0], 400)
 
     def test_a_letter_of_nested_parts_is_refused(self):
-        font = nameplate._TTFont(nameplate.DEFAULT_FONT)
+        font = platettf.TTFont(platettf.DEFAULT_FONT)
         a = font.glyph_id("A")
         parts = 2000       # "A" this many times over
         glyph = struct.pack(">5h", -1, 0, 0, 0, 0) + b"".join(
@@ -277,7 +267,7 @@ class NameplateLettersTest(unittest.TestCase):
 
 
     def test_a_damaged_letter_is_left_out(self):
-        font = nameplate._TTFont(nameplate.DEFAULT_FONT)
+        font = platettf.TTFont(platettf.DEFAULT_FONT)
         z = font.glyph_id("Z")
 
         def damage(tag, old):
@@ -289,7 +279,7 @@ class NameplateLettersTest(unittest.TestCase):
 
         status, out = platefonts.api_upload(self._crafted(damage))
         self.assertEqual(status, 200, out)
-        _, sheet = platefonts.api_glyphs(out["id"], False, nameplate.DEFAULT_FONT)
+        _, sheet = platefonts.api_glyphs(out["id"], False, platettf.DEFAULT_FONT)
         self.assertNotIn("Z", sheet["glyphs"])
         self.assertIn("Y", sheet["glyphs"])
 
@@ -306,15 +296,15 @@ class NameplateLettersTest(unittest.TestCase):
             self.assertEqual(platefonts.api_upload(data)[0], 400)
 
     def test_every_font_comes_with_a_licence_and_its_letters(self):
-        folder = os.path.dirname(platefonts.path_of("archivo", nameplate.DEFAULT_FONT))
+        folder = os.path.dirname(platefonts.path_of("archivo", platettf.DEFAULT_FONT))
         self.assertGreaterEqual(len([n for n in os.listdir(folder) if not n.endswith((".ttf", ".otf"))]), 1)
         for font_id in platefonts.FONTS:
-            _, sheet = platefonts.api_glyphs(font_id, False, nameplate.DEFAULT_FONT)
+            _, sheet = platefonts.api_glyphs(font_id, False, platettf.DEFAULT_FONT)
             for ch in "ABCXYZabcxyz0123456789-&":
                 advance, *contours = sheet["glyphs"][ch]
                 self.assertTrue(advance > 0 and contours and all(len(c) >= 6 for c in contours), f"{font_id} {ch}")
         with self.assertRaises(platefonts.LetterError):
-            platefonts.api_glyphs("nope", False, nameplate.DEFAULT_FONT)
+            platefonts.api_glyphs("nope", False, platettf.DEFAULT_FONT)
 
 
 class NameplateDraftTest(unittest.TestCase):
@@ -323,7 +313,7 @@ class NameplateDraftTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="spooldog-np-draft-")
         self.addCleanup(shutil.rmtree, self.dir, True)
-        patch = mock.patch.object(nameplate, "_draft_dir", lambda: self.dir)
+        patch = mock.patch.object(nameplate, "draft_dir", lambda: self.dir)
         patch.start()
         self.addCleanup(patch.stop)
 
