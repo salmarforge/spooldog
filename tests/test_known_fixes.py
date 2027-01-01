@@ -514,7 +514,7 @@ class PageDetails(unittest.TestCase):
 
     def test_a_camera_that_answers_nothing_shows_no_broken_picture(self):
         self.assertIn('<img id="pstripCam" alt="" hidden>', self.read("index.html"))
-        self.assertIn("shot.onerror = () => { shot.hidden = true; };", self.read("js/sheets.js"))
+        self.assertIn("shot.onerror = () => { shot.hidden = true; };", self.read("js/printer.js"))
 
     def test_a_long_spool_name_wraps_instead_of_running_under_the_buttons(self):
         self.assertRegex(self.read("css/06-filaments.css"), r"\.frow b \{[^}]*overflow-wrap: anywhere")

@@ -1,6 +1,6 @@
 // Model viewer: the menu, camera views and keys.
 
-import { openSaveTo, updateStar } from '../sheets.js';
+import { openSaveTo, updateStar } from '../collections.js';
 import { toast } from '../ui.js';
 import { $ } from '../utils.js';
 import { setCut, setXray, cycleCut } from './cut.js';

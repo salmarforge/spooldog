@@ -18,10 +18,10 @@ import {
   initKeyboard, escapeLayer,
 } from './js/ui.js';
 import { openQueue, nowTick } from './js/queue.js';
-import {
-  openHistory, openCollections, openPrinter, renderPrinter, renderStrip, pollPrinter, openCatalog,
-  saveCatalogScroll, initSheets,
-} from './js/sheets.js';
+import { openCollections, initCollections } from './js/collections.js';
+import { openHistory, initHistory } from './js/history.js';
+import { openPrinter, renderPrinter, renderStrip, pollPrinter, initPrinter } from './js/printer.js';
+import { openCatalog, saveCatalogScroll, initLibCatalog } from './js/libcatalog.js';
 import { initCare } from './js/care.js';
 import { openFilaments, refreshFilaments, initFilaments } from './js/filaments.js';
 import { openSpoolPage } from './js/spoollabel.js';
@@ -329,7 +329,10 @@ initRelease();
 initKeyboard();
 initPhotoLightbox();
 initHeadMenu();
-initSheets();
+initHistory();
+initCollections();
+initPrinter();
+initLibCatalog();
 initCare();
 initFilaments();
 initViewer();

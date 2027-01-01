@@ -14,7 +14,7 @@ import { LETTER_DEFAULTS, loadFonts, letterSpec, letterCards, backSpec } from '.
 import { KINDS, kindOf, applyKind, savedStyle, saveStyle, useStyle, keepForm } from './nameplate-kinds.js';
 import { splitRows } from './nameplate-many.js';
 import { createLive } from './nameplate-live.js';
-import { initFiles, addToQueue } from './nameplate-files.js';
+import { initFiles, offerFiles, addToQueue } from './nameplate-files.js';
 
 const MIN_MM = 4;
 const MAX_MM = 40;
@@ -813,6 +813,7 @@ async function render() {
 
   const formBox = skeleton();
   $('npPreview').hidden = !form.many;
+  offerFiles(form.many);
 
   const qrInput = el('input', {
     id: 'npQr', type: 'text', value: form.qr, maxLength: QR_MAX_CHARS, autocomplete: 'off',
