@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs every test file, a few side by side, and prints one line for each; the output of a failed one follows its line.
 #   docker run --rm -v "$PWD/tests:/tests:ro" <image> sh /tests/run_all.sh     the server's tests (test_*.py), in the image
-#   sh tests/run_all.sh pages                                                  the pages' scripts (*.test.mjs), needs node
+#   sh tests/run_all.sh pages                                                  the pages' scripts (*.test.mjs), needs node 22.15+ and requirements.txt
 # New files are picked up by their name.
 cd "$(dirname "$0")" || exit 2
 unset PRINTS_ROOT PRINTS_DATA PRINTS_CACHE PRINTS_PORT      # the image's own folders; each test makes its own

@@ -50,8 +50,16 @@ jobs:
           cache-to: type=gha,mode=max
       - name: Test in the image
         run: docker run --rm -v "$PWD/tests:/tests:ro" spooldog:test sh /tests/run_all.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24   # the runner's own is 20, too old for module.registerHooks
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"   # as in the Dockerfile; one page test compares with the server's own shapes
       - name: Test the pages' scripts
-        run: sh tests/run_all.sh pages
+        run: |
+          pip install -q -r requirements.txt
+          sh tests/run_all.sh pages
       - name: Push
         uses: docker/build-push-action@v6
         with:
