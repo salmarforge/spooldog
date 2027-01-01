@@ -43,7 +43,15 @@ header#top {
   color: var(--text);
   font-weight: 650;
 }
+/* With a mouse the path can't be swiped: the parents stay put and the open folder's name takes two lines. */
+@media (pointer: fine) {
+  #crumbs a { min-width: 44px; overflow: hidden; text-overflow: ellipsis; }
+  #crumbs a:last-child { flex-shrink: 10000; min-width: min(12em, 60%); display: -webkit-box;
+    -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere;
+    line-height: 18px; padding-block: 0; }
+}
 #crumbs span {
+  flex: none;
   margin: 0 2px;
   opacity: 0.45;
   user-select: none;

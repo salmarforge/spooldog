@@ -2,6 +2,7 @@
 
 ## 2027-01-01
 ### Fixed
+- **A long folder name no longer pushes the folder path out of reach with a mouse**: it takes two lines, and the folders above it can be clicked.
 - **On the Printer page, the left side scrolls by itself**, so the time-lapses are in reach without going to the end of a long print log.
 - **Download with Many names on** offers only the files it can make, without the press-in parts and OpenSCAD.
 - **On a tablet held sideways, Add files is no longer hidden** when a file's details are open, and the folder path stays in view.
