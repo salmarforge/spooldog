@@ -74,6 +74,7 @@ import mover
 import notify
 import nameplate
 import platefonts
+import platettf
 import profiles
 import proposals
 import scanner
@@ -968,7 +969,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(out, status)
             if u.path == "/api/nameplate/fontfile":
                 try:
-                    body = platefonts.font_bytes(q("id"), nameplate.DEFAULT_FONT)
+                    body = platefonts.font_bytes(q("id"), platettf.DEFAULT_FONT)
                 except platefonts.LetterError as e:
                     return self.send_json({"error": str(e)}, 404)
                 return self.send_bytes(body, "font/ttf", "private, max-age=86400")
@@ -977,7 +978,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(out, status)
             if u.path == "/api/nameplate/glyphs":     # a font's letters as outlines, which the page builds tags from
                 try:
-                    status, out = platefonts.api_glyphs(q("id"), q("more") == "1", nameplate.DEFAULT_FONT)
+                    status, out = platefonts.api_glyphs(q("id"), q("more") == "1", platettf.DEFAULT_FONT)
                 except platefonts.LetterError as e:
                     return self.send_json({"error": str(e)}, 404)
                 return self.send_bytes(json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode(),

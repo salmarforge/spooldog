@@ -8148,7 +8148,7 @@ class NameplateTest(unittest.TestCase):
         os.environ.setdefault("PRINTS_ROOT", tempfile.mkdtemp(prefix="spooldog-np-r-"))
         os.environ.setdefault("PRINTS_DATA", tempfile.mkdtemp(prefix="spooldog-np-d-"))
         os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-np-c-"))
-        import nameplate
+        import plateicons
         import server
 
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
@@ -8168,8 +8168,7 @@ class NameplateTest(unittest.TestCase):
 
         st, out = get("/api/nameplate/icons")
         self.assertEqual(st, 200, out)
-        import plateicons
-        self.assertEqual({item["name"] for item in out["icons"]}, set(nameplate.ICONS) | set(plateicons.SHAPES))
+        self.assertEqual({item["name"] for item in out["icons"]}, set(plateicons.ICONS) | set(plateicons.SHAPES))
         for item in out["icons"]:
             self.assertTrue(item["label"])
             self.assertTrue(item["svg"].startswith("<svg"))

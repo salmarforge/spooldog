@@ -8,9 +8,10 @@ import unicodedata
 
 from PIL import Image, ImageDraw, ImageFont
 
-import nameplate
 import pdffont
 from config import NotFound, ValidationError
+from plateqr import qr_encode
+from platettf import DEFAULT_FONT
 from store import CODE_COL
 
 DPI = 300
@@ -37,7 +38,7 @@ def link(site, code):
 
 
 # The label's own letters, and the PDF sheets' Greek and Cyrillic ones for what those lack.
-_FONTS = (nameplate.DEFAULT_FONT, os.path.join(os.path.dirname(pdffont.__file__), "fonts", "Arimo-GreekCyrillic-Bold.ttf"))
+_FONTS = (DEFAULT_FONT, os.path.join(os.path.dirname(pdffont.__file__), "fonts", "Arimo-GreekCyrillic-Bold.ttf"))
 
 
 @functools.lru_cache(maxsize=None)
@@ -108,7 +109,7 @@ def _label(spool, url, w_mm, h_mm):
     img = Image.new("RGB", (w, h), "white")
     draw = ImageDraw.Draw(img)
 
-    matrix, _version = nameplate._qr_encode(url)
+    matrix, _version = qr_encode(url)
     n = len(matrix)
     dot = min(h, int(w * 0.62)) // (n + 4)      # whole pixels per module, two modules of white around
     side = dot * n

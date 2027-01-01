@@ -2,7 +2,7 @@
 import math
 import struct
 
-import nameplate as npl
+from plategeom import clean_polygon, signed_area
 
 _MAX_OPS = 20000
 _MAX_DEPTH = 10
@@ -60,7 +60,7 @@ def _bias(subrs):
 
 
 class Outlines:
-    """Stands before nameplate's TrueType reader, which keeps the letter map and the widths."""
+    """Stands before platettf's TrueType reader, which keeps the letter map and the widths."""
 
     def _load_outlines(self):
         data = self._data
@@ -244,7 +244,7 @@ class Outlines:
             return []
         out = []
         for contour in self._contours(gid, flat_tol_mm / max(scale, 1e-9)):
-            cleaned = npl._clean_polygon([(x * scale, y * scale) for x, y in contour])
-            if len(cleaned) >= 3 and abs(npl._signed_area(cleaned)) > 1e-6:
+            cleaned = clean_polygon([(x * scale, y * scale) for x, y in contour])
+            if len(cleaned) >= 3 and abs(signed_area(cleaned)) > 1e-6:
                 out.append(cleaned)
         return out
