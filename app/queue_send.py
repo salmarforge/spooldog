@@ -14,6 +14,7 @@ import config
 import headspool
 import membudget
 import meshio
+import plates
 import settings
 import sources
 import spoolmatch
@@ -219,7 +220,11 @@ def send_plan(item):
     parts = pdir.split("/")
     if "source" in parts:
         pdir = "/".join(parts[:parts.index("source")])
-    title = re.sub(r'[\\/:*?"<>|]', "", item.get("title") or stem_of(path)).strip().lstrip(".")[:60] or "Print"
+    title = re.sub(r'[\\/:*?"<>|]', "", item.get("title") or stem_of(path)).strip().lstrip(".")
+    tail = f", plate {item['plate']}" if item.get("plate") else ""
+    if tail and title.endswith(tail):       # a long name is cut before the plate's number, not through it
+        title = title[:-len(tail)][:60 - len(tail)] + tail
+    title = title[:60] or "Print"
     lib = {"path": src["name"], "label": src["name"]} if src else settings.protected_for(pdir)
     if lib is not None:      # made from a read-only library: the project goes to a category instead
         if title.lower() == lib["label"].lower():
@@ -277,21 +282,24 @@ def _q_send(qid):
     if sd and time.time() - sd.get("t0", 0) < 1800:
         return item
     plan = send_plan(item)
+    one = plates.pick(item["path"], item.get("plate"))      # before the memory pool: reading plates takes its own
+    if item.get("plate") and not one:
+        raise ValidationError("That plate is not in the file any more. Open the file and queue it again.")
     scale = float(item.get("scale") or 100)
     # the whole mesh is read here and sent as it is, so it takes its share of one memory pool until it is handed on;
     # a part that is not a figure is also turned onto its best side (orient)
     turn = not plan["figure"] and plan["profile"] != "minis02"
     with membudget.HEAVY.take(membudget.guess_peak(item["path"], turn), f"send {item['path']}"), \
             membudget.watch("send", item["path"]) as w:
-        return _send_mesh(qid, item, plan, scale, w)
+        return _send_mesh(qid, item, plan, scale, w, one)
 
 
-def _send_mesh(qid, item, plan, scale, w):
+def _send_mesh(qid, item, plan, scale, w, one=None):
     designer_support = None
     arranged = False        # a saved slicer project: someone already laid it out and chose its supports
     data = read_bytes(item["path"])
     ext = ext_of(item["path"])
-    tris, slots, _pal = meshio.read_mesh(data, ext)
+    tris, slots, _pal = plates.mesh(data, one["items"]) if one else meshio.read_mesh(data, ext)
     w["faces"] = len(tris)
     if len(tris) > estimate.MAX_FACES:
         raise config.ModelTooBig(membudget.TOO_BIG_MSG)      # the helper would refuse it after all the work

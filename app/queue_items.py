@@ -7,6 +7,7 @@ import time
 
 from PIL import Image, ImageOps
 
+import plates
 import settings
 from config import (
     CAD_EXT, CAD_REFUSED, IMAGE_EXT, MAX_PHOTO_BYTES, MODEL_EXT, PHOTO_DIR, ext_of, log, NotFound, PayloadTooLarge, same_version,
@@ -38,7 +39,7 @@ def _file_changed(it):
 def _refresh_replaced(q):
     """A queued file replaced in place: its estimate (and with it grams and cost) is the old file's, so it is
     worked out again. Answers the queue as it is after that."""
-    changed = {it["id"]: (v, file_estimate(it["path"])) for it in q["items"] if (v := _file_changed(it))}
+    changed = {it["id"]: (v, file_estimate(it["path"], it.get("plate"))) for it in q["items"] if (v := _file_changed(it))}
     if not changed:
         return q
     again = []
@@ -53,7 +54,8 @@ def _refresh_replaced(q):
             if est:
                 it["estimate"] = est
             else:
-                again.append((it["id"], it["path"], it.get("scale", 100.0), None if old in ("file", "project") else old))
+                again.append((it["id"], it["path"], it.get("scale", 100.0), None if old in ("file", "project") else old,
+                              it.get("plate")))
         QUEUE_STORE.save(q)
     for args in again:
         threading.Thread(target=_auto_estimate, args=args, daemon=True).start()
@@ -126,11 +128,16 @@ def q_add(body):
         item["v"] = version_of(path)
     except Exception:
         pass
+    one = plates.pick(path, body.get("plate"))      # one plate of a project is a print of its own
+    if one:
+        item["plate"] = one["n"]
     _apply_fields(item, body)
     if not item["title"]:
-        item["title"] = stem_of(path)
+        item["title"] = stem_of(path) + (f", plate {one['n']}" if one else "")
+    if one and "size" not in item:
+        item["size"] = [round(v * item["scale"] / 100, 1) for v in one["size"]]
     if not item.get("estimate"):
-        est = file_estimate(path)       # a sliced file says its own time and filament: no estimate job
+        est = file_estimate(path, item.get("plate"))       # a sliced file says its own time and filament: no estimate job
         if est:
             item["estimate"] = est
     with QUEUE_STORE.lock:
@@ -139,7 +146,8 @@ def q_add(body):
         q["items"].append(item)
         QUEUE_STORE.save(q)
     if not item.get("estimate") and item["by"] != "claude":
-        threading.Thread(target=_auto_estimate, args=(item["id"], path, item["scale"]), daemon=True).start()
+        threading.Thread(target=_auto_estimate, args=(item["id"], path, item["scale"], None, item.get("plate")),
+                         daemon=True).start()
     return item
 
 
@@ -238,7 +246,7 @@ def q_photo(qid, raw, note=""):
         raise
 
 
-def _auto_estimate(qid, path, scale, profile=None):
+def _auto_estimate(qid, path, scale, profile=None, plate=None):
     if ext_of(path) not in MODEL_EXT:
         return
     if not profile:
@@ -247,7 +255,7 @@ def _auto_estimate(qid, path, scale, profile=None):
             profile = "minis02" if _fine_nozzle() else "minis"
     try:
         version = version_of(path)
-        r = estimate_start(path, scale, profile)
+        r = estimate_start(path, scale, profile, plate=plate)
         t0 = time.time()
         while r.get("state") == "pending" and time.time() - t0 < 3600:
             time.sleep(10)

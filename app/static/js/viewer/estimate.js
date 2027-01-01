@@ -365,5 +365,5 @@ export function wire() {
     if (V.models[V.active] === md) showEstimate(md);
   };
   $('estBtn').onclick = () => runEstimate();
-  $('convertBtn').onclick = () => { const md = V.models[V.active]; if (md) openConvertSheet(md.path); };
+  $('convertBtn').onclick = () => { const md = V.models[V.active]; if (md) openConvertSheet(md.path, md.plate); };
 }

@@ -56,7 +56,7 @@ function splitProfileWarning(reason, profileOk) {
   return { base: '', warning: text };
 }
 
-export function openConvertSheet(path) {
+export function openConvertSheet(path, plate = null) {
   const d = el('dialog', 'dlg cvt-dlg');
   d.setAttribute('aria-label', 'Convert for my printer');
 
@@ -86,7 +86,7 @@ export function openConvertSheet(path) {
   let busy = false;
   let currentData = null;
   let currentTarget = '';
-  let chosenPlates = null;
+  let chosenPlates = plate ? [plate] : null;     // opened from one plate: only that one is ticked
   let rows = [];
   const picks = new Map();      // colour number -> the spool id the user chose ('' keeps the original)
 

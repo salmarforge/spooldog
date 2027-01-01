@@ -1,5 +1,6 @@
 // Model viewer: choosing one plate of a project that has several.
 
+import { state } from '../api.js';
 import { toast } from '../ui.js';
 import { $, enc, viewHash } from '../utils.js';
 import { viewerCanLine } from '../canprint.js';
@@ -11,6 +12,27 @@ import { layout } from './size.js';
 import { V } from './state.js';
 
 export const plateHash = (path, n) => viewHash(path) + (n ? '?plate=' + n : '');
+
+// Is this queue item the print of what is shown? One plate and the whole file are different prints.
+export const samePrint = (item, md) => item.path === md.path && (item.plate || null) === (md.plate || null);
+
+export const queuedPrint = (md) =>
+  ((state.queueData && state.queueData.items) || []).find((i) => samePrint(i, md) && i.status !== 'printed') || null;
+
+// The queue item goes with the plate: its note, copies and colours come up with it. Colours chosen for other plates stay.
+function followQueue(md) {
+  const had = V.pendingQueueItem;
+  const item = V.pendingQueueItem = queuedPrint(md);
+  if (item) {
+    md.scale = item.scale || 100;
+    md.colours = new Map(md.colours);
+    for (const c of item.colours || []) if (c.hex && md.groups.some((g) => g.slot === c.slot)) md.colours.set(c.slot, c);
+  }
+  if (item || had) {
+    $('qnote').value = (item && item.note) || '';
+    $('qcopies').value = (item && item.copies) || 1;
+  }
+}
 
 // [] for a file without plates, and when the list cannot be had: the model is then shown whole, as ever.
 export async function fetchPlates(path) {
@@ -93,6 +115,7 @@ export async function choosePlate(n) {
   if (!md || token !== V.loadToken) return;
   md.colours = old.colours;
   md.scale = old.scale;
+  followQueue(md);
   disposeModel(old);
   V.models = [md];
   V.selSlotIdx = 0;

@@ -22,7 +22,11 @@ import canprint  # noqa: E402  (needs the temp folders above)
 import estimate  # noqa: E402
 import media  # noqa: E402
 import plates  # noqa: E402
+import printer  # noqa: E402
+import queue_again  # noqa: E402
 import queue_estimate  # noqa: E402
+import queue_items  # noqa: E402
+import queue_send  # noqa: E402
 import server  # noqa: E402
 from config import NotFound, ValidationError  # noqa: E402
 
@@ -156,6 +160,37 @@ class Plates(unittest.TestCase):
             self.assertEqual(start(plain, 100, "everyday")["state"], "pending")
             two = start(known, 100, "everyday", plate=2)
             self.assertEqual((two["state"], two["minutes"], two["grams"], two["per_g"]), ("ready", 10.0, 5.0, [2.0, 3.0]))
+
+    def test_a_plate_is_a_print_of_its_own(self):
+        """Two plates are two queue items; Send slices only the plate asked for. A pretend printer and slicer."""
+        os.makedirs(os.path.join(ROOT, "Things", "Tray"), exist_ok=True)
+        name = project("Things/Tray/tray.3mf", TWO)
+        with mock.patch.object(queue_items, "_auto_estimate"):
+            one, two = (queue_items.q_add({"path": name, "plate": n}) for n in (1, 2))
+            whole = queue_items.q_add({"path": name})
+        self.assertEqual([(i["title"], i.get("plate")) for i in (one, two, whole)],
+                         [("tray, plate 1", 1), ("tray, plate 2", 2), ("tray", None)])
+        self.assertEqual(one["size"], [10.0, 20.0, 5.0])
+        self.assertEqual(queue_again.q_reprint(one["id"])["plate"], 1)
+        self.assertEqual(printer.matches(two, "tray_plate_2_SMOOTH.gcode"), 1)
+        self.assertEqual(printer.matches(two, "tray_SMOOTH.gcode"), 0)
+        first, eleventh, twelfth = ({"title": f"Desk tray, plate {n}", "plate": n} for n in (1, 11, 12))
+        self.assertIs(printer.item_for_gcode([first, {**twelfth, "status": "printed"}], "Desk_tray_plate_12_PLA.gcode")["plate"], 12)
+        self.assertIs(printer.item_for_gcode([first, eleventh], "Desk_tray_plate_1_1h20m.gcode")["plate"], 1)
+
+        sent = []
+        with mock.patch.object(queue_send, "PRINTER_URL", "http://pretend"), \
+                mock.patch.object(queue_send, "printer_loaded", return_value={"heads": []}), \
+                mock.patch.object(queue_send, "_send_watch"), \
+                mock.patch.multiple(estimate, configured=lambda: True, available=lambda: True, supports_send=lambda: True,
+                                    submit_send=lambda tris, *a: sent.append(len(tris)) or "send-1"):
+            queue_send.q_send(one["id"])
+            self.assertEqual(sent, [12])            # the one box on plate 1
+            with self.assertRaisesRegex(ValidationError, "several colours"):
+                queue_send.q_send(two["id"])
+            with self.assertRaisesRegex(ValidationError, "several colours"):
+                queue_send.q_send(whole["id"])
+        self.assertEqual(sent, [12])
 
     def test_over_http(self):
         name = project("web.3mf", TWO)
