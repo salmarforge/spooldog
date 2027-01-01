@@ -174,6 +174,9 @@ class Plates(unittest.TestCase):
         self.assertEqual(queue_again.q_reprint(one["id"])["plate"], 1)
         self.assertEqual(printer.matches(two, "tray_plate_2_SMOOTH.gcode"), 1)
         self.assertEqual(printer.matches(two, "tray_SMOOTH.gcode"), 0)
+        first, eleventh, twelfth = ({"title": f"Desk tray, plate {n}", "plate": n} for n in (1, 11, 12))
+        self.assertIs(printer.item_for_gcode([first, {**twelfth, "status": "printed"}], "Desk_tray_plate_12_PLA.gcode")["plate"], 12)
+        self.assertIs(printer.item_for_gcode([first, eleventh], "Desk_tray_plate_1_1h20m.gcode")["plate"], 1)
 
         sent = []
         with mock.patch.object(queue_send, "PRINTER_URL", "http://pretend"), \

@@ -49,9 +49,10 @@ export async function offerDelete(path, token) {
 }
 
 // Photos taken of this exact file when it was printed (the camera's and the user's own), newest print first.
+// One plate shown: its own prints and those of the whole file.
 function printPics(md) {
-  const items = ((state.queueData && state.queueData.items) || []).filter((it) => it.path === md.path || it.source === md.path);
-  return items.reverse().flatMap((it) => logPhotos(it));
+  const items = ((state.queueData && state.queueData.items) || []).filter((it) => (it.path === md.path || it.source === md.path) && (!md.plate || !it.plate || it.plate === md.plate));
+  return items.reverse().flatMap((it) => logPhotos(it).map((x) => ({ ...x, plate: md.plate ? null : it.plate })));
 }
 const photosLabel = (md, r) => { const n = r.items.length + printPics(md).length; return n ? `Photos · ${n}` : 'Photos'; };
 
@@ -72,7 +73,7 @@ function buildPrintPics(md) {
     im.loading = 'lazy';
     im.src = x.p;
     im.alt = x.note || 'Photo of the print';
-    im.title = [stampText(x.t), stampText(x.note)].filter(Boolean).join(' · ');
+    im.title = [x.plate ? `Plate ${x.plate}` : '', stampText(x.t), stampText(x.note)].filter(Boolean).join(' · ');
     im.onclick = () => openPhoto(x.p, set);
     w.append(im);
     g.append(w);

@@ -67,6 +67,13 @@ def _names(it):
     return {k for k in (_key(path), _key(it.get("title"))) if len(k) >= 6}
 
 
+def _same_plate(it, stem_):
+    """A title ending in its plate number needs that very number in the job's name: plate 1 is not plate 12."""
+    n = it.get("plate")
+    m = n and re.search(rf"([a-z]*)[^a-z0-9]*(?<!\d){n}\s*$", str(it.get("title") or "").lower())
+    return not m or bool(re.search(rf"{m[1]}[^a-z0-9]*(?<!\d){n}(?!\d)", stem_))
+
+
 def matches(it, fname):
     """2 when the job file is the one the site sliced for this item or the item's own sliced file, 1 when its name carries the item's model
     name or title (a job sliced by hand, e.g. "benchy_PLA_1h20m.gcode" for Benchy.stl), else 0."""
@@ -78,7 +85,7 @@ def matches(it, fname):
     if str(it.get("path") or "").lower().endswith(".gcode") and _stem(it["path"]) == stem_:
         return 2
     job = _key(fname)
-    return 1 if any(n in job for n in _names(it)) else 0
+    return 1 if any(n in job for n in _names(it)) and _same_plate(it, stem_) else 0
 
 
 def _best(cands, fname):

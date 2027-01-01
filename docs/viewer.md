@@ -12,8 +12,8 @@ inside a zip, 7z or rar pack. Drag to turn it, pinch or scroll to zoom. The bar 
 A 3MF with two or more plates shows **All**, **1**, **2** and so on above the model, with the slicer's picture of each
 plate when the file has one. Choose a plate to see only what is on it. The size, the filament line and the estimate are
 then that plate's, and Colour, Size and AR work on it. Colours you picked stay when you change plates, and the link
-opens the same plate again. **Queue** takes the
-plate you see; see [the queue](queue.md#a-project-with-several-plates).
+opens the same plate again. **Queue** takes the plate you see; see
+[the queue](queue.md#a-project-with-several-plates).
 
 ## Paint it with your own spools
 
