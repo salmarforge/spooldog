@@ -16,9 +16,9 @@ const python = (code) => execFileSync('python3', ['-s', '-c', code], {
   env: { ...process.env, PYTHONPATH: `${app}/lib:${app}`, PRINTS_CACHE: dir, PRINTS_DATA: dir }, maxBuffer: 1e8, stdio: ['ignore', 'pipe', 'ignore'],
 }).toString().trim().split('\n').pop();      // the last line: the log comes before it
 const { sheets, grid, icon, smile } = JSON.parse(python(`
-import json, platefonts as pf, nameplate as npl
-print(json.dumps({"sheets": {k: pf.api_glyphs(k, False, npl.DEFAULT_FONT)[1] for k in pf.FONTS},
-                  "grid": npl.api_qr("https://example.com/tag")[1]["grid"], "icon": npl._flat_groups(npl.ICONS["heart"]), "smile": npl._flat_groups(npl.ICONS["smile"])}))`));
+import json, plateicons, platettf, platefonts as pf, nameplate as npl
+print(json.dumps({"sheets": {k: pf.api_glyphs(k, False, platettf.DEFAULT_FONT)[1] for k in pf.FONTS},
+                  "grid": npl.api_qr("https://example.com/tag")[1]["grid"], "icon": npl._flat_groups(plateicons.ICONS["heart"]), "smile": npl._flat_groups(plateicons.ICONS["smile"])}))`));
 
 const SHAPES = ['rounded', 'oval', 'pill', 'circle', 'rect', 'bone', 'paw', 'heart', 'fish', 'cat', 'letters'];
 const base = { plate_mm: 2, text_mm: 1.5, margin_mm: 2, fixing: 'keyring', ring: { pos: 'auto', d_mm: 5, edge_mm: 3 }, edge: 'round', lines: [{ text: 'Biscuit', size_mm: 9 }] };
