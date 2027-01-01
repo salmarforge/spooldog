@@ -26,6 +26,7 @@ is not part of this repository. Treat it as a working example to adapt.
 python3 tests/test_backend.py                  # backend tests on a temporary library
 python3 tests/test_update.py                   # starting on a data folder written by 1.5.0
 node --test tests/nameplate-build.test.mjs     # the pet tag builder, which runs in the page (app/static/js/tag/)
+node tests/walk/walk.mjs                      # walks every page of a made-up copy in a browser and lists what is off (needs playwright)
 docker build -t spooldog:dev .                 # the image
 ```
 
