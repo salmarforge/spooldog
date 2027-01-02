@@ -2,7 +2,7 @@
 
 import { pictureOffer } from './ownpic.js';
 import {
-  $, enc, STATUSES, STATUS_TEXT, parentOf, dirHash, srcHash, thumbUrl, swatchBg, colourWithFinish,
+  $, enc, STATUSES, STATUS_TEXT, parentOf, dirHash, srcHash, printPic, swatchBg, colourWithFinish,
   fmtMin, fmtEst, costBits, doneAt, qDescribe, isPack, multiColour, isTyping, stripText, hasPrinter, hasSlicer, canSend, cfg,
 } from './utils.js';
 import {
@@ -809,8 +809,7 @@ function nowRow(it) {
   const im = document.createElement('img');
   im.loading = 'lazy';
   im.alt = it.title;
-  im.src = thumbUrl(it.path, it.v);
-  im.onerror = () => im.remove();
+  printPic(im, it, () => im.remove());
   a.append(im);
 
   const mid = document.createElement('div');
@@ -863,8 +862,7 @@ function queueRow(it, i, n) {
   const im = document.createElement('img');
   im.loading = 'lazy';
   im.alt = it.title;
-  im.src = thumbUrl(it.path, it.v);
-  im.onerror = () => im.remove();
+  printPic(im, it, () => im.remove());
   a.append(im);
 
   const mid = document.createElement('div');

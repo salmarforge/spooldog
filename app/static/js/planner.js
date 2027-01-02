@@ -1,7 +1,7 @@
 // Production planner on the page: print outcomes (Printed, Failed, Cancelled), priorities, Won't print,
 // the History by day and the CSV and PDF download links. The server keeps it all in the queue; this only shows and asks.
 
-import { $, cfg, thumbUrl, fmtMin, fmtCost, costBits } from './utils.js';
+import { $, cfg, printPic, fmtMin, fmtCost, costBits } from './utils.js';
 import {
   state, loadQueue, setOutcome, setPriority, setWontPrint, loadHistory, historyCsvUrl, listCsvUrl,
   historyPdfUrl, listPdfUrl,
@@ -264,8 +264,8 @@ function dayRow(r, set, lapse) {
   const im = document.createElement('img');
   im.loading = 'lazy';
   im.alt = r.photo ? 'Photo of the print' : '';
-  im.src = r.photo ? '/photo/' + r.photo : thumbUrl(r.path);
-  im.onerror = () => im.remove();
+  if (r.photo) { im.onerror = () => im.remove(); im.src = '/photo/' + r.photo; }
+  else printPic(im, r, () => im.remove());
   pic.append(im);
   if (r.photo) {
     pic.type = 'button';

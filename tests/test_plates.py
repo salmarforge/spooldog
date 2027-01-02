@@ -25,6 +25,7 @@ import plates  # noqa: E402
 import printer  # noqa: E402
 import queue_again  # noqa: E402
 import queue_estimate  # noqa: E402
+import queue_history  # noqa: E402
 import queue_items  # noqa: E402
 import queue_send  # noqa: E402
 import server  # noqa: E402
@@ -212,6 +213,11 @@ class Plates(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as gone:
             get(f"/mesh?path={name}&plate=7")
         self.assertEqual(gone.exception.code, 404)
+
+    def test_history_says_which_plate(self):
+        log = [{"t": "2026-12-01 10:00", "outcome": "printed"}]
+        rows = queue_history._history_rows([{"id": "a", "path": "x.3mf", "plate": 2, "log": log}, {"id": "b", "path": "y.stl", "log": log}])
+        self.assertEqual([r.get("plate") for r in rows], [2, None])
 
 
 if __name__ == "__main__":

@@ -64,7 +64,8 @@ def _history_rows(items):
                 r["minutes"] = r["minutes"] if r["minutes"] is not None else est.get("minutes")
                 r["grams"] = r["grams"] if r["grams"] is not None else est.get("grams")
             rows.append(dict(r, date=r["t"][:10], time=r["t"][11:16], id=it["id"], title=title,
-                             path=it.get("path", ""), photo=photos.get(r["t"][:10])))
+                             path=it.get("path", ""), photo=photos.get(r["t"][:10]),
+                             **({"plate": it["plate"]} if it.get("plate") else {})))
     return rows
 
 
@@ -252,7 +253,8 @@ def spool_prints(line, hx, limit=50):
     if row is None:
         return []
     out = [{"id": r["id"], "title": r["title"], "date": r["t"], "path": r["path"],
-            "photo": f"/photo/{r['photo']}" if r.get("photo") else None}
+            "photo": f"/photo/{r['photo']}" if r.get("photo") else None,
+            **({"plate": r["plate"]} if r.get("plate") else {})}
            for r in _print_matches(row, rows, QUEUE_STORE.load()["items"])]
     out.sort(key=lambda r: r["date"], reverse=True)
     return out[:limit]
