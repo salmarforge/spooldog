@@ -51,9 +51,10 @@ def _normalize_colour(value, fallback: str) -> str:
 
 def api_printers() -> tuple[int, dict]:
     """Handle GET /api/nameplate/printers."""
-    import convert3mf
+    import convert_printers
+    import convert_read
 
-    targets, _ = convert3mf._discover_targets()
+    targets, _ = convert_printers.discover_targets()
     out = []
     for t in targets:
         parsed = parse_printable_area(t.get("base_config"))
@@ -69,7 +70,7 @@ def api_printers() -> tuple[int, dict]:
             "bed_mm": bed_mm,
             "bed_known": bed_known,
             "nozzle_mm": nozzle_mm_from_spec(t.get("nozzle")) or nozzle_mm_from_spec(
-                convert3mf._parse_nozzle(t.get("base_config") or {}, t.get("printer"))
+                convert_read.parse_nozzle(t.get("base_config") or {}, t.get("printer"))
             ) or DEFAULT_NOZZLE_MM,
             "default": bool(t.get("default")),
         })
@@ -358,7 +359,7 @@ def draft_download(key: str, name: str = "") -> tuple[str, str]:
 def api_save(body: dict) -> tuple[int, dict]:
     """Handle POST /api/nameplate/save."""
     import config
-    import convert3mf
+    import convert_api
     import library
     import versions
     from config import log
@@ -411,7 +412,7 @@ def api_save(body: dict) -> tuple[int, dict]:
     while not os.path.exists(check_dir) and check_dir != root_real:
         check_dir = os.path.dirname(check_dir)
 
-    writable, ro_msg = convert3mf._check_writable(rel_check, os.path.join(check_dir, fname))
+    writable, ro_msg = convert_api.check_writable(rel_check, os.path.join(check_dir, fname))
     if not writable:
         msg = ro_msg.replace("a converted copy", "a nameplate")
         return 409, {"error": "read_only", "message": msg}

@@ -12,6 +12,9 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 from config import env_int
+from parts3mf import (
+    ATTR, COMPONENT, HEX_LUT, ITEM, MAX_META_BYTES, iter_objects, read_attrs, read_bounded, root_model,
+)
 
 GREY = (176, 182, 190)
 MAX_MESH_FACES = env_int("PRINTS_MAX_READ_FACES", 8000000)
@@ -193,16 +196,9 @@ def _read_obj(data: bytes):
     return v[f]
 
 
-_HEX_LUT = [-1] * 256
-for _i, _ch in enumerate(b"0123456789ABCDEF"):
-    _HEX_LUT[_ch] = _i
-for _i, _ch in enumerate(b"abcdef", 10):
-    _HEX_LUT[_ch] = _i
-
-
 def _decode_paint_bytes(s: bytes) -> int:
     """Orca/Bambu/Prusa paint_color hex bytes -> dominant leaf filament number (0 = not painted)."""
-    lut = _HEX_LUT
+    lut = HEX_LUT
     i = len(s) - 1
     states = {}
     while i >= 0:
@@ -233,10 +229,6 @@ def _matrix(t):
     return m
 
 
-_ATTR = re.compile(rb'([\w:.-]+)\s*=\s*"([^"]*)"')
-_OBJ = re.compile(rb"<(?:\w+:)?object\b([^>]*)>(.*?)</(?:\w+:)?object>", re.S)
-_COMP = re.compile(rb"<(?:\w+:)?component\b([^>]*?)/?>")
-_ITEM = re.compile(rb"<(?:\w+:)?item\b([^>]*?)/?>")
 _BASEMATS = re.compile(rb"<(?:\w+:)?basematerials\b([^>]*)>(.*?)</(?:\w+:)?basematerials>", re.S)
 _BASE = re.compile(rb"<(?:\w+:)?base\b([^>]*?)/?>")
 _VERT_FAST = re.compile(rb'<(?:\w+:)?vertex\s+x="([^"]+)"\s+y="([^"]+)"\s+z="([^"]+)"')
@@ -254,36 +246,11 @@ def unit_mm(src) -> float:
     """Millimetres in one of a 3MF's units, reading only the start of its model (src: a path or file object)."""
     try:
         with zipfile.ZipFile(src) as z:
-            with z.open(_root_model([n for n in z.namelist() if n.lower().endswith(".model")])) as f:
+            with z.open(root_model([n for n in z.namelist() if n.lower().endswith(".model")])) as f:
                 said = _UNIT.search(f.read(1 << 16))
     except Exception:       # a file that cannot be read says so when it is opened
         return 1.0
     return _MM.get(said.group(1).lower(), 1.0) if said else 1.0
-
-
-def _root_model(models):
-    return next((n for n in models if n.lower() == "3d/3dmodel.model"), models[0])
-
-
-_OBJ_OPEN = re.compile(rb"<((?:\w+:)?object)\b([^>]*)>")
-
-
-def _objects(raw):
-    """(attributes, body) per <object>, using find() for the end tag (a lazy regex is slow on 100 MB)."""
-    pos = 0
-    while True:
-        m = _OBJ_OPEN.search(raw, pos)
-        if not m:
-            return
-        if m.group(2).rstrip().endswith(b"/"):
-            yield m.group(2), b""
-            pos = m.end()
-            continue
-        end = raw.find(b"</" + m.group(1) + b">", m.end())
-        if end < 0:
-            end = len(raw)
-        yield m.group(2), raw[m.end():end]
-        pos = end
 
 
 def _parse_mesh(body, face_budget=MAX_MESH_FACES):
@@ -304,7 +271,7 @@ def _parse_mesh(body, face_budget=MAX_MESH_FACES):
     if vcount != nv:
         vbuf = array.array("d")
         for m in _VERT_ANY.finditer(body):
-            a = dict(_ATTR.findall(m.group(1)))
+            a = dict(ATTR.findall(m.group(1)))
             vbuf.append(float(a[b"x"]))
             vbuf.append(float(a[b"y"]))
             vbuf.append(float(a[b"z"]))
@@ -344,7 +311,7 @@ def _parse_mesh(body, face_budget=MAX_MESH_FACES):
             tcount += 1
             if tcount > face_budget:
                 raise MeshTooLarge("This model has too many faces to open safely in the viewer.")
-            a = {k.split(b":")[-1]: val for k, val in _ATTR.findall(m.group(1))}
+            a = {k.split(b":")[-1]: val for k, val in ATTR.findall(m.group(1))}
             fbuf.append(int(a[b"v1"]))
             fbuf.append(int(a[b"v2"]))
             fbuf.append(int(a[b"v3"]))
@@ -370,15 +337,8 @@ def _parse_mesh(body, face_budget=MAX_MESH_FACES):
     return (verts, faces, paint)
 
 
-def _read_zip_bounded(z, name, limit):
-    info = z.getinfo(name)
-    if info.file_size > limit:
-        raise MeshTooLarge("This 3MF file expands too large to open safely in the viewer.")
-    with z.open(info) as f:
-        buf = f.read(limit + 1)
-    if len(buf) > limit:
-        raise MeshTooLarge("This 3MF file expands too large to open safely in the viewer.")
-    return buf
+def _unpack(z, name, limit):
+    return read_bounded(z, name, limit, MeshTooLarge, "This 3MF file expands too large to open safely in the viewer.")
 
 
 _STAND_IN = ["#C9A23A", "#B5231D", "#2B2B2E", "#F0F0EA", "#3A6EA5", "#6B7A3A", "#F28C28", "#8E9093"]
@@ -393,21 +353,21 @@ def _read_3mf(data: bytes, spans=None):
     models = [n for n in names if n.lower().endswith(".model")]
     if not models:
         raise MeshError(NO_MODEL)
-    root_model = _root_model(models)
+    main_model = root_model(models)
 
     # filament colours and per-object/part extruders (Orca, Bambu)
     fil_colors = []
     for cfg in ("Metadata/project_settings.config",):
         if cfg in names:
             try:
-                fil_colors = json.loads(_read_zip_bounded(z, cfg, 16 * 1024 * 1024)).get("filament_colour", []) or []
+                fil_colors = json.loads(_unpack(z, cfg, MAX_META_BYTES)).get("filament_colour", []) or []
             except Exception:
                 fil_colors = []
     extruder = {}   # (object id, part id or None) -> extruder
     helpers = set()  # (object id, part id) of modifiers, negative volumes and support shapes: not the model
     if "Metadata/model_settings.config" in names:
         try:
-            ms = ET.fromstring(_read_zip_bounded(z, "Metadata/model_settings.config", 16 * 1024 * 1024))
+            ms = ET.fromstring(_unpack(z, "Metadata/model_settings.config", MAX_META_BYTES))
             for ob in ms.iter("object"):
                 oid = ob.get("id")
                 for md in ob.findall("metadata"):
@@ -429,31 +389,28 @@ def _read_3mf(data: bytes, spans=None):
     xml_budget = [MAX_3MF_XML_BYTES]
     parsed_faces = [0]
 
-    def attrs(b):
-        return {k.decode().split(":")[-1]: v.decode() for k, v in _ATTR.findall(b)}
-
     def load(file):
-        raw = _read_zip_bounded(z, file, xml_budget[0])
+        raw = _unpack(z, file, xml_budget[0])
         xml_budget[0] -= len(raw)
         if b"basematerials" in raw:
             for bm in _BASEMATS.finditer(raw):
-                ba = attrs(bm.group(1))
-                cols = [attrs(m.group(1)).get("displaycolor", "") for m in _BASE.finditer(bm.group(2))]
+                ba = read_attrs(bm.group(1), "strict")
+                cols = [read_attrs(m.group(1), "strict").get("displaycolor", "") for m in _BASE.finditer(bm.group(2))]
                 if ba.get("id") and cols:
                     base_mats[(file, ba["id"])] = cols
-        if file == root_model:
+        if file == main_model:
             said = _UNIT.search(raw, 0, 1 << 16)
             unit[0] = _MM.get(said.group(1).lower(), 1.0) if said else 1.0
-            root_items.extend(attrs(m.group(1)) for m in _ITEM.finditer(raw))
-        for a_raw, body in _objects(raw):
-            a = attrs(a_raw)
+            root_items.extend(read_attrs(m.group(1), "strict") for m in ITEM.finditer(raw))
+        for a_raw, body in iter_objects(raw):
+            a = read_attrs(a_raw, "strict")
             entry = {"mesh": None, "comps": [], "pid": a.get("pid"), "pindex": a.get("pindex")}
             if b"<mesh" in body or b":mesh" in body:
                 mesh = _parse_mesh(body, face_budget=max(0, MAX_MESH_FACES - parsed_faces[0]))
                 parsed_faces[0] += len(mesh[1])
                 entry["mesh"] = mesh
-            for cm in _COMP.finditer(body):
-                ca = attrs(cm.group(1))
+            for cm in COMPONENT.finditer(body):
+                ca = read_attrs(cm.group(1), "strict")
                 entry["comps"].append(((ca.get("path") or file).lstrip("/"), ca.get("objectid"),
                                        _matrix(ca.get("transform"))))
             objects[(file, a.get("id"))] = entry
@@ -506,13 +463,13 @@ def _read_3mf(data: bytes, spans=None):
         seen = {}
         for it in root_items:
             oid, first = it.get("objectid"), emitted_faces[0]
-            emit(root_model, oid, _matrix(it.get("transform")), oid)
+            emit(main_model, oid, _matrix(it.get("transform")), oid)
             if spans is not None:
                 spans[(oid, seen.get(oid, 0))] = (first, emitted_faces[0])
                 seen[oid] = seen.get(oid, 0) + 1
     else:
         for (file, oid) in list(objects):
-            if file == root_model:
+            if file == main_model:
                 emit(file, oid, np.eye(4), oid)
     objects.clear()
     if not out_t:

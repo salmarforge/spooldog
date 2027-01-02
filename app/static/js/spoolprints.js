@@ -1,7 +1,7 @@
 // A spool's own prints (with their print-log photos) in its form, and "Fix the colour from a photo":
 // tap the spot of a print photo that shows the real colour, compare old and new, save.
 
-import { enc, thumbUrl } from './utils.js';
+import { enc, printPic } from './utils.js';
 import { openPhoto } from './ui.js';
 
 const el = (tag, cls, text) => {
@@ -66,8 +66,9 @@ export function spoolPrints(f, ctl) {
       const im = el('img');
       im.loading = 'lazy';
       im.alt = p.photo ? `Photo of ${p.title}` : p.title;
-      im.src = p.photo || thumbUrl(p.path);
-      im.onerror = () => im.classList.add('gone');
+      const gone = () => im.classList.add('gone');
+      if (p.photo) { im.onerror = gone; im.src = p.photo; }
+      else printPic(im, p, gone);
       if (p.photo) {
         tile.type = 'button';
         tile.onclick = () => openPhoto(p.photo, photos);

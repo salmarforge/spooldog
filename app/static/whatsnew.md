@@ -1,7 +1,10 @@
 # What's new
 
 ## 2027-01-02
+### Improved
+- **The queue fits more on a phone**: each card is shorter, with its buttons in two rows.
 ### Fixed
+- **A queued plate shows its own picture**, in the queue and in the print history, instead of the whole file's.
 - **One queued or printed plate no longer passes for the whole project**: the card names the plate, its menu still adds the whole file, and a plate that is gone from a replaced file is said so.
 
 ## 2027-01-01

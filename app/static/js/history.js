@@ -1,7 +1,7 @@
 // The Printed history page.
 
 import { pictureOffer } from './ownpic.js';
-import { $, baseName, srcHash, thumbUrl, fmtEst, costBits, qDescribe, printedAt, hasPrinter } from './utils.js';
+import { $, baseName, srcHash, printPic, fmtEst, costBits, qDescribe, printedAt, hasPrinter } from './utils.js';
 import { state, loadQueue, back, mark } from './api.js';
 import { svgIcon, emptyState, skeletonRows, openPhoto, logPhotos } from './ui.js';
 import { addPhoto } from './queue.js';
@@ -95,8 +95,7 @@ export async function openHistory(keep) {
     const mi = document.createElement('img');
     mi.loading = 'lazy';
     mi.alt = it.title;
-    mi.src = thumbUrl(it.path, it.v);
-    mi.onerror = () => mi.remove();
+    printPic(mi, it, () => mi.remove());
     const tag = document.createElement('span');
     tag.textContent = '3D model';
     m.append(mi, tag);

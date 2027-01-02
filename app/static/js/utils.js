@@ -131,6 +131,13 @@ const THUMB_REV = '2';
 const changed = new Map();
 export const thumbUrl = (p, v) =>
   `/thumb?path=${enc(p)}&v=${enc(v || '')}&r=${THUMB_REV}${changed.has(p) ? '&n=' + changed.get(p) : ''}`;
+// A print of one plate shows that plate's picture, or the file's when the plate has none. `gone` runs if neither loads.
+export function printPic(im, { path, v, plate }, gone) {
+  const whole = () => { im.onerror = gone; im.src = thumbUrl(path, v); };
+  if (!plate) return whole();
+  im.onerror = whole;
+  im.src = `/api/plates/picture?path=${enc(path)}&plate=${plate}&v=${enc(v || '')}`;
+}
 export function freshThumb(path) {
   const stamp = Date.now();
   const hit = new Set(path.split('/').map((_, i, parts) => parts.slice(0, i + 1).join('/')));   // folder covers too

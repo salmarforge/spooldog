@@ -6375,24 +6375,27 @@ class PrusaConvertTest(unittest.TestCase):
         return model, settings, cfg, places
 
     def _convert(self, src, plates=None):
-        import convert3mf
+        import convert_read
+        import convert_settings
+        import convert_spools
+        import convert_write
         with open(src, "rb") as f:
             before = f.read()
-        mapping = convert3mf.propose_mapping(convert3mf.read_project(src, plates), [], self.TARGET)
-        rep = convert3mf.convert(src, self.TARGET, mapping, base_config=self.BASE, plates=plates)
+        mapping = convert_spools.propose_mapping(convert_read.read_project(src, plates), [], self.TARGET)
+        rep = convert_write.convert(src, self.TARGET, mapping, base_config=self.BASE, plates=plates)
         with open(src, "rb") as f:
             self.assertEqual(f.read(), before)
-        return rep, convert3mf.describe_left_out(rep["skipped"])
+        return rep, convert_settings.describe_left_out(rep["skipped"])
 
     def test_single_object_with_part_and_modifier(self):
-        import convert3mf
+        import convert_read
         with tempfile.TemporaryDirectory() as td:
             src = self._make(td, "vase.3mf", [("Vase", {"extruder": "1", "perimeters": "5"}, [
                 ({"name": "Body", "volume_type": "ModelPart"}, 40, {}),
                 ({"name": "Inlay", "volume_type": "ModelPart", "extruder": "3"}, 10, {}),
                 ({"name": "Dense foot", "volume_type": "ParameterModifier", "fill_density": "80%"}, 60, {}),
             ])], [(1, 100, 80)])
-            proj = convert3mf.read_project(src)
+            proj = convert_read.read_project(src)
             self.assertEqual((proj["slicer"], proj["printer"], proj["nozzle"]),
                              ("PrusaSlicer", "Made-up MK9 0.4 nozzle", 0.4))
             self.assertEqual([c["slot"] for c in proj["colours"] if c["used"]], [1, 3])
@@ -6413,7 +6416,7 @@ class PrusaConvertTest(unittest.TestCase):
             self.assertIn("Speeds, temperatures, retraction and printer G-code: yours come from your own profiles", names)
 
     def test_several_beds_keep_places_and_can_be_left_behind(self):
-        import convert3mf
+        import convert_read
         import meshio
         part = [({"volume_type": "ModelPart"}, 20, {})]
         with tempfile.TemporaryDirectory() as td:
@@ -6421,7 +6424,7 @@ class PrusaConvertTest(unittest.TestCase):
             src = self._make(td, "set.3mf", [("Pot", {"extruder": "1"}, part), ("Saucer", {"extruder": "2"}, part),
                                              ("Label", {"extruder": "3"}, part)],
                              [(1, 125, 105), (2, 125 + 347.95 + 40, 105), (3, 125, 105 + 307.95 - 30)])
-            proj = convert3mf.read_project(src)
+            proj = convert_read.read_project(src)
             self.assertEqual([p["objects"] for p in proj["plates"]], [["Pot"], ["Saucer"], ["Label"]])
             import plates
             with open(src, "rb") as f:
@@ -6435,12 +6438,12 @@ class PrusaConvertTest(unittest.TestCase):
                              [(135.0, 135.0), (135.0 + 324 + 40, 135.0), (135.0, 135.0 - 324 - 30)])
             self.assertEqual(len(settings.findall("plate")), 3)
 
-            self.assertEqual([c["slot"] for c in convert3mf.read_project(src, {1, 3})["colours"] if c["used"]], [1, 3])
+            self.assertEqual([c["slot"] for c in convert_read.read_project(src, {1, 3})["colours"] if c["used"]], [1, 3])
             rep, groups = self._convert(src, [3, 2])
             _, settings, cfg, places = self._open(rep["out_path"])
             self.assertEqual([(round(x, 2), round(y, 2)) for x, y in places], [(135.0 + 40, 135.0), (135.0 + 324, 135.0 - 30)])
             self.assertEqual(cfg["filament_colour"], ["#F2F2EE", "#334455"])
-            self.assertEqual([p["objects"] for p in convert3mf.read_project(rep["out_path"])["plates"]],
+            self.assertEqual([p["objects"] for p in convert_read.read_project(rep["out_path"])["plates"]],
                              [["Saucer"], ["Label"]])
             left = next(g for g in groups if g["title"] == "Plates you did not choose")
             self.assertEqual([i["name"] for i in left["items"]], ["Plate 1", "Pot"])
@@ -6478,13 +6481,13 @@ class PrusaConvertTest(unittest.TestCase):
             self.assertEqual((own["brim_type"], own["support_type"]), ("no_brim", "tree(manual)"))
 
     def test_painted_colours_and_supports(self):
-        import convert3mf
+        import convert_read
         with tempfile.TemporaryDirectory() as td:
             paint = {1: ' slic3rpe:mmu_segmentation="0C"', 2: ' slic3rpe:custom_supports="4"',
                      3: ' slic3rpe:custom_seam="8"'}
             src = self._make(td, "frog.3mf", [("Frog", {}, [({"volume_type": "ModelPart"}, 30, paint)])],
                              [(1, 125, 105)], {"support_material_auto": "0"})
-            proj = convert3mf.read_project(src)
+            proj = convert_read.read_project(src)
             self.assertEqual([c["slot"] for c in proj["colours"] if c["used"]], [1, 3])
             rep, _ = self._convert(src)
             model, _, cfg, _ = self._open(rep["out_path"])
@@ -6495,22 +6498,22 @@ class PrusaConvertTest(unittest.TestCase):
             self.assertEqual(cfg["filament_colour"], ["#CC2222", "#334455"])
 
     def test_routes_offer_prusa_projects_and_check_plates(self):
-        import convert3mf
+        import convert_api
         part = [({"volume_type": "ModelPart"}, 20, {})]
         with tempfile.TemporaryDirectory() as td:
             src = self._make(td, "two.3mf", [("A", {}, part), ("B", {}, part)], [(1, 125, 105), (2, 450, 105)])
             queue = mock.Mock(spool_rows=mock.Mock(return_value=([], None)))
             target = dict(self.TARGET, id="m1", default=True, base_config=None)
             with mock.patch.dict(sys.modules, {"queue_service": queue}), \
-                 mock.patch.object(convert3mf, "_discover_targets", return_value=([target], {"m1": target})), \
-                 mock.patch.object(convert3mf, "_resolve_3mf", return_value=("two.3mf", src, None)), \
-                 mock.patch.object(convert3mf, "_check_writable", return_value=(True, "")):
-                status, out = convert3mf.api_inspect({"path": "two.3mf", "plates": [2]})
+                 mock.patch.object(convert_api, "discover_targets", return_value=([target], {"m1": target})), \
+                 mock.patch.object(convert_api, "_resolve_3mf", return_value=("two.3mf", src, None)), \
+                 mock.patch.object(convert_api, "check_writable", return_value=(True, "")):
+                status, out = convert_api.api_inspect({"path": "two.3mf", "plates": [2]})
                 self.assertEqual(status, 200)
                 self.assertEqual(out["project"]["selected_plates"], [2])
                 self.assertEqual(len(out["project"]["plates"]), 2)
                 for bad in ([], [7], ["x"], "1"):
-                    self.assertEqual(convert3mf.api_inspect({"path": "two.3mf", "plates": bad})[0], 400, bad)
+                    self.assertEqual(convert_api.api_inspect({"path": "two.3mf", "plates": bad})[0], 400, bad)
 
 
 class Convert3mfTest(unittest.TestCase):
@@ -6638,7 +6641,8 @@ class Convert3mfTest(unittest.TestCase):
         return path
 
     def test_pauses_and_colour_changes_left_out_are_named(self):
-        import convert3mf
+        import convert_settings
+        import convert_write
         target = {"printer": "My Printer (0.4 nozzle)", "nozzle": 0.4}
         layers = ('<?xml version="1.0"?><custom_gcodes_per_layer>'
                   '<plate><plate_info id="1"/><layer top_z="2.4" type="1" extruder="1" gcode="M601"/>'
@@ -6652,12 +6656,13 @@ class Convert3mfTest(unittest.TestCase):
             with zipfile.ZipFile(src, "a") as z:
                 z.writestr("Metadata/custom_gcode_per_layer.xml", layers)
             for plates, expected in ((None, first + second), ([2], second)):
-                rep = convert3mf.convert(src, target, plates=plates)
-                check = next(g for g in convert3mf.describe_left_out(rep["skipped"]) if g["title"].startswith("Check these"))
+                rep = convert_write.convert(src, target, plates=plates)
+                check = next(g for g in convert_settings.describe_left_out(rep["skipped"]) if g["title"].startswith("Check these"))
                 self.assertEqual([i["name"] for i in check["items"] if again in i["name"]], expected)
 
     def test_a_damaged_project_says_so(self):
-        import convert3mf
+        import convert_api
+        import convert_read
         with tempfile.TemporaryDirectory() as td:
             src = self._make_sample_project(td)
             scrambled = os.path.join(td, "scrambled.3mf")
@@ -6677,18 +6682,18 @@ class Convert3mfTest(unittest.TestCase):
                     for n in set(a.namelist()) | {part}:
                         whole = a.read(n) if n in a.namelist() else b"<config><object/></config>"
                         b.writestr(n, whole[:len(whole) // 2] if n == part else whole)
-                with self.assertRaises(convert3mf.ConvertError) as bad:
-                    convert3mf.read_project(cut)
-                self.assertEqual(str(bad.exception), convert3mf.DAMAGED)
+                with self.assertRaises(convert_read.ConvertError) as bad:
+                    convert_read.read_project(cut)
+                self.assertEqual(str(bad.exception), convert_read.DAMAGED)
             queue = mock.Mock(spool_rows=mock.Mock(return_value=([], None)))
             target = {"id": "m1", "printer": "My Printer", "nozzle": 0.4, "default": True, "base_config": None}
-            for path, call, body in ((scrambled, convert3mf.api_inspect, {}), (scrambled, convert3mf.api_convert, {}),
-                                     (place, convert3mf.api_convert, {"plates": [1]})):
+            for path, call, body in ((scrambled, convert_api.api_inspect, {}), (scrambled, convert_api.api_convert, {}),
+                                     (place, convert_api.api_convert, {"plates": [1]})):
                 with mock.patch.dict(sys.modules, {"queue_service": queue}), \
-                     mock.patch.object(convert3mf, "_discover_targets", return_value=([target], {"m1": target})), \
-                     mock.patch.object(convert3mf, "_resolve_3mf", return_value=("x.3mf", path, None)), \
-                     mock.patch.object(convert3mf, "_check_writable", return_value=(True, "")):
-                    self.assertEqual(call({"path": "x.3mf", **body}), (400, {"error": convert3mf.DAMAGED}))
+                     mock.patch.object(convert_api, "discover_targets", return_value=([target], {"m1": target})), \
+                     mock.patch.object(convert_api, "_resolve_3mf", return_value=("x.3mf", path, None)), \
+                     mock.patch.object(convert_api, "check_writable", return_value=(True, "")):
+                    self.assertEqual(call({"path": "x.3mf", **body}), (400, {"error": convert_read.DAMAGED}))
                 import meshio
                 with open(path, "rb") as f, self.assertRaises(meshio.MeshError) as bad:
                     meshio.read_mesh(f.read(), ".3mf")
@@ -6733,7 +6738,10 @@ class Convert3mfTest(unittest.TestCase):
             z.writestr("Metadata/project_settings.config", json.dumps(settings))
 
     def test_three_styles_of_project_convert_and_say_what_was_left_out(self):
-        import convert3mf
+        import convert_read
+        import convert_settings
+        import convert_spools
+        import convert_write
         rows = [{"colour": c, "hex": h, "material": m, "finish": f, "brand": "Acme", "status": "have", "line": n}
                 for n, (c, h, m, f) in enumerate([
                     ("Fire", "#C01010", "PLA", "silk"), ("Brick", "#B82020", "PLA", "plain"),
@@ -6760,22 +6768,22 @@ class Convert3mfTest(unittest.TestCase):
             for n, (app, filaments, changed, machine, spools, titles) in enumerate(cases):
                 src = os.path.join(td, f"case{n}.3mf")
                 self._styled_project(src, app, len(filaments), filaments, changed, machine)
-                mapping = convert3mf.propose_mapping(convert3mf.read_project(src), rows, target)
+                mapping = convert_spools.propose_mapping(convert_read.read_project(src), rows, target)
                 self.assertEqual([m["spool"]["colour"] for m in mapping], spools, app)
-                rep = convert3mf.convert(src, target, mapping)
-                self.assertEqual(len(convert3mf.read_project(rep["out_path"])["plates"]), len(filaments), app)
-                groups = convert3mf.describe_left_out(rep["skipped"])
+                rep = convert_write.convert(src, target, mapping)
+                self.assertEqual(len(convert_read.read_project(rep["out_path"])["plates"]), len(filaments), app)
+                groups = convert_settings.describe_left_out(rep["skipped"])
                 self.assertEqual([g["title"] for g in groups], titles, app)
                 if n == 0:
-                    self.assertIn("no matte PLA", convert3mf.propose_mapping(
-                        convert3mf.read_project(src), rows[:2], target)[0]["reason"])
+                    self.assertIn("no matte PLA", convert_spools.propose_mapping(
+                        convert_read.read_project(src), rows[:2], target)[0]["reason"])
                     self.assertEqual(groups[0]["items"],
                                      [{"name": "Outer wall speed", "value": "200 mm/s", "object": ""}])
                 if n == 2:
                     self.assertEqual(groups[1]["items"][0]["value"], "")
 
     def test_left_out_values_carry_only_units_that_are_right(self):
-        import convert3mf
+        import convert_settings
         cases = {
             "enable_overhang_speed": ("1", "on"), "role_based_wipe_speed": ("1", "on"),
             "accel_to_decel_enable": ("1", "on"), "independent_support_layer_height": ("1", "on"),
@@ -6787,8 +6795,8 @@ class Convert3mfTest(unittest.TestCase):
             "outer_wall_acceleration": ("5000", "5000 mm/s²"), "sparse_infill_speed": ("80%", "80%"),
         }
         for key, (value, shown) in cases.items():
-            self.assertEqual(convert3mf._setting_value(key, value), shown, key)
-        groups = convert3mf.describe_left_out(
+            self.assertEqual(convert_settings._setting_value(key, value), shown, key)
+        groups = convert_settings.describe_left_out(
             [{"key": "colours", "value": "5 / 4"}, {"key": "filament_max_volumetric_speed", "value": ["15"]},
              {"key": "overhang_1_4_speed", "value": "60"}])
         self.assertEqual([(g["title"], g["items"][0]["name"]) for g in groups], [
@@ -6797,12 +6805,13 @@ class Convert3mfTest(unittest.TestCase):
             ("Temperatures and flow", "Filament max volumetric speed")])
 
     def test_read_project_and_propose_mapping(self):
-        import convert3mf
+        import convert_read
+        import convert_spools
         with tempfile.TemporaryDirectory() as td:
             src = self._make_sample_project(td)
             with open(src, "rb") as f:
                 orig = f.read()
-            proj = convert3mf.read_project(src)
+            proj = convert_read.read_project(src)
             with open(src, "rb") as f:
                 self.assertEqual(f.read(), orig)
             self.assertEqual(proj["slicer"], "Bambu Studio")
@@ -6832,7 +6841,7 @@ class Convert3mfTest(unittest.TestCase):
                 "filament_profile": "Target PLA @M1",
                 "filament_profiles": {"PETG": "Target PETG @M1"},
             }
-            mapping = convert3mf.propose_mapping(proj, rows, target)
+            mapping = convert_spools.propose_mapping(proj, rows, target)
             # Slot 1: open Brick beats sealed Crimson (even though Crimson is closer in colour)
             self.assertEqual(mapping[0]["spool"]["colour"], "Brick")
             self.assertIn("open spool", mapping[0]["reason"])
@@ -6846,23 +6855,25 @@ class Convert3mfTest(unittest.TestCase):
             self.assertIn("no PETG spool on hand", mapping[2]["reason"])
 
             # Caller can override any slot
-            overridden = convert3mf.propose_mapping(proj, rows, target, overrides={1: {"hex": "#AA1111", "reason": "custom red"}})
+            overridden = convert_spools.propose_mapping(proj, rows, target, overrides={1: {"hex": "#AA1111", "reason": "custom red"}})
             self.assertEqual(overridden[0]["hex"], "#AA1111")
             self.assertEqual(overridden[0]["reason"], "custom red")
 
     def test_default_out_path_leaves_out_the_inner_brackets(self):
-        import convert3mf
-        out = convert3mf.default_out_path("/tmp/stacker.3mf", {"printer": "Klipper (Moonraker) (0.4 nozzle)"})
+        import convert_write
+        out = convert_write.default_out_path("/tmp/stacker.3mf", {"printer": "Klipper (Moonraker) (0.4 nozzle)"})
         self.assertEqual(os.path.basename(out), "stacker (for Klipper Moonraker).3mf")
 
     def test_convert_two_plate_three_colour_different_and_same_printer(self):
-        import convert3mf
+        import convert_read
+        import convert_spools
+        import convert_write
         import meshio
         with tempfile.TemporaryDirectory() as td:
             src = self._make_sample_project(td)
             with open(src, "rb") as f:
                 orig_bytes = f.read()
-            proj = convert3mf.read_project(src)
+            proj = convert_read.read_project(src)
 
             # 1) Convert to a DIFFERENT printer: speed/layer/hole settings dropped, compatible ones kept
             other_target = {
@@ -6873,13 +6884,13 @@ class Convert3mfTest(unittest.TestCase):
                 "filament_profiles": {"PETG": "Target PETG @M1"},
                 "process_profile": "0.20mm Standard @M1",
             }
-            mapping = convert3mf.propose_mapping(proj, [
+            mapping = convert_spools.propose_mapping(proj, [
                 {"colour": "Brick", "hex": "#B83030", "material": "PLA", "finish": "plain", "brand": "Acme", "status": "have", "line": 1},
                 {"colour": "Chalk", "hex": "#F0F0EC", "material": "PLA", "finish": "plain", "brand": "Acme", "status": "have", "line": 2},
                 {"colour": "Slate", "hex": "#2E3F50", "material": "PETG", "finish": "plain", "brand": "Acme", "status": "have", "line": 3},
             ], other_target)
 
-            rep = convert3mf.convert(src, other_target, mapping)
+            rep = convert_write.convert(src, other_target, mapping)
             out_path = rep["out_path"]
             self.assertTrue(os.path.isfile(out_path))
             self.assertNotEqual(os.path.abspath(out_path), os.path.abspath(src))
@@ -6919,7 +6930,7 @@ class Convert3mfTest(unittest.TestCase):
             self.assertIn("machine_start_gcode", skipped_by_key)
 
             # Converted file reads back cleanly with both plates and all 3 colours intact
-            conv_proj = convert3mf.read_project(out_path)
+            conv_proj = convert_read.read_project(out_path)
             self.assertEqual(len(conv_proj["plates"]), 2)
             self.assertEqual(conv_proj["plates"][0]["objects"], ["Planter Body", "Top Rim"])
             self.assertEqual(conv_proj["plates"][1]["objects"], ["Drip Tray"])
@@ -6930,7 +6941,7 @@ class Convert3mfTest(unittest.TestCase):
             self.assertEqual(set(slots.tolist()), {1, 2, 3})
 
             # Never overwrites an existing output path
-            rep2 = convert3mf.convert(src, other_target, mapping)
+            rep2 = convert_write.convert(src, other_target, mapping)
             self.assertNotEqual(rep2["out_path"], out_path)
             self.assertTrue(rep2["out_path"].endswith(" (2).3mf"))
 
@@ -6941,7 +6952,7 @@ class Convert3mfTest(unittest.TestCase):
                 "printer_profile": "CoreBox X1 0.4 nozzle",
                 "filament_profile": "My PLA @CoreBox X1",
             }
-            rep_same = convert3mf.convert(src, same_target, mapping, out_path=os.path.join(td, "same.3mf"))
+            rep_same = convert_write.convert(src, same_target, mapping, out_path=os.path.join(td, "same.3mf"))
             self.assertTrue(rep_same["same_machine"])
             self.assertEqual(rep_same["kept"]["outer_wall_speed"], "180")
             self.assertEqual(rep_same["kept"]["layer_height"], "0.16")
@@ -6957,8 +6968,8 @@ class Convert3mfTest(unittest.TestCase):
                 dict(mapping[1], target_slot=3),
                 dict(mapping[2], target_slot=2),
             ]
-            rep_swap = convert3mf.convert(src, other_target, swapped, out_path=os.path.join(td, "swapped.3mf"))
-            swap_proj = convert3mf.read_project(rep_swap["out_path"])
+            rep_swap = convert_write.convert(src, other_target, swapped, out_path=os.path.join(td, "swapped.3mf"))
+            swap_proj = convert_read.read_project(rep_swap["out_path"])
             self.assertEqual([c["hex"] for c in swap_proj["colours"]], ["#B83030", "#2E3F50", "#F0F0EC"])
             self.assertIn("Drip Tray", swap_proj["colours"][1]["objects"])
             self.assertIn("Planter Body", swap_proj["colours"][1]["objects"])
@@ -7219,7 +7230,6 @@ class Convert3mfTest(unittest.TestCase):
         os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-conv2-c-"))
 
         import config
-        import convert3mf
         import estimate
         import server
 
@@ -7491,7 +7501,7 @@ class Convert3mfTest(unittest.TestCase):
         os.environ.setdefault("PRINTS_CACHE", tempfile.mkdtemp(prefix="spooldog-conv3-c-"))
 
         import config
-        import convert3mf
+        import convert_read
         import estimate
         import meshio
         import server
@@ -7763,7 +7773,7 @@ class Convert3mfTest(unittest.TestCase):
         self.assertIn("different printer", skip_map["outer_wall_speed"])
 
         # Painted triangles and object extruders moved to slots 1, 2, 3
-        conv_proj = convert3mf.read_project(out_disk)
+        conv_proj = convert_read.read_project(out_disk)
         self.assertEqual([c["slot"] for c in conv_proj["colours"]], [1, 2, 3])
         self.assertEqual([c["hex"] for c in conv_proj["colours"]], ["#CC2222", "#22AA44", "#2266CC"])
         self.assertEqual(conv_proj["colours"][0]["objects"], ["Main Tile"])
@@ -7818,7 +7828,8 @@ class Convert3mfTest(unittest.TestCase):
         self.assertEqual(skip_fb.get("top_surface_pattern"), "the target printer's slicer has no such setting")
 
     def test_convert_skips_machine_settings_on_different_printer(self):
-        import convert3mf
+        import convert_read
+        import convert_write
         tmp = tempfile.mkdtemp(prefix="spooldog-conv-mach-")
         self.addCleanup(shutil.rmtree, tmp, True)
         src_path = os.path.join(tmp, "machine_override.3mf")
@@ -7874,7 +7885,7 @@ class Convert3mfTest(unittest.TestCase):
             z.writestr("Metadata/model_settings.config", ms_xml)
             z.writestr("Metadata/project_settings.config", json.dumps(src_cfg, indent=1))
 
-        proj = convert3mf.read_project(src_path)
+        proj = convert_read.read_project(src_path)
         self.assertEqual(proj["machine_keys"], {"printable_area", "printable_height"})
         self.assertIn("top_surface_pattern", proj["settings"])
         self.assertIn("printable_area", proj["settings"])
@@ -7898,7 +7909,7 @@ class Convert3mfTest(unittest.TestCase):
             "nozzle": 0.4,
             "filament_profile": "Target PLA @T1",
         }
-        rep = convert3mf.convert(src_path, target_other, base_config=base_cfg)
+        rep = convert_write.convert(src_path, target_other, base_config=base_cfg)
         self.assertEqual(rep["kept"].get("top_surface_pattern"), "hilbertcurve")
         self.assertNotIn("printable_area", rep["kept"])
         self.assertNotIn("printable_height", rep["kept"])
@@ -7924,7 +7935,7 @@ class Convert3mfTest(unittest.TestCase):
             "nozzle": 0.6,
             "filament_profile": "Src PLA",
         }
-        rep_same = convert3mf.convert(src_path, target_same, base_config=base_cfg)
+        rep_same = convert_write.convert(src_path, target_same, base_config=base_cfg)
         self.assertEqual(rep_same["kept"].get("printable_area"), src_area)
         self.assertEqual(rep_same["kept"].get("top_surface_pattern"), "hilbertcurve")
         with zipfile.ZipFile(rep_same["out_path"], "r") as z:
@@ -7933,7 +7944,8 @@ class Convert3mfTest(unittest.TestCase):
         self.assertEqual(out_same["different_settings_to_system"][-1], "printable_area;printable_height")
 
     def test_convert_proposes_spools_by_finish(self):
-        import convert3mf
+        import convert_read
+        import convert_spools
         tmp = tempfile.mkdtemp(prefix="spooldog-conv-fin-")
         self.addCleanup(shutil.rmtree, tmp, True)
         src_path = os.path.join(tmp, "finishes.3mf")
@@ -7998,15 +8010,15 @@ class Convert3mfTest(unittest.TestCase):
             z.writestr("Metadata/model_settings.config", ms_xml)
             z.writestr("Metadata/project_settings.config", json.dumps(src_cfg, indent=1))
 
-        proj = convert3mf.read_project(src_path)
+        proj = convert_read.read_project(src_path)
         self.assertEqual(
             [c["finish"] for c in proj["colours"]],
             ["silk", "matte", "glow", "marble", "wood", "sparkle", "translucent", "metal", ""],
         )
 
         # Also detects finish from filament_type when filament_settings_id is generic.
-        self.assertEqual(convert3mf._extract_finish("Generic @S1", "PLA-Silk"), "silk")
-        self.assertEqual(convert3mf._extract_finish("Generic PLA Sparkle", "PLA"), "sparkle")
+        self.assertEqual(convert_read.extract_finish("Generic @S1", "PLA-Silk"), "silk")
+        self.assertEqual(convert_read.extract_finish("Generic PLA Sparkle", "PLA"), "sparkle")
 
         rows = [
             # Exact colour match for slot 1 (#E0B020), but plain finish: must lose to silk gold below
@@ -8029,7 +8041,7 @@ class Convert3mfTest(unittest.TestCase):
             "filament_profile": "Target PLA @T1",
             "filament_profiles": {"PLA": "Target PLA @T1", "PETG": "Target PETG @T1"},
         }
-        proposed = convert3mf.propose_mapping(proj, rows, target)
+        proposed = convert_spools.propose_mapping(proj, rows, target)
         # Slot 1 (silk gold): picks open Silk Gold over nearer Plain Yellow and sealed Silk Gold
         self.assertEqual(proposed[0]["finish"], "silk")
         self.assertEqual(proposed[0]["spool"]["colour"], "Silk Gold")
@@ -8047,7 +8059,8 @@ class Convert3mfTest(unittest.TestCase):
         self.assertNotIn("same finish", proposed[8]["reason"])
 
     def test_convert_fallback_without_diff_list_skips_all_on_other_printer(self):
-        import convert3mf
+        import convert_read
+        import convert_write
         tmp = tempfile.mkdtemp(prefix="spooldog-conv-fb-")
         self.addCleanup(shutil.rmtree, tmp, True)
         src_path = os.path.join(tmp, "no_diff_list.3mf")
@@ -8096,7 +8109,7 @@ class Convert3mfTest(unittest.TestCase):
             z.writestr("Metadata/model_settings.config", ms_xml)
             z.writestr("Metadata/project_settings.config", json.dumps(src_cfg, indent=1))
 
-        proj = convert3mf.read_project(src_path)
+        proj = convert_read.read_project(src_path)
         self.assertEqual(proj["machine_keys"], set(proj["settings"].keys()))
 
         base_cfg = {
@@ -8118,7 +8131,7 @@ class Convert3mfTest(unittest.TestCase):
             "nozzle": 0.4,
             "filament_profile": "Target PLA @T1",
         }
-        rep = convert3mf.convert(src_path, target_other, base_config=base_cfg)
+        rep = convert_write.convert(src_path, target_other, base_config=base_cfg)
         self.assertEqual(rep["kept"], {})
         skipped_by_key = {s["key"]: s["reason"] for s in rep["skipped"]}
         for k in ("printable_height", "top_surface_pattern", "sparse_infill_density"):
@@ -8139,7 +8152,7 @@ class Convert3mfTest(unittest.TestCase):
             "nozzle": 0.4,
             "filament_profile": "Src PLA",
         }
-        rep_same = convert3mf.convert(src_path, target_same, base_config=base_cfg)
+        rep_same = convert_write.convert(src_path, target_same, base_config=base_cfg)
         self.assertEqual(rep_same["kept"].get("top_surface_pattern"), "hilbertcurve")
         self.assertEqual(rep_same["kept"].get("sparse_infill_density"), "30%")
 
