@@ -1,5 +1,9 @@
 # What's new
 
+## 2027-01-02
+### Fixed
+- **One queued or printed plate no longer passes for the whole project**: the card names the plate, its menu still adds the whole file, and a plate that is gone from a replaced file is said so.
+
 ## 2027-01-01
 ### New
 - **Look at one plate of a 3MF project.** When a file has two or more plates, pick one above the model: you see only that plate, with its size, filament and estimate, and the link keeps the choice.

@@ -27,7 +27,7 @@ function followQueue(md) {
     md.scale = item.scale || 100;
     md.colours = new Map(md.colours);
     for (const c of item.colours || []) if (c.hex && md.groups.some((g) => g.slot === c.slot)) md.colours.set(c.slot, c);
-  }
+  } else if (had && md.scale === (had.scale || 100)) md.scale = 100;      // the other plate's queued size stays with it
   if (item || had) {
     $('qnote').value = (item && item.note) || '';
     $('qcopies').value = (item && item.copies) || 1;
@@ -99,7 +99,8 @@ export async function choosePlate(n) {
   if (n && !V.plates.some((p) => p.n === n)) return;
   const token = ++V.loadToken;
   mark(n);
-  if (location.hash.startsWith('#m/')) history.replaceState(null, '', plateHash(old.path, n));
+  // a queue item's address too: a reload or a shared link must show this plate, not the item's
+  if (/^#[mq]\//.test(location.hash)) history.replaceState(null, '', plateHash(old.path, n));
   if ((old.plate || null) === n) { $('vload').hidden = true; return; }
   let md;
   try {
