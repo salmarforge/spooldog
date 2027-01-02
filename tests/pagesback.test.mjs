@@ -32,6 +32,6 @@ assert.match(printer, /state\.printerData\.state !== 'offline'\) loadPrinterHist
 assert.match(src('app.js'), /\$\('qclose'\)\.onclick = \(\) => back\('#\/'\);/);
 // a collection's Close and Delete go up without leaving the level just left behind them
 const coll = src('js/collections.js');
-assert.match(coll, /if \(up\) goUp\(up\); else back\('#\/'\);/);
+assert.match(coll, /if \(up\) goUp\(up\);/);
 assert.match(coll, /goUp\(collHash\(upOf\(c\)\)\);/);
 console.log('pages back: ok');

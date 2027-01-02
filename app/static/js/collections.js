@@ -386,7 +386,12 @@ export const collBack = () => (collHere ? collHash(upOf(collHere)) : null);
 // nor Back then returns to the level just left, or to a deleted collection.
 function goUp(hash) {
   if (history.state && history.state.from === hash) history.back();
-  else location.replace(hash);
+  else {
+    // Not location.replace: the entry keeps its state, so the one the page loaded on is still known as the first.
+    const oldURL = location.href;
+    history.replaceState(history.state, '', hash);
+    window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: location.href }));
+  }
 }
 
 function collCrumbs(here) {
@@ -609,7 +614,9 @@ export async function openCollections() {
 }
 
 export function initCollections() {
-  $('cclose').onclick = () => { const up = collBack(); if (up) goUp(up); else back('#/'); };
+  // Marked before any move, so a return to this entry is never taken for a newly opened one.
+  if (!history.state) history.replaceState({ first: true }, '');
+  $('cclose').onclick = () => { const up = collBack(); if (up) goUp(up); else if (history.state && history.state.first) location.hash = '#/'; else back('#/'); };
   window.addEventListener('hashchange', (e) => {
     if (location.hash.startsWith('#c/') && !history.state) history.replaceState({ from: new URL(e.oldURL).hash }, '');
   });
