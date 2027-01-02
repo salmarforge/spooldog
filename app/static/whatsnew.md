@@ -5,6 +5,7 @@
 - **The queue fits more on a phone**: each card is shorter, with its buttons in two rows.
 ### Fixed
 - **A queued plate shows its own picture**, in the queue and in the print history, instead of the whole file's.
+- **Closing or deleting a collection no longer brings back the one you just left**, or the one you just deleted.
 
 ## 2027-01-01
 ### New
