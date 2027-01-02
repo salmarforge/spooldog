@@ -1,5 +1,11 @@
 # What's new
 
+## 2027-01-02
+### Improved
+- **The queue fits more on a phone**: each card is shorter, with its buttons in two rows.
+### Fixed
+- **A queued plate shows its own picture**, in the queue and in the print history, instead of the whole file's.
+
 ## 2027-01-01
 ### New
 - **Look at one plate of a 3MF project.** When a file has two or more plates, pick one above the model: you see only that plate, with its size, filament and estimate, and the link keeps the choice.

@@ -444,7 +444,15 @@ dialog.dlg .agn-step input { width: 72px; text-align: center; }
 .qldue input { flex: 1 1 140px; width: auto; }
 .qldlg .danger-btn { align-self: flex-start; }
 @media (max-width: 600px) {
-  .qrow .qside { flex-wrap: wrap; gap: 8px; }
+  .qrow .qside { flex-wrap: wrap; gap: 8px 6px; }
+  /* empty until there is something to say, and no gap for it meanwhile */
+  .qmid > .checks:empty, .qmid > .qactions:empty { margin-top: -5px; }
+  .qmore:not([open]) { margin-bottom: -10px; }
+  /* two rows of controls: what was chosen and how it ended, then the copies and the buttons */
+  .qside .qdone, .qside .qbtns { order: 1; }
+  .qside .qdone span { max-width: 48px; padding: 0 2px; white-space: normal; text-align: center; line-height: 1.15; }
+  .qside .qdone button:first-child:disabled { display: none; }
+  .qside .qbtns { gap: 4px; }
 }
 
 
