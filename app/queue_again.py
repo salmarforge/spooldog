@@ -4,6 +4,7 @@ import re
 import secrets
 import time
 
+import plates
 from config import HEX_RE, NotFound, ValidationError
 from library import version_of
 from printer import is_on_printer
@@ -17,6 +18,7 @@ from queue_history import _history_rows
 _AUTO_NOTE_RE = re.compile(r"^(Sent to the printer|Send to printer|Print again|Asked |U1 finished it|Printer \w+ it |Claude: sliced)")
 _GONE = ("The file for this one is gone: it was moved, renamed or deleted. "
          "Find the model in the library and add it to the queue again.")
+_PLATE_GONE = "That plate is not in the file any more. Open the file and queue it again."
 
 
 def _last_time(it):
@@ -63,6 +65,20 @@ def _colour_spool(rows, c):
             "left_g": sp.get("left_g")}, False
 
 
+def _gone(src):
+    """Why this cannot be printed again, or "" when it can."""
+    if not _file_now(src["path"]):
+        return _GONE
+    if src.get("plate"):
+        try:
+            if plates.pick(src["path"], src["plate"]):
+                return ""
+        except NotFound:
+            pass
+        return _PLATE_GONE
+    return ""
+
+
 def q_again(qid):
     """What the Print again sheet shows: the job as it will be queued, today's spools and last time."""
     src = _again_source(qid)
@@ -77,14 +93,15 @@ def q_again(qid):
     out = {k: src[k] for k in ("id", "path", "plate", "title", "scale", "size") if k in src}
     return dict(out, copies=int(src.get("copies", 1)), note=src.get("note", ""), colours=colours, last=last,
                 grams=est.get("grams") or whole.get("grams"), minutes=est.get("minutes") or whole.get("minutes"),
-                waiting=src.get("status") != "printed", missing="" if _file_now(src["path"]) else _GONE)
+                waiting=src.get("status") != "printed", missing=_gone(src))
 
 
 def q_reprint(qid, body=None):
     src = _again_source(qid)
+    why = _gone(src)
+    if why:
+        raise ValidationError(why)
     v = _file_now(src["path"])
-    if not v:
-        raise ValidationError(_GONE)
     now_str = time.strftime("%Y-%m-%d %H:%M")
     item = {
         "id": secrets.token_hex(4),

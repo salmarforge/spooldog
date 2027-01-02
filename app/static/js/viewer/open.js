@@ -67,7 +67,10 @@ export async function openViewer(path, opts = {}) {
   if (localUrl) URL.revokeObjectURL(localUrl);
   localUrl = local ? URL.createObjectURL(local) : '';
   if (V.models[0] && (isDraft ? V.models[0].draft === draftKey : (!V.models[0].draft && V.models[0].path === path)) && !opts.queueItem) {
-    if (!isDraft) choosePlate(opts.plate || null);
+    if (isDraft) return;
+    const there = V.plates.some((x) => x.n === opts.plate);
+    if (opts.plate && V.plates.length && !there) toast(noPlate(opts.plate), 5000);
+    choosePlate(there ? opts.plate : null);
     return;
   }
   if (V.stopCad) V.stopCad();
@@ -123,7 +126,11 @@ export async function openViewer(path, opts = {}) {
     const list = await plates;
     if (token !== V.loadToken) return;
     if (list.some((p) => p.n === opts.plate)) plate = opts.plate;
-    else if (location.hash.startsWith('#m/')) history.replaceState(null, '', plateHash(path, null));
+    else {
+      toast(noPlate(opts.plate), 5000);
+      if (opts.queueItem) V.pendingQueueItem = null;      // its size and colours are that plate's, not the whole file's
+      if (/^#[mq]\//.test(location.hash)) history.replaceState(null, '', plateHash(path, null));
+    }
   }
   viewerCanLine(isDraft ? '' : path, plate);
 
@@ -205,6 +212,8 @@ export async function openViewer(path, opts = {}) {
     }
   }
 }
+
+const noPlate = (n) => `Plate ${n} is not in this file any more.`;
 
 function showFile(title, href, name) {
   $('vtitle').textContent = title;

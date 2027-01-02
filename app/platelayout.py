@@ -158,10 +158,11 @@ def parse_printable_area(cfg) -> tuple[float, float, float, float] | None:
 
 
 def resolve_printer_bed(printer_id=None) -> tuple[dict | None, str | None]:
-    """Resolve printer bed dimensions from convert3mf's discovered printer profiles."""
-    import convert3mf
+    """Resolve printer bed dimensions from the printer profiles the converter knows."""
+    import convert_printers
+    import convert_read
 
-    targets, all_by_id = convert3mf._discover_targets()
+    targets, all_by_id = convert_printers.discover_targets()
     req = str(printer_id or "").strip()
     if req:
         selected = all_by_id.get(req)
@@ -186,7 +187,7 @@ def resolve_printer_bed(printer_id=None) -> tuple[dict | None, str | None]:
         bed_known = False
 
     nozzle_mm = nozzle_mm_from_spec(selected.get("nozzle")) or nozzle_mm_from_spec(
-        convert3mf._parse_nozzle(selected.get("base_config") or {}, selected.get("printer"))
+        convert_read.parse_nozzle(selected.get("base_config") or {}, selected.get("printer"))
     )
 
     return {

@@ -6,6 +6,8 @@
 ### Fixed
 - **A queued plate shows its own picture**, in the queue and in the print history, instead of the whole file's.
 - **Closing or deleting a collection no longer brings back the one you just left**, or the one you just deleted.
+- **One queued or printed plate no longer passes for the whole project**: the card names the plate, its menu still adds the whole file, and a plate that is gone from a replaced file is said so.
+- **The printed queue and print history show a plate's own picture** too, and say which plate it is.
 
 ## 2027-01-01
 ### New
