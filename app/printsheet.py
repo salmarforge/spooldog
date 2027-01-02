@@ -2,6 +2,7 @@
 record, both as PDF with the models' own pictures. The site's CSV files hold the same rows in the same order;
 these are for paper, so they hold what you look at while printing and nothing else."""
 import datetime
+import io
 import os
 import time
 
@@ -9,6 +10,7 @@ from PIL import Image
 
 import media
 import pdflib
+import plates
 import settings
 from config import PHOTO_DIR, stem_of
 from names import sheet_name
@@ -88,8 +90,15 @@ def _money(value):
     return f"{body} {sign}" if sign[-1:].isalpha() else sign + body
 
 
-def _thumb(rel):
-    """A model's own picture for a sheet, or None when it has none the site can read."""
+def _thumb(rel, plate=None):
+    """A model's own picture for a sheet, or None when it has none the site can read. A print of one plate has that
+    plate's picture, or the file's when the plate has none or is gone."""
+    if plate:
+        try:
+            with Image.open(io.BytesIO(plates.picture(rel, plate))) as im:
+                return pdflib.jpeg(im, 200)
+        except Exception:
+            pass
     try:
         path = media.make_thumb(rel, 200)
         if not path or not os.path.isfile(path):
@@ -98,6 +107,12 @@ def _thumb(rel):
             return pdflib.jpeg(im, 200)
     except Exception:
         return None
+
+
+def _plate_word(it, title):
+    """"plate 2" for a print of one plate whose title, as it fits on the sheet, doesn't already end with it."""
+    word = f"plate {it['plate']}" if it.get("plate") else ""
+    return "" if pdflib.clip(title, 10.5, NAME_W, True).endswith(", " + word) else word
 
 
 def _photo(name):
@@ -164,11 +179,13 @@ def _list_cols():
 def _list_row(p, it, names, y):
     d, left = _copies(it)
     est = it.get("estimate") or {}
-    pic = _thumb(it["path"]) if it.get("path") else None
+    pic = _thumb(it["path"], it.get("plate")) if it.get("path") else None
     if pic:
         p.picture(pic, LEFT, y + 4, PIC, PIC)
-    p.text(NAME_X, y + 17, it.get("title") or stem_of(it.get("path", "")), 10.5, True, max_width=NAME_W)
-    bits = ["won't print" if it.get("wont_print") else STATUS_TEXT.get(it.get("status"), it.get("status") or "")]
+    title = it.get("title") or stem_of(it.get("path", ""))
+    p.text(NAME_X, y + 17, title, 10.5, True, max_width=NAME_W)
+    bits = ["won't print" if it.get("wont_print") else STATUS_TEXT.get(it.get("status"), it.get("status") or ""),
+            _plate_word(it, title)]
     priority = it.get("priority") or "normal"
     if priority != "normal" and names.get(priority):
         bits.append(names[priority])
@@ -241,14 +258,18 @@ def _history_row(p, r, y):
     n = r.get("copies", 1)
     minutes, grams = (None if r.get(k) is None else float(r[k]) * n for k in ("minutes", "grams"))
     cost = r.get("cost_all")
-    pic = _photo(r.get("photo")) or (_thumb(r["path"]) if r.get("path") else None)
+    pic = _photo(r.get("photo")) or (_thumb(r["path"], r.get("plate")) if r.get("path") else None)
     if pic:
         p.picture(pic, LEFT, y + 4, PIC, PIC)
-    p.text(NAME_X, y + 17, r.get("title") or stem_of(r.get("path", "")), 10.5, True, max_width=NAME_W)
+    title = r.get("title") or stem_of(r.get("path", ""))
+    p.text(NAME_X, y + 17, title, 10.5, True, max_width=NAME_W)
     outcome = r.get("outcome") or ""
     parts = [(r.get("time") or "", FAINT), ("   ·   ", FAINT),
              (OUTCOME_TEXT.get(outcome, outcome), OUTCOME_INK.get(outcome, FAINT)),
              (f"   ·   {_copies_of(r.get('copies', 1))}", FAINT)]
+    word = _plate_word(r, title)
+    if word:
+        parts.insert(3, ("   ·   " + word, FAINT))
     if cost is not None:
         parts.append(("   ·   " + _money(cost) + " spent", FAINT))
     while len(parts) > 3 and sum(pdflib.width(t, 8.5) for t, _ in parts) > DONE_R - NAME_X - 8:
