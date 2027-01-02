@@ -581,13 +581,14 @@ export function applyBadges(root) {
     let best = null;
     for (const it of shown) {
       const s = itemState(it);
-      if (!best || RANK[s] > RANK[best.s]) best = { s, it };
+      if (!best || RANK[s] > RANK[best.s] || (s === best.s && !it.plate)) best = { s, it };
     }
     const [txt, cls] = BADGE[best.s] || [best.s, 'b-q'];
     const b = document.createElement('div');
     b.className = 'qb ' + cls;
     let label = txt;
     if (best.s === 'printed') {
+      if (best.it.plate && best.it.path === p) label = `Plate ${best.it.plate} ✓`;     // not the whole project
       const h = (best.it.history || []).filter((x) => x.status === 'printed').pop();
       if (h) label += ' ' + h.t.slice(5, 10).replace('-', '/');
     }

@@ -93,6 +93,15 @@ class Plates(unittest.TestCase):
         media._ar_files(json.loads(json.dumps(spec)), key)
         self.assertTrue(os.path.exists(media.ar_path(key, "usdz")))
 
+    def test_print_again_of_a_plate_that_is_gone(self):
+        name = project("again.3mf", TWO)
+        with mock.patch.object(estimate, "configured", return_value=False):
+            item = queue_items.q_add({"path": name, "plate": 2, "by": "claude"})
+        self.assertEqual(queue_again.q_again(item["id"])["missing"], "")
+        project("again.3mf", None)
+        self.assertIn("plate", queue_again.q_again(item["id"])["missing"])
+        self.assertRaises(ValidationError, queue_again.q_reprint, item["id"])
+
     def test_two_plates(self):
         got = plates.listing(project("two.3mf", TWO))["plates"]
         red = {"slot": 1, "hex": "#CC2222", "material": "PLA"}

@@ -208,7 +208,10 @@ function openMenu(el, x, y) {
   if (it.path && el.dataset.kind === 'model') {     // as the viewer's star and Queue, without opening the model
     menu.append(menuItem('Add to a collection…', 'star', () => openSaveTo(it.path, () => {})));
     const open = openQueueItem(it.path);
-    if (!isCad(it.path)) menu.append(open ? menuItem('Open in the queue', 'queue', () => go('#q/' + open.id)) : menuItem('Add to the queue', 'queue', () => queueOne(it)));
+    if (!isCad(it.path)) {
+      if (open) menu.append(menuItem('Open in the queue', 'queue', () => go('#q/' + open.id)));
+      if (!open || open.plate) menu.append(menuItem('Add to the queue', 'queue', () => queueOne(it)));     // one plate waiting is not the whole file
+    }
   }
   if (it.coll && it.coll !== 'fav') menu.append(menuItem('Move into…', 'folder', () => moveColl(it.coll)));
   if (el.dataset.gcode) { /* Layers only */ } else if (el.dataset.hidden) menu.append(menuItem(TEXT.unhide, 'eye', () => unhide([it])));
@@ -232,7 +235,11 @@ function openMenu(el, x, y) {
 }
 
 const IN_PACK = /\.(zip|7z|rar|tar|tgz|tar\.gz)\//i;      // a file inside a pack: the pack is its catalog
-export const openQueueItem = (path) => ((state.queueData && state.queueData.items) || []).find((i) => i.path === path && i.status !== 'printed');
+// The whole file's item before a plate's.
+export const openQueueItem = (path) => {
+  const open = ((state.queueData && state.queueData.items) || []).filter((i) => i.path === path && i.status !== 'printed');
+  return open.find((i) => !i.plate) || open[0];
+};
 
 async function queueOne(it) {
   try {
