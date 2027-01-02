@@ -1155,12 +1155,12 @@ class BackupsHoldEverything(unittest.TestCase):
 
 class ConvertLongNames(unittest.TestCase):
     def test_the_copy_of_a_long_name_fits_the_disk(self):
-        import convert3mf
+        import convert_write
         for stem in ("n" * 250, "Ж" * 125):
-            name = os.path.basename(convert3mf.default_out_path(f"/x/{stem}.3mf", {"printer": "Printer (0.4 nozzle)"}))
+            name = os.path.basename(convert_write.default_out_path(f"/x/{stem}.3mf", {"printer": "Printer (0.4 nozzle)"}))
             self.assertLessEqual(len(name.encode()), 247)
             self.assertTrue(name.endswith(" (for Printer).3mf"), name)
-        self.assertEqual(convert3mf.default_out_path("/x/a.3mf", {"printer": "Printer"}), "/x/a (for Printer).3mf")
+        self.assertEqual(convert_write.default_out_path("/x/a.3mf", {"printer": "Printer"}), "/x/a (for Printer).3mf")
 
 
 class QueueColoursAndMoves(unittest.TestCase):

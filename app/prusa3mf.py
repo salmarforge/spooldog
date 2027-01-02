@@ -1,4 +1,4 @@
-"""Rewrite a PrusaSlicer 3MF project as an Orca-layout project, which convert3mf then treats like any other.
+"""Rewrite a PrusaSlicer 3MF project as an Orca-layout project, which the converter then treats like any other.
 
 PrusaSlicer keeps one mesh per object with its parts and modifiers as triangle ranges, lays several beds out
 side by side in one coordinate space, and records its whole configuration as "; key = value" lines.
@@ -11,19 +11,16 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
+from parts3mf import COMPONENT, ITEM, MAX_META_BYTES, MAX_MODEL_BYTES, read_attrs, read_bounded
+
 CONFIG = "Metadata/Slic3r_PE.config"
 MODEL_CONFIG = "Metadata/Slic3r_PE_model.config"
 PLATE_GAP = 0.2  # Orca leaves a fifth of the bed between plates
-_MAX_META = 16 * 1024 * 1024
-_MAX_MODEL = 400 * 1024 * 1024
 _CORE_NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 
 _OBJ_RE = re.compile(rb"<(?:\w+:)?object\b([^>]*?)(?:/>|>(.*?)</(?:\w+:)?object>)", re.S)
-_COMP_RE = re.compile(rb"<(?:\w+:)?component\b([^>]*?)/?>")
-_ITEM_RE = re.compile(rb"<(?:\w+:)?item\b([^>]*?)/?>")
 _VERT_RE = re.compile(rb"<(?:\w+:)?vertex\b([^>]*?)/?>")
 _TRI_RE = re.compile(rb"<(?:\w+:)?triangle\b([^>]*?)/?>")
-_ATTR_RE = re.compile(rb'([\w:.-]+)\s*=\s*"([^"]*)"')
 _HEX_RE = re.compile(r"[0-9A-Fa-f]+\Z")
 
 # PrusaSlicer triangle painting -> Orca's name for it (same encoding).
@@ -76,20 +73,6 @@ class PrusaError(ValueError):
 
 def is_prusa(names) -> bool:
     return "Metadata/project_settings.config" not in names and (CONFIG in names or MODEL_CONFIG in names)
-
-
-def _read(zf, name, limit):
-    if zf.getinfo(name).file_size > limit:
-        raise PrusaError(f"{name} is too large to read safely.")
-    with zf.open(name) as f:
-        buf = f.read(limit + 1)
-    if len(buf) > limit:
-        raise PrusaError(f"{name} is too large to read safely.")
-    return buf
-
-
-def _attrs(raw):
-    return {k.decode("utf-8", "replace").split(":")[-1]: v.decode("utf-8", "replace") for k, v in _ATTR_RE.findall(raw)}
 
 
 def parse_config(text: str) -> dict:
@@ -205,7 +188,7 @@ def _mesh(body: bytes):
     """(vertices as an (n, 3) array, their text, triangles as [(v1, v2, v3, paint attribute text)])."""
     verts, texts, tris = [], [], []
     for m in _VERT_RE.finditer(body):
-        a = _attrs(m.group(1))
+        a = read_attrs(m.group(1))
         try:
             xyz = (float(a["x"]), float(a["y"]), float(a["z"]))
         except (KeyError, ValueError):
@@ -216,7 +199,7 @@ def _mesh(body: bytes):
         texts.append('<vertex x="%.9g" y="%.9g" z="%.9g"/>' % xyz)
     n = len(verts)
     for m in _TRI_RE.finditer(body):
-        a = _attrs(m.group(1))
+        a = read_attrs(m.group(1))
         try:
             v = (int(a["v1"]), int(a["v2"]), int(a["v3"]))
         except (KeyError, ValueError):
@@ -251,7 +234,7 @@ def _object_config(zf, names) -> dict:
     if MODEL_CONFIG not in names:
         return {}
     try:
-        root = ET.fromstring(_read(zf, MODEL_CONFIG, _MAX_META))
+        root = ET.fromstring(read_bounded(zf, MODEL_CONFIG, MAX_META_BYTES, PrusaError))
     except ET.ParseError as e:
         raise PrusaError(f"Could not read the object list: {e}")
     out = {}
@@ -292,28 +275,30 @@ def translate(path: str, out, dest_bed: tuple = None) -> dict:
     (the source bed when None). Returns {"printer", "notes": [(plain words, object name)], "skipped": [...]}."""
     with zipfile.ZipFile(path) as zf:
         names = set(zf.namelist())
-        cfg = parse_config(_read(zf, CONFIG, _MAX_META).decode("utf-8", "replace")) if CONFIG in names else {}
+        cfg = {}
+        if CONFIG in names:
+            cfg = parse_config(read_bounded(zf, CONFIG, MAX_META_BYTES, PrusaError).decode("utf-8", "replace"))
         model_name = next((n for n in names if n.lower() == "3d/3dmodel.model"), None)
         if model_name is None:
             raise PrusaError("3MF archive has no model file.")
-        raw = _read(zf, model_name, _MAX_MODEL)
+        raw = read_bounded(zf, model_name, MAX_MODEL_BYTES, PrusaError)
         objects_cfg = _object_config(zf, names)
 
     notes = [(label, "") for stem, label in _EXTRA_FILES if any(stem in n.lower() for n in names)]
 
     bodies, links = {}, {}
     for m in _OBJ_RE.finditer(raw):
-        oid, body = _attrs(m.group(1)).get("id"), m.group(2) or b""
-        comp = _COMP_RE.search(body)
+        oid, body = read_attrs(m.group(1)).get("id"), m.group(2) or b""
+        comp = COMPONENT.search(body)
         if comp:
-            a = _attrs(comp.group(1))
+            a = read_attrs(comp.group(1))
             links[oid] = (a.get("objectid"), _matrix(a.get("transform")))
         else:
             bodies[oid] = body
 
     items = []  # (mesh object id, matrix, printable)
-    for m in _ITEM_RE.finditer(raw):
-        a = _attrs(m.group(1))
+    for m in ITEM.finditer(raw):
+        a = read_attrs(m.group(1))
         oid, mat = a.get("objectid"), _matrix(a.get("transform"))
         for _ in range(8):
             if oid not in links:

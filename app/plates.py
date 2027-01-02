@@ -1,5 +1,5 @@
 """The plates of a 3MF project: what is on each one, and the mesh of a single plate. Who stands on which plate comes
-from convert3mf, which reads Orca, Bambu and PrusaSlicer projects. A file with fewer than two plates, or with a plate
+from convert_read, which reads Orca, Bambu and PrusaSlicer projects. A file with fewer than two plates, or with a plate
 list that makes no sense, has none here and is shown as one model."""
 import hashlib
 import io
@@ -10,9 +10,10 @@ import zipfile
 
 import numpy as np
 
-import convert3mf
+import convert_read
 import media
 import meshio
+import parts3mf
 import prusa3mf
 from config import CACHE, MESH_MEM_MB, AppError, NotFound, ValidationError, ext_of, log, release_memory
 from library import read_bytes, resolve, version_of
@@ -21,7 +22,7 @@ VERSION = 2                     # raise it when what is kept per file changes
 MAX_PICTURE = 8 << 20
 _PNG = b"\x89PNG\r\n\x1a\n"
 _SETTINGS = "Metadata/model_settings.config"
-_UNREADABLE = (*convert3mf._BROKEN, prusa3mf.PrusaError, meshio.MeshError)
+_UNREADABLE = (*convert_read.BROKEN, prusa3mf.PrusaError, meshio.MeshError)
 
 
 def _orca(data):
@@ -49,9 +50,9 @@ def _read(data):
     data = _orca(data)
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         if _SETTINGS not in z.namelist() or \
-                convert3mf._read_zip_bounded(z, _SETTINGS, convert3mf.MAX_META_BYTES).count(b"<plate") < 2:
+                parts3mf.read_bounded(z, _SETTINGS, parts3mf.MAX_META_BYTES, convert_read.ConvertError).count(b"<plate") < 2:
             return []
-    project = convert3mf.read_project(io.BytesIO(data))
+    project = convert_read.read_project(io.BytesIO(data))
     found = [p for p in project["plate_items"] if p["items"]]       # an empty plate has nothing to show or print
     numbers = [p["n"] for p in found]
     items = [i for p in found for i in p["items"]]
@@ -161,7 +162,7 @@ def pick(rel, plate):
     """The plate asked for, or None for the whole model: nothing asked, or a file without plates."""
     if plate is None or plate == "":
         return None
-    n = convert3mf._parse_slot_int(plate)
+    n = convert_read.parse_slot_int(plate)
     if n is None:
         raise ValidationError("A plate is asked for by its number.")
     found = _plates(rel.strip("/"))
