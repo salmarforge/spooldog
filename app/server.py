@@ -57,7 +57,7 @@ import assets
 import backup
 import canprint
 import care
-import convert3mf
+import convert_api
 import credits
 import demo_guard
 import descriptions
@@ -619,11 +619,11 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if u.path == "/api/convert/inspect":
                 _heavy_limiter.check(ip)
-                status, out = convert3mf.api_inspect(self.body_json())
+                status, out = convert_api.api_inspect(self.body_json())
                 return self.send_json(out, status)
             if u.path == "/api/convert":
                 _heavy_limiter.check(ip)
-                status, out = convert3mf.api_convert(self.body_json())
+                status, out = convert_api.api_convert(self.body_json())
                 return self.send_json(out, status)
             if u.path == "/api/nameplate/draft":
                 _heavy_limiter.check(ip)
