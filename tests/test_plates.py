@@ -1,4 +1,5 @@
 """The plates of a 3MF: two, one, none, and lists that make no sense. Small boxes made here; no slicer, no printer."""
+import io
 import json
 import os
 import tempfile
@@ -9,6 +10,8 @@ import urllib.request
 import zipfile
 from http.server import ThreadingHTTPServer
 from unittest import mock
+
+from PIL import Image
 
 _TMP = tempfile.mkdtemp(prefix="spooldog-plates-")
 ROOT = os.path.join(_TMP, "root")
@@ -23,6 +26,7 @@ import estimate  # noqa: E402
 import media  # noqa: E402
 import plates  # noqa: E402
 import printer  # noqa: E402
+import printsheet  # noqa: E402
 import queue_again  # noqa: E402
 import queue_estimate  # noqa: E402
 import queue_history  # noqa: E402
@@ -218,6 +222,38 @@ class Plates(unittest.TestCase):
         log = [{"t": "2026-12-01 10:00", "outcome": "printed"}]
         rows = queue_history._history_rows([{"id": "a", "path": "x.3mf", "plate": 2, "log": log}, {"id": "b", "path": "y.stl", "log": log}])
         self.assertEqual([r.get("plate") for r in rows], [2, None])
+
+    def test_the_printed_queue_and_history_show_each_plate(self):
+        """Each plate's own picture on paper, the file's when a plate has none or is gone, and the plate's number."""
+        name = project("paper.3mf", TWO)
+        whole = os.path.join(_TMP, "whole.png")
+        Image.new("RGB", (400, 400), "blue").save(whole)
+        with zipfile.ZipFile(os.path.join(ROOT, name)) as z:
+            kept = {n: z.read(n) for n in z.namelist()}
+        for n, colour in ((1, "red"), (2, "lime")):
+            buf = io.BytesIO()
+            Image.new("RGB", (400, 400), colour).save(buf, "PNG")
+            kept[f"Metadata/plate_{n}.png"] = buf.getvalue()
+        with zipfile.ZipFile(os.path.join(ROOT, name), "w") as z:
+            for n, body in kept.items():
+                z.writestr(n, body)
+        bare = project("paper-bare.3mf", TWO)           # no picture of plate 1
+        log = [{"t": "2026-12-01 10:00", "outcome": "printed"}]
+        items = [{"id": str(i), "path": path, "title": title, "plate": n, "log": log} for i, (path, title, n) in enumerate((
+            (name, "Tray, plate 1", 1), (name, "My tray", 2), (bare, "Bare", 1), (name, "Gone", 9), (name, "All", None)))]
+
+        def drawn(row, *args):
+            page = mock.Mock()
+            row(page, *args, 0)
+            (jpg, w, h), *_ = page.picture.call_args[0]
+            self.assertEqual((w, h), (200, 200))
+            rgb = Image.open(io.BytesIO(jpg)).convert("RGB").getpixel((100, 100))
+            line = page.text.call_args_list[1][0][2] if row is printsheet._list_row else "".join(t for t, _ in page.run.call_args[0][2])
+            return "RGB"[rgb.index(max(rgb))], "plate" in line
+        want = [("R", False), ("G", True), ("B", True), ("B", True), ("B", False)]      # the title says plate 1 already
+        with mock.patch.object(media, "make_thumb", return_value=whole):
+            self.assertEqual([drawn(printsheet._list_row, it, {}) for it in items], want)
+            self.assertEqual([drawn(printsheet._history_row, r) for r in queue_history._history_rows(items)], want)
 
 
 if __name__ == "__main__":

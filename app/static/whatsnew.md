@@ -5,6 +5,7 @@
 - **The queue fits more on a phone**: each card is shorter, with its buttons in two rows.
 ### Fixed
 - **A queued plate shows its own picture**, in the queue and in the print history, instead of the whole file's.
+- **The printed queue and print history show a plate's own picture** too, and say which plate it is.
 
 ## 2027-01-01
 ### New
